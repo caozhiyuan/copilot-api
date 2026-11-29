@@ -43,10 +43,14 @@ export function isGpt56OrAbove(model: string): boolean {
 }
 
 export function supportsAllTurnsReasoningContext(model: string): boolean {
-  if (model === "gpt-5.4" || model === "gpt-5.4-mini" || model === "gpt-5.5") {
-    return true
-  }
-  return isGpt56OrAbove(model)
+  return (
+    model === "gpt-5.4"
+    || model === "gpt-5.4-mini"
+    || model === "gpt-5.5"
+    || model === "codex-auto-review"
+    || model === "gpt-reserve"
+    || isGpt56OrAbove(model)
+  )
 }
 
 const gpt5CommentaryPrompt = `# Working with the user
