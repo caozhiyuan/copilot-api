@@ -156,7 +156,7 @@ describe("network-exposed server policy", () => {
 
     expect(response.headers.get("access-control-allow-origin")).toBe("*")
     expect(response.headers.get("access-control-expose-headers")).toBe(
-      "X-API-Key-Usage-Isolated",
+      "X-API-Key-Usage-Isolated,X-Gateway-Instance-Id",
     )
   })
 })

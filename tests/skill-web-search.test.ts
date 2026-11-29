@@ -471,6 +471,7 @@ describe("copilot-api-web-search CLI", () => {
 
   test("integrates end-to-end with copilot-api createServer() auth and alpha-search route", async () => {
     alphaSearchRouteDependencies.isAlphaSearchCodexPriorityEnabled = () => false
+    alphaSearchRouteDependencies.resolveMappedModel = (model) => model
     alphaSearchRouteDependencies.resolveProviderConfig = () =>
       Promise.resolve(null)
 

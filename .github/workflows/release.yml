@@ -41,7 +41,7 @@ jobs:
         run: bun run typecheck
 
       - name: Run tests
-        run: bun test
+        run: bun test --isolate tests desktop/tests plugin
 
       - name: Build
         run: bun run build
