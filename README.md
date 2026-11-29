@@ -35,7 +35,7 @@ Copilot API is a local AI gateway that connects Claude Code, OpenCode, Codex, An
 - **Multi-Provider**: Route GitHub Copilot, the built-in `codex` and `xai` providers, and third-party providers (Kimi, DeepSeek, DashScope, OpenRouter, OpenCode Go, Google Gemini, or a custom provider from models.dev) behind the same gateway. GitHub Copilot is optional — with at least one enabled provider, the server starts in provider-only mode without a GitHub token.
 - **Coding Agent Ready** with one-click desktop setup and guides for Claude Code, OpenCode, Codex, Antigravity CLI, and DeepSeek Harness, including model discovery, merged model catalogs, and installable web-search / image / video [Agent Skills](docs/guides/en/integrations.md#install-agent-skills).
 - **Streaming & WebSocket** support includes SSE for all four client-facing protocols. Upstream Copilot Responses traffic selects WebSocket or HTTP from each model's advertised endpoints. The built-in `codex` provider streams Responses over WebSocket by default and uses HTTP when `useResponsesApiWebSocket` is disabled.
-- **Desktop App & Cost Control**: Electron GUI with GitHub Copilot sign-in, Codex and xAI OAuth, provider configuration, subscription quota tracking, API keys with USD spending limits, token usage analytics, built-in image/video studio, logs, and one-click start/stop.
+- **Desktop App, Web Console & Cost Control**: Electron GUI plus a built-in browser **Web Console** (`/console`) for Docker, NAS, and CLI deployments — manage providers, subscription quotas, API keys with USD spending limits, token usage analytics, advanced config, live logs, and coding agent setup without editing `config.json` by hand.
 
 ## Desktop App
 
@@ -60,6 +60,19 @@ https://github.com/user-attachments/assets/c1d32e76-2e16-42a0-8599-0a4eb07ddbc4
 Windows x64 (`.exe`), macOS Apple Silicon (`.dmg`), and Linux x64 (`.AppImage`) packages are published in [GitHub Releases](https://github.com/caozhiyuan/copilot-api/releases). See [Electron Desktop App](docs/guides/en/desktop.md#electron-desktop-app) for full setup and advanced configuration.
 
 After the initial full-package installation, subsequent updates normally use differential downloads to reduce download size. On macOS, the first update may still download a complete DMG to establish the cache. If the cache is unavailable or differential downloading fails, the app falls back to a full download.
+
+## Built-in Web Console
+
+Running Copilot API in **Docker**, on a **remote server / NAS**, or via **CLI / `npx`** where the Electron desktop app is unavailable? Open the built-in Web Console directly from the running gateway:
+
+```text
+http://<host>:4141/console
+```
+
+- **Admin Key login (fail-closed):** Sign in with `auth.adminApiKey` from your gateway `config.json` (in Docker, inside the mounted `/data` volume). All `/admin/*` endpoints require a valid Admin API Key.
+- **Full remote management:** Configure providers and model visibility, view subscription quotas and token usage analytics, manage client API keys and USD budgets, edit `config.json` visually or in JSON with live reload, and stream gateway logs.
+- **Coding Agent config generator:** Visually generate copyable and downloadable configs and cross-platform terminal commands (`macOS / Linux` and `Windows PowerShell`) for **Codex**, **Claude Code**, **OpenCode**, **DeepSeek Harness**, and **AGY CLI** — without touching server files.
+- **Pre-built & source runs:** npm packages and Docker images ship with the Web Console pre-built. When running from source, use `bun run start:web` (or run `bun run build:web` once before `bun run start start`). For read-only token usage viewing without Admin Key access, `/usage-viewer` remains available as before.
 
 ## Quick Start
 

@@ -1,6 +1,7 @@
 import { apiKeyPolicyMiddleware } from "./lib/auth/api-key-policy"
 import { appendGatewayLog } from "./lib/logs/server-log-buffer"
 import { apiKeyAdminRoutes } from "./routes/admin/api-keys/route"
+import { clientsAdminRoutes } from "./routes/admin/clients/route"
 import { logsAdminRoutes } from "./routes/admin/logs/route"
 import { providersAdminRoutes } from "./routes/admin/providers/route"
 import { createAdminStatusRoutes } from "./routes/admin/status/route"
@@ -159,6 +160,7 @@ export function createServer(options: CreateServerOptions = {}): Hono {
   server.route("/token-usage", tokenUsageRoute)
   server.route("/admin/token-usage", tokenUsageRoute)
   server.route("/admin/api-keys", apiKeyAdminRoutes)
+  server.route("/admin/clients", clientsAdminRoutes)
   server.route("/responses", responsesRoutes)
   server.route("/alpha/search", alphaSearchRoutes)
   server.route("/images", imageRoutes)

@@ -152,6 +152,33 @@ const zh: Locale = {
       modelsFailed: '读取模型失败，请检查网关状态后刷新。',
       operationFailed: '操作失败，请检查文件权限后重试。',
     },
+    web: {
+      description:
+        '可视化生成 Coding Agent 配置文件与接入命令，直接复制或下载到本机使用，不修改服务器文件。',
+      gatewayHint:
+        '如果客户端通过其他局域网 IP、VPN 或域名访问网关，可直接修改此地址。',
+      customKeyOption: '自定义密钥…',
+      customKeyPlaceholder: '输入网关 API Key 或 dummy',
+      platformLabel: '终端环境',
+      platformUnix: 'macOS / Linux',
+      platformPowerShell: 'Windows PowerShell',
+      download: '下载',
+      downloaded: '✓ 已下载',
+      targetPath: '保存路径',
+      generatedConfig: '生成的配置',
+      manualModelPlaceholder: '手动输入模型 ID',
+      agyDescription: '通过 GenAI 协议环境变量将 AGY CLI 接入当前网关。',
+      agyStatusline: '包含 AGY CLI Statusline 插件安装命令',
+      agyStatuslineHint:
+        '安装完成后，在 AGY 中执行 /install-statusline 并重启即可生效。',
+      commands: {
+        envVars: '环境变量',
+        installPlugin: '安装插件',
+        claudePlugins: 'Claude Code 插件',
+        verifyGateway: '验证网关连通性',
+        installSkills: '安装 Agent Skills（可选）',
+      },
+    },
   },
   studio: {
     title: '创作',

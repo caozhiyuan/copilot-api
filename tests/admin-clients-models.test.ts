@@ -1,0 +1,307 @@
+import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test"
+import fs from "node:fs"
+import os from "node:os"
+import path from "node:path"
+
+import { invalidateConfigCache, reloadConfig } from "~/lib/config"
+import { state } from "~/lib/state"
+import { PATHS } from "~/lib/storage/paths"
+import {
+  createSanitizedClientModelsRequest,
+  extractAdminClientModels,
+} from "~/routes/admin/clients/route"
+import * as claudeModelsRoute from "~/routes/models/claude-models"
+import * as codexModelsRoute from "~/routes/models/codex-models"
+import { createServer } from "~/server"
+
+const originalPaths = {
+  APP_DIR: PATHS.APP_DIR,
+  CONFIG_PATH: PATHS.CONFIG_PATH,
+  GITHUB_TOKEN_PATH: PATHS.GITHUB_TOKEN_PATH,
+}
+const originalGitHubToken = state.githubToken
+const originalModels = state.models
+
+let tempDir = ""
+
+function writeConfig(config: Record<string, unknown>): void {
+  fs.writeFileSync(PATHS.CONFIG_PATH, `${JSON.stringify(config, null, 2)}\n`)
+  invalidateConfigCache()
+  reloadConfig()
+}
+
+beforeEach(() => {
+  tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "copilot-api-admin-clients-"))
+  PATHS.APP_DIR = tempDir
+  PATHS.CONFIG_PATH = path.join(tempDir, "config.json")
+  PATHS.GITHUB_TOKEN_PATH = path.join(tempDir, "github_token")
+  state.githubToken = undefined
+  state.models = undefined
+})
+
+afterEach(() => {
+  PATHS.APP_DIR = originalPaths.APP_DIR
+  PATHS.CONFIG_PATH = originalPaths.CONFIG_PATH
+  PATHS.GITHUB_TOKEN_PATH = originalPaths.GITHUB_TOKEN_PATH
+  state.githubToken = originalGitHubToken
+  state.models = originalModels
+  invalidateConfigCache()
+  if (tempDir) {
+    fs.rmSync(tempDir, { recursive: true, force: true })
+    tempDir = ""
+  }
+})
+
+describe("extractAdminClientModels", () => {
+  test("returns null for invalid payloads", () => {
+    expect(extractAdminClientModels("claude", null)).toBeNull()
+    expect(extractAdminClientModels("claude", [])).toBeNull()
+    expect(extractAdminClientModels("claude", { data: "bad" })).toBeNull()
+    expect(extractAdminClientModels("codex", { models: "bad" })).toBeNull()
+  })
+
+  test("normalizes, deduplicates, and filters invalid entries", () => {
+    const claude = extractAdminClientModels("claude", {
+      data: [
+        null,
+        { id: "" },
+        { id: "claude-sonnet-4-6", display_name: "Claude Sonnet 4.6" },
+        { id: "claude-sonnet-4-6", display_name: "Claude Sonnet 4.6 Updated" },
+        { id: "gpt-5.4" },
+      ],
+    })
+    expect(claude).toEqual([
+      { id: "claude-sonnet-4-6", name: "Claude Sonnet 4.6 Updated" },
+      { id: "gpt-5.4", name: "gpt-5.4" },
+    ])
+
+    const codex = extractAdminClientModels("codex", {
+      models: [
+        "invalid",
+        { slug: "   " },
+        {
+          slug: "gpt-5.4",
+          display_name: "GPT-5.4",
+          supported_reasoning_levels: [
+            null,
+            { effort: "medium" },
+            { effort: "max" },
+            { effort: "max" },
+            { effort: "bogus" },
+          ],
+        },
+        { slug: "gpt-5.4-mini" },
+      ],
+    })
+    expect(codex).toEqual([
+      {
+        id: "gpt-5.4",
+        name: "GPT-5.4",
+        reasoningEfforts: ["medium", "max"],
+      },
+      { id: "gpt-5.4-mini", name: "gpt-5.4-mini" },
+    ])
+  })
+})
+
+describe("GET /admin/clients/models", () => {
+  test("fails closed without admin key and validates client parameter", async () => {
+    writeConfig({ auth: { adminApiKey: "admin-secret" } })
+    const app = createServer()
+
+    const unauth = await app.request("/admin/clients/models?client=claude")
+    expect(unauth.status).toBe(401)
+
+    const badClient = await app.request(
+      "/admin/clients/models?client=opencode",
+      {
+        headers: { "x-api-key": "admin-secret" },
+      },
+    )
+    expect(badClient.status).toBe(400)
+    expect(badClient.headers.get("cache-control")).toBe("no-store")
+  })
+
+  test("returns normalized Claude and Codex model catalogs with no-store header", async () => {
+    writeConfig({ auth: { adminApiKey: "admin-secret" } })
+    const claudeSpy = spyOn(
+      claudeModelsRoute,
+      "handleClaudeModels",
+    ).mockResolvedValue(
+      new Response(
+        JSON.stringify({
+          data: [
+            { id: "claude-sonnet-4-6", display_name: "Claude Sonnet 4.6" },
+          ],
+        }),
+        { status: 200, headers: { "content-type": "application/json" } },
+      ),
+    )
+    const codexSpy = spyOn(
+      codexModelsRoute,
+      "handleCodexModels",
+    ).mockResolvedValue(
+      new Response(
+        JSON.stringify({
+          models: [
+            {
+              slug: "gpt-5.4",
+              display_name: "GPT-5.4",
+              supported_reasoning_levels: [
+                { effort: "high" },
+                { effort: "max" },
+              ],
+            },
+          ],
+        }),
+        { status: 200, headers: { "content-type": "application/json" } },
+      ),
+    )
+
+    try {
+      const app = createServer()
+
+      const claudeRes = await app.request(
+        "/admin/clients/models?client=claude",
+        {
+          headers: { "x-api-key": "admin-secret" },
+        },
+      )
+      expect(claudeRes.status).toBe(200)
+      expect(claudeRes.headers.get("cache-control")).toBe("no-store")
+      expect(await claudeRes.json()).toEqual([
+        { id: "claude-sonnet-4-6", name: "Claude Sonnet 4.6" },
+      ])
+
+      const codexRes = await app.request(
+        "/admin/clients/models?client=codex&client_version=0.166.0",
+        {
+          headers: { "x-api-key": "admin-secret" },
+        },
+      )
+      expect(codexRes.status).toBe(200)
+      expect(codexRes.headers.get("cache-control")).toBe("no-store")
+      expect(await codexRes.json()).toEqual([
+        {
+          id: "gpt-5.4",
+          name: "GPT-5.4",
+          reasoningEfforts: ["high", "max"],
+        },
+      ])
+    } finally {
+      claudeSpy.mockRestore()
+      codexSpy.mockRestore()
+    }
+  })
+
+  test("handles upstream error responses, invalid catalog payloads, and thrown errors", async () => {
+    writeConfig({ auth: { adminApiKey: "admin-secret" } })
+    const app = createServer()
+
+    const upstreamErrSpy = spyOn(
+      codexModelsRoute,
+      "handleCodexModels",
+    ).mockResolvedValueOnce(
+      new Response(JSON.stringify({ error: { message: "Upstream fail" } }), {
+        status: 503,
+        headers: { "content-type": "application/json" },
+      }),
+    )
+    try {
+      const errRes = await app.request("/admin/clients/models?client=codex", {
+        headers: { "x-api-key": "admin-secret" },
+      })
+      expect(errRes.status).toBe(503)
+    } finally {
+      upstreamErrSpy.mockRestore()
+    }
+
+    const invalidPayloadSpy = spyOn(
+      claudeModelsRoute,
+      "handleClaudeModels",
+    ).mockResolvedValueOnce(
+      new Response(JSON.stringify({ wrong: true }), {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      }),
+    )
+    try {
+      const badRes = await app.request("/admin/clients/models?client=claude", {
+        headers: { "x-api-key": "admin-secret" },
+      })
+      expect(badRes.status).toBe(502)
+    } finally {
+      invalidPayloadSpy.mockRestore()
+    }
+
+    const throwSpy = spyOn(
+      claudeModelsRoute,
+      "handleClaudeModels",
+    ).mockRejectedValueOnce(new Error("boom"))
+    try {
+      const failRes = await app.request("/admin/clients/models?client=claude", {
+        headers: { "x-api-key": "admin-secret" },
+      })
+      expect(failRes.status).toBe(500)
+    } finally {
+      throwSpy.mockRestore()
+    }
+  })
+
+  test("strips browser headers and extra query parameters before calling model handlers and codex upstream", async () => {
+    writeConfig({ auth: { adminApiKey: "admin-secret" } })
+    let seenUrl = ""
+    let seenHeaders: Headers | null = null
+
+    const codexSpy = spyOn(
+      codexModelsRoute,
+      "handleCodexModels",
+    ).mockImplementation((c) => {
+      seenUrl = c.req.url
+      seenHeaders = new Headers(c.req.raw.headers)
+      return Promise.resolve(
+        new Response(JSON.stringify({ models: [] }), {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        }),
+      )
+    })
+
+    try {
+      const app = createServer()
+      const res = await app.request(
+        "/admin/clients/models?client=codex&client_version=0.166.0&extra=leak",
+        {
+          headers: {
+            "x-api-key": "admin-secret",
+            cookie: "session=secret-sso-cookie",
+            origin: "https://console.internal.local",
+            referer: "https://console.internal.local/console",
+            "sec-fetch-mode": "cors",
+            "user-agent": "Mozilla/5.0 EvilBrowser",
+          },
+        },
+      )
+      expect(res.status).toBe(200)
+      expect(seenUrl).toBe("http://localhost/v1/models?client_version=0.166.0")
+      expect(seenHeaders).not.toBeNull()
+      expect(seenHeaders!.get("cookie")).toBeNull()
+      expect(seenHeaders!.get("origin")).toBeNull()
+      expect(seenHeaders!.get("referer")).toBeNull()
+      expect(seenHeaders!.get("sec-fetch-mode")).toBeNull()
+      expect(seenHeaders!.get("x-api-key")).toBeNull()
+      expect(seenHeaders!.get("user-agent")).toBe(
+        "codex-cli/0.166.0 (copilot-api-web)",
+      )
+    } finally {
+      codexSpy.mockRestore()
+    }
+
+    // Invalid client_version is dropped from sanitized requests.
+    const invalidVersionReq = createSanitizedClientModelsRequest(
+      "codex",
+      "0.166.0&evil=1",
+    )
+    expect(invalidVersionReq.url).toBe("http://localhost/v1/models")
+  })
+})

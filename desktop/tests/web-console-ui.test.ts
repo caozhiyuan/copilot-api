@@ -266,6 +266,15 @@ describe('WebConsoleLogin and Web Console shell', () => {
           return jsonResponse({ configPath: 'config.json', providers: [] })
         }
         if (url === '/admin/api-keys') return jsonResponse([])
+        if (url.startsWith('/admin/clients/models')) {
+          return jsonResponse([
+            {
+              id: 'gpt-5.4',
+              name: 'GPT-5.4',
+              reasoningEfforts: ['high', 'max'],
+            },
+          ])
+        }
         if (url.startsWith('/admin/token-usage')) {
           return jsonResponse({
             period: 'today',
@@ -351,6 +360,15 @@ describe('WebConsoleLogin and Web Console shell', () => {
           return jsonResponse({ configPath: 'config.json', providers: [] })
         }
         if (url === '/admin/api-keys') return jsonResponse([])
+        if (url.startsWith('/admin/clients/models')) {
+          return jsonResponse([
+            {
+              id: 'gpt-5.4',
+              name: 'GPT-5.4',
+              reasoningEfforts: ['high', 'max'],
+            },
+          ])
+        }
         if (url.startsWith('/admin/token-usage')) {
           return jsonResponse({
             period: 'today',
@@ -389,14 +407,24 @@ describe('WebConsoleLogin and Web Console shell', () => {
     // Dashboard renders in Web Console mode with Web Console badge.
     expect(container.textContent).toContain('Web Console')
 
-    // Desktop-only Clients tab is omitted, while Providers / API Keys / Logs are visible.
+    // Clients (config generator), Providers, API Keys, and Logs are visible in Web Console mode.
     const tabs = Array.from(container.querySelectorAll('[role="tab"]')).map(
       (node) => node.textContent ?? '',
     )
-    expect(tabs.some((label) => /Clients|客户端/i.test(label))).toBe(false)
+    expect(tabs.some((label) => /Client|客户端/i.test(label))).toBe(true)
     expect(tabs.some((label) => /Providers|服务商/i.test(label))).toBe(true)
     expect(tabs.some((label) => /API Keys|API 密钥/i.test(label))).toBe(true)
     expect(tabs.some((label) => /Logs|日志/i.test(label))).toBe(true)
+
+    // Clicking the Clients tab mounts the Web Console config generator.
+    const clientsTab = Array.from(
+      container.querySelectorAll<HTMLButtonElement>('[role="tab"]'),
+    ).find((node) => /Client|客户端/i.test(node.textContent ?? ''))
+    await act(async () => {
+      clientsTab!.click()
+    })
+    await flush()
+    expect(container.textContent).toContain('config.toml')
 
     // Clicking Reload config triggers POST /admin/config/reload.
     const buttons = Array.from(container.querySelectorAll('button'))

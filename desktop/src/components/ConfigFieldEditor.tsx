@@ -30,6 +30,9 @@ export default function ConfigFieldEditor({
   const sourceClass = `inline-flex rounded-md px-1.5 py-0.5 text-[10px] font-medium ring-1 ring-inset ${isDefault ? 'bg-sunken text-ink-soft ring-line' : 'bg-slate-100 text-slate-600 ring-slate-200/80 dark:bg-slate-500/10 dark:text-slate-300 dark:ring-slate-500/20'}`
   const effective = inherited ? defaultValue : value
   const [editing, setEditing] = useState<string | null>(null)
+  const [autofillLocked, setAutofillLocked] = useState(
+    field.type === 'secret' || field.type === 'number',
+  )
   const emitted = useRef<string>()
   const fingerprint = JSON.stringify(value)
   useEffect(() => {
@@ -140,15 +143,31 @@ export default function ConfigFieldEditor({
         : <div className="flex min-w-0 items-center gap-2">
             <input
               id={id}
-              type={
-                field.type === 'number' ? 'number'
-                : field.type === 'secret' ?
-                  'password'
-                : 'text'
-              }
+              name={`config-field-${field.id}`}
+              type={field.type === 'number' ? 'number' : 'text'}
               autoComplete="off"
+              autoCorrect={field.type === 'secret' ? 'off' : undefined}
+              autoCapitalize={field.type === 'secret' ? 'off' : undefined}
+              spellCheck={field.type === 'secret' ? false : undefined}
+              data-1p-ignore="true"
+              data-lpignore="true"
+              data-bwignore="true"
+              data-form-type="other"
+              readOnly={autofillLocked}
               value={stringValue}
               disabled={disabled}
+              onPointerDown={(event) => {
+                if (autofillLocked) {
+                  event.currentTarget.readOnly = false
+                  setAutofillLocked(false)
+                }
+              }}
+              onFocus={(event) => {
+                if (autofillLocked) {
+                  event.currentTarget.readOnly = false
+                  setAutofillLocked(false)
+                }
+              }}
               step={'step' in field ? field.step : '1'}
               min={
                 field.type === 'number' ?
@@ -166,7 +185,11 @@ export default function ConfigFieldEditor({
                 else onChange(e.target.value)
               }}
               onBlur={() => setEditing(null)}
-              className={inputClass}
+              className={
+                field.type === 'secret' ?
+                  `${inputClass} secret-input`
+                : inputClass
+              }
             />
             {'unit' in field && (
               <span className="text-[11px] text-ink-soft">{field.unit}</span>

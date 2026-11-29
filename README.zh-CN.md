@@ -37,7 +37,7 @@ Copilot API 是一个本地 AI 网关。你可以把 Claude Code、OpenCode、Co
 - **支持多家模型服务**：可使用 GitHub Copilot、内置 Codex 和 xAI，也可接入 Kimi、DeepSeek、阿里云百炼（DashScope）、OpenRouter、OpenCode Go、Google Gemini 等服务。先登录账号或填写 API Key，再启动网关。不使用 GitHub Copilot 也可以运行，只需配置并启用至少一个模型服务（provider）。
 - **方便接入编程助手**，提供 Claude Code、OpenCode、Codex、Antigravity CLI 和 DeepSeek Harness 的一键桌面接入与配置指南，支持模型自动发现，并提供可安装的联网搜索、图片与视频 [Agent Skills](docs/guides/zh-CN/integrations.md#install-agent-skills)。
 - **支持 SSE 流式输出**，四种接口都可以边生成边返回内容。网关连接 Copilot 时会根据模型能力使用 WebSocket 或 HTTP。连接 Codex 时，流式请求默认使用 WebSocket，也可通过 `useResponsesApiWebSocket` 切换为 HTTP。
-- **桌面应用与用量管控**：图形界面支持 GitHub Copilot、Codex 与 xAI 登录、模型服务配置、订阅额度查看、带美元消费上限的 API Key 管理、Token 用量分析、内置图片/视频创作台、日志查看与一键启停。
+- **桌面应用、内置 Web 管理台与用量管控**：提供 Electron 桌面端，并内置面向 Docker / 服务器 / CLI 用户的 **Web 管理台**（`/console`），无需手改 `config.json` 即可管理模型服务、订阅额度、带美元上限的 API Key、Token 用量分析、高级配置、实时日志与编程助手配置。
 
 <a id="desktop-app"></a>
 
@@ -64,6 +64,21 @@ https://github.com/user-attachments/assets/c1d32e76-2e16-42a0-8599-0a4eb07ddbc4
 Windows x64（`.exe`）、macOS Apple Silicon（`.dmg`）和 Linux x64（`.AppImage`）安装包发布在 [GitHub Releases](https://github.com/caozhiyuan/copilot-api/releases)。完整配置与高级设置见 [Electron 桌面应用](docs/guides/zh-CN/desktop.md#electron-desktop-app)。
 
 首次下载完整安装包安装后，后续更新通常会使用增量下载，减少下载量。macOS 首次更新若尚无 DMG 缓存，可能会先完整下载一次以建立缓存；缓存不可用或增量下载失败时，会自动回退完整下载。
+
+<a id="web-console"></a>
+
+## 内置 Web 管理台
+
+如果你在 **Docker**、**Linux 服务器 / NAS** 上部署，或直接通过 **CLI / `npx`** 运行而无法使用桌面端，可以直接在浏览器打开网关自带的 Web 管理台：
+
+```text
+http://<host>:4141/console
+```
+
+- **Admin Key 登录（默认安全关闭）：** 使用 `config.json` 中的 `auth.adminApiKey` 登录（Docker 部署在挂载的 `/data` 目录内）；所有 `/admin/*` 管理接口均严格校验 Admin API Key。
+- **远程一站式管理：** 网页端即可启停与配置 Provider、查看订阅额度与 Token 用量统计、管理客户端 API Key 与美元限额、可视化或 JSON 编辑 `config.json` 并热重载配置，以及实时查看网关日志。
+- **可视化 Coding Agent 配置生成：** 支持 **Codex、Claude Code、OpenCode、DeepSeek Harness、AGY CLI**，自动带出网关地址、API Key 和可用模型列表，一键复制或下载配置文件及跨平台终端命令（`macOS / Linux` 与 `Windows PowerShell`），不修改服务器本地文件。
+- **开箱即用与源码运行：** npm 发布包与 Docker 镜像均已预构建前端资源；本地从源码启动可使用 `bun run start:web`（或先执行 `bun run build:web` 再运行 `bun run start start`）。原有的只读用量看板 `/usage-viewer` 保持兼容不变。
 
 <a id="quick-start"></a>
 

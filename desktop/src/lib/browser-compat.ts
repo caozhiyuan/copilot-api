@@ -44,3 +44,28 @@ export async function copyTextToClipboard(text: string): Promise<void> {
     textarea.remove()
   }
 }
+
+export function downloadTextFile(
+  filename: string,
+  content: string,
+  revokeDelayMs = 1000,
+): void {
+  if (typeof document === 'undefined' || typeof URL === 'undefined') {
+    throw new Error('File download is unavailable')
+  }
+  const blob = new Blob([content], { type: 'text/plain;charset=utf-8' })
+  const url = URL.createObjectURL(blob)
+  const link = document.createElement('a')
+  link.href = url
+  link.download = filename
+  link.rel = 'noopener'
+  document.body.append(link)
+  try {
+    link.click()
+  } finally {
+    link.remove()
+    setTimeout(() => {
+      URL.revokeObjectURL(url)
+    }, revokeDelayMs)
+  }
+}

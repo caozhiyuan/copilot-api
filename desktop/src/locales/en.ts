@@ -163,6 +163,34 @@ const en = {
       operationFailed:
         'The operation failed. Check file permissions and retry.',
     },
+    web: {
+      description:
+        'Generate ready-to-use configuration files and setup commands for your coding agent. Nothing is written to the server filesystem.',
+      gatewayHint:
+        'Adjust this URL if your coding agent reaches the gateway via a different LAN IP, VPN, or domain.',
+      customKeyOption: 'Custom key…',
+      customKeyPlaceholder: 'Enter a gateway API key or dummy',
+      platformLabel: 'Terminal',
+      platformUnix: 'macOS / Linux',
+      platformPowerShell: 'Windows PowerShell',
+      download: 'Download',
+      downloaded: '✓ Downloaded',
+      targetPath: 'Save to',
+      generatedConfig: 'Generated configuration',
+      manualModelPlaceholder: 'Enter a model ID',
+      agyDescription:
+        'Connect AGY CLI to this gateway via GenAI wire protocol environment variables.',
+      agyStatusline: 'Include AGY CLI Statusline plugin install command',
+      agyStatuslineHint:
+        'After installing, run /install-statusline inside AGY and restart.',
+      commands: {
+        envVars: 'Environment variables',
+        installPlugin: 'Install plugin',
+        claudePlugins: 'Claude Code plugins',
+        verifyGateway: 'Verify gateway connection',
+        installSkills: 'Install Agent Skills (optional)',
+      },
+    },
   },
   studio: {
     title: 'Create',

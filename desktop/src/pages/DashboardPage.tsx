@@ -49,6 +49,7 @@ const ProviderManagementPanel = lazy(
 )
 const AdvancedConfigPage = lazy(() => import('./AdvancedConfigPage'))
 const ClientIntegrationsPage = lazy(() => import('./ClientIntegrationsPage'))
+const WebClientConfigPage = lazy(() => import('./WebClientConfigPage'))
 const MediaStudioPage = lazy(() => import('./MediaStudioPage'))
 const SubscriptionsPage = lazy(() => import('./SubscriptionsPage'))
 
@@ -316,7 +317,11 @@ export default function DashboardPage({
   ]
   const visibleTabs = dashboardTabs.filter((tabItem) => {
     if (!showCreate && tabItem.key === 'studio') return false
-    if (!capabilities.canManageClients && tabItem.key === 'clients')
+    if (
+      !capabilities.canManageClients
+      && !capabilities.canGenerateClientConfigs
+      && tabItem.key === 'clients'
+    )
       return false
     if (!capabilities.canViewLogs && tabItem.key === 'logs') return false
     return true
@@ -533,6 +538,10 @@ export default function DashboardPage({
               initialBaseUrl={server.anthropicUrl}
               serverRunning={isServerReady}
             />
+          )}
+
+          {capabilities.canGenerateClientConfigs && tab === 'clients' && (
+            <WebClientConfigPage initialBaseUrl={server.anthropicUrl} />
           )}
 
           {tab === 'apiKeys' && <ApiKeyManager />}

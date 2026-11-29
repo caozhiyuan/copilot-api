@@ -1,3 +1,4 @@
+import type { ClientModelOption } from '../../shared/client-integrations'
 import { createDefaultSettings } from '../../shared/default-settings'
 import type {
   ApiKeyQuotaUsage,
@@ -434,10 +435,22 @@ export function createWebElectronAPI(): Window['electronAPI'] {
       Promise.resolve({
         error: 'Client integrations require the desktop app.',
       }),
-    getClientModels: () =>
-      Promise.resolve({
-        error: 'Client integrations require the desktop app.',
-      }),
+    getClientModels: async (client) => {
+      try {
+        const params = new URLSearchParams({ client })
+        if (client === 'codex') {
+          params.set('client_version', '0.166.0')
+        }
+        const data = await adminJson<ClientModelOption[]>(
+          `/admin/clients/models?${params.toString()}`,
+        )
+        return { data }
+      } catch (error) {
+        return {
+          error: error instanceof Error ? error.message : 'modelsFailed',
+        }
+      }
+    },
     setupClient: () =>
       Promise.resolve({
         error: 'Client integrations require the desktop app.',

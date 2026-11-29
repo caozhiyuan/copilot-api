@@ -38,6 +38,7 @@ export default function ApiKeyManager() {
   const [keys, setKeys] = useState<GatewayApiKeyConfig[]>([])
   const [usage, setUsage] = useState<ApiKeyQuotaUsage[] | null>(null)
   const [draft, setDraft] = useState<GatewayApiKeyConfig | null>(null)
+  const [secretAutofillLocked, setSecretAutofillLocked] = useState(true)
   const [expiry, setExpiry] = useState('')
   const [models, setModels] = useState('')
   const [restricted, setRestricted] = useState(false)
@@ -95,6 +96,7 @@ export default function ApiKeyManager() {
   }
   const edit = (key: GatewayApiKeyConfig) => {
     setDraft({ ...key })
+    setSecretAutofillLocked(true)
     setExpiry(localExpiry(key.expiresAt))
     setModels(key.allowedModels?.join('\n') ?? '')
     setRestricted(key.allowedModels !== undefined)
@@ -341,6 +343,12 @@ export default function ApiKeyManager() {
             {t('apiKeys.name')}
             <input
               aria-label={t('apiKeys.name')}
+              name="gateway-api-key-name"
+              autoComplete="off"
+              data-1p-ignore="true"
+              data-lpignore="true"
+              data-bwignore="true"
+              data-form-type="other"
               className={`mt-1.5 ${field}`}
               value={draft.name ?? ''}
               onChange={(event) =>
@@ -353,10 +361,31 @@ export default function ApiKeyManager() {
             <div className="mt-1.5 flex items-center gap-3">
               <input
                 aria-label={t('apiKeys.secret')}
-                type="password"
+                name="gateway-api-key-secret"
+                type="text"
                 autoComplete="off"
-                className={field}
+                autoCorrect="off"
+                autoCapitalize="off"
+                spellCheck={false}
+                data-1p-ignore="true"
+                data-lpignore="true"
+                data-bwignore="true"
+                data-form-type="other"
+                readOnly={secretAutofillLocked}
+                className={`${field} secret-input`}
                 value={draft.key}
+                onPointerDown={(event) => {
+                  if (secretAutofillLocked) {
+                    event.currentTarget.readOnly = false
+                    setSecretAutofillLocked(false)
+                  }
+                }}
+                onFocus={(event) => {
+                  if (secretAutofillLocked) {
+                    event.currentTarget.readOnly = false
+                    setSecretAutofillLocked(false)
+                  }
+                }}
                 onChange={(event) =>
                   setDraft({ ...draft, key: event.target.value })
                 }

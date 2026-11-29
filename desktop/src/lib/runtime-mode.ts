@@ -3,6 +3,7 @@ export interface RuntimeCapabilities {
   isDesktop: boolean
   canManageServerLifecycle: boolean
   canManageClients: boolean
+  canGenerateClientConfigs: boolean
   canManageDesktopSettings: boolean
   canCheckAppUpdates: boolean
   canChangeAuth: boolean
@@ -26,6 +27,7 @@ export function getRuntimeCapabilities(): RuntimeCapabilities {
     isDesktop: !isWeb,
     canManageServerLifecycle: !isWeb,
     canManageClients: !isWeb,
+    canGenerateClientConfigs: isWeb,
     canManageDesktopSettings: !isWeb,
     canCheckAppUpdates: !isWeb,
     canChangeAuth: !isWeb,

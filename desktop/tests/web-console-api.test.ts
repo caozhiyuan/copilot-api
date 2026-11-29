@@ -59,6 +59,7 @@ describe('runtime-mode and web-api bridge', () => {
       isDesktop: true,
       canManageServerLifecycle: true,
       canManageClients: true,
+      canGenerateClientConfigs: false,
       canManageDesktopSettings: true,
       canCheckAppUpdates: true,
       canChangeAuth: true,
@@ -72,6 +73,7 @@ describe('runtime-mode and web-api bridge', () => {
       isDesktop: false,
       canManageServerLifecycle: false,
       canManageClients: false,
+      canGenerateClientConfigs: true,
       canManageDesktopSettings: false,
       canCheckAppUpdates: false,
       canChangeAuth: false,
@@ -209,6 +211,22 @@ describe('runtime-mode and web-api bridge', () => {
         if (url.startsWith('/admin/logs')) {
           return jsonResponse([{ sequence: 1, text: 'ready\n' }])
         }
+        if (url === '/admin/clients/models?client=claude') {
+          return jsonResponse([
+            { id: 'claude-sonnet-4-6', name: 'Claude Sonnet 4.6' },
+          ])
+        }
+        if (
+          url === '/admin/clients/models?client=codex&client_version=0.166.0'
+        ) {
+          return jsonResponse([
+            {
+              id: 'gpt-5.4',
+              name: 'GPT-5.4',
+              reasoningEfforts: ['high', 'max'],
+            },
+          ])
+        }
         return jsonResponse({}, 404)
       },
     )
@@ -303,6 +321,22 @@ describe('runtime-mode and web-api bridge', () => {
 
     expect(await api.getAppUpdateStatus()).toMatchObject({ phase: 'disabled' })
     expect(await api.getClientIntegrations()).toHaveProperty('error')
+    expect(await api.getClientModels('claude')).toEqual({
+      data: [{ id: 'claude-sonnet-4-6', name: 'Claude Sonnet 4.6' }],
+    })
+    expect(await api.getClientModels('codex')).toEqual({
+      data: [
+        { id: 'gpt-5.4', name: 'GPT-5.4', reasoningEfforts: ['high', 'max'] },
+      ],
+    })
+    const prevFetch = globalThis.fetch
+    globalThis.fetch = mock(async () =>
+      jsonResponse({ error: { message: 'Catalog failed' } }, 502),
+    ) as unknown as typeof fetch
+    expect(await api.getClientModels('claude')).toEqual({
+      error: 'Catalog failed',
+    })
+    globalThis.fetch = prevFetch
     await expect(api.stopServer()).rejects.toThrow('desktop app')
     await api.logout()
     expect(getStoredAdminKey()).toBe('')
