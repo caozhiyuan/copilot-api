@@ -4,7 +4,9 @@ WORKDIR /app
 ENV NODE_ENV=production
 
 COPY package.json bun.lock ./
-RUN bun install --frozen-lockfile
+COPY desktop/package.json desktop/bun.lock ./desktop/
+RUN bun install --frozen-lockfile && \
+    ELECTRON_SKIP_BINARY_DOWNLOAD=1 bun install --cwd desktop --frozen-lockfile
 
 COPY . .
 RUN bun run build

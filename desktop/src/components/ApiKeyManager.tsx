@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { isValidCostAmount } from '../../../src/lib/token-usage/currency'
+import { copyTextToClipboard, generateRandomId } from '../lib/browser-compat'
 import { primaryButtonClass } from '../lib/button-styles'
 import { formatCostAmount } from '../lib/token-usage-format'
 import { useLanguage } from '../contexts/LanguageContext'
@@ -196,7 +197,7 @@ export default function ApiKeyManager() {
           disabled={busy || draft !== null}
           onClick={() =>
             edit({
-              id: 'key_' + crypto.randomUUID(),
+              id: 'key_' + generateRandomId(),
               key: generateSecret(),
               enabled: true,
             })
@@ -302,9 +303,9 @@ export default function ApiKeyManager() {
                   type="button"
                   className={button}
                   onClick={() =>
-                    void navigator.clipboard
-                      .writeText(key.key)
-                      .catch(() => setError(t('apiKeys.saveError')))
+                    void copyTextToClipboard(key.key).catch(() =>
+                      setError(t('apiKeys.saveError')),
+                    )
                   }
                 >
                   {t('apiKeys.copy')}

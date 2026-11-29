@@ -1,5 +1,10 @@
 import { apiKeyPolicyMiddleware } from "./lib/auth/api-key-policy"
-import { apiKeyUsageRoutes } from "./routes/admin/api-keys/route"
+import { appendGatewayLog } from "./lib/logs/server-log-buffer"
+import { apiKeyAdminRoutes } from "./routes/admin/api-keys/route"
+import { logsAdminRoutes } from "./routes/admin/logs/route"
+import { providersAdminRoutes } from "./routes/admin/providers/route"
+import { createAdminStatusRoutes } from "./routes/admin/status/route"
+import { createConsoleRoutes } from "./routes/console/route"
 import { Hono, type Context } from "hono"
 import { cors } from "hono/cors"
 import { logger } from "hono/logger"
@@ -34,6 +39,7 @@ export interface CreateServerOptions {
   getApiKeys?: () => Array<string>
   port?: number
   plugins?: GatewayPlugins
+  consoleWebDir?: string
 }
 
 function resolveSameOriginCorsOrigin(
@@ -79,7 +85,15 @@ export function createServer(options: CreateServerOptions = {}): Hono {
   const networkExposed = options.networkExposed ?? false
 
   server.use(traceIdMiddleware)
-  server.use(logger())
+  server.use(
+    logger((message, ...rest) => {
+      console.log(message, ...rest)
+      const line = [message, ...rest].join(" ")
+      if (!/\s\/admin\/logs(?:[?\s]|$)/.test(line)) {
+        appendGatewayLog(line)
+      }
+    }),
+  )
   server.use(
     cors({
       ...(networkExposed ? { origin: resolveSameOriginCorsOrigin } : {}),
@@ -91,10 +105,17 @@ export function createServer(options: CreateServerOptions = {}): Hono {
     createAuthMiddleware({
       getApiKeys: options.getApiKeys,
       allowUnauthenticatedPaths: ["/", "/usage-viewer", "/usage-viewer/"],
-      shouldSkipPath: (path) => path.startsWith("/admin/"),
+      shouldSkipPath: (path) =>
+        path.startsWith("/admin/")
+        || path === "/console"
+        || path.startsWith("/console/"),
       allowWhenNoApiKeys: !networkExposed,
     }),
   )
+  server.use("/admin/*", async (c, next) => {
+    await next()
+    c.header("Cache-Control", "no-store")
+  })
   server.use(
     "/admin/*",
     createAuthMiddleware({
@@ -114,16 +135,30 @@ export function createServer(options: CreateServerOptions = {}): Hono {
   server.get("/", (c) => c.text("Server running"))
   server.get("/usage-viewer", async (c) => c.html(await readUsageViewerHtml()))
   server.get("/usage-viewer/", (c) => c.redirect("/usage-viewer", 301))
+  server.route(
+    "/console",
+    createConsoleRoutes({ webDir: options.consoleWebDir }),
+  )
 
   server.route("/chat/completions", completionRoutes)
   server.route("/admin/config", configRoutes)
+  server.route("/admin/providers", providersAdminRoutes)
+  server.route("/admin/logs", logsAdminRoutes)
+  server.route(
+    "/admin/status",
+    createAdminStatusRoutes({
+      port: options.port,
+      networkExposed,
+    }),
+  )
   server.route("/models", modelRoutes)
+  server.route("/admin/models", modelRoutes)
   server.route("/embeddings", embeddingRoutes)
   server.route("/usage", usageRoute)
   server.route("/admin/usage", usageRoute)
   server.route("/token-usage", tokenUsageRoute)
   server.route("/admin/token-usage", tokenUsageRoute)
-  server.route("/admin/api-keys/usage", apiKeyUsageRoutes)
+  server.route("/admin/api-keys", apiKeyAdminRoutes)
   server.route("/responses", responsesRoutes)
   server.route("/alpha/search", alphaSearchRoutes)
   server.route("/images", imageRoutes)

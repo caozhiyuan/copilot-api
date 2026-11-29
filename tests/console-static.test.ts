@@ -1,0 +1,147 @@
+import { afterEach, beforeEach, describe, expect, test } from "bun:test"
+import fs from "node:fs"
+import os from "node:os"
+import path from "node:path"
+
+import { invalidateConfigCache, reloadConfig } from "~/lib/config"
+import { PATHS } from "~/lib/storage/paths"
+import { createServer } from "~/server"
+
+const originalConfigPath = PATHS.CONFIG_PATH
+
+let tempRoot = ""
+let webDir = ""
+
+beforeEach(() => {
+  tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), "copilot-api-console-web-"))
+  webDir = path.join(tempRoot, "web")
+  fs.mkdirSync(path.join(webDir, "assets"), { recursive: true })
+  fs.writeFileSync(
+    path.join(webDir, "index.html"),
+    '<!doctype html><html><head><title>Console</title></head><body><div id="root"></div></body></html>',
+  )
+  fs.writeFileSync(
+    path.join(webDir, "assets", "app.js"),
+    'console.log("console");',
+  )
+  fs.writeFileSync(
+    path.join(webDir, "assets", "app.css"),
+    "body { margin: 0; }",
+  )
+  fs.writeFileSync(path.join(tempRoot, "secret.txt"), "top-secret")
+
+  PATHS.CONFIG_PATH = path.join(tempRoot, "config.json")
+  fs.writeFileSync(
+    PATHS.CONFIG_PATH,
+    JSON.stringify({
+      auth: {
+        adminApiKey: "admin-key",
+        apiKeyConfigs: [{ id: "k1", key: "client-key", enabled: true }],
+      },
+    }),
+  )
+  invalidateConfigCache()
+  reloadConfig()
+})
+
+afterEach(() => {
+  PATHS.CONFIG_PATH = originalConfigPath
+  invalidateConfigCache()
+  if (tempRoot) {
+    fs.rmSync(tempRoot, { recursive: true, force: true })
+    tempRoot = ""
+  }
+})
+
+describe("console static hosting", () => {
+  test("serves static console shell without auth while keeping APIs protected", async () => {
+    const app = createServer({ networkExposed: true, consoleWebDir: webDir })
+
+    const rootRes = await app.request("/console")
+    expect(rootRes.status).toBe(200)
+    expect(rootRes.headers.get("content-type")).toContain("text/html")
+    expect(rootRes.headers.get("cache-control")).toBe("no-cache")
+    expect(rootRes.headers.get("x-content-type-options")).toBe("nosniff")
+    expect(rootRes.headers.get("x-frame-options")).toBe("DENY")
+    expect(await rootRes.text()).toContain("<title>Console</title>")
+
+    const slashRes = await app.request("/console/")
+    expect(slashRes.status).toBe(200)
+    expect(await slashRes.text()).toContain("<title>Console</title>")
+
+    const jsRes = await app.request("/console/assets/app.js")
+    expect(jsRes.status).toBe(200)
+    expect(jsRes.headers.get("content-type")).toContain(
+      "application/javascript",
+    )
+    expect(jsRes.headers.get("cache-control")).toContain("immutable")
+
+    const cssRes = await app.request("/console/assets/app.css")
+    expect(cssRes.status).toBe(200)
+    expect(cssRes.headers.get("content-type")).toContain("text/css")
+
+    // SPA fallback for client-side sub-routes without an extension.
+    const spaRes = await app.request("/console/providers")
+    expect(spaRes.status).toBe(200)
+    expect(await spaRes.text()).toContain("<title>Console</title>")
+
+    // Missing asset with extension returns 404.
+    const missingAsset = await app.request("/console/assets/missing.js")
+    expect(missingAsset.status).toBe(404)
+
+    // Protected API routes still require authentication.
+    expect((await app.request("/admin/status")).status).toBe(401)
+    expect((await app.request("/v1/models")).status).toBe(401)
+
+    // Legacy /usage-viewer remains intact.
+    const usageViewer = await app.request("/usage-viewer")
+    expect(usageViewer.status).toBe(200)
+  })
+
+  test("rejects path traversal and malformed encodings under /console", async () => {
+    const app = createServer({ consoleWebDir: webDir })
+
+    // Normalized outside /console -> hits protected auth middleware (401), never leaks.
+    const normalizedOut = await app.request("/console/%2e%2e/secret.txt")
+    expect(normalizedOut.status).toBe(401)
+    expect(await normalizedOut.text()).not.toContain("top-secret")
+
+    // Traversal staying under /console/* is rejected with 400 by the route guard.
+    const encodedTraversal = await app.request(
+      "/console/assets/%2e%2e%2f%2e%2e%2fsecret.txt",
+    )
+    expect(encodedTraversal.status).toBe(400)
+    expect(await encodedTraversal.text()).not.toContain("top-secret")
+
+    // Traversal attempting to serve index.html via assets/ prefix is rejected with 400.
+    const indexViaAssets = await app.request(
+      "/console/assets/%2e%2e%2findex.html",
+    )
+    expect(indexViaAssets.status).toBe(400)
+
+    const backslash = await app.request("/console/%5c..%5csecret.txt")
+    expect(backslash.status).toBe(400)
+
+    const badEncoding = await app.request("/console/%E0%A4%A")
+    expect(badEncoding.status).toBe(400)
+  })
+
+  test("resolves default dist/web directory when built and returns 503 when missing", async () => {
+    const emptyDir = path.join(tempRoot, "empty")
+    fs.mkdirSync(emptyDir, { recursive: true })
+    const missingApp = createServer({ consoleWebDir: emptyDir })
+
+    const res = await missingApp.request("/console")
+    expect(res.status).toBe(503)
+    expect(res.headers.get("x-frame-options")).toBe("DENY")
+    expect(await res.text()).toContain("bun run build:web")
+
+    const subRes = await missingApp.request("/console/assets/app.js")
+    expect(subRes.status).toBe(503)
+
+    // Default resolution finds built dist/web when present, or falls back to 503.
+    const defaultApp = createServer()
+    const defaultRes = await defaultApp.request("/console")
+    expect([200, 503]).toContain(defaultRes.status)
+  })
+})

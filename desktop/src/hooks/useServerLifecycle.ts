@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
+import { isWebConsoleMode } from '../lib/runtime-mode'
 import { buildServerBaseUrl } from '../lib/server-url'
 import type { LocaleKey } from '../locales'
 import type { ServerAuthInfo, ServerStatus } from '../types/ipc'
@@ -135,8 +136,12 @@ export function useServerLifecycle({
 
   const portNum = parseInt(port, 10)
   const normalizedHost = host.trim()
-  const openaiUrl = `${buildServerBaseUrl(host, portNum)}/v1`
-  const anthropicUrl = buildServerBaseUrl(host, portNum)
+  const baseUrl =
+    isWebConsoleMode() && typeof window !== 'undefined' ?
+      window.location.origin
+    : buildServerBaseUrl(host, portNum)
+  const openaiUrl = `${baseUrl}/v1`
+  const anthropicUrl = baseUrl
   const shouldShowFailureLogs = !started && Boolean(startError || serverError)
 
   const refreshAuthMode = async () => {

@@ -1,9 +1,12 @@
 # Dependencies and build output
 node_modules/
 dist/
+desktop/node_modules/
 desktop/dist/
 desktop/out/
 desktop/release/
+desktop/*.tsbuildinfo
+desktop/.eslintcache
 
 # Git and CI metadata
 .git/
@@ -32,7 +35,11 @@ docs/
 
 # Desktop/plugin development artifacts
 plugin/
-desktop/
+desktop/electron/
+desktop/tests/
+desktop/build/
+desktop/assets/
+desktop/scripts/
 
 # OS/editor files
 .DS_Store

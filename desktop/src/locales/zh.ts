@@ -747,6 +747,28 @@ const zh: Locale = {
     retry: '重试',
     reload: '重新加载窗口',
   },
+  webConsole: {
+    title: 'Copilot API Web 管理台',
+    subtitle: '输入网关的 Admin API Key 登录以管理当前服务。',
+    adminKeyLabel: 'Admin API Key',
+    adminKeyPlaceholder: '请输入 config.json 中的 auth.adminApiKey',
+    showKey: '显示',
+    hideKey: '隐藏',
+    rememberKey: '在此设备上记住登录',
+    signIn: '登录',
+    signingIn: '验证中...',
+    keyRequired: '请输入 Admin API Key。',
+    invalidKey: 'Admin API Key 无效，或服务端尚未配置 auth.adminApiKey。',
+    sessionExpired: '登录已失效，请重新输入 Admin API Key。',
+    setupHint:
+      '可在网关 config.json 的 auth.adminApiKey 中查看或配置（Docker 部署在挂载的 /data 目录内）。',
+    reloadConfig: '重载配置',
+    reloadingConfig: '重载中...',
+    reloadedConfig: '已重载',
+    reloadFailed: '重载失败',
+    signOut: '退出登录',
+    badge: 'Web 管理台',
+  },
 }
 
 export default zh

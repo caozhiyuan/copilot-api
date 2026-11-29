@@ -1,11 +1,21 @@
 import { useState, useEffect } from 'react'
+import WebConsoleLogin from './components/WebConsoleLogin'
 import AuthPage from './pages/AuthPage'
 import DashboardPage from './pages/DashboardPage'
 import { hasCachedLangPref, useLanguage } from './contexts/LanguageContext'
 import { autoStartServer } from './lib/auto-start-server'
+import { isWebConsoleMode } from './lib/runtime-mode'
+import {
+  AdminAuthError,
+  clearStoredAdminKey,
+  getStoredAdminKey,
+  onWebUnauthorized,
+  verifyAdminKey,
+  type AdminStatusResponse,
+} from './lib/web-api'
 import type { AuthResult, DesktopAuthMode, ServerStatus } from './types/ipc'
 
-export type Page = 'auth' | 'dashboard'
+export type Page = 'auth' | 'dashboard' | 'webLogin'
 
 function BootScreen({ loadingText }: { loadingText: string }) {
   return (
@@ -38,13 +48,62 @@ export default function App() {
   const [port, setPort] = useState<number>(4141)
   const [host, setHost] = useState<string>('')
   const [initialServerStatus, setInitialServerStatus] = useState<ServerStatus>()
+  const [webAuthError, setWebAuthError] = useState('')
   const [languageReady, setLanguageReady] = useState(hasCachedLangPref)
   const { setLangPref, t } = useLanguage()
 
   useEffect(() => {
+    if (!isWebConsoleMode()) return
+    return onWebUnauthorized(() => {
+      setWebAuthError(t('webConsole.sessionExpired'))
+      setPage('webLogin')
+    })
+  }, [t])
+
+  useEffect(() => {
     let active = true
 
+    const bootstrapWebConsole = async () => {
+      setLanguageReady(true)
+      const storedKey = getStoredAdminKey()
+      if (!storedKey) {
+        if (active) setPage('webLogin')
+        return
+      }
+      try {
+        const status = await verifyAdminKey(storedKey)
+        if (!active) return
+        setPort(status.port)
+        setHost('')
+        setAuthMode('provider')
+        setInitialServerStatus({
+          running: status.running,
+          port: status.port,
+          host: '',
+        })
+        setWebAuthError('')
+        setPage('dashboard')
+      } catch (cause) {
+        if (cause instanceof AdminAuthError) {
+          clearStoredAdminKey()
+        }
+        if (active) {
+          setWebAuthError(
+            cause instanceof AdminAuthError ? ''
+            : cause instanceof Error ? cause.message
+            : '',
+          )
+          setPage('webLogin')
+        }
+      }
+    }
+
     const bootstrap = async () => {
+      if (isWebConsoleMode()) {
+        await bootstrapWebConsole()
+        return
+      }
+
       try {
         const [authResult, settings] = await Promise.all([
           window.electronAPI.getAuthStatus(),
@@ -116,8 +175,36 @@ export default function App() {
     setPage('dashboard')
   }
 
+  const handleWebAuthenticated = (status: AdminStatusResponse) => {
+    setPort(status.port)
+    setHost('')
+    setAuthMode('provider')
+    setInitialServerStatus({
+      running: status.running,
+      port: status.port,
+      host: '',
+    })
+    setWebAuthError('')
+    setPage('dashboard')
+  }
+
+  const handleWebSignOut = () => {
+    clearStoredAdminKey()
+    setWebAuthError('')
+    setPage('webLogin')
+  }
+
   if (page === null) {
     return <BootScreen loadingText={languageReady ? t('auth.loading') : ''} />
+  }
+
+  if (page === 'webLogin') {
+    return (
+      <WebConsoleLogin
+        initialError={webAuthError}
+        onAuthenticated={handleWebAuthenticated}
+      />
+    )
   }
 
   if (page === 'auth') {
@@ -140,6 +227,7 @@ export default function App() {
       initialServerStatus={initialServerStatus}
       initialTab={dashboardTab}
       onChangeAuth={handleChangeAuth}
+      onSignOut={isWebConsoleMode() ? handleWebSignOut : undefined}
     />
   )
 }

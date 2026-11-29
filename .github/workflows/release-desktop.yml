@@ -28,7 +28,7 @@ jobs:
         run: bun install --frozen-lockfile
 
       - name: Build server
-        run: bun run build
+        run: bun run build:desktop
 
       - name: Install desktop dependencies
         working-directory: desktop
@@ -80,7 +80,7 @@ jobs:
         run: bun install --frozen-lockfile
 
       - name: Build server
-        run: bun run build
+        run: bun run build:desktop
 
       - name: Install desktop dependencies
         working-directory: desktop
@@ -132,7 +132,7 @@ jobs:
         run: bun install --frozen-lockfile
 
       - name: Build server
-        run: bun run build
+        run: bun run build:desktop
 
       - name: Install desktop dependencies
         working-directory: desktop

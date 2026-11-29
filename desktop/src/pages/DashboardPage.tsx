@@ -30,6 +30,8 @@ import { InlineLoading } from '../components/ui/LoadingState'
 import { useLanguage } from '../contexts/LanguageContext'
 import { useServerLifecycle } from '../hooks/useServerLifecycle'
 import { useTokenUsage } from '../hooks/useTokenUsage'
+import { copyTextToClipboard } from '../lib/browser-compat'
+import { getRuntimeCapabilities } from '../lib/runtime-mode'
 import type {
   DesktopAuthMode,
   ProviderManagementConfig,
@@ -57,6 +59,7 @@ interface DashboardPageProps {
   initialServerStatus?: ServerStatus
   initialTab?: 'dashboard' | 'providers'
   onChangeAuth: (returnTab: 'dashboard' | 'providers') => void
+  onSignOut?: () => void
 }
 
 type DashboardTab =
@@ -93,8 +96,10 @@ export default function DashboardPage({
   initialServerStatus,
   initialTab = 'dashboard',
   onChangeAuth,
+  onSignOut,
 }: DashboardPageProps) {
   const { t } = useLanguage()
+  const capabilities = getRuntimeCapabilities()
   const [tab, setTab] = useState<DashboardTab>(initialTab)
   const [advancedConfigOpened, setAdvancedConfigOpened] = useState(false)
   const [studioOpened, setStudioOpened] = useState(false)
@@ -255,8 +260,7 @@ export default function DashboardPage({
   }
 
   const handleCopy = (text: string, key: string) => {
-    void navigator.clipboard
-      .writeText(text)
+    void copyTextToClipboard(text)
       .then(() => {
         if (copyFeedbackTimer.current) {
           clearTimeout(copyFeedbackTimer.current)
@@ -310,9 +314,13 @@ export default function DashboardPage({
     },
     { icon: <IconLogs />, key: 'logs', label: t('dashboard.tabLogs') },
   ]
-  const visibleTabs = dashboardTabs.filter(
-    (tabItem) => showCreate || tabItem.key !== 'studio',
-  )
+  const visibleTabs = dashboardTabs.filter((tabItem) => {
+    if (!showCreate && tabItem.key === 'studio') return false
+    if (!capabilities.canManageClients && tabItem.key === 'clients')
+      return false
+    if (!capabilities.canViewLogs && tabItem.key === 'logs') return false
+    return true
+  })
   const showRefreshButton =
     server.started
     && (tab === 'dashboard' || tab === 'tokenUsage' || tab === 'subscriptions')
@@ -324,10 +332,21 @@ export default function DashboardPage({
   return (
     <div className="flex flex-col h-screen bg-canvas">
       <Header
-        onChangeAuth={handleChangeAuth}
-        onRestart={server.handleRestart}
-        onStop={server.handleStop}
-        onSettingsClose={handleSettingsClose}
+        onChangeAuth={capabilities.canChangeAuth ? handleChangeAuth : undefined}
+        onRestart={
+          capabilities.canManageServerLifecycle ?
+            server.handleRestart
+          : undefined
+        }
+        onStop={
+          capabilities.canManageServerLifecycle ? server.handleStop : undefined
+        }
+        onSettingsClose={
+          capabilities.canManageDesktopSettings ? handleSettingsClose : (
+            undefined
+          )
+        }
+        onSignOut={onSignOut}
         isRunning={isServerRunning}
         isRestarting={server.restarting}
       />
@@ -503,11 +522,13 @@ export default function DashboardPage({
           {tab === 'providers' && (
             <ProviderManagementPanel
               serverRunning={isServerRunning}
-              onOpenAuthConfig={handleChangeAuth}
+              onOpenAuthConfig={
+                capabilities.canChangeAuth ? handleChangeAuth : undefined
+              }
             />
           )}
 
-          {tab === 'clients' && (
+          {capabilities.canManageClients && tab === 'clients' && (
             <ClientIntegrationsPage
               initialBaseUrl={server.anthropicUrl}
               serverRunning={isServerReady}

@@ -32,8 +32,9 @@
     "pages"
   ],
   "scripts": {
-    "build": "tsdown",
+    "build": "tsdown && bun run build:web",
     "build:desktop": "tsdown --config tsdown.desktop.config.ts",
+    "build:web": "bun run --cwd desktop build:web",
     "dev": "NODE_USE_SYSTEM_CA=1 bun run --watch ./src/main.ts",
     "lint": "eslint --cache",
     "lint:all": "bun run lint && bun run --cwd desktop lint",

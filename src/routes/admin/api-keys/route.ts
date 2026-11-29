@@ -1,8 +1,58 @@
 import { Hono } from "hono"
-import { getConfig } from "~/lib/config"
-import { normalizeApiKeyRecords } from "~/lib/config/api-key-config"
+import { z } from "zod"
+
 import { getApiKeyQuotaUsage } from "~/lib/auth/api-key-quota-runtime"
-import type { ApiKeyQuotaUsage } from "~/lib/types/api-key"
+import {
+  getConfig,
+  readEditableConfigFromDisk,
+  removeConfiguredApiKey,
+  upsertConfiguredApiKey,
+  writeConfigToDisk,
+} from "~/lib/config"
+import {
+  isApiKeyActive,
+  normalizeApiKeyRecord,
+  normalizeApiKeyRecords,
+  normalizeApiKeys,
+} from "~/lib/config/api-key-config"
+import { reloadServerConfig } from "~/lib/config/config-reload"
+import { forwardError } from "~/lib/http/error"
+import type { ApiKeyQuotaUsage, GatewayApiKeyConfig } from "~/lib/types/api-key"
+
+interface ServerKeysConfig {
+  apiKeys: Array<string>
+  adminApiKey: string
+  isolateApiKeyUsage?: boolean
+}
+
+const serverKeysUpdateSchema = z
+  .object({
+    apiKeys: z.array(z.string()).optional(),
+    adminApiKey: z.string().nullable().optional(),
+    isolateApiKeyUsage: z.boolean().optional(),
+  })
+  .strict()
+
+function buildServerKeysConfig(): ServerKeysConfig {
+  const auth = readEditableConfigFromDisk().auth
+  const adminApiKey =
+    typeof auth?.adminApiKey === "string" ? auth.adminApiKey.trim() : ""
+  return {
+    apiKeys: normalizeApiKeyRecords(auth?.apiKeyConfigs)
+      .filter((key) => isApiKeyActive(key))
+      .map((key) => key.key),
+    adminApiKey,
+    ...(auth?.isolateApiKeyUsage === undefined ?
+      {}
+    : { isolateApiKeyUsage: auth.isolateApiKeyUsage === true }),
+  }
+}
+
+function readManagedKeys(): Array<GatewayApiKeyConfig> {
+  return normalizeApiKeyRecords(
+    readEditableConfigFromDisk().auth?.apiKeyConfigs,
+  )
+}
 
 export const apiKeyUsageRoutes = new Hono()
 apiKeyUsageRoutes.get("/", async (c) => {
@@ -14,4 +64,167 @@ apiKeyUsageRoutes.get("/", async (c) => {
     })),
   )
   return c.json(usage)
+})
+
+export const apiKeyAdminRoutes = new Hono()
+
+apiKeyAdminRoutes.route("/usage", apiKeyUsageRoutes)
+
+apiKeyAdminRoutes.get("/", (c) => {
+  try {
+    return c.json(readManagedKeys())
+  } catch (error) {
+    return forwardError(c, error)
+  }
+})
+
+apiKeyAdminRoutes.put("/", async (c) => {
+  let body: unknown
+  try {
+    body = await c.req.json()
+  } catch {
+    return c.json(
+      {
+        error: {
+          message: "Invalid JSON request body.",
+          type: "invalid_request_error",
+        },
+      },
+      400,
+    )
+  }
+
+  let record: GatewayApiKeyConfig
+  try {
+    record = normalizeApiKeyRecord(body)
+  } catch (error) {
+    return c.json(
+      {
+        error: {
+          message: error instanceof Error ? error.message : String(error),
+          type: "invalid_request_error",
+        },
+      },
+      400,
+    )
+  }
+
+  try {
+    const existing = readManagedKeys()
+    if (
+      existing.some(
+        (entry) => entry.id !== record.id && entry.key === record.key,
+      )
+    ) {
+      return c.json(
+        {
+          error: {
+            message: "API key is already configured",
+            type: "invalid_request_error",
+          },
+        },
+        400,
+      )
+    }
+    upsertConfiguredApiKey(record)
+    await reloadServerConfig()
+    return c.json(readManagedKeys())
+  } catch (error) {
+    return forwardError(c, error)
+  }
+})
+
+apiKeyAdminRoutes.delete("/:id", async (c) => {
+  const id = c.req.param("id").trim()
+  if (!id) {
+    return c.json(
+      {
+        error: {
+          message: "API key id is required.",
+          type: "invalid_request_error",
+        },
+      },
+      400,
+    )
+  }
+
+  try {
+    removeConfiguredApiKey(id)
+    await reloadServerConfig()
+    return c.json(readManagedKeys())
+  } catch (error) {
+    return forwardError(c, error)
+  }
+})
+
+apiKeyAdminRoutes.get("/server-keys", (c) => {
+  try {
+    return c.json(buildServerKeysConfig())
+  } catch (error) {
+    return forwardError(c, error)
+  }
+})
+
+apiKeyAdminRoutes.put("/server-keys", async (c) => {
+  let body: unknown
+  try {
+    body = await c.req.json()
+  } catch {
+    return c.json(
+      {
+        error: {
+          message: "Invalid JSON request body.",
+          type: "invalid_request_error",
+        },
+      },
+      400,
+    )
+  }
+
+  const parsed = serverKeysUpdateSchema.safeParse(body)
+  if (!parsed.success) {
+    return c.json(
+      {
+        error: {
+          message:
+            parsed.error.issues[0]?.message ?? "Invalid server keys update.",
+          type: "invalid_request_error",
+        },
+      },
+      400,
+    )
+  }
+
+  try {
+    const editableConfig = readEditableConfigFromDisk()
+    const auth = { ...editableConfig.auth }
+    const update = parsed.data
+
+    if (update.isolateApiKeyUsage !== undefined) {
+      auth.isolateApiKeyUsage = update.isolateApiKeyUsage
+    }
+    if (update.apiKeys !== undefined) {
+      const existing = normalizeApiKeyRecords(auth.apiKeyConfigs)
+      auth.apiKeyConfigs = normalizeApiKeys(update.apiKeys).map(
+        (key) =>
+          existing.find((entry) => entry.key === key)
+          ?? normalizeApiKeyRecord(key),
+      )
+    }
+    if (update.adminApiKey !== undefined) {
+      const adminApiKey =
+        typeof update.adminApiKey === "string" ? update.adminApiKey.trim() : ""
+      if (adminApiKey) {
+        auth.adminApiKey = adminApiKey
+      } else {
+        delete auth.adminApiKey
+      }
+    }
+
+    writeConfigToDisk({ ...editableConfig, auth })
+    await reloadServerConfig()
+    return c.json(buildServerKeysConfig())
+  } catch (error) {
+    return forwardError(c, error)
+  }
 })

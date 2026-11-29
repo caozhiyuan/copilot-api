@@ -1,0 +1,408 @@
+import { afterEach, beforeEach, describe, expect, mock, test } from 'bun:test'
+import { createTestDom } from './helpers/dom'
+
+import { createDefaultSettings } from '../shared/default-settings'
+import {
+  copyTextToClipboard,
+  generateRandomId,
+} from '../src/lib/browser-compat'
+import {
+  getRuntimeCapabilities,
+  isWebConsoleMode,
+  setWebConsoleMode,
+} from '../src/lib/runtime-mode'
+import {
+  AdminAuthError,
+  clearStoredAdminKey,
+  createWebElectronAPI,
+  getStoredAdminKey,
+  installWebElectronAPI,
+  onWebUnauthorized,
+  reloadGatewayConfig,
+  setStoredAdminKey,
+  verifyAdminKey,
+} from '../src/lib/web-api'
+
+let cleanupDom: () => Promise<void>
+const originalFetch = globalThis.fetch
+
+function requestUrl(input: string | URL | Request): string {
+  if (typeof input === 'string') return input
+  return input instanceof URL ? input.href : input.url
+}
+
+function jsonResponse(payload: unknown, status = 200): Response {
+  return new Response(JSON.stringify(payload), {
+    status,
+    headers: { 'content-type': 'application/json' },
+  })
+}
+
+beforeEach(async () => {
+  ;({ cleanup: cleanupDom } = await createTestDom())
+  setWebConsoleMode(false)
+  clearStoredAdminKey()
+})
+
+afterEach(async () => {
+  globalThis.fetch = originalFetch
+  setWebConsoleMode(false)
+  clearStoredAdminKey()
+  await cleanupDom()
+})
+
+describe('runtime-mode and web-api bridge', () => {
+  test('reports desktop vs web runtime capabilities', () => {
+    expect(isWebConsoleMode()).toBe(false)
+    expect(getRuntimeCapabilities()).toEqual({
+      isWeb: false,
+      isDesktop: true,
+      canManageServerLifecycle: true,
+      canManageClients: true,
+      canManageDesktopSettings: true,
+      canCheckAppUpdates: true,
+      canChangeAuth: true,
+      canViewLogs: true,
+    })
+
+    setWebConsoleMode(true)
+    expect(isWebConsoleMode()).toBe(true)
+    expect(getRuntimeCapabilities()).toEqual({
+      isWeb: true,
+      isDesktop: false,
+      canManageServerLifecycle: false,
+      canManageClients: false,
+      canManageDesktopSettings: false,
+      canCheckAppUpdates: false,
+      canChangeAuth: false,
+      canViewLogs: true,
+    })
+  })
+
+  test('manages admin key storage in sessionStorage and optional localStorage', () => {
+    expect(getStoredAdminKey()).toBe('')
+
+    setStoredAdminKey('  admin-1  ', false)
+    expect(getStoredAdminKey()).toBe('admin-1')
+    expect(window.sessionStorage.getItem('copilot-api.console.admin-key')).toBe(
+      'admin-1',
+    )
+    expect(
+      window.localStorage.getItem('copilot-api.console.admin-key'),
+    ).toBeNull()
+
+    setStoredAdminKey('admin-2', true)
+    expect(window.localStorage.getItem('copilot-api.console.admin-key')).toBe(
+      'admin-2',
+    )
+
+    setStoredAdminKey('   ')
+    expect(getStoredAdminKey()).toBe('')
+  })
+
+  test('verifies admin key, reloads config, and notifies listeners on 401', async () => {
+    const fetchMock = mock(async (input: string | URL | Request) => {
+      const url = requestUrl(input)
+      if (url === '/admin/status') {
+        return jsonResponse({
+          ok: true,
+          running: true,
+          port: 4141,
+          networkExposed: false,
+          auth: { enabled: false },
+        })
+      }
+      if (url === '/admin/config/reload') {
+        return jsonResponse({ reloaded: true })
+      }
+      return jsonResponse({ error: { message: 'Unauthorized' } }, 401)
+    })
+    globalThis.fetch = fetchMock as unknown as typeof fetch
+
+    const status = await verifyAdminKey('secret-key')
+    expect(status.running).toBe(true)
+    expect(status.port).toBe(4141)
+
+    setStoredAdminKey('secret-key')
+    await reloadGatewayConfig()
+    expect(fetchMock).toHaveBeenCalledTimes(2)
+
+    const onUnauth = mock(() => {})
+    const unsubscribe = onWebUnauthorized(onUnauth)
+    const api = createWebElectronAPI()
+    await expect(api.getManagedApiKeys()).rejects.toThrow('Unauthorized')
+    expect(onUnauth).toHaveBeenCalledTimes(1)
+    expect(getStoredAdminKey()).toBe('')
+    unsubscribe()
+  })
+
+  test('forwards gateway admin calls, settings, logs, and browser helpers', async () => {
+    setStoredAdminKey('admin-token')
+    const calls: Array<{ url: string; method: string; key: string | null }> = []
+
+    const fetchMock = mock(
+      async (input: string | URL | Request, init?: RequestInit) => {
+        const url = requestUrl(input)
+        const headers = new Headers(init?.headers)
+        calls.push({
+          url,
+          method: init?.method ?? 'GET',
+          key: headers.get('x-api-key'),
+        })
+
+        if (url === '/admin/status') {
+          return jsonResponse({
+            ok: true,
+            running: true,
+            port: 5050,
+            networkExposed: true,
+            auth: {
+              enabled: true,
+              headerName: 'x-api-key',
+              headerValue: 'sk-client',
+            },
+          })
+        }
+        if (url === '/admin/models') return jsonResponse({ data: [] })
+        if (url === '/admin/usage') return jsonResponse({ ok: true })
+        if (url === '/admin/usage/codex') return jsonResponse({ ok: true })
+        if (url === '/admin/usage/xai') return jsonResponse({}, 404)
+        if (url.startsWith('/admin/token-usage')) return jsonResponse({})
+        if (url === '/admin/providers') {
+          return jsonResponse({ configPath: 'config.json', providers: [] })
+        }
+        if (url === '/admin/providers/model-options') {
+          return jsonResponse({ dashscope: ['qwen-plus'] })
+        }
+        if (url === '/admin/api-keys') return jsonResponse([])
+        if (url === '/admin/api-keys/k1') return jsonResponse([])
+        if (url === '/admin/api-keys/usage') return jsonResponse([])
+        if (url === '/admin/api-keys/server-keys') {
+          return jsonResponse({ apiKeys: [], adminApiKey: 'admin-token' })
+        }
+        if (url === '/admin/config/model-mappings') {
+          return jsonResponse({ configPath: 'config.json', modelMappings: {} })
+        }
+        if (url === '/admin/config/document') {
+          return jsonResponse({
+            configPath: 'config.json',
+            content: '{}\n',
+            revision: 'a'.repeat(64),
+            defaultContent: '{}',
+            saved: true,
+            applied: true,
+          })
+        }
+        if (url === '/admin/config/document/apply') {
+          return jsonResponse({
+            configPath: 'config.json',
+            content: '{}\n',
+            revision: 'a'.repeat(64),
+            defaultContent: '{}',
+            saved: true,
+            applied: true,
+          })
+        }
+        if (url === '/admin/logs' && init?.method === 'DELETE') {
+          return jsonResponse({ watermark: 5 })
+        }
+        if (url.startsWith('/admin/logs')) {
+          return jsonResponse([{ sequence: 1, text: 'ready\n' }])
+        }
+        return jsonResponse({}, 404)
+      },
+    )
+    globalThis.fetch = fetchMock as unknown as typeof fetch
+
+    const api = createWebElectronAPI()
+
+    expect(await api.getAuthStatus()).toEqual({
+      success: true,
+      mode: 'provider',
+    })
+    expect(await api.checkSavedToken()).toEqual({
+      success: true,
+      mode: 'provider',
+    })
+    expect(await api.getServerStatus()).toEqual({
+      running: true,
+      port: 5050,
+      host: '',
+    })
+    expect(await api.startServer(5050)).toEqual({
+      running: true,
+      port: 5050,
+      host: '',
+    })
+    expect(await api.getServerAuthInfo()).toEqual({
+      enabled: true,
+      headerName: 'x-api-key',
+      headerValue: 'sk-client',
+    })
+
+    const nextSettings = {
+      ...createDefaultSettings(),
+      language: 'zh' as const,
+      theme: 'dark' as const,
+    }
+    await api.saveSettings(nextSettings)
+    const loadedSettings = await api.getSettings()
+    expect(loadedSettings.language).toBe('zh')
+    expect(loadedSettings.theme).toBe('dark')
+
+    expect(await api.fetchModels()).toEqual({ data: [] })
+    expect(await api.fetchUsage()).toEqual({ ok: true })
+    expect(await api.fetchSubscriptionUsage('codex')).toEqual({
+      ok: true,
+    } as unknown as Awaited<ReturnType<typeof api.fetchSubscriptionUsage>>)
+    expect(await api.fetchSubscriptionUsage('xai')).toBeNull()
+
+    await api.fetchTokenUsage('today', 'k1')
+    await api.fetchTokenUsageDaily('last_7_days', 'k1')
+    await api.fetchTokenUsageEvents('this_month', 2, 10, 'k1')
+    await api.fetchTokenUsageSessions('lifetime', 1, 5, 'k1')
+
+    await api.getProviderManagementConfig()
+    await api.saveProviderManagementConfig({ providers: {} })
+    expect(await api.getProviderModelOptions()).toEqual({
+      dashscope: ['qwen-plus'],
+    })
+
+    await api.getManagedApiKeys()
+    await api.saveManagedApiKey({ id: 'k1', key: 'sk-1' })
+    await api.removeManagedApiKey('k1')
+    expect(await api.getApiKeyQuotaUsage()).toEqual([])
+    await api.getServerKeys()
+    await api.saveServerKeys({ isolateApiKeyUsage: true })
+
+    await api.getModelMappingsConfig()
+    await api.saveModelMappings({ a: 'b' })
+    await api.getAppConfig()
+    await api.saveAppConfig({ content: '{}\n', revision: 'a'.repeat(64) })
+    await api.applyAppConfig('a'.repeat(64))
+
+    expect(await api.getLogs()).toEqual([{ sequence: 1, text: 'ready\n' }])
+    expect(await api.clearLogs()).toBe(5)
+    const stopLogs = api.onServerLog(() => {})
+    stopLogs()
+
+    const openSpy = mock(() => null)
+    Object.defineProperty(window, 'open', {
+      configurable: true,
+      writable: true,
+      value: openSpy,
+    })
+    await api.openUrl('https://example.com')
+    await api.openUrl('javascript:alert(1)')
+    expect(openSpy).toHaveBeenCalledTimes(1)
+
+    expect(
+      await api.saveMedia({ url: 'data:image/png;base64,AA==', kind: 'image' }),
+    ).toBe(true)
+    expect(await api.saveMedia({ url: '', kind: 'video' })).toBe(false)
+
+    expect(await api.getAppUpdateStatus()).toMatchObject({ phase: 'disabled' })
+    expect(await api.getClientIntegrations()).toHaveProperty('error')
+    await expect(api.stopServer()).rejects.toThrow('desktop app')
+    await api.logout()
+    expect(getStoredAdminKey()).toBe('')
+
+    expect(calls.every((entry) => entry.key === 'admin-token')).toBe(true)
+  })
+
+  test('installWebElectronAPI populates window.electronAPI when absent', () => {
+    installWebElectronAPI()
+    expect(isWebConsoleMode()).toBe(true)
+    expect(window.electronAPI).toBeDefined()
+  })
+
+  test('readWebSettings honors cached theme and language preferences across reloads', async () => {
+    window.localStorage.setItem('copilot-api-theme-pref', 'light')
+    window.localStorage.setItem('copilot-api-lang-pref', 'zh')
+    const api = createWebElectronAPI()
+    const settings = await api.getSettings()
+    expect(settings.theme).toBe('light')
+    expect(settings.language).toBe('zh')
+  })
+
+  test('verifyAdminKey throws AdminAuthError only on 401 and generic Error on 503', async () => {
+    globalThis.fetch = mock(
+      async (_input: string | URL | Request, init?: RequestInit) => {
+        const key = new Headers(init?.headers).get('x-api-key')
+        if (key === 'bad') {
+          return jsonResponse({ error: { message: 'Unauthorized' } }, 401)
+        }
+        return jsonResponse({ error: { message: 'Service Unavailable' } }, 503)
+      },
+    ) as unknown as typeof fetch
+
+    await expect(verifyAdminKey('bad')).rejects.toBeInstanceOf(AdminAuthError)
+    let caught: unknown
+    try {
+      await verifyAdminKey('server-down')
+    } catch (error) {
+      caught = error
+    }
+    expect(caught).toBeInstanceOf(Error)
+    expect(caught).not.toBeInstanceOf(AdminAuthError)
+  })
+
+  test('browser-compat provides non-HTTPS fallbacks for random IDs and clipboard copy', async () => {
+    const id1 = generateRandomId()
+    expect(id1).toMatch(
+      /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i,
+    )
+
+    const origDescriptor = Object.getOwnPropertyDescriptor(crypto, 'randomUUID')
+    Object.defineProperty(crypto, 'randomUUID', {
+      configurable: true,
+      writable: true,
+      value: undefined,
+    })
+    try {
+      const fallbackId = generateRandomId()
+      expect(fallbackId).toMatch(
+        /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i,
+      )
+    } finally {
+      if (origDescriptor) {
+        Object.defineProperty(crypto, 'randomUUID', origDescriptor)
+      } else {
+        Reflect.deleteProperty(crypto, 'randomUUID')
+      }
+    }
+
+    const writeText = mock(() => Promise.resolve())
+    Object.defineProperty(navigator, 'clipboard', {
+      configurable: true,
+      writable: true,
+      value: { writeText },
+    })
+    await copyTextToClipboard('hello-clipboard')
+    expect(writeText).toHaveBeenCalledWith('hello-clipboard')
+
+    // Non-HTTPS fallback uses execCommand('copy').
+    Object.defineProperty(navigator, 'clipboard', {
+      configurable: true,
+      writable: true,
+      value: undefined,
+    })
+    const execSpy = mock(() => true)
+    Object.defineProperty(document, 'execCommand', {
+      configurable: true,
+      writable: true,
+      value: execSpy,
+    })
+    await copyTextToClipboard('fallback-copy')
+    expect(execSpy).toHaveBeenCalledWith('copy')
+
+    Object.defineProperty(document, 'execCommand', {
+      configurable: true,
+      writable: true,
+      value: () => false,
+    })
+    await expect(copyTextToClipboard('fail-copy')).rejects.toThrow(
+      'Clipboard copy failed',
+    )
+  })
+})

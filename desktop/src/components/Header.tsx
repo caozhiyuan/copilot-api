@@ -10,6 +10,10 @@ import AppUpdatePanel from './AppUpdatePanel'
 import TitleBarMenu from './TitleBarMenu'
 import WindowControls from './WindowControls'
 import { useLanguage } from '../contexts/LanguageContext'
+import { useTheme } from '../contexts/ThemeContext'
+import { getRuntimeCapabilities } from '../lib/runtime-mode'
+import { reloadGatewayConfig } from '../lib/web-api'
+import { resolveLanguage } from '../locales'
 
 const SettingsModal = lazy(() => import('./SettingsModal'))
 const ProviderManagementModal = lazy(() => import('./ProviderManagementModal'))
@@ -21,9 +25,109 @@ type ElectronAppRegionStyle = CSSProperties & {
 const dragRegionStyle: ElectronAppRegionStyle = { WebkitAppRegion: 'drag' }
 const noDragRegionStyle: ElectronAppRegionStyle = { WebkitAppRegion: 'no-drag' }
 
-const isMac =
-  typeof window !== 'undefined' && window.electronAPI?.platform === 'darwin'
-const titleBarPaddingClass = isMac ? 'pl-20 pr-4' : 'px-4'
+function WebHeaderActions({ onSignOut }: { onSignOut?: () => void }) {
+  const { langPref, setLangPref, t } = useLanguage()
+  const { resolvedTheme, setThemePref } = useTheme()
+  const isZh = resolveLanguage(langPref, navigator.language) === 'zh'
+  const [reloading, setReloading] = useState(false)
+  const [reloadState, setReloadState] = useState<'idle' | 'ok' | 'error'>(
+    'idle',
+  )
+  const feedbackTimerRef = useRef<ReturnType<typeof setTimeout>>()
+
+  useEffect(
+    () => () => {
+      if (feedbackTimerRef.current) clearTimeout(feedbackTimerRef.current)
+    },
+    [],
+  )
+
+  const handleReload = async () => {
+    if (feedbackTimerRef.current) {
+      clearTimeout(feedbackTimerRef.current)
+      feedbackTimerRef.current = undefined
+    }
+    setReloading(true)
+    setReloadState('idle')
+    try {
+      await reloadGatewayConfig()
+      setReloadState('ok')
+      feedbackTimerRef.current = setTimeout(() => {
+        feedbackTimerRef.current = undefined
+        setReloadState('idle')
+      }, 1800)
+    } catch {
+      setReloadState('error')
+      feedbackTimerRef.current = setTimeout(() => {
+        feedbackTimerRef.current = undefined
+        setReloadState('idle')
+      }, 2500)
+    } finally {
+      setReloading(false)
+    }
+  }
+
+  return (
+    <div className="ml-auto flex items-center gap-2">
+      <div className="flex items-center gap-1.5 bg-green-50 border border-green-200 rounded-full px-2.5 py-1 dark:bg-green-500/15 dark:border-green-500/25">
+        <div className="w-1.5 h-1.5 rounded-full bg-green-500" />
+        <span className="text-[13px] font-semibold text-green-700 dark:text-green-400">
+          {t('header.running')}
+        </span>
+      </div>
+
+      <button
+        type="button"
+        onClick={() => void handleReload()}
+        disabled={reloading}
+        className={`inline-flex items-center gap-1.5 px-2.5 py-1 text-[13px] border rounded-md hover:bg-sunken disabled:opacity-50 transition-colors ${
+          reloadState === 'error' ?
+            'border-red-300 text-red-600 dark:border-red-500/40 dark:text-red-400'
+          : 'border-line text-ink-soft hover:text-ink'
+        }`}
+      >
+        <IconRestart />
+        {reloading ?
+          t('webConsole.reloadingConfig')
+        : reloadState === 'ok' ?
+          t('webConsole.reloadedConfig')
+        : reloadState === 'error' ?
+          t('webConsole.reloadFailed')
+        : t('webConsole.reloadConfig')}
+      </button>
+
+      <button
+        type="button"
+        onClick={() =>
+          setThemePref(resolvedTheme === 'dark' ? 'light' : 'dark')
+        }
+        className="px-2.5 py-1 text-[13px] border border-line text-ink-soft rounded-md hover:bg-sunken hover:text-ink transition-colors"
+      >
+        {resolvedTheme === 'dark' ?
+          t('settings.themeLight')
+        : t('settings.themeDark')}
+      </button>
+
+      <button
+        type="button"
+        onClick={() => setLangPref(isZh ? 'en' : 'zh')}
+        className="px-2.5 py-1 text-[13px] border border-line text-ink-soft rounded-md hover:bg-sunken hover:text-ink transition-colors"
+      >
+        {isZh ? 'English' : '中文'}
+      </button>
+
+      {onSignOut && (
+        <button
+          type="button"
+          onClick={onSignOut}
+          className="px-2.5 py-1 text-[13px] border border-line text-ink-soft rounded-md hover:bg-sunken hover:text-ink transition-colors"
+        >
+          {t('webConsole.signOut')}
+        </button>
+      )}
+    </div>
+  )
+}
 
 const IconRestart = () => (
   <svg
@@ -63,6 +167,7 @@ interface HeaderProps {
   onStop?: () => void
   onSettingsClose?: () => void
   onProvidersClose?: () => void
+  onSignOut?: () => void
   isRunning?: boolean
   isRestarting?: boolean
 }
@@ -74,10 +179,17 @@ export default function Header({
   onStop,
   onSettingsClose,
   onProvidersClose,
+  onSignOut,
   isRunning,
   isRestarting,
 }: HeaderProps) {
   const { t } = useLanguage()
+  const capabilities = getRuntimeCapabilities()
+  const isMac =
+    capabilities.isDesktop
+    && typeof window !== 'undefined'
+    && window.electronAPI?.platform === 'darwin'
+  const titleBarPaddingClass = isMac ? 'pl-20 pr-4' : 'px-4'
   const [showSettings, setShowSettings] = useState(false)
   const [settingsSection, setSettingsSection] = useState<'general' | 'updates'>(
     'general',
@@ -113,6 +225,23 @@ export default function Header({
   const openSettings = () => {
     setSettingsSection('general')
     setShowSettings(true)
+  }
+
+  if (capabilities.isWeb) {
+    return (
+      <div className="flex shrink-0 items-center border-b border-line-soft bg-surface h-12 px-4">
+        <div className="flex items-center gap-2.5">
+          <div className="w-6 h-6 bg-brand rounded-md flex items-center justify-center">
+            <span className="text-white text-[9px] font-bold">CA</span>
+          </div>
+          <span className="text-sm font-bold text-ink">Copilot API</span>
+          <span className="rounded-full border border-line bg-sunken px-2 py-0.5 text-[11px] font-medium text-ink-soft">
+            {t('webConsole.badge')}
+          </span>
+        </div>
+        <WebHeaderActions onSignOut={onSignOut} />
+      </div>
+    )
   }
 
   return (

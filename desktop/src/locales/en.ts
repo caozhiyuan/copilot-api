@@ -803,6 +803,29 @@ const en = {
     retry: 'Try again',
     reload: 'Reload window',
   },
+  webConsole: {
+    title: 'Copilot API Web Console',
+    subtitle: 'Sign in with your gateway Admin API Key to manage this server.',
+    adminKeyLabel: 'Admin API Key',
+    adminKeyPlaceholder: 'Enter auth.adminApiKey from config.json',
+    showKey: 'Show',
+    hideKey: 'Hide',
+    rememberKey: 'Remember on this device',
+    signIn: 'Sign in',
+    signingIn: 'Verifying...',
+    keyRequired: 'Please enter the Admin API Key.',
+    invalidKey:
+      'Invalid Admin API Key, or auth.adminApiKey is not configured on the server.',
+    sessionExpired: 'Session expired. Please sign in again.',
+    setupHint:
+      'Find or set auth.adminApiKey in your gateway config.json (for Docker, inside the mounted /data volume).',
+    reloadConfig: 'Reload config',
+    reloadingConfig: 'Reloading...',
+    reloadedConfig: 'Reloaded',
+    reloadFailed: 'Reload failed',
+    signOut: 'Sign out',
+    badge: 'Web Console',
+  },
 } satisfies LocaleTree
 
 export default en

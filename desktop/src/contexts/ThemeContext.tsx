@@ -56,11 +56,8 @@ function resolveTheme(pref: ThemePreference): ResolvedTheme {
 
 function applyThemeClass(theme: ResolvedTheme): void {
   const root = document.documentElement
-  if (theme === 'dark') {
-    root.classList.add('dark')
-  } else {
-    root.classList.remove('dark')
-  }
+  root.classList.toggle('dark', theme === 'dark')
+  root.classList.toggle('light', theme === 'light')
 }
 
 export function ThemeProvider({ children }: { children: ReactNode }) {
