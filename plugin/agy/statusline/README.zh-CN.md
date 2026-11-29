@@ -72,8 +72,7 @@ node ./scripts/install.js --force
 
 ```text
 🤖 Gemini 4 Argon (Medium)  WORKING  SUB 2 RUN | 5 FOUND | WORKFLOW AGENTS 8
-CTX [##------------] 14.2% (149K/1.0M)
-IN 2.4M | OUT 161K
+CTX [##------------] 14.2% (149K/1.0M) | IN 2.4M | OUT 161K
 CACHE HIT  Last request 96.2% | Session 93.8%
 QUOTA gemini-weekly: 94%
 ```

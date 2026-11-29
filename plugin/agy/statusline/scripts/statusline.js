@@ -303,7 +303,7 @@ function render(s) {
     return null;
   }).filter(Boolean);
   const quota = buckets.length ? `${DIM}QUOTA${RESET} ${buckets.join(' | ')}` : null;
-  return [line1, line2, tokens, cacheHit, quota].filter(Boolean).join('\n');
+  return [line1, `${line2} | ${tokens}`, cacheHit, quota].filter(Boolean).join('\n');
 }
 
 let input = '';
