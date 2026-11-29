@@ -14,6 +14,7 @@
   <a href="https://www.npmjs.com/package/@jeffreycao/copilot-api"><img src="https://img.shields.io/npm/v/@jeffreycao/copilot-api.svg" alt="npm version"></a>
   <a href="https://github.com/caozhiyuan/copilot-api/blob/dev/LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue.svg" alt="License"></a>
   <a href="https://github.com/caozhiyuan/copilot-api/stargazers"><img src="https://img.shields.io/github/stars/caozhiyuan/copilot-api.svg" alt="GitHub stars"></a>
+  <a href="https://x.com/JeffreyCao15"><img src="https://img.shields.io/badge/X-@JeffreyCao15-000000?logo=x&logoColor=white" alt="Follow @JeffreyCao15 on X"></a>
   <a href="https://bun.sh"><img src="https://img.shields.io/badge/Bun-%3E%3D1.4.4-orange.svg" alt="Bun >= 1.4.4"></a>
   <a href="https://nodejs.org"><img src="https://img.shields.io/badge/Node-22%20%7C%2024%20%7C%2026-green.svg" alt="Node.js 22, 24, or 26 with security updates"></a>
 </p>
@@ -28,9 +29,26 @@ Copilot API is a local AI gateway that connects Claude Code, OpenCode, Codex, An
 
 - **Unified API Gateway** serving OpenAI-compatible Chat Completions (`/v1/chat/completions`), OpenAI Responses (`/v1/responses`), Anthropic-compatible Messages (`/v1/messages`), and Gemini REST (under `/v1beta/models`) from one local address.
 - **Multi-Provider**: Route GitHub Copilot, the built-in `codex` and `xai` providers, and third-party providers (Kimi, DeepSeek, DashScope, OpenRouter, OpenCode Go, Google Gemini, or a custom provider from models.dev) behind the same gateway. GitHub Copilot is optional — with at least one enabled provider, the server starts in provider-only mode without a GitHub token.
-- **Coding Agent Ready** with setups for Claude Code, OpenCode, Codex, and Antigravity CLI, including model discovery in Claude Code and a merged model catalog for Codex.
+- **Coding Agent Ready** with one-click desktop setup and guides for Claude Code, OpenCode, Codex, Antigravity CLI, and DeepSeek Harness, including model discovery, merged model catalogs, and installable web-search / image / video [Agent Skills](docs/guides/en/integrations.md#install-agent-skills).
 - **Streaming & WebSocket** support includes SSE for all four client-facing protocols. Upstream Copilot Responses traffic selects WebSocket or HTTP from each model's advertised endpoints. The built-in `codex` provider streams Responses over WebSocket by default and uses HTTP when `useResponsesApiWebSocket` is disabled.
-- **Desktop App**: Electron GUI with GitHub Copilot sign-in, Codex and xAI OAuth, provider configuration, token usage, logs, and one-click start/stop.
+- **Desktop App & Cost Control**: Electron GUI with GitHub Copilot sign-in, Codex and xAI OAuth, provider configuration, subscription quota tracking, API keys with USD spending limits, token usage analytics, built-in image/video studio, logs, and one-click start/stop.
+
+## Desktop App
+
+Prefer a GUI? Download the Electron desktop app to sign in to GitHub Copilot, OpenAI Codex, or xAI, configure API-key providers (Kimi, DeepSeek, DashScope, OpenRouter, or a custom provider from models.dev), connect your coding agents in one click, and track subscriptions, token usage, API key spending limits, media creation, and logs in one window.
+
+<p align="center">
+  <img src="docs/screenshots/desktop-dashboard.png" alt="Copilot API desktop app dashboard" width="49%" />
+  <img src="docs/screenshots/desktop-client-integrations.png" alt="Copilot API one-click coding client integrations" width="49%" />
+</p>
+<p align="center">
+  <img src="docs/screenshots/desktop-token-usage.png" alt="Copilot API desktop app token usage view" width="49%" />
+  <img src="docs/screenshots/desktop-api-keys.png" alt="Copilot API gateway API keys and USD spending limits" width="49%" />
+</p>
+
+Windows x64 (`.exe`), macOS Apple Silicon (`.dmg`), and Linux x64 (`.AppImage`) packages are published in [GitHub Releases](https://github.com/caozhiyuan/copilot-api/releases). See [Electron Desktop App](docs/guides/en/desktop.md#electron-desktop-app) for full setup and advanced configuration.
+
+After the initial full-package installation, subsequent updates normally use differential downloads to reduce download size. On macOS, the first update may still download a complete DMG to establish the cache. If the cache is unavailable or differential downloading fails, the app falls back to a full download.
 
 ## Quick Start
 
@@ -91,19 +109,6 @@ Every client talks to the same local endpoint. The gateway routes each request t
 | Anthropic-compatible clients | — | — | ✅ Native / Adapter | — | Anthropic Messages |
 
 **Providers and protocols.** Protocol support is model-specific. Chat Completions requires a native endpoint. Responses, Messages, and Gemini REST can use supported adapters. The built-in `codex` provider uses Responses natively. Third-party providers can use `anthropic`, `openai-compatible`, `openai-responses`, or `google` (native Gemini REST), with per-model overrides.
-
-## Desktop App
-
-Prefer a GUI? The Electron desktop app in `desktop/` covers GitHub Copilot sign-in, OpenAI Codex and xAI OAuth, and API-key configuration for Kimi, DeepSeek, DashScope, OpenRouter, or a custom provider from models.dev — with one-click start/stop of the local server, and the local endpoint, auth header, available models, usage, and logs in one window.
-
-<p align="center">
-  <img src="docs/screenshots/desktop-dashboard.png" alt="Copilot API desktop app dashboard" width="49%" />
-  <img src="docs/screenshots/desktop-token-usage.png" alt="Copilot API desktop app token usage view" width="49%" />
-</p>
-
-Windows x64 (`.exe`), macOS Apple Silicon (`.dmg`), and Linux x64 (`.AppImage`) packages are published in [GitHub Releases](https://github.com/caozhiyuan/copilot-api/releases). See [Electron Desktop App](docs/guides/en/desktop.md#electron-desktop-app) for full setup and advanced configuration.
-
-After the initial full-package installation, subsequent updates normally use differential downloads to reduce download size. On macOS, the first update may still download a complete DMG to establish the cache. If the cache is unavailable or differential downloading fails, the app falls back to a full download.
 
 ## Documentation
 

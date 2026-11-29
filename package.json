@@ -2,14 +2,18 @@
   "$schema": "https://json.schemastore.org/package.json",
   "name": "@jeffreycao/copilot-api",
   "version": "2.9.29",
-  "description": "GitHub Copilot, OpenAI Codex, OpenCode Go, and third-party AI provider gateway with OpenAI and Anthropic API compatibility.",
+  "description": "Universal local AI gateway & desktop app for Claude Code, Codex, OpenCode, and Antigravity (AGY) — unify GitHub Copilot, Codex, xAI, Gemini & third-party providers via OpenAI, Anthropic, and Gemini APIs.",
   "keywords": [
-    "github-copilot",
-    "codex",
     "ai-gateway",
+    "desktop-app",
+    "github-copilot",
+    "claude-code",
+    "codex",
     "opencode",
+    "antigravity",
+    "openai-responses",
     "anthropic-compatible",
-    "openai-responses"
+    "gemini-api"
   ],
   "homepage": "https://github.com/caozhiyuan/copilot-api",
   "bugs": "https://github.com/caozhiyuan/copilot-api/issues",

@@ -14,6 +14,7 @@
   <a href="https://www.npmjs.com/package/@jeffreycao/copilot-api"><img src="https://img.shields.io/npm/v/@jeffreycao/copilot-api.svg" alt="npm version"></a>
   <a href="https://github.com/caozhiyuan/copilot-api/blob/dev/LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue.svg" alt="License"></a>
   <a href="https://github.com/caozhiyuan/copilot-api/stargazers"><img src="https://img.shields.io/github/stars/caozhiyuan/copilot-api.svg" alt="GitHub stars"></a>
+  <a href="https://x.com/JeffreyCao15"><img src="https://img.shields.io/badge/X-@JeffreyCao15-000000?logo=x&logoColor=white" alt="在 X 上关注 @JeffreyCao15"></a>
   <a href="https://bun.sh"><img src="https://img.shields.io/badge/Bun-%3E%3D1.4.4-orange.svg" alt="Bun >= 1.4.4"></a>
   <a href="https://nodejs.org"><img src="https://img.shields.io/badge/Node-22%20%7C%2024%20%7C%2026-green.svg" alt="Node.js 22、24 或 26，需安装安全更新"></a>
 </p>
@@ -30,9 +31,28 @@ Copilot API 是一个本地 AI 网关。你可以把 Claude Code、OpenCode、Co
 
 - **一个地址，四种接口**，支持 OpenAI 兼容的 Chat Completions（`/v1/chat/completions`）、OpenAI Responses（`/v1/responses`）、Anthropic 兼容的 Messages（`/v1/messages`）和 Gemini REST（`/v1beta/models` 下的接口）。
 - **支持多家模型服务**：可使用 GitHub Copilot、内置 Codex 和 xAI，也可接入 Kimi、DeepSeek、阿里云百炼（DashScope）、OpenRouter、OpenCode Go、Google Gemini 等服务。先登录账号或填写 API Key，再启动网关。不使用 GitHub Copilot 也可以运行，只需配置并启用至少一个模型服务（provider）。
-- **方便接入编程助手**，提供 Claude Code、OpenCode、Codex 和 Antigravity CLI 的配置指南，支持在客户端自动显示网关提供的模型。
+- **方便接入编程助手**，提供 Claude Code、OpenCode、Codex、Antigravity CLI 和 DeepSeek Harness 的一键桌面接入与配置指南，支持模型自动发现，并提供可安装的联网搜索、图片与视频 [Agent Skills](docs/guides/zh-CN/integrations.md#install-agent-skills)。
 - **支持 SSE 流式输出**，四种接口都可以边生成边返回内容。网关连接 Copilot 时会根据模型能力使用 WebSocket 或 HTTP。连接 Codex 时，流式请求默认使用 WebSocket，也可通过 `useResponsesApiWebSocket` 切换为 HTTP。
-- **提供桌面应用**：可在界面中登录 GitHub Copilot、Codex 和 xAI，配置模型服务，查看 Token 用量和日志，并一键启动或停止网关。
+- **桌面应用与用量管控**：图形界面支持 GitHub Copilot、Codex 与 xAI 登录、模型服务配置、订阅额度查看、带美元消费上限的 API Key 管理、Token 用量分析、内置图片/视频创作台、日志查看与一键启停。
+
+<a id="desktop-app"></a>
+
+## 桌面应用
+
+更喜欢图形界面？下载安装桌面应用后，就可以登录账号或填写 API Key、一键接入编程客户端、一键启停本地服务，并在同一窗口查看订阅额度、Token 用量、API Key 预算上限、图片/视频创作与请求日志。
+
+<p align="center">
+  <img src="docs/screenshots/desktop-dashboard.png" alt="Copilot API 桌面应用首页" width="49%" />
+  <img src="docs/screenshots/desktop-client-integrations.png" alt="Copilot API 桌面应用一键接入编程客户端" width="49%" />
+</p>
+<p align="center">
+  <img src="docs/screenshots/desktop-token-usage.png" alt="Copilot API 桌面应用 Token 用量页" width="49%" />
+  <img src="docs/screenshots/desktop-api-keys.png" alt="Copilot API 桌面应用 API Key 与美元消费上限管理" width="49%" />
+</p>
+
+Windows x64（`.exe`）、macOS Apple Silicon（`.dmg`）和 Linux x64（`.AppImage`）安装包发布在 [GitHub Releases](https://github.com/caozhiyuan/copilot-api/releases)。完整配置与高级设置见 [Electron 桌面应用](docs/guides/zh-CN/desktop.md#electron-desktop-app)。
+
+首次下载完整安装包安装后，后续更新通常会使用增量下载，减少下载量。macOS 首次更新若尚无 DMG 缓存，可能会先完整下载一次以建立缓存；缓存不可用或增量下载失败时，会自动回退完整下载。
 
 <a id="quick-start"></a>
 
@@ -97,21 +117,6 @@ curl http://localhost:4141/v1/models
 | Anthropic 兼容客户端 | — | — | ✅ 原生 / 适配 | — | Anthropic Messages |
 
 **模型服务与接口。** 能用哪些接口，取决于具体模型。Chat Completions 需要模型服务原生支持。Responses、Messages 和 Gemini REST 可以通过网关适配其他协议。内置 `codex` provider 原生使用 Responses。第三方 provider 可选择 `anthropic`、`openai-compatible`、`openai-responses` 或 `google`（原生 Gemini REST），也可按模型覆盖。
-
-<a id="desktop-app"></a>
-
-## 桌面应用
-
-更喜欢图形界面？下载安装桌面应用后，就可以登录账号或填写 API Key，再一键启动本地服务。界面会显示服务地址、认证请求头、可用模型、用量和日志。
-
-<p align="center">
-  <img src="docs/screenshots/desktop-dashboard.png" alt="Copilot API 桌面应用首页" width="49%" />
-  <img src="docs/screenshots/desktop-token-usage.png" alt="Copilot API 桌面应用 Token 用量页" width="49%" />
-</p>
-
-Windows x64（`.exe`）、macOS Apple Silicon（`.dmg`）和 Linux x64（`.AppImage`）安装包发布在 [GitHub Releases](https://github.com/caozhiyuan/copilot-api/releases)。完整配置与高级设置见 [Electron 桌面应用](docs/guides/zh-CN/desktop.md#electron-desktop-app)。
-
-首次下载完整安装包安装后，后续更新通常会使用增量下载，减少下载量。macOS 首次更新若尚无 DMG 缓存，可能会先完整下载一次以建立缓存；缓存不可用或增量下载失败时，会自动回退完整下载。
 
 ## 文档导航
 
