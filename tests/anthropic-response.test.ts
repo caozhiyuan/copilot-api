@@ -408,6 +408,61 @@ describe("OpenAI to Anthropic Streaming Response Translation", () => {
       expect(isValidAnthropicStreamEvent(event)).toBe(true)
     }
   })
+
+  test("does not emit a thinking block after text when reasoning_opaque arrives with finish", () => {
+    // Gemini on Copilot streams the text first and sends reasoning_opaque
+    // only in the finish chunk.
+    const makeChunk = (
+      delta: Delta,
+      finish: ChatCompletionChunk["choices"][number]["finish_reason"],
+    ): ChatCompletionChunk => ({
+      id: "cmpl-gemini-text",
+      object: "chat.completion.chunk",
+      created: 0,
+      model: "gemini-4-argon",
+      choices: [{ index: 0, delta, finish_reason: finish, logprobs: null }],
+    })
+    const streamState: AnthropicStreamState = {
+      messageStartSent: false,
+      messageCompleted: false,
+      contentBlockIndex: 0,
+      contentBlockOpen: false,
+      toolCalls: {},
+      thinkingBlockOpen: false,
+    }
+
+    const events = [
+      makeChunk({ role: "assistant", content: "Pong!" }, null),
+      makeChunk(
+        { content: null, reasoning_opaque: "gemini-signature" },
+        "stop",
+      ),
+    ].flatMap((chunk) => translateChunkToAnthropicEvents(chunk, streamState))
+    events.push(...flushPendingAnthropicStreamEvents(streamState))
+
+    const blockStarts = events.filter(
+      (event) => event.type === "content_block_start",
+    )
+    expect(blockStarts).toEqual([
+      {
+        type: "content_block_start",
+        index: 0,
+        content_block: { type: "text", text: "" },
+      },
+    ])
+    expect(
+      events.some(
+        (event) =>
+          event.type === "content_block_delta"
+          && event.delta.type === "signature_delta",
+      ),
+    ).toBe(false)
+    expect(events.at(-2)).toMatchObject({
+      type: "message_delta",
+      delta: { stop_reason: "end_turn" },
+    })
+    expect(events.at(-1)).toEqual({ type: "message_stop" })
+  })
 })
 
 describe("OpenAI stream interleaved tool/content translation", () => {

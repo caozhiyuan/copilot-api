@@ -94,16 +94,17 @@ function handleFinish(
   if (choice.finish_reason && choice.finish_reason.length > 0) {
     closeThinkingBlockIfOpen(state, events, choice.delta.reasoning_opaque ?? "")
     if (state.contentBlockOpen) {
-      const toolBlockOpen = isToolBlockOpen(state)
+      // Drop a finish-chunk reasoning_opaque on purpose. Gemini sends it after
+      // the text, so it can only become a thinking block after the final
+      // text. Clients such as Claude Code read the last block as the reply
+      // and then show an empty result. The next turn goes upstream without
+      // this signature.
       context.events.push({
         type: "content_block_stop",
         index: state.contentBlockIndex,
       })
       state.contentBlockOpen = false
       state.contentBlockIndex++
-      if (!toolBlockOpen) {
-        handleReasoningOpaque(choice.delta, events, state)
-      }
     }
 
     flushPendingToolCalls(state, events)
