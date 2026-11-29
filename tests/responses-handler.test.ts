@@ -325,6 +325,8 @@ describe("Responses reasoning context normalization", () => {
     "gpt-5.7",
     "gpt-6",
     "gpt-6-luna",
+    "codex-auto-review",
+    "gpt-reserve",
   ])("preserves all_turns for supported model %s", (model) => {
     const payload: ResponsesPayload = {
       input: "hello",

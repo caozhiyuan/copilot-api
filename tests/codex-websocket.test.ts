@@ -885,6 +885,7 @@ test("Codex auto-review replays a Messages-backed model's compaction as text ove
     const response = await app.request("/responses", {
       body: JSON.stringify({
         model: "codex-auto-review",
+        reasoning: { context: "all_turns", effort: "high" },
         stream: true,
         input: [
           review,
@@ -899,6 +900,7 @@ test("Codex auto-review replays a Messages-backed model's compaction as text ove
       headers: {
         "content-type": "application/json",
         "user-agent": "codex-tui/0.167.0",
+        "x-openai-internal-codex-responses-lite": "true",
       },
       method: "POST",
     })
@@ -911,6 +913,7 @@ test("Codex auto-review replays a Messages-backed model's compaction as text ove
       MockWebSocket.instances[0].sent[0],
     ) as ResponsesPayload
     expect(sent.model).toBe("codex-auto-review")
+    expect(sent.reasoning?.context).toBe("all_turns")
     expect(sent.input).toEqual([
       review,
       {
