@@ -23,6 +23,10 @@
   <a href="README.md">English</a> | 简体中文
 </p>
 
+<p align="center">
+  <a href="https://github.com/caozhiyuan/copilot-api/releases/latest"><strong>下载桌面应用</strong></a> &middot; <a href="https://caozhiyuan.github.io/copilot-api/">项目文档</a>
+</p>
+
 Copilot API 是一个本地 AI 网关。你可以把 Claude Code、OpenCode、Codex、Antigravity CLI（`agy`）等客户端连接到它，再通过同一个地址使用 GitHub Copilot、Codex、xAI 或其他模型服务。
 
 <a id="highlights"></a>
@@ -147,3 +151,7 @@ curl http://localhost:4141/v1/models
 | [故障排查](docs/guides/zh-CN/troubleshooting.md) | Copilot 模型列表中缺少 Claude 模型的处理方法 |
 
 使用 GitHub Copilot 前请阅读 [GitHub Copilot 安全提示](NOTICE.md#github-copilot-security-notice)。
+
+## 支持项目
+
+如果 Copilot API 改善了你的 AI 编程体验，欢迎在 [GitHub](https://github.com/caozhiyuan/copilot-api) 点个 ⭐ 支持项目！

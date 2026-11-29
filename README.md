@@ -23,6 +23,10 @@
   English | <a href="README.zh-CN.md">简体中文</a>
 </p>
 
+<p align="center">
+  <a href="https://github.com/caozhiyuan/copilot-api/releases/latest"><strong>Download Desktop App</strong></a> &middot; <a href="https://caozhiyuan.github.io/copilot-api/">Documentation</a>
+</p>
+
 Copilot API is a local AI gateway that connects Claude Code, OpenCode, Codex, Antigravity CLI (`agy`), and other clients to GitHub Copilot, the built-in Codex and xAI providers, and third-party model providers through a unified API.
 
 ## Highlights
@@ -139,3 +143,7 @@ Every client talks to the same local endpoint. The gateway routes each request t
 | [Troubleshooting](docs/guides/en/troubleshooting.md) | Fixes for Claude models missing from the Copilot model list |
 
 Before using GitHub Copilot, read the [GitHub Copilot Security Notice](NOTICE.md#github-copilot-security-notice).
+
+## Support
+
+If Copilot API makes your AI coding workflow better, consider giving it a ⭐ on [GitHub](https://github.com/caozhiyuan/copilot-api)!
