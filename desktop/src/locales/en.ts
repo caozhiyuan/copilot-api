@@ -61,6 +61,8 @@ const en = {
     gateway: 'Gateway address',
     apiKey: 'Gateway API key',
     noAuth: 'Authentication disabled · dummy',
+    noModelsForKey:
+      'No models are available for this API key. Choose a different key or update its model permissions.',
     keyNumber: 'Gateway key {{n}}',
     refresh: 'Refresh',
     loading: 'Checking…',
@@ -834,6 +836,8 @@ const en = {
   webConsole: {
     title: 'Copilot API Web Console',
     subtitle: 'Sign in with your gateway Admin API Key to manage this server.',
+    insecureOrigin:
+      'This HTTP connection sends the Admin API Key in plaintext. Use HTTPS for remote access when possible.',
     adminKeyLabel: 'Admin API Key',
     adminKeyPlaceholder: 'Enter auth.adminApiKey from config.json',
     showKey: 'Show',

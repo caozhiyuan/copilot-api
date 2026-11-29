@@ -59,6 +59,8 @@ const zh: Locale = {
     gateway: '网关地址',
     apiKey: '网关 API Key',
     noAuth: '未启用鉴权 · dummy',
+    noModelsForKey:
+      '这把 API Key 没有可用模型。请选择其他 Key，或调整它的模型权限。',
     keyNumber: '网关密钥 {{n}}',
     refresh: '刷新',
     loading: '检查中…',
@@ -777,6 +779,8 @@ const zh: Locale = {
   webConsole: {
     title: 'Copilot API Web 管理台',
     subtitle: '输入网关的 Admin API Key 登录以管理当前服务。',
+    insecureOrigin:
+      '当前 HTTP 连接会明文传输 Admin API Key。远程访问建议使用 HTTPS。',
     adminKeyLabel: 'Admin API Key',
     adminKeyPlaceholder: '请输入 config.json 中的 auth.adminApiKey',
     showKey: '显示',

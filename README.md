@@ -63,15 +63,11 @@ After the initial full-package installation, subsequent updates normally use dif
 
 ## Built-in Web Console
 
-Running Copilot API in **Docker**, on a **remote server / NAS**, or via **CLI / `npx`** where the Electron desktop app is unavailable? Open the built-in Web Console directly from the running gateway:
-
-```text
-http://<host>:4141/console
-```
+Open the built-in Web Console at `http://localhost:4141/console` on the same machine as the gateway. For remote access, including Docker and NAS deployments, use an HTTPS reverse proxy such as `https://gateway.example.com/console` with your own domain. The console displays a warning on remote HTTP connections because the Admin Key travels in plaintext.
 
 - **Admin Key login (fail-closed):** Sign in with `auth.adminApiKey` from your gateway `config.json` (in Docker, inside the mounted `/data` volume). All `/admin/*` endpoints require a valid Admin API Key.
 - **Full remote management:** Configure providers and model visibility, view subscription quotas and token usage analytics, manage client API keys and USD budgets, edit `config.json` visually or in JSON with live reload, and stream gateway logs.
-- **Coding Agent config generator:** Visually generate copyable and downloadable configs and cross-platform terminal commands (`macOS / Linux` and `Windows PowerShell`) for **Codex**, **Claude Code**, **OpenCode**, **DeepSeek Harness**, and **AGY CLI** — without touching server files.
+- **Coding Agent config generator:** Visually generate copyable and downloadable configs and cross-platform terminal commands (`macOS / Linux` and `Windows PowerShell`) for **Codex**, **Claude Code**, **OpenCode**, **DeepSeek Harness**, and **AGY CLI** — without touching server files. To use the optional Agent Skills, run the generated environment commands before starting Codex or Claude Code.
 - **Pre-built & source runs:** npm packages and Docker images ship with the Web Console pre-built. When running from source, use `bun run start:web` (or run `bun run build:web` once before `bun run start start`). For read-only token usage viewing without Admin Key access, `/usage-viewer` remains available as before.
 
 ## Quick Start

@@ -28,6 +28,8 @@ const WEB_SETTINGS_STORAGE_KEY = 'copilot-api.console.settings'
 const THEME_STORAGE_KEY = 'copilot-api-theme-pref'
 const LANG_STORAGE_KEY = 'copilot-api-lang-pref'
 const LOG_POLL_INTERVAL_MS = 3000
+const GATEWAY_LOG_TIMESTAMP =
+  /^\[(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z)\]/u
 
 export class AdminAuthError extends Error {
   readonly status: number
@@ -184,12 +186,30 @@ async function readApiError(response: Response): Promise<string> {
   }
 }
 
+export function isRemoteHttpConsole(
+  {
+    protocol,
+    hostname,
+  }: Pick<Location, 'protocol' | 'hostname'> = window.location,
+): boolean {
+  // The browser canonicalizes IP literals before exposing location.hostname.
+  return (
+    protocol === 'http:'
+    && hostname !== 'localhost'
+    && hostname !== 'localhost.'
+    && !/^127(?:\.\d{1,3}){3}$/u.test(hostname)
+    && hostname !== '[::1]'
+    && !/^\[::ffff:7f[\da-f]{2}:[\da-f]{1,4}\]$/u.test(hostname)
+  )
+}
+
 async function adminFetch(
   path: string,
   init: RequestInit = {},
   options: { adminKey?: string; notifyOn401?: boolean } = {},
 ): Promise<Response> {
   const key = options.adminKey ?? getStoredAdminKey()
+  const generation = authGeneration
   const headers = new Headers(init.headers)
   if (key) headers.set('x-api-key', key)
 
@@ -197,8 +217,23 @@ async function adminFetch(
     ...init,
     headers,
   })
-  if (response.status === 401 && options.notifyOn401 !== false) {
+  if (
+    response.status === 401
+    && options.notifyOn401 !== false
+    && generation === authGeneration
+  ) {
     notifyUnauthorized()
+  }
+  return response
+}
+
+async function requireAdminResponse(response: Response): Promise<Response> {
+  if (!response.ok) {
+    const message = await readApiError(response)
+    if (response.status === 401) {
+      throw new AdminAuthError(message, 401)
+    }
+    throw new Error(message)
   }
   return response
 }
@@ -208,14 +243,9 @@ async function adminJson<T>(
   init?: RequestInit,
   options?: { adminKey?: string; notifyOn401?: boolean },
 ): Promise<T> {
-  const response = await adminFetch(path, init, options)
-  if (!response.ok) {
-    const message = await readApiError(response)
-    if (response.status === 401) {
-      throw new AdminAuthError(message, 401)
-    }
-    throw new Error(message)
-  }
+  const response = await requireAdminResponse(
+    await adminFetch(path, init, options),
+  )
   return (await response.json()) as T
 }
 
@@ -261,22 +291,53 @@ function disabledUpdateStatus(): AppUpdateStatus {
   }
 }
 
+function formatLocalLogTime(text: string): string {
+  return text.replace(GATEWAY_LOG_TIMESTAMP, (prefix, timestamp: string) => {
+    const date = new Date(timestamp)
+    const time = date.getTime()
+    if (!Number.isFinite(time)) return prefix
+    const localTime = new Date(time - date.getTimezoneOffset() * 60_000)
+    return `[${localTime.toISOString().slice(0, -1).replace('T', ' ')}]`
+  })
+}
+
 export function createWebElectronAPI(): Window['electronAPI'] {
   const logListeners = new Set<(log: ServerLogRecord) => void>()
   let logPollTimer: ReturnType<typeof setInterval> | null = null
   let logPollInFlight = false
   let lastLogSequence = 0
+  let lastLogInstanceId: string | null = null
+  let logSequenceOffset = 0
+  let pendingLogRequest: Promise<void> = Promise.resolve()
   let seenAuthGeneration = authGeneration
 
   const resetLogCursor = () => {
     lastLogSequence = 0
+    lastLogInstanceId = null
+    logSequenceOffset = 0
     seenAuthGeneration = authGeneration
   }
 
-  const syncLogCursorGeneration = () => {
-    if (seenAuthGeneration !== authGeneration) {
-      resetLogCursor()
+  const assertLogSession = (generation: number) => {
+    if (generation !== authGeneration) {
+      throw new AdminAuthError('The Web Console session has changed.')
     }
+  }
+
+  const runLogRequest = <T>(
+    operation: (generation: number) => Promise<T>,
+  ): Promise<T> => {
+    const generation = authGeneration
+    const request = pendingLogRequest.then(() => {
+      assertLogSession(generation)
+      if (seenAuthGeneration !== generation) resetLogCursor()
+      return operation(generation)
+    })
+    pendingLogRequest = request.then(
+      () => {},
+      () => {},
+    )
+    return request
   }
 
   const stopLogPollingIfIdle = () => {
@@ -286,24 +347,60 @@ export function createWebElectronAPI(): Window['electronAPI'] {
     }
   }
 
+  const updateLogInstance = (response: Response): boolean => {
+    const instanceId = response.headers.get('x-gateway-instance-id')
+    if (!instanceId) return false
+
+    const restarted =
+      lastLogInstanceId !== null && instanceId !== lastLogInstanceId
+    if (restarted) {
+      // The panel uses one sequence to order logs and discard cleared entries.
+      logSequenceOffset += lastLogSequence
+      lastLogSequence = 0
+    }
+    lastLogInstanceId = instanceId
+    return restarted
+  }
+
+  const translateLogRecords = (
+    records: ServerLogRecord[],
+  ): ServerLogRecord[] => {
+    lastLogSequence = Math.max(lastLogSequence, records.at(-1)?.sequence ?? 0)
+    return records.map((record) => ({
+      ...record,
+      sequence: logSequenceOffset + record.sequence,
+      text: formatLocalLogTime(record.text),
+    }))
+  }
+
+  const readLogHistory = async (path: string, generation: number) => {
+    const response = await requireAdminResponse(await adminFetch(path))
+    const records = (await response.json()) as ServerLogRecord[]
+    assertLogSession(generation)
+    return { records, restarted: updateLogInstance(response) }
+  }
+
   const pollNewLogs = async () => {
-    syncLogCursorGeneration()
     if (logPollInFlight || logListeners.size === 0 || !getStoredAdminKey()) {
       return
     }
     logPollInFlight = true
     try {
-      const response = await adminFetch(`/admin/logs?since=${lastLogSequence}`)
-      if (!response.ok) return
-      const records = (await response.json()) as ServerLogRecord[]
-      for (const record of records) {
-        if (record.sequence > lastLogSequence) {
-          lastLogSequence = record.sequence
+      await runLogRequest(async (generation) => {
+        const result = await readLogHistory(
+          `/admin/logs?since=${lastLogSequence}`,
+          generation,
+        )
+        const records =
+          result.restarted ?
+            (await readLogHistory('/admin/logs?since=0', generation)).records
+          : result.records
+        for (const record of translateLogRecords(records)) {
+          for (const listener of logListeners) {
+            listener(record)
+          }
         }
-        for (const listener of logListeners) {
-          listener(record)
-        }
-      }
+      })
     } catch {
       // Retry on the next interval.
     } finally {
@@ -435,11 +532,14 @@ export function createWebElectronAPI(): Window['electronAPI'] {
       Promise.resolve({
         error: 'Client integrations require the desktop app.',
       }),
-    getClientModels: async (client) => {
+    getClientModels: async (client, apiKeyId) => {
       try {
         const params = new URLSearchParams({ client })
         if (client === 'codex') {
           params.set('client_version', '0.166.0')
+        }
+        if (apiKeyId?.trim()) {
+          params.set('apiKeyId', apiKeyId.trim())
         }
         const data = await adminJson<ClientModelOption[]>(
           `/admin/clients/models?${params.toString()}`,
@@ -558,20 +658,22 @@ export function createWebElectronAPI(): Window['electronAPI'] {
         body: JSON.stringify(keys),
       }),
 
-    getLogs: async (): Promise<ServerLogRecord[]> => {
-      const records = await adminJson<ServerLogRecord[]>('/admin/logs')
-      seenAuthGeneration = authGeneration
-      lastLogSequence = records.at(-1)?.sequence ?? 0
-      return records
-    },
-    clearLogs: async (): Promise<number> => {
-      const result = await adminJson<{ watermark: number }>('/admin/logs', {
-        method: 'DELETE',
-      })
-      seenAuthGeneration = authGeneration
-      lastLogSequence = result.watermark
-      return result.watermark
-    },
+    getLogs: () =>
+      runLogRequest(async (generation) => {
+        const { records } = await readLogHistory('/admin/logs', generation)
+        return translateLogRecords(records)
+      }),
+    clearLogs: () =>
+      runLogRequest(async (generation) => {
+        const response = await requireAdminResponse(
+          await adminFetch('/admin/logs', { method: 'DELETE' }),
+        )
+        const result = (await response.json()) as { watermark: number }
+        assertLogSession(generation)
+        updateLogInstance(response)
+        lastLogSequence = result.watermark
+        return logSequenceOffset + result.watermark
+      }),
 
     onAuthSuccess: () => () => {},
     onServerStatus: () => () => {},

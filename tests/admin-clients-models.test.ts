@@ -122,6 +122,97 @@ describe("GET /admin/clients/models", () => {
     expect(badClient.headers.get("cache-control")).toBe("no-store")
   })
 
+  test("filters Codex and Claude models by the selected key's mapped model permissions", async () => {
+    writeConfig({
+      auth: {
+        adminApiKey: "admin-secret",
+        apiKeyConfigs: [
+          {
+            id: "team",
+            key: "team-key",
+            allowedModels: [
+              "custom/team-*",
+              "github-copilot/claude-sonnet-4-6",
+            ],
+          },
+          { id: "none", key: "no-models-key", allowedModels: [] },
+          { id: "all", key: "unrestricted-key" },
+          { id: "disabled", key: "disabled-key", enabled: false },
+          {
+            id: "expired",
+            key: "expired-key",
+            expiresAt: "2000-01-01T00:00:00.000Z",
+          },
+        ],
+      },
+      providers: {
+        custom: {
+          baseUrl: "https://provider.example.invalid",
+          apiKey: "provider-key",
+        },
+      },
+      modelMappings: { "public-mini": "custom/team-mini" },
+    })
+    const codexSpy = spyOn(
+      codexModelsRoute,
+      "handleCodexModels",
+    ).mockImplementation(() =>
+      Promise.resolve(
+        Response.json({
+          models: [
+            { slug: "public-mini" },
+            { slug: "custom/team-small" },
+            { slug: "custom/large" },
+            { slug: "github-copilot/claude-sonnet-4-6" },
+          ],
+        }),
+      ),
+    )
+    const claudeSpy = spyOn(
+      claudeModelsRoute,
+      "handleClaudeModels",
+    ).mockImplementation(() =>
+      Promise.resolve(
+        Response.json({
+          data: [
+            { id: "custom/my-claude-team-mini[1m]" },
+            { id: "custom/my-claude-large[1m]" },
+            { id: "claude-sonnet-4-6[1m]" },
+          ],
+        }),
+      ),
+    )
+    try {
+      const app = createServer()
+      const fetchModels = async (client: "codex" | "claude", keyId: string) => {
+        const response = await app.request(
+          `/admin/clients/models?client=${client}&apiKeyId=${keyId}`,
+          { headers: { "x-api-key": "admin-secret" } },
+        )
+        expect(response.status).toBe(200)
+        return (await response.json()) as Array<{ id: string }>
+      }
+
+      expect((await fetchModels("codex", "team")).map(({ id }) => id)).toEqual([
+        "public-mini",
+        "custom/team-small",
+        "github-copilot/claude-sonnet-4-6",
+      ])
+      expect((await fetchModels("claude", "team")).map(({ id }) => id)).toEqual(
+        ["custom/my-claude-team-mini[1m]", "claude-sonnet-4-6[1m]"],
+      )
+      expect(await fetchModels("codex", "all")).toHaveLength(4)
+      expect(await fetchModels("codex", "none")).toEqual([])
+      for (const key of ["disabled", "expired", "missing"]) {
+        expect(await fetchModels("codex", key)).toEqual([])
+      }
+      expect(codexSpy).toHaveBeenCalledTimes(3)
+    } finally {
+      codexSpy.mockRestore()
+      claudeSpy.mockRestore()
+    }
+  })
+
   test("returns normalized Claude and Codex model catalogs with no-store header", async () => {
     writeConfig({ auth: { adminApiKey: "admin-secret" } })
     const claudeSpy = spyOn(

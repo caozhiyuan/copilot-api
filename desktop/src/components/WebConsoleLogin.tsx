@@ -4,6 +4,7 @@ import { useTheme } from '../contexts/ThemeContext'
 import { primaryButtonClass } from '../lib/button-styles'
 import {
   AdminAuthError,
+  isRemoteHttpConsole,
   setStoredAdminKey,
   verifyAdminKey,
   type AdminStatusResponse,
@@ -90,6 +91,14 @@ export default function WebConsoleLogin({
             </p>
           </div>
 
+          {isRemoteHttpConsole() && (
+            <p
+              role="status"
+              className="mb-4 rounded-lg bg-amber-50 px-3 py-2 text-[13px] text-amber-800 dark:bg-amber-500/15 dark:text-amber-300"
+            >
+              {t('webConsole.insecureOrigin')}
+            </p>
+          )}
           <form
             onSubmit={(event) => void handleSubmit(event)}
             className="space-y-4"

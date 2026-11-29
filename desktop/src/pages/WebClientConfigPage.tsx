@@ -28,6 +28,9 @@ import type { GatewayApiKeyConfig } from '../types/ipc'
 
 const AGENT_PREF_KEY = 'copilot-api-web-client-agent'
 const CUSTOM_KEY_SENTINEL = '__custom__'
+type ClientModelReply = Awaited<
+  ReturnType<Window['electronAPI']['getClientModels']>
+>
 
 const AGENT_LABELS: Record<WebClientAgent, string> = {
   codex: 'Codex',
@@ -67,8 +70,7 @@ function defaultGatewayUrl(initialBaseUrl?: string): string {
 function isKeyActive(key: GatewayApiKeyConfig): boolean {
   if (key.enabled === false) return false
   if (!key.expiresAt) return true
-  const parsed = Date.parse(key.expiresAt)
-  return Number.isNaN(parsed) || parsed > Date.now()
+  return Date.parse(key.expiresAt) > Date.now()
 }
 
 function pickHighestEffort(efforts: string[] | undefined): string {
@@ -108,9 +110,11 @@ export default function WebClientConfigPage({
   const [activeKeys, setActiveKeys] = useState<GatewayApiKeyConfig[]>([])
   const [selectedKeyOption, setSelectedKeyOption] = useState<string>('dummy')
   const [customApiKey, setCustomApiKey] = useState<string>('')
-  const [models, setModels] = useState<ClientModelOption[]>([])
-  const [modelsLoading, setModelsLoading] = useState(false)
-  const [modelError, setModelError] = useState(false)
+  const [keysLoadedForTick, setKeysLoadedForTick] = useState(-1)
+  const [modelResult, setModelResult] = useState<{
+    scope: string
+    reply: ClientModelReply
+  } | null>(null)
   const [platform, setPlatform] = useState<ShellPlatform>(detectInitialPlatform)
   const [refreshTick, setRefreshTick] = useState(0)
   const [copiedId, setCopiedId] = useState('')
@@ -127,50 +131,67 @@ export default function WebClientConfigPage({
   // Load active gateway API keys for convenient selection.
   useEffect(() => {
     let active = true
+    const acceptKeys = (list: GatewayApiKeyConfig[]) => {
+      if (!active) return
+      const usable = list.filter(isKeyActive)
+      setActiveKeys(usable)
+      setSelectedKeyOption((current) => {
+        if (current === CUSTOM_KEY_SENTINEL) return current
+        if (usable.some((entry) => `key:${entry.id}` === current))
+          return current
+        return usable[0] ? `key:${usable[0].id}` : 'dummy'
+      })
+      setKeysLoadedForTick(refreshTick)
+    }
     void window.electronAPI
       .getManagedApiKeys()
-      .then((list) => {
-        if (!active) return
-        const usable = list.filter(isKeyActive)
-        setActiveKeys(usable)
-        setSelectedKeyOption((current) => {
-          if (current === CUSTOM_KEY_SENTINEL) return current
-          if (usable.some((entry) => entry.key === current)) return current
-          return usable[0]?.key ?? 'dummy'
-        })
-      })
-      .catch(() => {
-        if (active) setActiveKeys([])
-      })
+      .then(acceptKeys, () => acceptKeys([]))
     return () => {
       active = false
     }
   }, [refreshTick])
 
-  // Load agent-specific models for Codex and Claude Code.
+  const keysLoading = keysLoadedForTick !== refreshTick
+  const usingCustomKey = selectedKeyOption === CUSTOM_KEY_SENTINEL
+  const selectedKey = activeKeys.find((entry) =>
+    usingCustomKey ?
+      entry.key === customApiKey.trim()
+    : `key:${entry.id}` === selectedKeyOption,
+  )
+  const selectedKeyId = selectedKey?.id
+  const keyRestrictsModels = selectedKey?.allowedModels !== undefined
   const currentAgent = input.agent
+  const modelClient = currentAgent === 'codex' || currentAgent === 'claude'
+  const modelScope = `${currentAgent}:${selectedKeyId ?? ''}:${refreshTick}`
+  const catalog = modelResult?.scope === modelScope ? modelResult.reply : null
+  const models: ClientModelOption[] =
+    catalog && 'data' in catalog ? catalog.data : []
+  const modelError = catalog !== null && 'error' in catalog
+  const modelsLoading = modelClient && (keysLoading || catalog === null)
+  const noModelsForKey =
+    modelClient
+    && Boolean(selectedKeyId)
+    && catalog !== null
+    && !modelError
+    && models.length === 0
+  const modelSelectionUnavailable =
+    modelsLoading || noModelsForKey || (keyRestrictsModels && modelError)
+
   useEffect(() => {
-    if (currentAgent !== 'codex' && currentAgent !== 'claude') {
-      setModels([])
-      setModelError(false)
-      setModelsLoading(false)
+    if (
+      keysLoading
+      || (currentAgent !== 'codex' && currentAgent !== 'claude')
+    ) {
       return
     }
 
     let active = true
-    setModels([])
-    setModelsLoading(true)
-    setModelError(false)
     void window.electronAPI
-      .getClientModels(currentAgent)
+      .getClientModels(currentAgent, selectedKeyId)
       .then((reply) => {
         if (!active) return
-        if ('error' in reply) {
-          setModels([])
-          setModelError(true)
-          return
-        }
-        setModels(reply.data)
+        setModelResult({ scope: modelScope, reply })
+        if ('error' in reply) return
         if (reply.data.length > 0) {
           setInput((current) => {
             if (current.agent !== currentAgent) return current
@@ -196,36 +217,46 @@ export default function WebClientConfigPage({
                 },
               }
             }
-            return { ...current, model: chosen.id }
+            if (!keyRestrictsModels) return { ...current, model: chosen.id }
+
+            const allowedModels = new Set(reply.data.map((model) => model.id))
+            const keepAllowed = (model: string) =>
+              allowedModels.has(model) ? model : ''
+            return {
+              ...current,
+              model: chosen.id,
+              fableModel: keepAllowed(current.fableModel),
+              opusModel: keepAllowed(current.opusModel),
+              sonnetModel: keepAllowed(current.sonnetModel),
+              smallModel: keepAllowed(current.smallModel),
+              reviewModel: keepAllowed(current.reviewModel),
+            }
           })
         }
       })
       .catch(() => {
         if (active) {
-          setModels([])
-          setModelError(true)
+          setModelResult({
+            scope: modelScope,
+            reply: { error: 'modelsFailed' },
+          })
         }
-      })
-      .finally(() => {
-        if (active) setModelsLoading(false)
       })
 
     return () => {
       active = false
     }
-  }, [currentAgent, refreshTick])
+  }, [currentAgent, keyRestrictsModels, keysLoading, modelScope, selectedKeyId])
 
   const effectiveApiKey =
-    selectedKeyOption === CUSTOM_KEY_SENTINEL ? customApiKey : selectedKeyOption
-
-  const effectiveInput = useMemo<WebClientConfigInput>(
-    () => ({ ...input, apiKey: effectiveApiKey }),
-    [input, effectiveApiKey],
-  )
+    usingCustomKey ? customApiKey : (selectedKey?.key ?? 'dummy')
 
   const generated = useMemo(
-    () => generateWebClientConfig(effectiveInput),
-    [effectiveInput],
+    () =>
+      keysLoading || modelSelectionUnavailable ? null : (
+        generateWebClientConfig({ ...input, apiKey: effectiveApiKey })
+      ),
+    [effectiveApiKey, input, keysLoading, modelSelectionUnavailable],
   )
 
   const selectAgent = (next: WebClientAgent) => {
@@ -235,8 +266,7 @@ export default function WebClientConfigPage({
     } catch {
       // Ignore storage failures.
     }
-    setModels([])
-    setModelError(false)
+    setModelResult(null)
     setInput((current) => ({ ...current, agent: next, model: '' }))
   }
 
@@ -378,7 +408,7 @@ export default function WebClientConfigPage({
               >
                 {activeKeys.length > 0 ?
                   activeKeys.map((entry, index) => (
-                    <option key={entry.id} value={entry.key}>
+                    <option key={entry.id} value={`key:${entry.id}`}>
                       {entry.name?.trim()
                         || t('clients.keyNumber', { n: index + 1 })}
                     </option>
@@ -390,7 +420,7 @@ export default function WebClientConfigPage({
               </select>
             </label>
 
-            {selectedKeyOption === CUSTOM_KEY_SENTINEL && (
+            {usingCustomKey && (
               <input
                 type="text"
                 name="web-client-custom-api-key"
@@ -416,6 +446,11 @@ export default function WebClientConfigPage({
       {modelError && (input.agent === 'codex' || input.agent === 'claude') && (
         <p role="alert" className="text-xs text-amber-600 dark:text-amber-400">
           {t('clients.errors.modelsFailed')}
+        </p>
+      )}
+      {noModelsForKey && (
+        <p role="alert" className="text-xs text-amber-600 dark:text-amber-400">
+          {t('clients.noModelsForKey')}
         </p>
       )}
 
@@ -469,6 +504,7 @@ export default function WebClientConfigPage({
                   : <input
                       type="text"
                       aria-label={t('clients.model')}
+                      disabled={modelSelectionUnavailable}
                       placeholder={t('clients.web.manualModelPlaceholder')}
                       autoComplete="off"
                       className={`${fieldClass} font-mono`}
@@ -662,7 +698,11 @@ export default function WebClientConfigPage({
                   ] as const
                 ).map(([fieldKey, labelKey, emptyOptionKey]) => {
                   const fieldModels =
-                    fieldKey === 'reviewModel' && models.length > 0 ?
+                    (
+                      fieldKey === 'reviewModel'
+                      && !keyRestrictsModels
+                      && models.length > 0
+                    ) ?
                       [
                         { id: 'codex-auto-review', name: 'codex-auto-review' },
                         ...models.filter(
@@ -700,6 +740,7 @@ export default function WebClientConfigPage({
                       : <input
                           type="text"
                           aria-label={t(labelKey)}
+                          disabled={modelSelectionUnavailable}
                           placeholder={
                             emptyOptionKey ?
                               t(emptyOptionKey)
@@ -874,7 +915,7 @@ export default function WebClientConfigPage({
             </div>
           </div>
 
-          {generated.files.map((file) => {
+          {generated?.files.map((file) => {
             const displayPath =
               platform === 'powershell' ? file.windowsPath : file.targetPath
             return (
@@ -921,7 +962,7 @@ export default function WebClientConfigPage({
             )
           })}
 
-          {generated.commands.map((block) => {
+          {generated?.commands.map((block) => {
             const script =
               platform === 'powershell' ? block.powershell : block.unix
             return (

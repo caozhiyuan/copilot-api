@@ -244,7 +244,8 @@ describe('WebConsoleLogin and Web Console shell', () => {
     )
   })
 
-  test('renders login screen when unauthenticated and enters dashboard after login', async () => {
+  test('warns on remote HTTP and still allows login after rejecting a stale key', async () => {
+    win.happyDOM.setURL('http://nas.local:4141/console')
     globalThis.fetch = mock(
       async (input: string | URL | Request, init?: RequestInit) => {
         const url = requestUrl(input)
@@ -317,6 +318,7 @@ describe('WebConsoleLogin and Web Console shell', () => {
       '#web-console-admin-key',
     )
     expect(input).not.toBeNull()
+    expect(container.textContent).toContain('Admin API Key in plaintext')
 
     // Sign in with valid key -> enters dashboard.
     await act(async () => {
@@ -329,6 +331,8 @@ describe('WebConsoleLogin and Web Console shell', () => {
     })
     await flush()
     expect(container.textContent).toContain('Web Console')
+    expect(getStoredAdminKey()).toBe('fresh-admin')
+    expect(container.textContent).toContain('Admin API Key in plaintext')
   })
 
   test('boots into Dashboard when Admin Key is stored, hides desktop-only controls, and supports reload + theme/lang + sign out', async () => {

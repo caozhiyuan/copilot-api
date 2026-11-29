@@ -108,8 +108,12 @@ contextBridge.exposeInMainWorld('electronAPI', {
   fetchModels: () => ipcRenderer.invoke('server:fetch-models'),
   getClientIntegrations: (agent?: string) =>
     ipcRenderer.invoke('clients:get-state', agent),
-  getClientModels: (client: string) =>
-    ipcRenderer.invoke('clients:get-models', client),
+  getClientModels: (client: string, apiKeyId?: string) =>
+    ipcRenderer.invoke(
+      'clients:get-models',
+      client,
+      ...(apiKeyId === undefined ? [] : [apiKeyId]),
+    ),
   setupClient: (input: unknown) => ipcRenderer.invoke('clients:setup', input),
   restoreClient: (client: string, revision: string) =>
     ipcRenderer.invoke('clients:restore', client, revision),

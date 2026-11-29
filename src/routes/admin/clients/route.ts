@@ -1,6 +1,20 @@
 import { Hono } from "hono"
 
+import { fromClaudeDiscoveryModelId } from "~/lib/catalog/claude-models"
+import { findEndpointModel } from "~/lib/catalog/models"
+import { parseProviderModelAlias } from "~/lib/catalog/provider-model"
+import {
+  getConfig,
+  getRawProviderConfig,
+  resolveMappedModel,
+} from "~/lib/config"
+import {
+  isApiKeyActive,
+  isApiKeyModelAllowed,
+  normalizeApiKeyRecords,
+} from "~/lib/config/api-key-config"
 import { forwardError } from "~/lib/http/error"
+import type { GatewayApiKeyConfig } from "~/lib/types/api-key"
 import { handleClaudeModels } from "~/routes/models/claude-models"
 import { handleCodexModels } from "~/routes/models/codex-models"
 
@@ -67,6 +81,51 @@ internalClientModelsApp.get("/v1/models", async (c) => {
     : await handleCodexModels(c)
 })
 
+/**
+ * Evaluate whether a catalog model ID advertised to Claude Code or Codex is
+ * permitted by the selected gateway API key's `allowedModels` policy using the
+ * same discovery-ID unwrapping, model-mapping, and provider-alias rules used at
+ * request dispatch time.
+ */
+export function isClientModelAllowedForApiKey(
+  client: "claude" | "codex",
+  modelId: string,
+  apiKey: GatewayApiKeyConfig,
+): boolean {
+  if (apiKey.allowedModels === undefined) return true
+  const unwrapped =
+    client === "claude" ? fromClaudeDiscoveryModelId(modelId) : modelId
+  const mapped = resolveMappedModel(unwrapped)
+  const alias = parseProviderModelAlias(mapped)
+  if (alias) {
+    const providerConfig = getRawProviderConfig(alias.provider)
+    if (providerConfig && providerConfig.enabled !== false) {
+      return isApiKeyModelAllowed(apiKey, alias.model, alias.provider)
+    }
+    if (alias.provider === "github-copilot") {
+      const endpointModel = findEndpointModel(alias.model)
+      return isApiKeyModelAllowed(
+        apiKey,
+        endpointModel?.id ?? alias.model,
+        "github-copilot",
+      )
+    }
+  }
+  const endpointModel = findEndpointModel(mapped)
+  return isApiKeyModelAllowed(
+    apiKey,
+    endpointModel?.id ?? mapped,
+    "github-copilot",
+  )
+}
+
+function findActiveApiKeyById(id: string): GatewayApiKeyConfig | null {
+  const keys = normalizeApiKeyRecords(getConfig().auth?.apiKeyConfigs)
+  const found = keys.find((entry) => entry.id === id)
+  if (!found || !isApiKeyActive(found)) return null
+  return found
+}
+
 export function extractAdminClientModels(
   client: "claude" | "codex",
   payload: unknown,
@@ -122,6 +181,10 @@ clientsAdminRoutes.get("/models", async (c) => {
   }
 
   try {
+    const apiKeyId = c.req.query("apiKeyId")?.trim()
+    const selectedApiKey = apiKeyId ? findActiveApiKeyById(apiKeyId) : null
+    if (apiKeyId && !selectedApiKey) return c.json([])
+
     // Dispatch through an isolated synthetic request so browser headers
     // (Cookie, Origin, Referer, Sec-Fetch-*, browser UA) and admin query
     // parameters (client=...) are never forwarded upstream.
@@ -143,6 +206,14 @@ clientsAdminRoutes.get("/models", async (c) => {
           },
         },
         502,
+      )
+    }
+
+    if (selectedApiKey) {
+      return c.json(
+        models.filter((model) =>
+          isClientModelAllowedForApiKey(client, model.id, selectedApiKey),
+        ),
       )
     }
 

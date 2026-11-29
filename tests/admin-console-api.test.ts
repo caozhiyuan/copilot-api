@@ -561,6 +561,8 @@ describe("admin console APIs", () => {
     const allRes = await app.request("/admin/logs", { headers })
     expect(allRes.status).toBe(200)
     expect(allRes.headers.get("cache-control")).toBe("no-store")
+    const instanceId = allRes.headers.get("x-gateway-instance-id")
+    expect(instanceId).toBeTruthy()
     const allLogs = (await allRes.json()) as Array<{
       sequence: number
       text: string
@@ -580,6 +582,7 @@ describe("admin console APIs", () => {
 
     const sinceRes = await app.request("/admin/logs?since=1", { headers })
     expect(sinceRes.status).toBe(200)
+    expect(sinceRes.headers.get("x-gateway-instance-id")).toBe(instanceId)
     const sinceLogs = (await sinceRes.json()) as Array<{ sequence: number }>
     expect(sinceLogs.every((entry) => entry.sequence > 1)).toBe(true)
 
@@ -588,6 +591,7 @@ describe("admin console APIs", () => {
       headers,
     })
     expect(clearRes.status).toBe(200)
+    expect(clearRes.headers.get("x-gateway-instance-id")).toBe(instanceId)
     const cleared = (await clearRes.json()) as { watermark: number }
     expect(cleared.watermark).toBeGreaterThanOrEqual(2)
     expect(getGatewayLogs()).toEqual([])
@@ -618,6 +622,11 @@ describe("admin console APIs", () => {
           && entry.text.includes("boom"),
       ),
     ).toBe(true)
+
+    resetGatewayLogsForTest()
+    const restarted = await app.request("/admin/logs", { headers })
+    expect(restarted.headers.get("x-gateway-instance-id")).not.toBe(instanceId)
+    expect(await restarted.json()).toEqual([])
   })
 
   test("allows /admin/models with Admin Key even when client keys are enabled", async () => {

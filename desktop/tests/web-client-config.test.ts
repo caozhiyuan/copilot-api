@@ -91,11 +91,17 @@ describe('web-client-config helpers and escaping', () => {
     expect(toml.content).toContain('prevent_idle_sleep = false')
 
     expect(result.commands).toHaveLength(2)
-    expect(result.commands[0].unix).toBe(
+    expect(result.commands[0].unix).toContain(
       "export GITHUB_COPILOT_API_KEY='sk-o'\\''brien'",
+    )
+    expect(result.commands[0].unix).toContain(
+      "export COPILOT_API_BASE_URL='http://nas.local:4141'",
     )
     expect(result.commands[0].powershell).toContain(
       "$env:GITHUB_COPILOT_API_KEY = 'sk-o''brien'",
+    )
+    expect(result.commands[0].powershell).toContain(
+      "$env:COPILOT_API_BASE_URL = 'http://nas.local:4141'",
     )
     expect(result.commands[1].kind).toBe('installSkills')
     expect(result.commands[1].unix).toContain('--agent codex')
@@ -134,16 +140,29 @@ describe('web-client-config helpers and escaping', () => {
     expect(parsed.env.CLAUDE_CODE_USE_VERTEX).toBe('0')
 
     expect(result.commands.map((c) => c.kind)).toEqual([
+      'envVars',
       'claudePlugins',
       'installSkills',
     ])
     expect(result.commands[0].unix).toContain(
-      'claude plugin install agent-inject@copilot-api-marketplace --scope user',
+      "export COPILOT_API_BASE_URL='http://10.0.0.2:4141'",
     )
     expect(result.commands[0].unix).toContain(
+      "export GITHUB_COPILOT_API_KEY='sk-claude'",
+    )
+    expect(result.commands[0].powershell).toContain(
+      "$env:COPILOT_API_BASE_URL = 'http://10.0.0.2:4141'",
+    )
+    expect(result.commands[0].powershell).toContain(
+      "$env:GITHUB_COPILOT_API_KEY = 'sk-claude'",
+    )
+    expect(result.commands[1].unix).toContain(
+      'claude plugin install agent-inject@copilot-api-marketplace --scope user',
+    )
+    expect(result.commands[1].unix).toContain(
       'claude plugin install tool-search@copilot-api-marketplace --scope user',
     )
-    expect(result.commands[1].unix).toContain('--agent claude-code')
+    expect(result.commands[2].unix).toContain('--agent claude-code')
 
     // Without review model or plugins, omits CLAUDE_CODE_AUTO_MODE_MODEL and plugin block.
     const minimal = generateWebClientConfig({
@@ -157,7 +176,10 @@ describe('web-client-config helpers and escaping', () => {
     }
     expect(minParsed.env.CLAUDE_CODE_AUTO_MODE_MODEL).toBeUndefined()
     expect(minParsed.env.ENABLE_TOOL_SEARCH).toBe('false')
-    expect(minimal.commands.map((c) => c.kind)).toEqual(['installSkills'])
+    expect(minimal.commands.map((c) => c.kind)).toEqual([
+      'envVars',
+      'installSkills',
+    ])
   })
 
   test('generates OpenCode, DeepSeek Harness, and AGY CLI configs', () => {

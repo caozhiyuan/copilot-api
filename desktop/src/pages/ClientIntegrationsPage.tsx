@@ -85,10 +85,12 @@ export default function ClientIntegrationsPage({
   )
   const [state, setState] = useState<ClientIntegrationsState>()
   const [apiKey, setApiKey] = useState('dummy')
-  const [models, setModels] = useState<ClientModelOption[]>([])
+  const [modelResult, setModelResult] = useState<{
+    scope: string
+    reply: ClientIntegrationReply<ClientModelOption[]>
+  }>()
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
-  const [modelError, setModelError] = useState(false)
   const [refresh, setRefresh] = useState(0)
   const displayState = state ?? {
     baseUrl: initialBaseUrl,
@@ -100,13 +102,27 @@ export default function ClientIntegrationsPage({
     loading ? 'checking'
     : state ? undefined
     : 'error'
+  const modelClient = agent === 'claude' || agent === 'codex'
+  const restrictedKeyId =
+    modelClient ?
+      state?.restrictedKeys?.find((entry) => entry.key === apiKey)?.id
+    : undefined
+  const canLoadModels = modelClient && serverRunning
+  const modelScope = `${agent}:${restrictedKeyId ?? ''}:${refresh}`
+  const catalog =
+    canLoadModels && modelResult?.scope === modelScope ?
+      modelResult.reply
+    : undefined
+  const models = catalog && 'data' in catalog ? catalog.data : []
+  const modelError = catalog && 'error' in catalog
+  const noModelsForKey =
+    restrictedKeyId && catalog && !modelError && models.length === 0
 
   useEffect(() => {
     let active = true
     setLoading(true)
     setError('')
-    setModelError(false)
-    setModels([])
+    setModelResult(undefined)
     void window.electronAPI
       .getClientIntegrations(agent)
       .then((reply) => {
@@ -124,30 +140,41 @@ export default function ClientIntegrationsPage({
       .finally(() => {
         if (active) setLoading(false)
       })
-    if (serverRunning && (agent === 'claude' || agent === 'codex')) {
-      void window.electronAPI
-        .getClientModels(agent)
-        .then((reply) => {
-          const value = unwrap(reply)
-          if (active) setModels(value)
-        })
-        .catch(() => {
-          if (active) setModelError(true)
-        })
-    }
     return () => {
       active = false
     }
   }, [agent, serverRunning, refresh])
+
+  useEffect(() => {
+    if (!canLoadModels || (agent !== 'claude' && agent !== 'codex')) return
+    let active = true
+    const request =
+      restrictedKeyId ?
+        window.electronAPI.getClientModels(agent, restrictedKeyId)
+      : window.electronAPI.getClientModels(agent)
+    void request
+      .then((reply) => {
+        if (active) setModelResult({ scope: modelScope, reply })
+      })
+      .catch(() => {
+        if (active)
+          setModelResult({
+            scope: modelScope,
+            reply: { error: 'modelsFailed' },
+          })
+      })
+    return () => {
+      active = false
+    }
+  }, [agent, canLoadModels, modelScope, restrictedKeyId])
 
   const selectAgent = (next: ClientAgent) => {
     if (next === agent) return
     setAgent(next)
     window.localStorage.setItem(agentPreferenceKey, next)
     setState(undefined)
-    setModels([])
+    setModelResult(undefined)
     setError('')
-    setModelError(false)
     setLoading(true)
   }
   const selectedStatus = displayState.clients.find(
@@ -215,6 +242,7 @@ export default function ClientIntegrationsPage({
           <label className="text-xs text-ink-soft">
             {t('clients.apiKey')}
             <select
+              aria-label={t('clients.apiKey')}
               className={fieldClass}
               value={apiKey}
               disabled={!!checkState}
@@ -251,6 +279,14 @@ export default function ClientIntegrationsPage({
             {t('clients.errors.modelsFailed')}
           </p>
         )}
+        {noModelsForKey && (
+          <p
+            role="alert"
+            className="text-xs text-amber-600 dark:text-amber-400"
+          >
+            {t('clients.noModelsForKey')}
+          </p>
+        )}
         {selectedStatus && (
           <ClientCard
             key={agent}
@@ -258,6 +294,7 @@ export default function ClientIntegrationsPage({
             checkState={checkState}
             apiKey={apiKey}
             models={models}
+            restrictModels={restrictedKeyId !== undefined}
             profiles={displayState.harnessProfiles}
             onUpdate={updateStatus}
             t={t}
@@ -273,6 +310,7 @@ function ClientCard({
   checkState,
   apiKey,
   models,
+  restrictModels,
   profiles,
   onUpdate,
   t,
@@ -281,6 +319,7 @@ function ClientCard({
   checkState: ClientCheckState
   apiKey: string
   models: ClientModelOption[]
+  restrictModels: boolean
   profiles: string[]
   onUpdate: (status: ClientIntegrationStatus) => void
   t: Translate
@@ -314,8 +353,12 @@ function ClientCard({
   const [preventIdleSleep, setPreventIdleSleep] = useState(
     status.codex?.preventIdleSleep ?? CODEX_CLIENT_DEFAULTS.preventIdleSleep,
   )
+  const permittedModel = (value: string) =>
+    !restrictModels || models.some((item) => item.id === value) ? value : ''
+  const selectedModel =
+    permittedModel(model) || (restrictModels ? (models[0]?.id ?? '') : '')
   const advertisedEfforts =
-    models.find((item) => item.id === model)?.reasoningEfforts ?? []
+    models.find((item) => item.id === selectedModel)?.reasoningEfforts ?? []
   const effortChoices: readonly string[] =
     advertisedEfforts.length ? advertisedEfforts : CODEX_REASONING_EFFORTS
   const maximumEffort =
@@ -419,12 +462,12 @@ function ClientCard({
             revision: status.revision,
             apiKey,
             profile: status.client === 'harness' ? profile : undefined,
-            model,
-            fableModel,
-            opusModel,
-            sonnetModel,
-            smallModel,
-            reviewModel,
+            model: selectedModel,
+            fableModel: permittedModel(fableModel),
+            opusModel: permittedModel(opusModel),
+            sonnetModel: permittedModel(sonnetModel),
+            smallModel: permittedModel(smallModel),
+            reviewModel: permittedModel(reviewModel),
             nativeToolSearch,
             agentContext,
             plugins,
@@ -530,10 +573,15 @@ function ClientCard({
                 status.client === 'codex' ? 'grid gap-4 sm:grid-cols-2' : ''
               }
             >
-              {chooseOption(t('clients.model'), model, (value) => {
-                setModel(value)
-                if (status.client === 'codex') setReasoningEffort('')
-              })}
+              {chooseOption(
+                t('clients.model'),
+                selectedModel,
+                (value) => {
+                  setModel(value)
+                  if (status.client === 'codex') setReasoningEffort('')
+                },
+                restrictModels ? null : t('clients.chooseModel'),
+              )}
               {status.client === 'codex'
                 && chooseOption(
                   t('clients.reasoningEffort'),
@@ -548,38 +596,42 @@ function ClientCard({
                 <div className="grid gap-4 sm:grid-cols-2">
                   {chooseOption(
                     t('clients.fableModel'),
-                    fableModel,
+                    permittedModel(fableModel),
                     setFableModel,
                     t('clients.sameModel'),
                   )}
                   {chooseOption(
                     t('clients.opusModel'),
-                    opusModel,
+                    permittedModel(opusModel),
                     setOpusModel,
                     t('clients.sameModel'),
                   )}
                   {chooseOption(
                     t('clients.sonnetModel'),
-                    sonnetModel,
+                    permittedModel(sonnetModel),
                     setSonnetModel,
                     t('clients.sameModel'),
                   )}
                   {chooseOption(
                     t('clients.smallModel'),
-                    smallModel,
+                    permittedModel(smallModel),
                     setSmallModel,
                     t('clients.sameModel'),
                   )}
                 </div>
                 {chooseOption(
                   t('clients.reviewModel'),
-                  reviewModel,
+                  permittedModel(reviewModel),
                   setReviewModel,
                   t('clients.clientDefault'),
-                  [
-                    { id: 'codex-auto-review', name: 'codex-auto-review' },
-                    ...models.filter((item) => item.id !== 'codex-auto-review'),
-                  ],
+                  restrictModels ? models : (
+                    [
+                      { id: 'codex-auto-review', name: 'codex-auto-review' },
+                      ...models.filter(
+                        (item) => item.id !== 'codex-auto-review',
+                      ),
+                    ]
+                  ),
                 )}
               </>
             )}
@@ -761,7 +813,7 @@ function ClientCard({
             busy
             || !!checkState
             || ((status.client === 'claude' || status.client === 'codex')
-              && !model)
+              && !selectedModel)
             || (status.client === 'harness' && !/^[\w-]{1,80}$/.test(profile))
             || status.state === 'error'
           }

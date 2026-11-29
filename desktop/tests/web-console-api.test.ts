@@ -1,4 +1,12 @@
-import { afterEach, beforeEach, describe, expect, mock, test } from 'bun:test'
+import {
+  afterEach,
+  beforeEach,
+  describe,
+  expect,
+  mock,
+  spyOn,
+  test,
+} from 'bun:test'
 import { createTestDom } from './helpers/dom'
 
 import { createDefaultSettings } from '../shared/default-settings'
@@ -17,11 +25,13 @@ import {
   createWebElectronAPI,
   getStoredAdminKey,
   installWebElectronAPI,
+  isRemoteHttpConsole,
   onWebUnauthorized,
   reloadGatewayConfig,
   setStoredAdminKey,
   verifyAdminKey,
 } from '../src/lib/web-api'
+import type { ServerLogRecord } from '../src/types/ipc'
 
 let cleanupDom: () => Promise<void>
 const originalFetch = globalThis.fetch
@@ -52,6 +62,25 @@ afterEach(async () => {
 })
 
 describe('runtime-mode and web-api bridge', () => {
+  test('warns only for non-loopback HTTP console URLs', () => {
+    for (const url of [
+      'http://nas.local/console',
+      'http://192.168.1.5/console',
+    ]) {
+      expect(isRemoteHttpConsole(new URL(url))).toBe(true)
+    }
+    for (const url of [
+      'https://nas.local/console',
+      'http://localhost/console',
+      'http://localhost./console',
+      'http://127.2.0.1/console',
+      'http://[::1]/console',
+      'http://[::ffff:127.0.0.1]/console',
+    ]) {
+      expect(isRemoteHttpConsole(new URL(url))).toBe(false)
+    }
+  })
+
   test('reports desktop vs web runtime capabilities', () => {
     expect(isWebConsoleMode()).toBe(false)
     expect(getRuntimeCapabilities()).toEqual({
@@ -217,7 +246,8 @@ describe('runtime-mode and web-api bridge', () => {
           ])
         }
         if (
-          url === '/admin/clients/models?client=codex&client_version=0.166.0'
+          url
+          === '/admin/clients/models?client=codex&client_version=0.166.0&apiKeyId=k1'
         ) {
           return jsonResponse([
             {
@@ -324,7 +354,7 @@ describe('runtime-mode and web-api bridge', () => {
     expect(await api.getClientModels('claude')).toEqual({
       data: [{ id: 'claude-sonnet-4-6', name: 'Claude Sonnet 4.6' }],
     })
-    expect(await api.getClientModels('codex')).toEqual({
+    expect(await api.getClientModels('codex', ' k1 ')).toEqual({
       data: [
         { id: 'gpt-5.4', name: 'GPT-5.4', reasoningEfforts: ['high', 'max'] },
       ],
@@ -342,6 +372,84 @@ describe('runtime-mode and web-api bridge', () => {
     expect(getStoredAdminKey()).toBe('')
 
     expect(calls.every((entry) => entry.key === 'admin-token')).toBe(true)
+  })
+
+  test('resumes log polling after restart and keeps new logs above the previous clear watermark', async () => {
+    setStoredAdminKey('admin-token')
+    let instanceId = 'first-instance'
+    let entries: ServerLogRecord[] = [
+      {
+        sequence: 6,
+        text: '[2026-11-29T09:07:58.323Z] [DEBUG] before restart',
+      },
+    ]
+    let watermark = 6
+    const urls: string[] = []
+    globalThis.fetch = mock(
+      async (input: string | URL | Request, init?: RequestInit) => {
+        const url = requestUrl(input)
+        urls.push(url)
+        const since = Number(
+          new URL(url, 'http://localhost').searchParams.get('since'),
+        )
+        const payload =
+          init?.method === 'DELETE' ?
+            { watermark }
+          : entries.filter((entry) => entry.sequence > since)
+        if (init?.method === 'DELETE') entries = []
+        return Response.json(payload, {
+          headers: { 'x-gateway-instance-id': instanceId },
+        })
+      },
+    ) as unknown as typeof fetch
+
+    let tick: (() => void) | undefined
+    const timer = spyOn(globalThis, 'setInterval').mockImplementation(((
+      callback: unknown,
+    ) => {
+      if (typeof callback === 'function') tick = callback as () => void
+      return setTimeout(() => {}, 0)
+    }) as typeof setInterval)
+    const api = createWebElectronAPI()
+    const startup = Promise.withResolvers<ServerLogRecord>()
+    const unsubscribe = api.onServerLog(startup.resolve)
+    const timezone = spyOn(Date.prototype, 'getTimezoneOffset').mockReturnValue(
+      -480,
+    )
+    try {
+      expect(await api.getLogs()).toEqual([
+        {
+          sequence: 6,
+          text: '[2026-11-29 17:07:58.323] [DEBUG] before restart',
+        },
+      ])
+      expect(await api.clearLogs()).toBe(6)
+
+      instanceId = 'second-instance'
+      entries = [
+        {
+          sequence: 1,
+          text: '[2026-11-29T17:07:58.323Z] [INFO] after restart',
+        },
+      ]
+      watermark = 1
+      tick?.()
+      const firstLog = {
+        sequence: 7,
+        text: '[2026-11-30 01:07:58.323] [INFO] after restart',
+      }
+      expect(await startup.promise).toEqual(firstLog)
+      expect(urls.slice(-2)).toEqual([
+        '/admin/logs?since=6',
+        '/admin/logs?since=0',
+      ])
+      expect(await api.getLogs()).toEqual([firstLog])
+      expect(await api.clearLogs()).toBe(7)
+    } finally {
+      unsubscribe()
+      timer.mockRestore()
+      timezone.mockRestore()
+    }
   })
 
   test('installWebElectronAPI populates window.electronAPI when absent', () => {

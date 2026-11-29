@@ -29,6 +29,7 @@ import {
   CODEX_SANDBOX_MODES,
   CODEX_WEB_SEARCH_MODES,
   type ClientId,
+  type ClientIntegrationsState,
   type ClientIntegrationStatus,
   type ClientModelOption,
   type ClientPlugin,
@@ -44,6 +45,13 @@ const modelSchema = z
   .max(500)
   .regex(/^[^\r\n\0]*$/)
 const reasoningEffortSchema = modelSchema.trim().min(1)
+const adminClientModelsSchema = z.array(
+  z.object({
+    id: z.string(),
+    name: z.string(),
+    reasoningEfforts: z.array(reasoningEffortSchema).optional(),
+  }),
+)
 const setupSchema = z
   .object({
     client: clientSchema,
@@ -171,7 +179,10 @@ export default {
 export interface ClientIntegrationOptions {
   dataDir: string
   resourceDir: string
-  getGateway: () => Promise<{ baseUrl: string; apiKeys: string[] }>
+  getGateway: () => Promise<
+    Pick<ClientIntegrationsState, 'baseUrl' | 'apiKeys' | 'restrictedKeys'>
+  >
+  getAdminHeaders?: () => Promise<Record<string, string> | undefined>
   homeDir?: string
   env?: NodeJS.ProcessEnv
   platform?: NodeJS.Platform
@@ -654,10 +665,39 @@ export function createClientIntegrations(options: ClientIntegrationOptions) {
         harnessProfiles: [...new Set(harnessProfiles)].sort(),
       }
     },
-    async getModels(clientInput: unknown): Promise<ClientModelOption[]> {
+    async getModels(
+      clientInput: unknown,
+      apiKeyIdInput?: unknown,
+    ): Promise<ClientModelOption[]> {
       const client = z.enum(['claude', 'codex']).parse(clientInput)
+      const apiKeyId = z
+        .string()
+        .regex(/^[\w-]{1,128}$/u)
+        .optional()
+        .parse(apiKeyIdInput)
       const { baseUrl, apiKeys } = await options.getGateway()
-      const response = await (options.fetch ?? fetch)(`${baseUrl}/v1/models`, {
+      const fetchModels = options.fetch ?? fetch
+      const signal = AbortSignal.timeout(15_000)
+      if (apiKeyId) {
+        const headers = await options.getAdminHeaders?.()
+        if (!headers) throw new Error('modelsFailed')
+        const params = new URLSearchParams({ client, apiKeyId })
+        if (client === 'codex') params.set('client_version', '0.160.0')
+        const response = await fetchModels(
+          `${baseUrl}/admin/clients/models?${params}`,
+          {
+            headers,
+            signal,
+            redirect: 'error',
+          },
+        )
+        if (!response.ok) throw new Error('modelsFailed')
+        const models = adminClientModelsSchema.safeParse(await response.json())
+        if (!models.success) throw new Error('modelsFailed')
+        return models.data
+      }
+
+      const response = await fetchModels(`${baseUrl}/v1/models`, {
         headers: {
           'x-api-key': apiKeys[0] ?? 'dummy',
           'user-agent':
@@ -665,7 +705,7 @@ export function createClientIntegrations(options: ClientIntegrationOptions) {
               'claude-code/copilot-api-desktop'
             : 'codex-cli/0.160.0 (copilot-api-desktop)',
         },
-        signal: AbortSignal.timeout(15_000),
+        signal,
       })
       if (!response.ok) throw new Error('modelsFailed')
       const body = record(await response.json())

@@ -1,15 +1,22 @@
 import consola, { type ConsolaReporter } from "consola"
+import crypto from "node:crypto"
 
 export const MAX_GATEWAY_LOG_ENTRIES = 2_000
+export const GATEWAY_INSTANCE_HEADER = "X-Gateway-Instance-Id"
 
 export interface GatewayLogRecord {
   sequence: number
   text: string
 }
 
+let instanceId: string = crypto.randomUUID()
 let nextSequence = 0
 const gatewayLogs: Array<GatewayLogRecord> = []
 let reporterAttached = false
+
+export function getGatewayLogInstanceId(): string {
+  return instanceId
+}
 
 const ANSI_ESCAPE_RE = new RegExp(
   `${String.fromCharCode(27)}\\[[0-9;?]*[ -/]*[@-~]`,
@@ -55,6 +62,7 @@ export function clearGatewayLogs(): number {
 }
 
 export function resetGatewayLogsForTest(): void {
+  instanceId = crypto.randomUUID()
   nextSequence = 0
   gatewayLogs.length = 0
 }

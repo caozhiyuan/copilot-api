@@ -421,6 +421,7 @@ declare global {
       ) => Promise<ClientIntegrationReply<ClientIntegrationsState>>
       getClientModels: (
         client: 'claude' | 'codex',
+        apiKeyId?: string,
       ) => Promise<ClientIntegrationReply<ClientModelOption[]>>
       setupClient: (
         input: ClientSetupInput,

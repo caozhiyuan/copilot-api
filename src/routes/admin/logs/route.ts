@@ -1,6 +1,11 @@
 import { Hono } from "hono"
 
-import { clearGatewayLogs, getGatewayLogs } from "~/lib/logs/server-log-buffer"
+import {
+  clearGatewayLogs,
+  GATEWAY_INSTANCE_HEADER,
+  getGatewayLogInstanceId,
+  getGatewayLogs,
+} from "~/lib/logs/server-log-buffer"
 
 export const logsAdminRoutes = new Hono()
 
@@ -10,9 +15,11 @@ logsAdminRoutes.get("/", (c) => {
     sinceParam !== undefined && /^\d+$/.test(sinceParam) ?
       Number.parseInt(sinceParam, 10)
     : 0
+  c.header(GATEWAY_INSTANCE_HEADER, getGatewayLogInstanceId())
   return c.json(getGatewayLogs(since))
 })
 
 logsAdminRoutes.delete("/", (c) => {
+  c.header(GATEWAY_INSTANCE_HEADER, getGatewayLogInstanceId())
   return c.json({ watermark: clearGatewayLogs() })
 })

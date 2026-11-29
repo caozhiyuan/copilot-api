@@ -1250,6 +1250,36 @@ describe('client setup and restore', () => {
       { id: 'codex/empty', name: 'codex/empty' },
     ])
   })
+  test('loads the catalog for a restricted gateway key through the admin endpoint', async () => {
+    const allowed = [
+      { id: 'codex/mini', name: 'Mini', reasoningEfforts: ['high'] },
+    ]
+    const fetchModels = mock((_url: unknown, _options?: RequestInit) =>
+      Promise.resolve(Response.json(allowed)),
+    )
+    const manager = fixture({
+      fetch: fetchModels as unknown as typeof fetch,
+      getAdminHeaders: () => Promise.resolve({ 'x-api-key': 'test-admin' }),
+    })
+    expect(await manager.getModels('codex', 'team')).toEqual(allowed)
+    const [url, options] = fetchModels.mock.calls[0]
+    expect(url).toBe(
+      `${gateway.baseUrl}/admin/clients/models?client=codex&apiKeyId=team&client_version=0.160.0`,
+    )
+    expect(recordHeaders(options).get('x-api-key')).toBe('test-admin')
+    expect(options?.redirect).toBe('error')
+    fetchModels.mockResolvedValueOnce(new Response(null, { status: 503 }))
+    await expect(manager.getModels('claude', 'team')).rejects.toThrow(
+      'modelsFailed',
+    )
+    fetchModels.mockResolvedValueOnce(Response.json({ models: allowed }))
+    await expect(manager.getModels('claude', 'team')).rejects.toThrow(
+      'modelsFailed',
+    )
+    await expect(fixture().getModels('claude', 'team')).rejects.toThrow(
+      'modelsFailed',
+    )
+  })
 })
 function recordHeaders(options?: RequestInit) {
   return new Headers(options?.headers)

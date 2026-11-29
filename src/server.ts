@@ -1,5 +1,8 @@
 import { apiKeyPolicyMiddleware } from "./lib/auth/api-key-policy"
-import { appendGatewayLog } from "./lib/logs/server-log-buffer"
+import {
+  appendGatewayLog,
+  GATEWAY_INSTANCE_HEADER,
+} from "./lib/logs/server-log-buffer"
 import { apiKeyAdminRoutes } from "./routes/admin/api-keys/route"
 import { clientsAdminRoutes } from "./routes/admin/clients/route"
 import { logsAdminRoutes } from "./routes/admin/logs/route"
@@ -98,7 +101,7 @@ export function createServer(options: CreateServerOptions = {}): Hono {
   server.use(
     cors({
       ...(networkExposed ? { origin: resolveSameOriginCorsOrigin } : {}),
-      exposeHeaders: ["X-API-Key-Usage-Isolated"],
+      exposeHeaders: ["X-API-Key-Usage-Isolated", GATEWAY_INSTANCE_HEADER],
     }),
   )
   server.use(

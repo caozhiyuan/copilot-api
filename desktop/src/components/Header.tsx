@@ -12,7 +12,7 @@ import WindowControls from './WindowControls'
 import { useLanguage } from '../contexts/LanguageContext'
 import { useTheme } from '../contexts/ThemeContext'
 import { getRuntimeCapabilities } from '../lib/runtime-mode'
-import { reloadGatewayConfig } from '../lib/web-api'
+import { isRemoteHttpConsole, reloadGatewayConfig } from '../lib/web-api'
 import { resolveLanguage } from '../locales'
 
 const SettingsModal = lazy(() => import('./SettingsModal'))
@@ -229,18 +229,28 @@ export default function Header({
 
   if (capabilities.isWeb) {
     return (
-      <div className="flex shrink-0 items-center border-b border-line-soft bg-surface h-12 px-4">
-        <div className="flex items-center gap-2.5">
-          <div className="w-6 h-6 bg-brand rounded-md flex items-center justify-center">
-            <span className="text-white text-[9px] font-bold">CA</span>
+      <>
+        <div className="flex shrink-0 items-center border-b border-line-soft bg-surface h-12 px-4">
+          <div className="flex items-center gap-2.5">
+            <div className="w-6 h-6 bg-brand rounded-md flex items-center justify-center">
+              <span className="text-white text-[9px] font-bold">CA</span>
+            </div>
+            <span className="text-sm font-bold text-ink">Copilot API</span>
+            <span className="rounded-full border border-line bg-sunken px-2 py-0.5 text-[11px] font-medium text-ink-soft">
+              {t('webConsole.badge')}
+            </span>
           </div>
-          <span className="text-sm font-bold text-ink">Copilot API</span>
-          <span className="rounded-full border border-line bg-sunken px-2 py-0.5 text-[11px] font-medium text-ink-soft">
-            {t('webConsole.badge')}
-          </span>
+          <WebHeaderActions onSignOut={onSignOut} />
         </div>
-        <WebHeaderActions onSignOut={onSignOut} />
-      </div>
+        {isRemoteHttpConsole() && (
+          <p
+            role="status"
+            className="shrink-0 bg-amber-50 px-4 py-2 text-xs text-amber-800 dark:bg-amber-500/15 dark:text-amber-300"
+          >
+            {t('webConsole.insecureOrigin')}
+          </p>
+        )}
+      </>
     )
   }
 

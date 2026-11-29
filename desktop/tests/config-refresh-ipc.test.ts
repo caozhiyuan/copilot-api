@@ -1432,6 +1432,7 @@ describe('desktop client integration IPC', () => {
     if (!preloadApi) throw new Error('Preload bridge was not exposed')
     await preloadApi.getClientIntegrations('claude')
     await preloadApi.getClientModels('claude')
+    await preloadApi.getClientModels('codex', 'team-key-id')
     const input = {
       client: 'claude' as const,
       revision: 'revision',
@@ -1458,6 +1459,11 @@ describe('desktop client integration IPC', () => {
     await preloadApi.setupClient(harnessInput)
     expect(rendererInvoke).toHaveBeenCalledWith('clients:get-state', 'claude')
     expect(rendererInvoke).toHaveBeenCalledWith('clients:get-models', 'claude')
+    expect(rendererInvoke).toHaveBeenCalledWith(
+      'clients:get-models',
+      'codex',
+      'team-key-id',
+    )
     expect(rendererInvoke).toHaveBeenCalledWith('clients:setup', input)
     expect(rendererInvoke).toHaveBeenCalledWith(
       'clients:restore',
@@ -1468,6 +1474,10 @@ describe('desktop client integration IPC', () => {
     expect(rendererInvoke).toHaveBeenCalledWith('clients:setup', harnessInput)
   })
   test('uses the actual running or saved gateway address and never supplies the admin key', async () => {
+    spyOn(serverAuth, 'readManagedApiKeys').mockReturnValue([
+      { id: 'model-restricted', key: 'old-api', allowedModels: ['codex/mini'] },
+      { id: 'disabled', key: 'disabled-key', enabled: false },
+    ])
     const runningState = (await invoke('clients:get-state', 'opencode')) as {
       data: {
         baseUrl: string
@@ -1478,6 +1488,10 @@ describe('desktop client integration IPC', () => {
     }
     expect(runningState.data.baseUrl).toBe('http://127.0.0.1:4141')
     expect(runningState.data.apiKeys).toEqual(['old-api'])
+    expect(runningState.data).toHaveProperty('restrictedKeys', [
+      { id: 'model-restricted', key: 'old-api' },
+    ])
+    expect(runningState.data).not.toHaveProperty('adminApiKey')
     expect(runningState.data.clients.map((item) => item.client)).toEqual([
       'opencode',
     ])

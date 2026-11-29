@@ -173,6 +173,30 @@ function buildSkillsCommand(agentFlag: 'codex' | 'claude-code'): string {
   return `npx -y skills@latest add "${SKILLS_REPO_URL}" --global --agent ${agentFlag} --copy --yes --skill copilot-api-web-search copilot-api-imagegen copilot-api-videogen`
 }
 
+function buildSkillsEnvBlock(
+  id: string,
+  baseUrl: string,
+  apiKey: string,
+): GeneratedCommandBlock {
+  const variables = [
+    ['COPILOT_API_BASE_URL', baseUrl],
+    ['GITHUB_COPILOT_API_KEY', apiKey],
+  ]
+  return {
+    id,
+    kind: 'envVars',
+    unix: variables
+      .map(([name, value]) => `export ${name}=${quoteShellSingle(value)}`)
+      .join('\n'),
+    powershell: variables
+      .flatMap(([name, value]) => [
+        `$env:${name} = ${quotePowerShellSingle(value)}`,
+        `[Environment]::SetEnvironmentVariable('${name}', ${quotePowerShellSingle(value)}, 'User')`,
+      ])
+      .join('\n'),
+  }
+}
+
 function buildCodexConfig(
   input: WebClientConfigInput,
   baseUrl: string,
@@ -240,15 +264,7 @@ function buildCodexConfig(
       },
     ],
     commands: [
-      {
-        id: 'codex-env',
-        kind: 'envVars',
-        unix: `export GITHUB_COPILOT_API_KEY=${quoteShellSingle(apiKey)}`,
-        powershell: [
-          `$env:GITHUB_COPILOT_API_KEY = ${quotePowerShellSingle(apiKey)}`,
-          `[Environment]::SetEnvironmentVariable('GITHUB_COPILOT_API_KEY', ${quotePowerShellSingle(apiKey)}, 'User')`,
-        ].join('\n'),
-      },
+      buildSkillsEnvBlock('codex-env', baseUrl, apiKey),
       {
         id: 'codex-skills',
         kind: 'installSkills',
@@ -289,7 +305,7 @@ function buildClaudeConfig(
 
   const settingsJson = `${JSON.stringify({ model: main, env }, null, 2)}\n`
 
-  const commands: GeneratedCommandBlock[] = []
+  const commands = [buildSkillsEnvBlock('claude-env', baseUrl, apiKey)]
   if (input.claudePlugins.length > 0) {
     const pluginCmds = [
       `claude plugin marketplace add ${CLAUDE_MARKETPLACE_URL} --scope user`,

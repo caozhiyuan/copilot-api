@@ -520,6 +520,62 @@ describe('client integration page', () => {
     expect(readState.mock.calls.at(-1)?.[0]).toBe('opencode')
     expect(getModels).toHaveBeenCalledTimes(1)
   })
+  test('uses the allowed models for a restricted key and prevents writing a config without one', async () => {
+    state.apiKeys.push('team-key', 'no-models-key')
+    state.restrictedKeys = [
+      { id: 'team', key: 'team-key' },
+      { id: 'none', key: 'no-models-key' },
+    ]
+    const claude = state.clients.find((client) => client.client === 'claude')!
+    claude.model = 'codex/my-claude-gpt[1m]'
+    claude.opusModel = claude.model
+    claude.reviewModel = 'codex-auto-review'
+    getModels.mockImplementation((_agent, id) =>
+      Promise.resolve({
+        data:
+          id === 'none' ?
+            []
+          : [
+              { id: 'my-claude-small[1m]', name: 'Small' },
+              ...(id ? [] : [{ id: claude.model, name: 'Large' }]),
+            ],
+      }),
+    )
+    await render(true, undefined, 'claude')
+    const keyPicker = dom.container.querySelector<HTMLSelectElement>(
+      'select[aria-label="Gateway API key"]',
+    )!
+    const chooseKey = (key: string) =>
+      act(async () => {
+        keyPicker.value = key
+        keyPicker.dispatchEvent(new Event('change', { bubbles: true }))
+      })
+    await chooseKey('team-key')
+    expect(getModels).toHaveBeenLastCalledWith('claude', 'team')
+    const clientCard = card('claude')
+    const modelPicker = clientCard.querySelector<HTMLSelectElement>(
+      'select[aria-label="Claude Code: Default model"]',
+    )!
+    expect([...modelPicker.options].map((option) => option.value)).toEqual([
+      'my-claude-small[1m]',
+    ])
+    expect(clientCard.textContent).not.toContain('codex-auto-review')
+    await click(clientCard, 'Configure client')
+    expect(setup.mock.calls.at(-1)?.[0]).toMatchObject({
+      apiKey: 'team-key',
+      model: 'my-claude-small[1m]',
+      opusModel: '',
+      reviewModel: '',
+    })
+
+    await chooseKey('no-models-key')
+    expect(getModels).toHaveBeenLastCalledWith('claude', 'none')
+    expect(dom.container.textContent).toContain(
+      'No models are available for this API key',
+    )
+    expect(button(clientCard, 'Update configuration').disabled).toBe(true)
+  })
+
   test('requires a default model and saves four Claude aliases and the review model independently', async () => {
     await render(true, undefined, 'claude')
     expect(card('claude').querySelectorAll('select')[5].value).toBe('')

@@ -340,6 +340,71 @@ describe('WebClientConfigPage UI', () => {
     }
   })
 
+  test('updates Codex and Claude model choices when switching managed keys', async () => {
+    const keys: GatewayApiKeyConfig[] = [
+      { id: 'all', key: 'all-key' },
+      { id: 'mini', key: 'mini-key', allowedModels: ['*-mini'] },
+      { id: 'none', key: 'none-key', allowedModels: [] },
+    ]
+    const getClientModels = mock(
+      (client: 'codex' | 'claude', keyId?: string) => {
+        const models = [
+          { id: `${client}-large`, name: 'Large model' },
+          { id: `${client}-mini`, name: 'Small model' },
+        ]
+        return Promise.resolve({
+          data:
+            keyId === 'none' ? []
+            : keyId === 'mini' ? models.slice(1)
+            : models,
+        })
+      },
+    )
+    Object.defineProperty(win, 'electronAPI', {
+      configurable: true,
+      value: {
+        getManagedApiKeys: () => Promise.resolve(keys),
+        getClientModels,
+      },
+    })
+    await act(async () => {
+      root.render(
+        createElement(LanguageProvider, {
+          children: createElement(WebClientConfigPage),
+        }),
+      )
+    })
+    await flush()
+    expect(getClientModels).toHaveBeenCalledWith('codex', 'all')
+    expect(container.textContent).toContain('model = "codex-large"')
+    const keySelect = container.querySelector<HTMLSelectElement>(
+      'select[aria-label="Gateway API key"]',
+    )!
+    await act(async () => {
+      setSelectValue(keySelect, 'key:mini')
+    })
+    expect(getClientModels).toHaveBeenCalledWith('codex', 'mini')
+    expect(container.textContent).toContain('model = "codex-mini"')
+    expect(container.textContent).not.toContain('Large model')
+
+    await act(async () => {
+      findButton(/^Claude Code$/i)!.click()
+    })
+    expect(getClientModels).toHaveBeenCalledWith('claude', 'mini')
+    expect(container.textContent).toContain('"model": "claude-mini"')
+    expect(container.textContent).not.toContain('codex-auto-review')
+
+    await act(async () => {
+      setSelectValue(keySelect, 'key:none')
+    })
+    expect(getClientModels).toHaveBeenCalledWith('claude', 'none')
+    expect(container.querySelector('[role="alert"]')?.textContent).toContain(
+      'No models are available for this API key',
+    )
+    expect(findButton(/^Download$/i)).toBeUndefined()
+    expect(container.querySelector('pre')).toBeNull()
+  })
+
   test('falls back to manual model entry when model loading fails', async () => {
     Object.defineProperty(win, 'electronAPI', {
       configurable: true,

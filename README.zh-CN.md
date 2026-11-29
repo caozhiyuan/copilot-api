@@ -69,15 +69,11 @@ Windows x64（`.exe`）、macOS Apple Silicon（`.dmg`）和 Linux x64（`.AppIm
 
 ## 内置 Web 管理台
 
-如果你在 **Docker**、**Linux 服务器 / NAS** 上部署，或直接通过 **CLI / `npx`** 运行而无法使用桌面端，可以直接在浏览器打开网关自带的 Web 管理台：
-
-```text
-http://<host>:4141/console
-```
+在网关所在的机器上，打开 `http://localhost:4141/console`。从其他设备访问 Docker、服务器或 NAS 上的网关时，建议通过 HTTPS 反向代理访问，例如 `https://gateway.example.com/console`。远程 HTTP 会明文传输 Admin Key，管理台会显示提示。
 
 - **Admin Key 登录（默认安全关闭）：** 使用 `config.json` 中的 `auth.adminApiKey` 登录（Docker 部署在挂载的 `/data` 目录内）；所有 `/admin/*` 管理接口均严格校验 Admin API Key。
 - **远程一站式管理：** 网页端即可启停与配置 Provider、查看订阅额度与 Token 用量统计、管理客户端 API Key 与美元限额、可视化或 JSON 编辑 `config.json` 并热重载配置，以及实时查看网关日志。
-- **可视化 Coding Agent 配置生成：** 支持 **Codex、Claude Code、OpenCode、DeepSeek Harness、AGY CLI**，自动带出网关地址、API Key 和可用模型列表，一键复制或下载配置文件及跨平台终端命令（`macOS / Linux` 与 `Windows PowerShell`），不修改服务器本地文件。
+- **可视化 Coding Agent 配置生成：** 支持 **Codex、Claude Code、OpenCode、DeepSeek Harness、AGY CLI**，自动带出网关地址、API Key 和可用模型列表，一键复制或下载配置文件及跨平台终端命令（`macOS / Linux` 与 `Windows PowerShell`），不修改服务器本地文件。使用可选的 Agent Skills 时，请先运行生成的环境变量命令，再启动 Codex 或 Claude Code。
 - **开箱即用与源码运行：** npm 发布包与 Docker 镜像均已预构建前端资源；本地从源码启动可使用 `bun run start:web`（或先执行 `bun run build:web` 再运行 `bun run start start`）。原有的只读用量看板 `/usage-viewer` 保持兼容不变。
 
 <a id="quick-start"></a>

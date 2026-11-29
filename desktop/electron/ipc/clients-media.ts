@@ -13,7 +13,7 @@ import {
   saveMediaFile,
   validateMediaUrl,
 } from '../media-studio'
-import { readServerKeysConfig } from '../server-auth-config'
+import { readManagedApiKeys } from '../server-auth-config'
 import {
   getHost,
   getPort,
@@ -21,6 +21,7 @@ import {
   isRunning,
 } from '../server-manager'
 import { readSettings } from '../settings-store'
+import { isApiKeyActive } from '../../../src/lib/config/api-key-config'
 import { buildServerBaseUrl } from '../../src/lib/server-url'
 import type {
   ImageCreationInput,
@@ -45,22 +46,29 @@ export function registerClientsAndMediaIpcHandlers({
         : path.resolve(app.getAppPath(), '..'),
       getGateway: async () => {
         const settings = await readSettings()
-        const keys = await readServerKeysConfig()
+        const keys = readManagedApiKeys().filter((key) => isApiKeyActive(key))
+        const restrictedKeys = keys
+          .filter((key) => key.allowedModels !== undefined)
+          .map(({ id, key }) => ({ id, key }))
         return {
           baseUrl: buildServerBaseUrl(
             isRunning() ? getHost() : settings.host,
             isRunning() ? getPort() : settings.lastPort,
           ),
-          apiKeys: keys.apiKeys,
+          apiKeys: keys.map((key) => key.key),
+          ...(restrictedKeys.length ? { restrictedKeys } : {}),
         }
       },
+      getAdminHeaders: () => getServerRequestHeaders('admin'),
     }))
 
   ipcMain.handle('clients:get-state', (_event, agent: unknown) =>
     clientIntegrationReply(() => clients().getState(agent)),
   )
-  ipcMain.handle('clients:get-models', (_event, client: unknown) =>
-    clientIntegrationReply(() => clients().getModels(client)),
+  ipcMain.handle(
+    'clients:get-models',
+    (_event, client: unknown, apiKeyId?: unknown) =>
+      clientIntegrationReply(() => clients().getModels(client, apiKeyId)),
   )
   ipcMain.handle('clients:setup', (_event, input: unknown) =>
     clientIntegrationReply(() => clients().setup(input)),
