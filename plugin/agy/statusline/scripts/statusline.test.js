@@ -155,8 +155,8 @@ test('recursive nested subagents, token stats and deduplication', () => withTemp
   const output = runStatusline(dir, payload);
   assert.match(output, /SUB 1 RUN \| 2 FOUND/);
   assert.match(output, /^CACHE HIT  Last request 50\.0% \| Session 88\.4%$/m);
-  assert.match(output, /IN 1\.2K \| OUT 6/);
-  assert.equal(output.trim().split('\n').length, 4);
+  assert.match(output, /^CTX [█░]{14} 15\.0% \(150\/1\.0K\) \| IN 1\.2K \| OUT 6$/m);
+  assert.equal(output.trim().split('\n').length, 3);
 }));
 
 test('aggregates Workflow agents from task logs and reports without double-counting', () => withTemp(dir => {
@@ -236,7 +236,7 @@ test('session totals stay unavailable until a transcript contains usage', () => 
   const brain = path.join(dir, '.gemini', 'antigravity', 'brain');
   const id = '11111111-1111-4111-8111-111111111111';
   const payload = { conversation_id: id };
-  const missingUsage = /IN N\/A \| OUT N\/A\r?\nCACHE HIT  Last request N\/A \| Session N\/A/;
+  const missingUsage = /^CTX N\/A \| IN N\/A \| OUT N\/A\r?\nCACHE HIT  Last request N\/A \| Session N\/A$/m;
   assert.match(runStatusline(dir, payload), missingUsage);
   writeTranscript(brain, id, [{ type: 'PLANNER_RESPONSE', step_index: 0 }]);
   assert.match(runStatusline(dir, payload), missingUsage);
