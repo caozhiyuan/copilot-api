@@ -52,6 +52,15 @@ import { fetchUpstreamWithLifecycle } from "~/services/upstream-http"
 export const COPILOT_RESPONSES_WEBSOCKET_MAX_MESSAGE_BYTES = 16 * 1024 * 1024
 const COPILOT_RESPONSES_HTTP_MAX_REQUEST_BYTES = 32 * 1024 * 1024
 const COPILOT_RESPONSES_MIN_OUTPUT_TOKENS = 16
+// Some models reject requests above an image count, earlier turns included,
+// with invalid_request_body, which Codex retries with the same input.
+const COPILOT_IMAGE_LIMIT_ERROR = /^Exceeded maximum number of images \(\d+\)/u
+
+const normalizeCopilotErrorCode = (
+  code: string | null,
+  message: string,
+): string | null =>
+  COPILOT_IMAGE_LIMIT_ERROR.test(message) ? "invalid_prompt" : code
 
 interface ResponsesRequestOptions {
   vision: boolean
@@ -268,7 +277,10 @@ const streamOversizedCompactionOverHttp = async function* (
   const code =
     response.status === 413 ?
       "context_length_exceeded"
-    : (typeof error?.code === "string" && error.code.trim()) || null
+    : normalizeCopilotErrorCode(
+        (typeof error?.code === "string" && error.code.trim()) || null,
+        message,
+      )
   consola.warn(
     `Copilot Responses compaction HTTP fallback failed (status=${response.status}, code=${code ?? "none"})`,
   )
@@ -450,6 +462,10 @@ const normalizeCopilotWebSocketEvent = (
   if (event.type !== "error" || !event.error) return false
 
   consola.warn("Copilot responses websocket stream error:", event.error)
+  event.error.code = normalizeCopilotErrorCode(
+    event.error.code,
+    event.error.message,
+  )
   event.code = event.error.code
   event.message = event.error.message
   return true

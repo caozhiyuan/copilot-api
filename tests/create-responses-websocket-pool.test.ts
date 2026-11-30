@@ -1981,6 +1981,14 @@ test.each([
     failOpen: false,
   },
   {
+    name: "image limit error",
+    mib: 17,
+    status: 400,
+    code: "invalid_prompt",
+    json413: false,
+    failOpen: false,
+  },
+  {
     name: "empty error body",
     mib: 17,
     status: 502,
@@ -2015,7 +2023,13 @@ test.each([
         return Promise.resolve(
           Response.json(
             {
-              error: { code: "invalid_request_body", message: "Invalid input" },
+              error: {
+                code: "invalid_request_body",
+                message:
+                  code === "invalid_prompt" ?
+                    "Exceeded maximum number of images (50) allowed in the request."
+                  : "Invalid input",
+              },
             },
             { status },
           ),
