@@ -20,7 +20,7 @@
 </p>
 
 <p align="center">
-  English | <a href="README.zh-CN.md">简体中文</a> &middot; <a href="https://caozhiyuan.github.io/copilot-api/">Documentation</a>
+  English | <a href="README.zh-CN.md">简体中文</a> &middot; <a href="docs/guides/en/README.md">Documentation</a>
 </p>
 
 Copilot API is a local AI gateway that connects Claude Code, OpenCode, Codex, Antigravity CLI (`agy`), and other clients to GitHub Copilot, the built-in Codex and xAI providers, and third-party model providers through a unified API.

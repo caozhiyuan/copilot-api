@@ -20,7 +20,7 @@
 </p>
 
 <p align="center">
-  <a href="README.md">English</a> | 简体中文 &middot; <a href="https://caozhiyuan.github.io/copilot-api/">项目文档</a>
+  <a href="README.md">English</a> | 简体中文 &middot; <a href="docs/guides/zh-CN/README.md">项目文档</a>
 </p>
 
 Copilot API 是一个本地 AI 网关。你可以把 Claude Code、OpenCode、Codex、Antigravity CLI（`agy`）等客户端连接到它，再通过同一个地址使用 GitHub Copilot、Codex、xAI 或其他模型服务。
