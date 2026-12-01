@@ -202,9 +202,13 @@ export default function ClientIntegrationsPage({
   const selectedStatus = displayState.clients.find(
     (item) => item.client === agent,
   )
-  const apiKeyLabel = (key: string, index: number) =>
-    displayState.apiKeyNames?.find((entry) => entry.key === key)?.name.trim()
-    || t('clients.keyNumber', { n: index + 1 })
+  const apiKeyLabel = (key: string, index: number) => {
+    const numberedLabel = t('clients.keyNumber', { n: index + 1 })
+    const name = displayState.apiKeyNames
+      ?.find((entry) => entry.key === key)
+      ?.name.trim()
+    return name ? `${numberedLabel} · ${name}` : numberedLabel
+  }
 
   const updateStatus = (status: ClientIntegrationStatus) =>
     setState(
@@ -371,7 +375,10 @@ function AgyClientCard({
   onPlatformChange: (platform: ShellPlatform) => void
   t: Translate
 }) {
-  const [copiedId, setCopiedId] = useState('')
+  const [copiedCommand, setCopiedCommand] = useState<{
+    id: string
+    text: string
+  }>()
   const feedbackTimer = useRef<ReturnType<typeof setTimeout>>()
 
   useEffect(
@@ -397,10 +404,10 @@ function AgyClientCard({
     void copyTextToClipboard(text)
       .then(() => {
         if (feedbackTimer.current) clearTimeout(feedbackTimer.current)
-        setCopiedId(id)
+        setCopiedCommand({ id, text })
         feedbackTimer.current = setTimeout(() => {
           feedbackTimer.current = undefined
-          setCopiedId('')
+          setCopiedCommand(undefined)
         }, 1500)
       })
       .catch(() => {})
@@ -478,6 +485,8 @@ function AgyClientCard({
         {generated?.commands.map((block) => {
           const script =
             platform === 'powershell' ? block.powershell : block.unix
+          const isCopied =
+            copiedCommand?.id === block.id && copiedCommand.text === script
           return (
             <section
               key={block.id}
@@ -492,9 +501,7 @@ function AgyClientCard({
                   className={copyButtonClass}
                   onClick={() => handleCopy(block.id, script)}
                 >
-                  {copiedId === block.id ?
-                    t('auth.copied')
-                  : t('dashboard.copy')}
+                  {isCopied ? t('auth.copied') : t('dashboard.copy')}
                 </button>
               </div>
               <pre className="overflow-x-auto p-4 font-mono text-[12px] leading-5 text-ink">

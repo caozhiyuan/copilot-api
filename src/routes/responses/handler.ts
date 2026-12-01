@@ -31,6 +31,7 @@ import {
   isResponsesStream,
 } from "~/lib/utils"
 import type {
+  CreateResponsesReturn,
   ResponsesPayload,
   ResponsesResult,
   ResponsesStream,
@@ -244,40 +245,40 @@ export const handleResponses = async (c: Context) => {
   debugJson(logger, "Translated Responses payload:", payload)
 
   const imageLimitMessage = getInputImageLimitMessage(payload)
-  if (imageLimitMessage && !isStreamingRequested(payload)) {
-    logger.warn(`Reported context_length_exceeded: ${imageLimitMessage}`)
-    return c.json(
-      {
-        error: {
-          code: "context_length_exceeded",
-          message: imageLimitMessage,
-          param: "input",
-          type: "invalid_request_error",
-        },
-      },
-      400,
+  let response: CreateResponsesReturn
+  if (imageLimitMessage) {
+    logger.warn(
+      `Rejected Copilot Responses request locally (context_length_exceeded): ${imageLimitMessage}`,
     )
+    if (!isStreamingRequested(payload)) {
+      return c.json(
+        {
+          error: {
+            code: "context_length_exceeded",
+            message: imageLimitMessage,
+            param: "input",
+            type: "invalid_request_error",
+          },
+        },
+        400,
+      )
+    }
+    response = streamContextLengthExceeded(imageLimitMessage)
+  } else {
+    const { vision, initiator } = getResponsesRequestOptions(payload)
+    response = await responsesHandlerDependencies.createResponses(payload, {
+      vision,
+      initiator: subagentMarker ? "agent" : initiator,
+      subagentMarker,
+      requestId,
+      sessionId: fallbackSessionId,
+      clientSignal: c.req.raw.signal,
+      transport: responsesTransport,
+      allowCompactionHttpFallback:
+        selectedModel?.supported_endpoints?.includes(RESPONSES_ENDPOINT)
+        && hasTerminalCompactionTrigger(payload),
+    })
   }
-
-  const { vision, initiator: inferredInitiator } =
-    getResponsesRequestOptions(payload)
-  const initiator = subagentMarker ? "agent" : inferredInitiator
-
-  const response =
-    imageLimitMessage ?
-      streamContextLengthExceeded(imageLimitMessage)
-    : await responsesHandlerDependencies.createResponses(payload, {
-        vision,
-        initiator,
-        subagentMarker,
-        requestId,
-        sessionId: fallbackSessionId,
-        clientSignal: c.req.raw.signal,
-        transport: responsesTransport,
-        allowCompactionHttpFallback:
-          selectedModel?.supported_endpoints?.includes(RESPONSES_ENDPOINT)
-          && hasTerminalCompactionTrigger(payload),
-      })
 
   if (isStreamingRequested(payload) && isResponsesStream(response)) {
     logger.debug("Forwarding native Responses stream")
@@ -319,10 +320,13 @@ export const handleResponses = async (c: Context) => {
         recordUsage(usage)
 
         const failure = terminalTracker.finalize(idTracker.responseId)
-        if (failure && (await writeSSEIfConnected(stream, failure.sse))) {
-          logger.warn(
-            `Responses stream ended without a terminal event; sent response.failed (${failure.code}: ${failure.message})`,
-          )
+        if (failure) {
+          const sent = await writeSSEIfConnected(stream, failure.sse)
+          if (sent && !imageLimitMessage) {
+            logger.warn(
+              `Responses stream ended without a terminal event; sent response.failed (${failure.code}: ${failure.message})`,
+            )
+          }
         }
       }
     })

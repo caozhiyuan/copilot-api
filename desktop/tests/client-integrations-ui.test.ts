@@ -846,18 +846,42 @@ describe('client integration page', () => {
     await click(card('opencode'), 'Open configuration')
     expect(open).toHaveBeenCalledWith('opencode')
   })
-  test('displays managed API key names in the dropdown and falls back to numbered labels', async () => {
-    state.apiKeys = ['private-gateway-key', 'second-key']
-    state.apiKeyNames = [{ key: 'private-gateway-key', name: 'Work Key' }]
-    await render(true, undefined, 'opencode')
-    const keyPicker = dom.container.querySelector<HTMLSelectElement>(
-      'select[aria-label="Gateway API key"]',
-    )!
-    expect([...keyPicker.options].map((option) => option.textContent)).toEqual([
-      'Work Key',
-      'Gateway key 2',
-    ])
-  })
+  test.each([
+    {
+      language: 'en',
+      theme: 'light',
+      pickerLabel: 'Gateway API key',
+      keyLabel: 'Gateway key',
+    },
+    {
+      language: 'zh',
+      theme: 'dark',
+      pickerLabel: '网关 API Key',
+      keyLabel: '网关密钥',
+    },
+  ])(
+    'numbers API keys with matching names ($language, $theme)',
+    async ({ language, theme, pickerLabel, keyLabel }) => {
+      dom.win.localStorage.setItem('copilot-api-lang-pref', language)
+      dom.win.document.documentElement.classList.add(theme)
+      state.apiKeys = ['private-gateway-key', 'second-key', 'third-key']
+      state.apiKeyNames = [
+        { key: 'private-gateway-key', name: 'Work Key' },
+        { key: 'second-key', name: 'Work Key' },
+      ]
+      await render(true, undefined, 'opencode')
+      const keyPicker = dom.container.querySelector<HTMLSelectElement>(
+        `select[aria-label="${pickerLabel}"]`,
+      )!
+      expect(
+        [...keyPicker.options].map((option) => option.textContent),
+      ).toEqual([
+        `${keyLabel} 1 · Work Key`,
+        `${keyLabel} 2 · Work Key`,
+        `${keyLabel} 3`,
+      ])
+    },
+  )
   test('renders read-only AGY CLI configuration without install actions and reacts to key, toggle, platform, and copy', async () => {
     state.apiKeys = ['private-gateway-key', 'team-agy-key']
     state.apiKeyNames = [
@@ -943,6 +967,21 @@ describe('client integration page', () => {
 
     await click(agyCard, 'Copy')
     expect(copied[0]).toContain("export AGY_LLM_GATEWAY_API_KEY='team-agy-key'")
+    expect(agyCard.textContent).toContain('✓ Copied')
+
+    await act(async () => {
+      keyPicker.value = 'private-gateway-key'
+      keyPicker.dispatchEvent(new Event('change', { bubbles: true }))
+    })
+    expect(agyCard.textContent).toContain(
+      "export AGY_LLM_GATEWAY_API_KEY='private-gateway-key'",
+    )
+    expect(agyCard.textContent).not.toContain('✓ Copied')
+    expect(copied).toHaveLength(1)
+    await click(agyCard, 'Copy')
+    expect(copied[1]).toContain(
+      "export AGY_LLM_GATEWAY_API_KEY='private-gateway-key'",
+    )
     expect(agyCard.textContent).toContain('✓ Copied')
 
     await act(async () => {
