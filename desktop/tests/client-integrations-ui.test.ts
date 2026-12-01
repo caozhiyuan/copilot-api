@@ -969,4 +969,30 @@ describe('client integration page', () => {
     expect(restore).not.toHaveBeenCalled()
     expect(open).not.toHaveBeenCalled()
   })
+  test('hides stale AGY CLI commands when a subsequent refresh fails and restores them once retry succeeds', async () => {
+    await render(true, 'http://localhost:5141', 'agy')
+    expect(card('agy').textContent).toContain(
+      "export AGY_LLM_GATEWAY_API_KEY='private-gateway-key'",
+    )
+
+    readState.mockResolvedValueOnce({ error: 'operationFailed' })
+    await click(dom.container, 'Refresh')
+    expect(dom.container.textContent).toContain('The operation failed')
+    expect(card('agy').textContent).not.toContain('AGY_LLM_GATEWAY_API_KEY')
+    expect(
+      [...card('agy').querySelectorAll('button')].some(
+        (item) => item.textContent === 'Copy',
+      ),
+    ).toBe(false)
+
+    state.baseUrl = 'http://localhost:6161'
+    state.apiKeys = ['rotated-gateway-key']
+    await click(dom.container, 'Refresh')
+    expect(card('agy').textContent).toContain(
+      "export AGY_LLM_GATEWAY_URL='http://localhost:6161'",
+    )
+    expect(card('agy').textContent).toContain(
+      "export AGY_LLM_GATEWAY_API_KEY='rotated-gateway-key'",
+    )
+  })
 })

@@ -326,7 +326,7 @@ export default function ClientIntegrationsPage({
           <AgyClientCard
             baseUrl={displayState.baseUrl}
             apiKey={apiKey}
-            ready={!checkState}
+            ready={!checkState && !error}
             includeStatusline={agyIncludeStatusline}
             onIncludeStatuslineChange={setAgyIncludeStatusline}
             platform={shellPlatform}
