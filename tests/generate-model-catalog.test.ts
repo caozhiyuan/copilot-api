@@ -21,7 +21,12 @@ async function generate(output: string, url: string) {
     [shell, "docs/generate-model-catalog.sh", url, shellOutput],
     {
       cwd: path.resolve(import.meta.dir, ".."),
-      env: { ...process.env, GITHUB_COPILOT_API_KEY: "test-gateway-key" },
+      env: {
+        ...process.env,
+        GITHUB_COPILOT_API_KEY: "test-gateway-key",
+        NO_PROXY: "127.0.0.1",
+        no_proxy: "127.0.0.1",
+      },
       stdout: "pipe",
       stderr: "pipe",
     },
@@ -62,7 +67,7 @@ describe("model catalog generator", () => {
       })
       try {
         const result = await generate(output, server.url.toString())
-        expect(result.exit).toBe(0)
+        expect(result).toMatchObject({ exit: 0 })
         expect(fs.statSync(output).size).toBeGreaterThan(1024 * 1024)
         expect(JSON.parse(fs.readFileSync(output, "utf8"))).toEqual(catalog)
         expect(requestHeaders?.get("x-full-model-catalog")).toBe("true")
@@ -95,7 +100,10 @@ describe("model catalog generator", () => {
       })
       try {
         const result = await generate(output, server.url.toString())
-        expect(result.exit).not.toBe(0)
+        expect(result.exit).toBe(1)
+        expect(result.output).toContain(
+          "response is not a non-empty Codex model catalog",
+        )
         expect(fs.readFileSync(output, "utf8")).toBe(original)
         expect(fs.readdirSync(dir)).toEqual(["model_catalog.json"])
       } finally {

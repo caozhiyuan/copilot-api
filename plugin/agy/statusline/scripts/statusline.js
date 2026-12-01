@@ -18,13 +18,6 @@ const MAX_AGENTS = 200;
 const TASK_LOG_TAIL_BYTES = 256 * 1024;
 const CACHE_VERSION = 4;
 
-// Override these when Antigravity stores its data outside the default location.
-// All paths are resolved with Node's platform-native path implementation.
-const GEMINI_HOME = process.env.GEMINI_HOME || path.join(os.homedir(), '.gemini');
-const CLI_HOME = process.env.ANTIGRAVITY_CLI_HOME || path.join(GEMINI_HOME, 'antigravity-cli');
-const CACHE_ROOT = process.env.ANTIGRAVITY_STATUSLINE_CACHE ||
-  path.join(CLI_HOME, 'statusline-cache');
-
 const num = v => Number.isFinite(Number(v)) && Number(v) >= 0 ? Number(v) : 0;
 const fmt = v => {
   const n = num(v);
@@ -49,15 +42,15 @@ function transcriptOf(dir) {
   return null;
 }
 
-function createResolver(payload) {
+function createResolver(payload, { brainDir, cliHome, geminiHome }) {
   const id = payload.conversation_id || payload.session_id;
   const supplied = payload.transcript_path && path.resolve(payload.transcript_path);
   const suppliedDir = supplied && path.dirname(path.dirname(path.dirname(supplied)));
   const roots = unique([
-    process.env.ANTIGRAVITY_BRAIN_DIR,
+    brainDir,
     suppliedDir && path.dirname(suppliedDir),
-    path.join(CLI_HOME, 'brain'),
-    path.join(GEMINI_HOME, 'antigravity', 'brain')
+    path.join(cliHome, 'brain'),
+    path.join(geminiHome, 'antigravity', 'brain')
   ]);
   const cache = new Map();
   function resolve(conversationId) {
@@ -153,7 +146,7 @@ function workflowAgentsFromReport(record, conversationId, ids) {
 }
 
 // Cache only numeric counts + child IDs; no conversation text is saved.
-function readStats(dir) {
+function readStats(dir, cacheRoot) {
   const file = transcriptOf(dir);
   const children = childrenFromMetadata(dir);
   const blank = { input: 0, cached: 0, created: 0, output: 0, calls: 0, children: [...children], workflowAgents: [] };
@@ -162,7 +155,7 @@ function readStats(dir) {
   let stat;
   try { stat = fs.statSync(file); } catch { return blank; }
   const conversationId = path.basename(dir).toLowerCase();
-  const cacheFile = path.join(CACHE_ROOT, `${path.basename(dir)}.json`);
+  const cacheFile = path.join(cacheRoot, `${path.basename(dir)}.json`);
   try {
     const data = JSON.parse(fs.readFileSync(cacheFile, 'utf8'));
     if (data.v === CACHE_VERSION && data.file === file && data.size === stat.size &&
@@ -205,7 +198,7 @@ function readStats(dir) {
     stats.calls++;
   }
   try {
-    fs.mkdirSync(CACHE_ROOT, { recursive: true });
+    fs.mkdirSync(cacheRoot, { recursive: true });
     const tmp = `${cacheFile}.${process.pid}.tmp`;
     fs.writeFileSync(tmp, JSON.stringify({
       v: CACHE_VERSION, file, size: stat.size, mtime: stat.mtimeMs,
@@ -217,11 +210,18 @@ function readStats(dir) {
   return stats;
 }
 
-function sessionTree(payload) {
+function sessionTree(payload, env) {
   const rootId = payload.conversation_id || payload.session_id;
   if (!UUID.test(String(rootId))) return null;
   const rootKey = String(rootId).toLowerCase();
-  const { resolve } = createResolver(payload);
+  const geminiHome = env.GEMINI_HOME || path.join(os.homedir(), '.gemini');
+  const cliHome = env.ANTIGRAVITY_CLI_HOME || path.join(geminiHome, 'antigravity-cli');
+  const cacheRoot = env.ANTIGRAVITY_STATUSLINE_CACHE || path.join(cliHome, 'statusline-cache');
+  const { resolve } = createResolver(payload, {
+    brainDir: env.ANTIGRAVITY_BRAIN_DIR,
+    cliHome,
+    geminiHome
+  });
   const seen = new Set();
   const workflowAgents = new Set();
   const totals = { input: 0, cached: 0, created: 0, output: 0, calls: 0, childCount: 0, workflowCount: 0 };
@@ -233,7 +233,7 @@ function sessionTree(payload) {
     seen.add(key);
     const dir = resolve(id);
     if (!dir) continue;
-    const stats = readStats(dir);
+    const stats = readStats(dir, cacheRoot);
     for (const key of ['input', 'cached', 'created', 'output', 'calls']) {
       totals[key] += stats[key];
     }
@@ -250,7 +250,7 @@ function sessionTree(payload) {
   return totals;
 }
 
-function render(s) {
+function render(s, env = process.env) {
   const cw = s.context_window || {};
   const model = s.model?.display_name || 'Unknown';
   const effort = s.model?.effort;
@@ -259,7 +259,7 @@ function render(s) {
   const state = String(s.agent_state || 'idle').toUpperCase();
   const stateColor = state === 'ERROR' ? RED
     : ['WORKING', 'TOOL_USE', 'REVIEWING'].includes(state) ? GREEN : YELLOW;
-  const tree = sessionTree(s);
+  const tree = sessionTree(s, env);
 
   const live = Array.isArray(s.subagents) ? s.subagents : [];
   const running = live.filter(a => String(a?.status).toLowerCase() === 'running').length;
@@ -306,10 +306,15 @@ function render(s) {
   return [line1, `${line2} | ${tokens}`, cacheHit, quota].filter(Boolean).join('\n');
 }
 
-let input = '';
-process.stdin.setEncoding('utf8');
-process.stdin.on('data', chunk => { input += chunk; });
-process.stdin.on('end', () => {
-  try { console.log(render(JSON.parse(input))); }
-  catch { console.log('Antigravity | statusline unavailable'); }
-});
+module.exports = { render };
+
+// AGY's Windows command imports this file before the main module runs.
+if (require.main === module || require.main === undefined) {
+  let input = '';
+  process.stdin.setEncoding('utf8');
+  process.stdin.on('data', chunk => { input += chunk; });
+  process.stdin.on('end', () => {
+    try { console.log(render(JSON.parse(input))); }
+    catch { console.log('Antigravity | statusline unavailable'); }
+  });
+}

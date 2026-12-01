@@ -44,7 +44,7 @@
     "release": "bumpp && bun publish --access public",
     "start": "NODE_USE_SYSTEM_CA=1 NODE_ENV=production bun run ./src/main.ts",
     "start:web": "bun run build:web && bun run start start",
-    "test:fast": "bun test --isolate --parallel=4 --path-ignore-patterns=\"**/{mac-dmg-updater,models-refresh,token-copilot-url,windows-environment}.test.ts\" tests desktop/tests plugin",
+    "test:changed": "bun test --isolate --parallel=2 --changed tests desktop/tests plugin",
     "test:full": "bun test --isolate --parallel=4 --path-ignore-patterns= tests desktop/tests plugin",
     "typecheck": "tsc",
     "typecheck:all": "bun run typecheck && bun run --cwd desktop typecheck",
