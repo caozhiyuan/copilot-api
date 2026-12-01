@@ -5,6 +5,7 @@ const os = require('node:os');
 const path = require('node:path');
 const { spawnSync } = require('node:child_process');
 const { configure, makeCommand, isOurs } = require('./install.js');
+const { render } = require('./statusline.js');
 
 const statuslineFile = path.join(__dirname, 'statusline.js');
 
@@ -24,11 +25,7 @@ function fixtureEnv(dir) {
 }
 
 function runStatusline(dir, payload) {
-  const result = spawnSync(process.execPath, [statuslineFile], {
-    input: JSON.stringify(payload), encoding: 'utf8', env: fixtureEnv(dir)
-  });
-  assert.equal(result.status, 0, result.stderr);
-  return result.stdout.replace(/\x1b\[[\d;]*m/g, '');
+  return render(payload, fixtureEnv(dir)).replace(/\x1b\[[\d;]*m/g, '');
 }
 
 function writeTranscript(brain, id, records, child) {
@@ -86,6 +83,16 @@ test('runs the generated command in a path with spaces and shell characters', ()
   fs.copyFileSync(statuslineFile, script);
   const result = spawnSync(makeCommand(script), {
     shell: true, input: '{}', encoding: 'utf8', env: fixtureEnv(dir), timeout: 5000
+  });
+  assert.equal(result.status, 0, result.stderr || result.error?.message);
+  assert.match(result.stdout, /Last request N\/A \| Session N\/A/);
+}));
+
+test('renders when Node runs the Windows import loader', () => withTemp(dir => {
+  const [, loader] = makeCommand(statuslineFile, 'win32').split(' ');
+  const argument = Buffer.from(statuslineFile).toString('base64url');
+  const result = spawnSync('node', [loader, '-e', '0', '--', argument], {
+    input: '{}', encoding: 'utf8', env: fixtureEnv(dir), timeout: 5000
   });
   assert.equal(result.status, 0, result.stderr || result.error?.message);
   assert.match(result.stdout, /Last request N\/A \| Session N\/A/);
