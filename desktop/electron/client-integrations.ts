@@ -39,7 +39,9 @@ import {
 } from '../shared/client-integrations'
 
 const clientSchema = z.enum(['claude', 'opencode', 'codex', 'harness'])
-const agentSchema = clientSchema.optional()
+const agentSchema = z
+  .enum(['claude', 'opencode', 'codex', 'harness', 'agy'])
+  .optional()
 const modelSchema = z
   .string()
   .max(500)
@@ -180,7 +182,10 @@ export interface ClientIntegrationOptions {
   dataDir: string
   resourceDir: string
   getGateway: () => Promise<
-    Pick<ClientIntegrationsState, 'baseUrl' | 'apiKeys' | 'restrictedKeys'>
+    Pick<
+      ClientIntegrationsState,
+      'baseUrl' | 'apiKeys' | 'apiKeyNames' | 'restrictedKeys'
+    >
   >
   getAdminHeaders?: () => Promise<Record<string, string> | undefined>
   homeDir?: string
@@ -658,7 +663,9 @@ export function createClientIntegrations(options: ClientIntegrationOptions) {
         }
       }
       const selectedClients: ClientId[] =
-        agent ? [agent] : ['claude', 'opencode', 'codex']
+        agent === 'agy' ? []
+        : agent ? [agent]
+        : ['claude', 'opencode', 'codex']
       return {
         ...gateway,
         clients: await Promise.all(selectedClients.map(status)),

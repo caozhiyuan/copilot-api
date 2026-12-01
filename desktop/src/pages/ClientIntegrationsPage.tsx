@@ -1,10 +1,19 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import {
+  CheckboxSwitch,
   formFieldClass,
   primaryButtonClass,
   secondaryButtonClass,
 } from '../components/ui/FormControls'
 import { useLanguage } from '../contexts/LanguageContext'
+import { copyTextToClipboard } from '../lib/browser-compat'
+import {
+  CLIENT_AGENT_LABELS,
+  createDefaultWebClientInput,
+  generateWebClientConfig,
+  WEB_CLIENT_AGENTS,
+  type ShellPlatform,
+} from '../lib/web-client-config'
 import type { LocaleKey } from '../locales'
 import type { ClientIntegrationReply } from '../types/ipc'
 import {
@@ -27,19 +36,15 @@ const fieldClass = `mt-1.5 block ${formFieldClass}`
 const gatewayClass =
   'mt-1.5 flex min-w-0 w-full items-center break-all border-y border-transparent py-2 font-mono text-[13px] text-ink'
 const buttonClass = `${secondaryButtonClass} px-3 py-2 text-xs`
+const copyButtonClass = `${secondaryButtonClass} px-3 py-1.5 text-xs`
 const primaryClass = `px-3 py-2 ${primaryButtonClass}`
 const groupClass = 'space-y-4 rounded-lg border border-line-soft p-4'
 const legendClass = 'px-1 text-xs font-medium text-ink-soft'
-const agents: ClientAgent[] = ['codex', 'opencode', 'claude', 'harness']
-const agentNames: Record<ClientAgent, string> = {
-  codex: 'Codex',
-  opencode: 'OpenCode',
-  claude: 'Claude Code',
-  harness: 'DeepSeek Harness',
-}
+const agents: readonly ClientAgent[] = WEB_CLIENT_AGENTS
+const agentNames: Record<ClientAgent, string> = CLIENT_AGENT_LABELS
 const agentPreferenceKey = 'copilot-api-client-agent'
 const initialClientStatuses: ClientIntegrationStatus[] = (
-  ['codex', 'opencode', 'claude', 'harness'] as const
+  ['codex', 'claude', 'opencode', 'harness'] as const
 ).map((client) => ({
   client,
   configPath: '',
@@ -58,6 +63,19 @@ const initialClientStatuses: ClientIntegrationStatus[] = (
 }))
 type ClientCheckState = 'checking' | 'error' | undefined
 type Translate = ReturnType<typeof useLanguage>['t']
+
+function detectInitialPlatform(): ShellPlatform {
+  if (typeof window !== 'undefined' && window.electronAPI?.platform) {
+    return window.electronAPI.platform === 'win32' ? 'powershell' : 'unix'
+  }
+  if (
+    typeof navigator !== 'undefined'
+    && /windows/iu.test(navigator.userAgent)
+  ) {
+    return 'powershell'
+  }
+  return 'unix'
+}
 
 function errorText(t: Translate, code: string) {
   const known =
@@ -92,6 +110,10 @@ export default function ClientIntegrationsPage({
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
   const [refresh, setRefresh] = useState(0)
+  const [agyIncludeStatusline, setAgyIncludeStatusline] = useState(true)
+  const [shellPlatform, setShellPlatform] = useState<ShellPlatform>(
+    detectInitialPlatform,
+  )
   const displayState = state ?? {
     baseUrl: initialBaseUrl,
     apiKeys: [],
@@ -180,6 +202,9 @@ export default function ClientIntegrationsPage({
   const selectedStatus = displayState.clients.find(
     (item) => item.client === agent,
   )
+  const apiKeyLabel = (key: string, index: number) =>
+    displayState.apiKeyNames?.find((entry) => entry.key === key)?.name.trim()
+    || t('clients.keyNumber', { n: index + 1 })
 
   const updateStatus = (status: ClientIntegrationStatus) =>
     setState(
@@ -217,54 +242,64 @@ export default function ClientIntegrationsPage({
         </p>
       )}
       <>
-        <div className="grid gap-4 rounded-xl border border-line bg-surface p-4 sm:grid-cols-3">
-          <label className="text-xs text-ink-soft">
-            {t('clients.agent')}
-            <select
-              aria-label={t('clients.agent')}
-              className={fieldClass}
-              value={agent}
-              onChange={(event) =>
-                selectAgent(event.target.value as ClientAgent)
-              }
-            >
-              {agents.map((value) => (
-                <option key={value} value={value}>
-                  {agentNames[value]}
-                </option>
-              ))}
-            </select>
-          </label>
-          <div className="min-w-0 text-xs text-ink-soft">
-            <p>{t('clients.gateway')}</p>
-            <p className={gatewayClass}>{displayState.baseUrl || '—'}</p>
+        <div className="space-y-4 rounded-xl border border-line bg-surface p-4">
+          <div>
+            <p className="text-xs font-medium text-ink-soft">
+              {t('clients.agent')}
+            </p>
+            <div className="mt-2 flex flex-wrap gap-2">
+              {agents.map((value) => {
+                const active = agent === value
+                return (
+                  <button
+                    key={value}
+                    type="button"
+                    aria-pressed={active}
+                    onClick={() => selectAgent(value)}
+                    className={`rounded-lg border px-3 py-1.5 text-[13px] font-medium transition-colors ${
+                      active ?
+                        'border-brand bg-brand/10 text-ink ring-1 ring-brand/30'
+                      : 'border-line bg-canvas text-ink-soft hover:bg-sunken hover:text-ink'
+                    }`}
+                  >
+                    {agentNames[value]}
+                  </button>
+                )
+              })}
+            </div>
           </div>
-          <label className="text-xs text-ink-soft">
-            {t('clients.apiKey')}
-            <select
-              aria-label={t('clients.apiKey')}
-              className={fieldClass}
-              value={apiKey}
-              disabled={!!checkState}
-              onChange={(event) => setApiKey(event.target.value)}
-            >
-              {!state ?
-                <option value={apiKey}>
-                  {t(
-                    checkState === 'error' ? 'clients.error' : (
-                      'clients.loading'
-                    ),
-                  )}
-                </option>
-              : displayState.apiKeys.length ?
-                displayState.apiKeys.map((key, index) => (
-                  <option key={key} value={key}>
-                    {t('clients.keyNumber', { n: index + 1 })}
+          <div className="grid gap-4 sm:grid-cols-2">
+            <div className="min-w-0 text-xs text-ink-soft">
+              <p>{t('clients.gateway')}</p>
+              <p className={gatewayClass}>{displayState.baseUrl || '—'}</p>
+            </div>
+            <label className="text-xs text-ink-soft">
+              {t('clients.apiKey')}
+              <select
+                aria-label={t('clients.apiKey')}
+                className={fieldClass}
+                value={apiKey}
+                disabled={!!checkState}
+                onChange={(event) => setApiKey(event.target.value)}
+              >
+                {!state ?
+                  <option value={apiKey}>
+                    {t(
+                      checkState === 'error' ? 'clients.error' : (
+                        'clients.loading'
+                      ),
+                    )}
                   </option>
-                ))
-              : <option value="dummy">{t('clients.noAuth')}</option>}
-            </select>
-          </label>
+                : displayState.apiKeys.length ?
+                  displayState.apiKeys.map((key, index) => (
+                    <option key={key} value={key}>
+                      {apiKeyLabel(key, index)}
+                    </option>
+                  ))
+                : <option value="dummy">{t('clients.noAuth')}</option>}
+              </select>
+            </label>
+          </div>
         </div>
         {!serverRunning && (agent === 'claude' || agent === 'codex') && (
           <p className="text-xs leading-5 text-ink-faint">
@@ -287,20 +322,188 @@ export default function ClientIntegrationsPage({
             {t('clients.noModelsForKey')}
           </p>
         )}
-        {selectedStatus && (
-          <ClientCard
-            key={agent}
-            status={selectedStatus}
-            checkState={checkState}
+        {agent === 'agy' ?
+          <AgyClientCard
+            baseUrl={displayState.baseUrl}
             apiKey={apiKey}
-            models={models}
-            restrictModels={restrictedKeyId !== undefined}
-            profiles={displayState.harnessProfiles}
-            onUpdate={updateStatus}
+            ready={!checkState && !error}
+            includeStatusline={agyIncludeStatusline}
+            onIncludeStatuslineChange={setAgyIncludeStatusline}
+            platform={shellPlatform}
+            onPlatformChange={setShellPlatform}
             t={t}
           />
-        )}
+        : selectedStatus && (
+            <ClientCard
+              key={agent}
+              status={selectedStatus}
+              checkState={checkState}
+              apiKey={apiKey}
+              models={models}
+              restrictModels={restrictedKeyId !== undefined}
+              profiles={displayState.harnessProfiles}
+              onUpdate={updateStatus}
+              t={t}
+            />
+          )
+        }
       </>
+    </div>
+  )
+}
+
+function AgyClientCard({
+  baseUrl,
+  apiKey,
+  ready,
+  includeStatusline,
+  onIncludeStatuslineChange,
+  platform,
+  onPlatformChange,
+  t,
+}: {
+  baseUrl: string
+  apiKey: string
+  ready: boolean
+  includeStatusline: boolean
+  onIncludeStatuslineChange: (checked: boolean) => void
+  platform: ShellPlatform
+  onPlatformChange: (platform: ShellPlatform) => void
+  t: Translate
+}) {
+  const [copiedId, setCopiedId] = useState('')
+  const feedbackTimer = useRef<ReturnType<typeof setTimeout>>()
+
+  useEffect(
+    () => () => {
+      if (feedbackTimer.current) clearTimeout(feedbackTimer.current)
+    },
+    [],
+  )
+
+  const generated = useMemo(
+    () =>
+      ready ?
+        generateWebClientConfig({
+          ...createDefaultWebClientInput(baseUrl, apiKey),
+          agent: 'agy',
+          agyIncludeStatusline: includeStatusline,
+        })
+      : null,
+    [apiKey, baseUrl, includeStatusline, ready],
+  )
+
+  const handleCopy = (id: string, text: string) => {
+    void copyTextToClipboard(text)
+      .then(() => {
+        if (feedbackTimer.current) clearTimeout(feedbackTimer.current)
+        setCopiedId(id)
+        feedbackTimer.current = setTimeout(() => {
+          feedbackTimer.current = undefined
+          setCopiedId('')
+        }, 1500)
+      })
+      .catch(() => {})
+  }
+
+  return (
+    <div
+      data-client="agy"
+      className="grid gap-5 lg:grid-cols-[minmax(0,380px)_minmax(0,1fr)]"
+    >
+      <div className="space-y-4 rounded-xl border border-line bg-surface p-4">
+        <div className="space-y-1">
+          <h3 className="text-sm font-semibold text-ink">{agentNames.agy}</h3>
+          <p className="text-xs leading-5 text-ink-faint">
+            {t('clients.web.agyDescription')}
+          </p>
+        </div>
+
+        <fieldset className={groupClass}>
+          <legend className={legendClass}>
+            {t('clients.pluginsSettings')}
+          </legend>
+          <label className="flex cursor-pointer items-center justify-between gap-3 text-xs text-ink">
+            <span>{t('clients.web.agyStatusline')}</span>
+            <CheckboxSwitch
+              ariaLabel={t('clients.web.agyStatusline')}
+              checked={includeStatusline}
+              onChange={onIncludeStatuslineChange}
+            />
+          </label>
+          <p className="text-[11px] leading-5 text-ink-faint">
+            {t('clients.web.agyStatuslineHint')}
+          </p>
+        </fieldset>
+      </div>
+
+      <div className="min-w-0 space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-line bg-surface px-4 py-3">
+          <h3 className="text-sm font-semibold text-ink">
+            {t('clients.web.generatedConfig')}
+          </h3>
+          <div className="flex items-center gap-2">
+            <span className="text-xs text-ink-soft">
+              {t('clients.web.platformLabel')}
+            </span>
+            <div className="inline-flex rounded-lg border border-line bg-sunken p-0.5">
+              <button
+                type="button"
+                aria-pressed={platform === 'unix'}
+                onClick={() => onPlatformChange('unix')}
+                className={`rounded-md px-2.5 py-1 text-xs font-medium transition-colors ${
+                  platform === 'unix' ?
+                    'bg-surface text-ink shadow-sm'
+                  : 'text-ink-soft hover:text-ink'
+                }`}
+              >
+                {t('clients.web.platformUnix')}
+              </button>
+              <button
+                type="button"
+                aria-pressed={platform === 'powershell'}
+                onClick={() => onPlatformChange('powershell')}
+                className={`rounded-md px-2.5 py-1 text-xs font-medium transition-colors ${
+                  platform === 'powershell' ?
+                    'bg-surface text-ink shadow-sm'
+                  : 'text-ink-soft hover:text-ink'
+                }`}
+              >
+                {t('clients.web.platformPowerShell')}
+              </button>
+            </div>
+          </div>
+        </div>
+
+        {generated?.commands.map((block) => {
+          const script =
+            platform === 'powershell' ? block.powershell : block.unix
+          return (
+            <section
+              key={block.id}
+              className="overflow-hidden rounded-xl border border-line bg-surface"
+            >
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line-soft bg-sunken/70 px-4 py-2.5">
+                <span className="text-xs font-semibold text-ink">
+                  {t(`clients.web.commands.${block.kind}`)}
+                </span>
+                <button
+                  type="button"
+                  className={copyButtonClass}
+                  onClick={() => handleCopy(block.id, script)}
+                >
+                  {copiedId === block.id ?
+                    t('auth.copied')
+                  : t('dashboard.copy')}
+                </button>
+              </div>
+              <pre className="overflow-x-auto p-4 font-mono text-[12px] leading-5 text-ink">
+                <code>{script}</code>
+              </pre>
+            </section>
+          )
+        })}
+      </div>
     </div>
   )
 }

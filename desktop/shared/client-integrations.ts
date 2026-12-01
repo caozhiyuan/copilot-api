@@ -1,5 +1,5 @@
 export type ClientId = 'claude' | 'opencode' | 'codex' | 'harness'
-export type ClientAgent = ClientId
+export type ClientAgent = ClientId | 'agy'
 export type ClientPlugin = 'agent-inject' | 'tool-search'
 export const CODEX_SANDBOX_MODES = [
   'danger-full-access',
@@ -101,6 +101,7 @@ export interface ClientIntegrationStatus {
 export interface ClientIntegrationsState {
   baseUrl: string
   apiKeys: string[]
+  apiKeyNames?: Array<{ key: string; name: string }>
   restrictedKeys?: Array<{ id: string; key: string }>
   clients: ClientIntegrationStatus[]
   harnessProfiles: string[]

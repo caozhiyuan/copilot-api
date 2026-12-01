@@ -1475,19 +1475,28 @@ describe('desktop client integration IPC', () => {
   })
   test('uses the actual running or saved gateway address and never supplies the admin key', async () => {
     spyOn(serverAuth, 'readManagedApiKeys').mockReturnValue([
-      { id: 'model-restricted', key: 'old-api', allowedModels: ['codex/mini'] },
-      { id: 'disabled', key: 'disabled-key', enabled: false },
+      {
+        id: 'model-restricted',
+        key: 'old-api',
+        name: 'Team Key',
+        allowedModels: ['codex/mini'],
+      },
+      { id: 'disabled', key: 'disabled-key', name: 'Disabled', enabled: false },
     ])
     const runningState = (await invoke('clients:get-state', 'opencode')) as {
       data: {
         baseUrl: string
         apiKeys: string[]
+        apiKeyNames?: Array<{ key: string; name: string }>
         clients: Array<{ client: string }>
         harnessProfiles: string[]
       }
     }
     expect(runningState.data.baseUrl).toBe('http://127.0.0.1:4141')
     expect(runningState.data.apiKeys).toEqual(['old-api'])
+    expect(runningState.data.apiKeyNames).toEqual([
+      { key: 'old-api', name: 'Team Key' },
+    ])
     expect(runningState.data).toHaveProperty('restrictedKeys', [
       { id: 'model-restricted', key: 'old-api' },
     ])
@@ -1496,6 +1505,22 @@ describe('desktop client integration IPC', () => {
       'opencode',
     ])
     expect(runningState.data.harnessProfiles).toEqual([])
+    const agyState = (await invoke('clients:get-state', 'agy')) as {
+      data: {
+        baseUrl: string
+        apiKeys: string[]
+        apiKeyNames?: Array<{ key: string; name: string }>
+        clients: Array<{ client: string }>
+        harnessProfiles: string[]
+      }
+    }
+    expect(agyState.data).toMatchObject({
+      baseUrl: 'http://127.0.0.1:4141',
+      apiKeys: ['old-api'],
+      apiKeyNames: [{ key: 'old-api', name: 'Team Key' }],
+      clients: [],
+      harnessProfiles: [],
+    })
     running = false
     settings.lastPort = 6161
     settings.host = '0.0.0.0'

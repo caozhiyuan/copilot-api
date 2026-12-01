@@ -8,11 +8,19 @@ export const WEB_CLIENT_AGENTS = [
   'codex',
   'claude',
   'opencode',
-  'harness',
   'agy',
+  'harness',
 ] as const
 
 export type WebClientAgent = (typeof WEB_CLIENT_AGENTS)[number]
+
+export const CLIENT_AGENT_LABELS: Record<WebClientAgent, string> = {
+  codex: 'Codex',
+  claude: 'Claude Code',
+  opencode: 'OpenCode',
+  agy: 'AGY CLI',
+  harness: 'DeepSeek Harness',
+}
 
 export type ShellPlatform = 'unix' | 'powershell'
 

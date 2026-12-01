@@ -1280,6 +1280,30 @@ describe('client setup and restore', () => {
       'modelsFailed',
     )
   })
+  test('returns gateway-only state for AGY CLI without scanning client configs or allowing installs', async () => {
+    persist('.dsh/profiles/web.yaml', 'name: web\n')
+    const manager = fixture({
+      getGateway: () =>
+        Promise.resolve({
+          ...gateway,
+          apiKeyNames: [{ key: 'test-gateway-key', name: 'Work Key' }],
+        }),
+    })
+    const state = await manager.getState('agy')
+    expect(state).toEqual({
+      baseUrl: gateway.baseUrl,
+      apiKeys: gateway.apiKeys,
+      apiKeyNames: [{ key: 'test-gateway-key', name: 'Work Key' }],
+      clients: [],
+      harnessProfiles: [],
+    })
+    await expect(
+      manager.setup({ client: 'agy', revision: '0'.repeat(64) }),
+    ).rejects.toThrow('invalidInput')
+    await expect(manager.restore('agy', '0'.repeat(64))).rejects.toThrow()
+    expect(() => manager.openPath('agy')).toThrow()
+    await expect(manager.getModels('agy')).rejects.toThrow()
+  })
 })
 function recordHeaders(options?: RequestInit) {
   return new Headers(options?.headers)
