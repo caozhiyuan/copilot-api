@@ -3,14 +3,20 @@ import type { Context } from "hono"
 import { streamSSE } from "hono/streaming"
 
 import { COMPACT_REQUEST } from "~/lib/http/compact"
+import { HTTPError } from "~/lib/http/error"
 import { createHandlerLogger, debugJson } from "~/lib/logger"
 import { writeSSEIfConnected } from "~/lib/http/sse"
 import type { SubagentMarker } from "~/lib/http/subagent"
 import type { AnthropicResponse } from "~/lib/types/anthropic"
-import type { ResponsesPayload } from "~/lib/types/responses"
+import type {
+  ResponseErrorEvent,
+  ResponsesPayload,
+} from "~/lib/types/responses"
 import { handleCompletionPayload } from "~/routes/messages/handler"
 import { isCodexUserAgent } from "~/routes/models/codex-models"
+import { ChatCompletionsPayloadTooLargeError } from "~/services/copilot/chat-completions-budget"
 
+import { createResponsesStreamTerminalTracker } from "./stream-failure"
 import {
   responsesResultToStreamEvents,
   translateMessagesStream,
@@ -83,6 +89,15 @@ export async function handleResponsesViaMessages(
       )
 
     if (!messagesResponse.ok) {
+      if (messagesResponse.status === 413) {
+        const message = await extractPayloadTooLargeMessage(messagesResponse)
+        return createResponsesContextLengthExceededResponse(c, {
+          message,
+          model: options.publicModel,
+          stream: Boolean(options.payload.stream),
+          upstreamHeaders: messagesResponse.headers,
+        })
+      }
       return messagesResponse
     }
 
@@ -130,8 +145,109 @@ export async function handleResponsesViaMessages(
         error.status as 400 | 502,
       )
     }
+    if (error instanceof ChatCompletionsPayloadTooLargeError) {
+      return createResponsesContextLengthExceededResponse(c, {
+        message: error.message,
+        model: options.publicModel,
+        stream: Boolean(options.payload.stream),
+      })
+    }
+    const httpError = unwrapHttpError(error)
+    if (httpError && httpError.response.status === 413) {
+      const message = await extractPayloadTooLargeMessage(httpError.response)
+      return createResponsesContextLengthExceededResponse(c, {
+        message,
+        model: options.publicModel,
+        stream: Boolean(options.payload.stream),
+        upstreamHeaders: httpError.response.headers,
+      })
+    }
     throw error
   }
+}
+
+const unwrapHttpError = (error: unknown): HTTPError | null => {
+  if (error instanceof HTTPError) return error
+  if (error instanceof TypeError && error.cause instanceof HTTPError) {
+    return error.cause
+  }
+  return null
+}
+
+const extractPayloadTooLargeMessage = async (
+  response: Response,
+): Promise<string> => {
+  const text = (await response.text()).trim()
+  if (!text) {
+    return "Request payload exceeds the upstream size limit. Compact the conversation or start a new one."
+  }
+  try {
+    const parsed = JSON.parse(text) as { error?: { message?: unknown } }
+    if (
+      typeof parsed?.error?.message === "string"
+      && parsed.error.message.trim().length > 0
+    ) {
+      return parsed.error.message.trim()
+    }
+  } catch {
+    // Upstream 413 bodies are often plain text ("Request Entity Too Large").
+  }
+  return text
+}
+
+const createResponsesContextLengthExceededResponse = (
+  c: Context,
+  options: {
+    message: string
+    model: string
+    stream: boolean
+    upstreamHeaders?: Headers
+  },
+): Response => {
+  if (options.upstreamHeaders) {
+    for (const [name, value] of options.upstreamHeaders) {
+      const lowerName = name.toLowerCase()
+      if (lowerName === "x-request-id" || lowerName === "x-oai-request-id") {
+        c.header(name, value)
+      }
+    }
+  }
+
+  if (!options.stream) {
+    return c.json(
+      {
+        error: {
+          code: "context_length_exceeded",
+          message: options.message,
+          param: "input",
+          type: "invalid_request_error",
+        },
+      },
+      400,
+    )
+  }
+
+  const errorEvent: ResponseErrorEvent = {
+    code: "context_length_exceeded",
+    message: options.message,
+    param: null,
+    sequence_number: 0,
+    type: "error",
+  }
+  const terminalTracker = createResponsesStreamTerminalTracker(options.model)
+  terminalTracker.observe(errorEvent)
+  const failed = terminalTracker.finalize()
+
+  return streamSSE(c, async (stream) => {
+    await writeSSEIfConnected(
+      stream,
+      { event: errorEvent.type, data: JSON.stringify(errorEvent) },
+      errorEvent.type,
+    )
+    if (failed) {
+      await writeSSEIfConnected(stream, failed.sse, "response.failed")
+    }
+  })
 }
 
 function streamTranslatedMessagesEvents(

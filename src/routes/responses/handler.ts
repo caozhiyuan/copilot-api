@@ -143,6 +143,16 @@ export const handleResponses = async (c: Context) => {
   }
   const responsesTransport = getResponsesTransportForModel(selectedModel)
 
+  const sanitizedImageCount = sanitizeOversizedInputImages(
+    payload,
+    selectedModel?.capabilities.limits.vision?.max_prompt_image_size,
+  )
+  if (sanitizedImageCount > 0) {
+    logger.warn(
+      `Omitted ${sanitizedImageCount} oversized input image(s) before forwarding to Copilot Responses`,
+    )
+  }
+
   const useMessagesFallback = shouldFallbackToMessages(
     c,
     payload.model,
@@ -215,16 +225,6 @@ export const handleResponses = async (c: Context) => {
 
   if (!responsesHandlerDependencies.isResponsesApiWebSearchEnabled()) {
     removeWebSearchTool(payload)
-  }
-
-  const sanitizedImageCount = sanitizeOversizedInputImages(
-    payload,
-    selectedModel?.capabilities.limits.vision?.max_prompt_image_size,
-  )
-  if (sanitizedImageCount > 0) {
-    logger.warn(
-      `Omitted ${sanitizedImageCount} oversized input image(s) before forwarding to Copilot Responses`,
-    )
   }
 
   // Smaller than the client compaction threshold, use server-side compaction to maintain cache hit rate

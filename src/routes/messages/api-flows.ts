@@ -54,6 +54,11 @@ import type {
   ResponsesResult,
   ResponseStreamEvent,
 } from "~/lib/types/responses"
+import {
+  ChatCompletionsPayloadTooLargeError,
+  COPILOT_CHAT_COMPLETIONS_MAX_REQUEST_BYTES,
+  fitCopilotChatCompletionsPayload,
+} from "~/services/copilot/chat-completions-budget"
 import { createChatCompletions as createCopilotChatCompletions } from "~/services/copilot/create-chat-completions"
 import { createMessages as createCopilotMessages } from "~/services/copilot/create-messages"
 import { createResponses as createCopilotResponses } from "~/services/copilot/create-responses"
@@ -183,6 +188,26 @@ export const handleWithChatCompletions = async (
       selectedModel?.capabilities.supports.reasoning_effort,
   })
   prepareCopilotChatCompletionsPayload(openAIPayload)
+  const fitResult = fitCopilotChatCompletionsPayload(openAIPayload, {
+    compactType,
+    maxPromptImageSize:
+      selectedModel?.capabilities.limits.vision?.max_prompt_image_size,
+  })
+  if (
+    fitResult.sanitizedOversizedImages > 0
+    || fitResult.trimmedImages > 0
+    || fitResult.strippedReasoningFields > 0
+  ) {
+    logger.warn(
+      `Adjusted Copilot Chat Completions payload to fit 5 MiB limit (sanitized_images=${fitResult.sanitizedOversizedImages}, trimmed_images=${fitResult.trimmedImages}, stripped_reasoning=${fitResult.strippedReasoningFields}, final_bytes=${fitResult.finalBytes})`,
+    )
+  }
+  if (fitResult.exceededLimit) {
+    throw new ChatCompletionsPayloadTooLargeError(
+      fitResult.finalBytes,
+      COPILOT_CHAT_COMPLETIONS_MAX_REQUEST_BYTES,
+    )
+  }
   const recordUsage = createCopilotUsageRecorder({
     endpoint: options.usageEndpoint ?? "chat_completions",
     fallbackSessionId: sessionId,
@@ -198,6 +223,7 @@ export const handleWithChatCompletions = async (
       requestId,
       sessionId,
       compactType,
+      preparedBody: fitResult.serializedBody,
     },
   )
 

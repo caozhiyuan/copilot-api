@@ -2,6 +2,7 @@ import type { Context } from "hono"
 import type { ContentfulStatusCode } from "hono/utils/http-status"
 
 import consola from "consola"
+import { ChatCompletionsPayloadTooLargeError } from "~/services/copilot/chat-completions-budget"
 
 import {
   HTTPError,
@@ -40,6 +41,20 @@ export async function forwardError(
     )
   }
 
+  if (error instanceof ChatCompletionsPayloadTooLargeError) {
+    consola.error("Error occurred:", error)
+    return c.json(
+      {
+        error: {
+          code: error.code,
+          message: error.message,
+          type: "invalid_request_error",
+        },
+      },
+      413,
+    )
+  }
+
   if (c.req.raw.signal.aborted || isAbortError(error)) {
     return new Response(null, {
       status: 499,
@@ -71,13 +86,31 @@ export async function forwardError(
     }
     consola.error("HTTP error:", errorJson)
     if (isUpstreamErrorResponse(errorJson)) {
+      if (
+        error.response.status === 413
+        && (typeof errorJson.error.code !== "string"
+          || errorJson.error.code.trim().length === 0)
+      ) {
+        return c.json(
+          {
+            ...errorJson,
+            error: {
+              ...errorJson.error,
+              code: "context_length_exceeded",
+            },
+          },
+          413,
+        )
+      }
       return c.json(errorJson, error.response.status as ContentfulStatusCode)
     }
     return c.json(
       {
         error: {
           message: errorText,
-          type: "error",
+          ...(error.response.status === 413 ?
+            { code: "context_length_exceeded", type: "invalid_request_error" }
+          : { type: "error" }),
         },
       },
       error.response.status as ContentfulStatusCode,

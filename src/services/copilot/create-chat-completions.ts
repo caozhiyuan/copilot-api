@@ -19,6 +19,11 @@ import { logCopilotRateLimits } from "~/lib/providers/copilot-rate-limit"
 import { HTTPError } from "~/lib/http/error"
 import { setPluginRequestActualModel } from "~/lib/http/request-context"
 import { state } from "~/lib/state"
+import {
+  ChatCompletionsPayloadTooLargeError,
+  COPILOT_CHAT_COMPLETIONS_MAX_REQUEST_BYTES,
+  fitCopilotChatCompletionsPayload,
+} from "~/services/copilot/chat-completions-budget"
 import { fetchUpstreamWithLifecycle } from "~/services/upstream-http"
 
 export const createChatCompletions = async (
@@ -29,9 +34,35 @@ export const createChatCompletions = async (
     requestId: string
     sessionId?: string
     compactType?: CompactType
+    maxPromptImageSize?: number
+    preparedBody?: string
   },
 ) => {
   if (!state.copilotToken) throw new Error("Copilot token not found")
+
+  let requestBody = options.preparedBody
+  if (requestBody === undefined) {
+    const fitResult = fitCopilotChatCompletionsPayload(payload, {
+      compactType: options.compactType,
+      maxPromptImageSize: options.maxPromptImageSize,
+    })
+    if (
+      fitResult.sanitizedOversizedImages > 0
+      || fitResult.trimmedImages > 0
+      || fitResult.strippedReasoningFields > 0
+    ) {
+      consola.warn(
+        `Adjusted Copilot Chat Completions payload to fit 5 MiB limit (sanitized_images=${fitResult.sanitizedOversizedImages}, trimmed_images=${fitResult.trimmedImages}, stripped_reasoning=${fitResult.strippedReasoningFields}, final_bytes=${fitResult.finalBytes})`,
+      )
+    }
+    if (fitResult.exceededLimit) {
+      throw new ChatCompletionsPayloadTooLargeError(
+        fitResult.finalBytes,
+        COPILOT_CHAT_COMPLETIONS_MAX_REQUEST_BYTES,
+      )
+    }
+    requestBody = fitResult.serializedBody
+  }
 
   const enableVision = payload.messages.some(
     (x) =>
@@ -73,7 +104,7 @@ export const createChatCompletions = async (
     {
       method: "POST",
       headers,
-      body: JSON.stringify(payload),
+      body: requestBody,
     },
     {
       clientSignal: options.clientSignal,
