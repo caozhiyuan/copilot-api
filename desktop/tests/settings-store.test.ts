@@ -1,4 +1,4 @@
-import { afterEach, expect, test } from 'bun:test'
+import { afterEach, expect, mock, spyOn, test } from 'bun:test'
 import fs from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
@@ -11,20 +11,13 @@ import {
   writeSettings,
 } from '../electron/settings-store'
 
-const originalHome = process.env.HOME
-const originalUserProfile = process.env.USERPROFILE
-
 function setTempHome(home: string): void {
-  process.env.HOME = home
-  process.env.USERPROFILE = home
+  spyOn(os, 'homedir').mockReturnValue(home)
 }
 
 afterEach(() => {
   setLaunchAtLoginFallback(false)
-  if (originalHome === undefined) delete process.env.HOME
-  else process.env.HOME = originalHome
-  if (originalUserProfile === undefined) delete process.env.USERPROFILE
-  else process.env.USERPROFILE = originalUserProfile
+  mock.restore()
 })
 
 test('uses new installation defaults and OS login state without a settings file', async () => {

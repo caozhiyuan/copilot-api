@@ -130,15 +130,18 @@ describe("SqliteDbStore", () => {
     const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "copilot-sqlite-rm-"))
     const dbPath = path.join(tempDir, "usage.sqlite")
     const db = await openSqliteDatabase(dbPath)
+    let statement: ReturnType<typeof db.prepare>
     try {
       initializeTokenUsageDb(db)
-      db.prepare("SELECT COUNT(*) AS count FROM token_usage_events").get()
+      statement = db.prepare("SELECT COUNT(*) AS count FROM token_usage_events")
+      statement.get()
       db.exec("PRAGMA wal_checkpoint(TRUNCATE)")
     } finally {
       db.close?.()
     }
     fs.rmSync(tempDir, { recursive: true, force: true })
     expect(fs.existsSync(tempDir)).toBe(false)
+    expect(() => statement.get()).toThrow()
   })
 })
 
