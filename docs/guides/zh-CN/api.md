@@ -41,7 +41,7 @@ curl http://localhost:4141/admin/config/model-mappings \
 
 | 端点                        | 方法 | 说明                                                                                                     |
 | --------------------------- | ---- | -------------------------------------------------------------------------------------------------------- |
-| `POST /v1/responses`        | `POST` | 使用 OpenAI Responses API 格式生成模型响应。支持 `Content-Encoding: zstd` 请求体和 `openai-responses` provider 的 `provider/model` 别名。zstd 请求解压仅作用于 Responses 路由，包括 provider-scoped 别名路由。 |
+| `POST /v1/responses`        | `POST` | 使用 OpenAI Responses API 格式生成模型响应。支持 `Content-Encoding: zstd` 请求体和 `openai-responses` provider 的 `provider/model` 别名。zstd 请求解压仅作用于 Responses 路由，包括 provider-scoped 别名路由。对于通过 GitHub Copilot Responses API 调用的模型，输入图片（包括消息和工具输出中的图片）达到 45 张或以上的请求不会发往上游，而是返回 `context_length_exceeded`（流式请求为 `response.failed`，非流式请求为 HTTP `400`），以 `compaction_trigger` 结尾的请求除外。部分 Copilot 模型会拒绝图片总数（包括之前各轮）超过 50 张的请求，这样 Codex 等客户端会先进行压缩。 |
 | `POST /v1/chat/completions` | `POST` | 为给定聊天对话创建模型响应。支持 `openai-compatible` provider 的 `provider/model` 别名；目标 provider 已配置时可在没有 Copilot 的情况下使用。 |
 | `GET /v1/models`            | `GET` | 列出 Copilot 模型以及已启用 provider 的 `provider/model-id` 模型。来自 Codex 客户端（`User-Agent` 以 `codex` 开头）的请求返回合并后的 Codex 格式目录，并排除仅输出图片的模型。 |
 | `POST /v1/embeddings`       | `POST` | 创建表示输入文本的向量嵌入。                                                                             |

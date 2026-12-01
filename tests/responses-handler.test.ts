@@ -2538,6 +2538,88 @@ describe("responses handler token usage", () => {
     ])
   })
 
+  const imageInput = (count: number, compaction = false) => {
+    const image = {
+      image_url: `data:image/png;base64,${"A".repeat(8)}`,
+      type: "input_image",
+    }
+    return [
+      { content: [image, image], role: "user" },
+      {
+        call_id: "call_1",
+        output: Array.from({ length: count - 2 }, () => image),
+        type: "custom_tool_call_output",
+      },
+      ...(compaction ? [{ type: "compaction_trigger" }] : []),
+    ]
+  }
+
+  test("fails a streamed request with 45 input images as context_length_exceeded", async () => {
+    const response = await createApp().request("/v1/responses", {
+      body: JSON.stringify({
+        input: imageInput(45),
+        model: "gpt-test",
+        stream: true,
+      }),
+      headers: { "content-type": "application/json" },
+      method: "POST",
+    })
+
+    expect(response.status).toBe(200)
+    const events = (await response.text())
+      .split("\n")
+      .filter((line) => line.startsWith("data: "))
+      .map((line) => JSON.parse(line.slice(6)) as ResponseStreamEvent)
+    expect(events.map((event) => event.type)).toEqual([
+      "error",
+      "response.failed",
+    ])
+    const failed = events[1]
+    expect(failed.type === "response.failed" && failed.response.error).toEqual({
+      code: "context_length_exceeded",
+      message: expect.stringContaining("has 45 images") as unknown as string,
+    })
+    expect(createResponses).not.toHaveBeenCalled()
+  })
+
+  test("rejects a non-streaming request with 45 input images with HTTP 400", async () => {
+    const response = await createApp().request("/v1/responses", {
+      body: JSON.stringify({ input: imageInput(45), model: "gpt-test" }),
+      headers: { "content-type": "application/json" },
+      method: "POST",
+    })
+
+    expect(response.status).toBe(400)
+    expect(await response.json()).toMatchObject({
+      error: { code: "context_length_exceeded", type: "invalid_request_error" },
+    })
+    expect(createResponses).not.toHaveBeenCalled()
+  })
+
+  test.each([
+    { compaction: false, images: 44 },
+    { compaction: true, images: 49 },
+  ])(
+    "forwards $images input images (compaction trigger: $compaction)",
+    async ({ compaction, images }) => {
+      createResponses.mockImplementation((payload) =>
+        Promise.resolve(createResponsesResult(payload.model)),
+      )
+
+      const response = await createApp().request("/v1/responses", {
+        body: JSON.stringify({
+          input: imageInput(images, compaction),
+          model: "gpt-test",
+        }),
+        headers: { "content-type": "application/json" },
+        method: "POST",
+      })
+
+      expect(response.status).toBe(200)
+      expect(createResponses).toHaveBeenCalledTimes(1)
+    },
+  )
+
   test("enables vision header option when input images appear only in tool call outputs", async () => {
     createResponses.mockImplementation((payload) =>
       Promise.resolve(createResponsesResult(payload.model)),
