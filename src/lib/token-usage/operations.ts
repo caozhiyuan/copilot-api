@@ -1,0 +1,61 @@
+import {
+  persistApiKeyQuotaLedger,
+  readApiKeyQuotaLedger,
+} from "~/lib/auth/api-key-quota-store"
+import {
+  clearVideoUsageJobPollRow,
+  queryDueVideoUsageJobRows,
+  readVideoUsageJob,
+  updateVideoUsageJobPollRow,
+  writeVideoUsageJobRow,
+} from "~/lib/video-settlement/db"
+
+import { closeUsageDatabase, getUsageDb } from "./db"
+import {
+  deleteExpiredUsageEvents,
+  writeTokenUsageEvent,
+  writeTokenUsageTiming,
+} from "./events-db"
+import {
+  queryTokenUsageDailySummary,
+  queryTokenUsageEventsPage,
+  queryTokenUsageSessionsPage,
+  queryTokenUsageSummary,
+} from "./queries"
+import type { UsageDatabaseOperations } from "./worker-client"
+
+// The worker serializes these database operations. Callers use store/runtime exports.
+export const usageDatabaseOperations: UsageDatabaseOperations = {
+  writeTokenUsageEvent,
+  writeTokenUsageTiming,
+  getTokenUsageSummary: queryTokenUsageSummary,
+  getTokenUsageDailySummary: queryTokenUsageDailySummary,
+  getTokenUsageEventsPage: queryTokenUsageEventsPage,
+  getTokenUsageSessionsPage: queryTokenUsageSessionsPage,
+  pruneTokenUsageEvents: deleteExpiredUsageEvents,
+  closeUsageDatabase,
+  flushApiKeyQuotas: async () => {
+    persistApiKeyQuotaLedger(await getUsageDb())
+  },
+  readQuotaBuckets: async (dayStartMs, monthStartMs) => {
+    const ledger = readApiKeyQuotaLedger(await getUsageDb())
+    return ledger
+      .snapshot()
+      .filter(
+        (bucket) =>
+          bucket.period === "lifetime"
+          || bucket.period_start_ms
+            >= (bucket.period === "day" ? dayStartMs : monthStartMs),
+      )
+  },
+  getVideoUsageJob: async (provider, requestId) =>
+    readVideoUsageJob(await getUsageDb(), provider, requestId),
+  saveVideoUsageJob: async (job) =>
+    writeVideoUsageJobRow(await getUsageDb(), job),
+  getDueVideoUsageJobs: async (provider, now, limit) =>
+    queryDueVideoUsageJobRows(await getUsageDb(), provider, now, limit),
+  deferVideoUsageJob: async (job, nextPollAt) =>
+    updateVideoUsageJobPollRow(await getUsageDb(), job, nextPollAt),
+  stopPollingVideoUsageJob: async (job) =>
+    clearVideoUsageJobPollRow(await getUsageDb(), job),
+}

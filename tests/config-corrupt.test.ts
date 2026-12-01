@@ -2,7 +2,13 @@ import { afterEach, describe, expect, test } from "bun:test"
 import fs from "node:fs"
 import os from "node:os"
 import path from "node:path"
-import { fileURLToPath } from "node:url"
+
+import {
+  getConfig,
+  invalidateConfigCache,
+  mergeConfigWithDefaults,
+} from "~/lib/config"
+import { PATHS, reconfigurePaths } from "~/lib/storage/paths"
 
 interface ConfigFileShape {
   auth?: {
@@ -11,16 +17,8 @@ interface ConfigFileShape {
   }
 }
 
-interface ConfigScriptResult {
-  exitCode: number
-  stdout: string
-  stderr: string
-}
-
-const cwd = fileURLToPath(new URL("../", import.meta.url))
-const decoder = new TextDecoder()
+const originalPaths = { ...PATHS }
 const tempDirs: Array<string> = []
-
 const corruptConfigContent = '{ "auth": { "apiKeys": ["regular-key"] },'
 
 function createTempConfigDir(): string {
@@ -28,35 +26,21 @@ function createTempConfigDir(): string {
     path.join(os.tmpdir(), "copilot-api-corrupt-config-"),
   )
   tempDirs.push(tempDir)
+  reconfigurePaths({ homeDir: tempDir, oauthApp: "", enterpriseUrl: "" })
+  invalidateConfigCache()
   return tempDir
 }
 
 function writeCorruptConfigFile(tempDir: string): string {
   const configPath = path.join(tempDir, "config.json")
   fs.writeFileSync(configPath, corruptConfigContent, "utf8")
+  invalidateConfigCache()
   return configPath
 }
 
-function runConfigScript(tempDir: string, script: string): ConfigScriptResult {
-  const result = Bun.spawnSync({
-    cmd: [process.execPath, "--eval", script],
-    cwd,
-    env: {
-      ...process.env,
-      COPILOT_API_HOME: tempDir,
-      COPILOT_API_OAUTH_APP: "",
-      COPILOT_API_ENTERPRISE_URL: "",
-    },
-  })
-
-  return {
-    exitCode: result.exitCode,
-    stdout: decoder.decode(result.stdout),
-    stderr: decoder.decode(result.stderr),
-  }
-}
-
 afterEach(() => {
+  Object.assign(PATHS, originalPaths)
+  invalidateConfigCache()
   while (tempDirs.length > 0) {
     const tempDir = tempDirs.pop()!
     const configPath = path.join(tempDir, "config.json")
@@ -74,14 +58,9 @@ describe("corrupt config file", () => {
     const tempDir = createTempConfigDir()
     const configPath = writeCorruptConfigFile(tempDir)
 
-    const result = runConfigScript(
-      tempDir,
-      'const { mergeConfigWithDefaults } = await import("./src/lib/config"); mergeConfigWithDefaults();',
+    expect(() => mergeConfigWithDefaults()).toThrow(
+      `Config file is not valid JSON: ${configPath}`,
     )
-
-    expect(result.exitCode).not.toBe(0)
-    expect(result.stderr).toContain("Config file is not valid JSON")
-    expect(result.stderr).toContain(configPath)
     expect(fs.readFileSync(configPath, "utf8")).toBe(corruptConfigContent)
   })
 
@@ -89,13 +68,7 @@ describe("corrupt config file", () => {
     const tempDir = createTempConfigDir()
     const configPath = writeCorruptConfigFile(tempDir)
 
-    const result = runConfigScript(
-      tempDir,
-      'const { getConfig } = await import("./src/lib/config"); console.log(JSON.stringify(getConfig()));',
-    )
-
-    expect(result.exitCode).not.toBe(0)
-    expect(result.stderr).toContain("Config file is not valid JSON")
+    expect(() => getConfig()).toThrow("Config file is not valid JSON")
     expect(fs.readFileSync(configPath, "utf8")).toBe(corruptConfigContent)
   })
 
@@ -107,14 +80,9 @@ describe("corrupt config file", () => {
       const sentinelConfig = '{"auth":{"apiKeys":["preserve-me"]}}\n'
       fs.writeFileSync(configPath, sentinelConfig, "utf8")
       fs.chmodSync(configPath, 0o200)
+      invalidateConfigCache()
 
-      const result = runConfigScript(
-        tempDir,
-        'const { getConfig } = await import("./src/lib/config"); getConfig();',
-      )
-
-      expect(result.exitCode).not.toBe(0)
-      expect(result.stderr).toContain("EACCES")
+      expect(() => getConfig()).toThrow(/EACCES/)
       fs.chmodSync(configPath, 0o600)
       expect(fs.readFileSync(configPath, "utf8")).toBe(sentinelConfig)
     },
@@ -123,12 +91,8 @@ describe("corrupt config file", () => {
   test("still generates a fresh config when the file is missing", () => {
     const tempDir = createTempConfigDir()
 
-    const result = runConfigScript(
-      tempDir,
-      'const { mergeConfigWithDefaults } = await import("./src/lib/config"); mergeConfigWithDefaults();',
-    )
+    mergeConfigWithDefaults()
 
-    expect(result.exitCode).toBe(0)
     const config = JSON.parse(
       fs.readFileSync(path.join(tempDir, "config.json"), "utf8"),
     ) as ConfigFileShape
@@ -140,13 +104,10 @@ describe("corrupt config file", () => {
     const tempDir = createTempConfigDir()
     const configPath = path.join(tempDir, "config.json")
     fs.writeFileSync(configPath, "", "utf8")
+    invalidateConfigCache()
 
-    const result = runConfigScript(
-      tempDir,
-      'const { mergeConfigWithDefaults } = await import("./src/lib/config"); mergeConfigWithDefaults();',
-    )
+    mergeConfigWithDefaults()
 
-    expect(result.exitCode).toBe(0)
     const config = JSON.parse(
       fs.readFileSync(configPath, "utf8"),
     ) as ConfigFileShape

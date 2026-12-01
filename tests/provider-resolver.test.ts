@@ -2,13 +2,34 @@ import { afterEach, describe, expect, test } from "bun:test"
 import fs from "node:fs"
 import os from "node:os"
 import path from "node:path"
-import { fileURLToPath } from "node:url"
 
-import type { ProviderConfig, ResolvedProviderConfig } from "~/lib/config"
+import {
+  invalidateCodexRuntime,
+  persistCodexCredentials,
+  stopCodexRefreshLoop,
+} from "~/lib/auth/token"
+import {
+  getRawProviderConfig,
+  invalidateConfigCache,
+  type ProviderConfig,
+  type ResolvedProviderConfig,
+} from "~/lib/config"
+import { getConfig } from "~/lib/config/config-store"
+import {
+  getProviderConfig,
+  listEnabledProviders,
+} from "~/lib/config/provider-config"
+import {
+  isProviderAgentModelVisible,
+  saveProviderManagementConfig,
+} from "~/lib/config/provider-management"
 import {
   ensureConfiguredProviderModelAlias,
   resolveConfiguredProviderModelAlias,
+  resolveProviderConfig,
 } from "~/lib/providers/provider-resolver"
+import { state } from "~/lib/state"
+import { PATHS, reconfigurePaths } from "~/lib/storage/paths"
 
 interface CodexCredentialsShape {
   accessToken: string
@@ -21,8 +42,7 @@ interface ConfigFileShape {
   providers?: Record<string, ProviderConfig>
 }
 
-const cwd = fileURLToPath(new URL("../", import.meta.url))
-const decoder = new TextDecoder()
+const originalPaths = { ...PATHS }
 const tempDirs: Array<string> = []
 
 function createTempDir(): string {
@@ -30,6 +50,9 @@ function createTempDir(): string {
     path.join(os.tmpdir(), "copilot-api-resolver-"),
   )
   tempDirs.push(tempDir)
+  invalidateCodexRuntime()
+  reconfigurePaths({ homeDir: tempDir, oauthApp: "", enterpriseUrl: "" })
+  invalidateConfigCache()
   return tempDir
 }
 
@@ -39,6 +62,7 @@ function writeConfigFile(tempDir: string, config: ConfigFileShape): void {
     `${JSON.stringify(config, null, 2)}\n`,
     "utf8",
   )
+  invalidateConfigCache()
 }
 
 function readConfigFile(tempDir: string): ConfigFileShape {
@@ -69,28 +93,11 @@ function writeCodexAccountStore(
   )
 }
 
-function runScript(tempDir: string, script: string): string {
-  const result = Bun.spawnSync({
-    cmd: [process.execPath, "--eval", script],
-    cwd,
-    env: {
-      ...process.env,
-      COPILOT_API_HOME: tempDir,
-      COPILOT_API_OAUTH_APP: "",
-      COPILOT_API_ENTERPRISE_URL: "",
-    },
-  })
-
-  if (result.exitCode !== 0) {
-    throw new Error(
-      `Script failed with exit code ${result.exitCode}\nstdout:\n${decoder.decode(result.stdout)}\nstderr:\n${decoder.decode(result.stderr)}`,
-    )
-  }
-
-  return decoder.decode(result.stdout).trim()
-}
-
 afterEach(() => {
+  stopCodexRefreshLoop()
+  invalidateCodexRuntime()
+  Object.assign(PATHS, originalPaths)
+  invalidateConfigCache()
   while (tempDirs.length > 0) {
     const tempDir = tempDirs.pop()
     if (tempDir) fs.rmSync(tempDir, { recursive: true, force: true })
@@ -109,22 +116,29 @@ describe("provider resolver", () => {
         },
       },
     })
-    const output = runScript(
-      tempDir,
-      `
-      const { getProviderConfig, listEnabledProviders } = await import("./src/lib/config/provider-config");
-      const { saveProviderManagementConfig, isProviderAgentModelVisible } = await import("./src/lib/config/provider-management");
-      const { getConfig } = await import("./src/lib/config/config-store");
-      const before = getProviderConfig("dashscope") !== null;
-      saveProviderManagementConfig({ providers: { dashscope: { enabled: false } } });
-      const disabled = getProviderConfig("dashscope") === null && !listEnabledProviders().includes("dashscope");
-      saveProviderManagementConfig({ providers: { dashscope: { enabled: true, agentsModels: [] } } });
-      console.log(JSON.stringify({ before, disabled, reenabled: getProviderConfig("dashscope") !== null,
-        credentialsPreserved: getProviderConfig("dashscope")?.apiKey === "provider-key",
-        codexVisible: isProviderAgentModelVisible(getConfig().providers?.dashscope, "model") }));
-    `,
-    )
-    expect(JSON.parse(output)).toEqual({
+
+    const before = getProviderConfig("dashscope") !== null
+    saveProviderManagementConfig({
+      providers: { dashscope: { enabled: false } },
+    })
+    const disabled =
+      getProviderConfig("dashscope") === null
+      && !listEnabledProviders().includes("dashscope")
+    saveProviderManagementConfig({
+      providers: { dashscope: { enabled: true, agentsModels: [] } },
+    })
+
+    expect({
+      before,
+      disabled,
+      reenabled: getProviderConfig("dashscope") !== null,
+      credentialsPreserved:
+        getProviderConfig("dashscope")?.apiKey === "provider-key",
+      codexVisible: isProviderAgentModelVisible(
+        getConfig().providers?.dashscope,
+        "model",
+      ),
+    }).toEqual({
       before: true,
       disabled: true,
       reenabled: true,
@@ -132,7 +146,8 @@ describe("provider resolver", () => {
       codexVisible: false,
     })
   })
-  test("resolves codex from config.providers to the ChatGPT Codex backend", () => {
+
+  test("resolves codex from config.providers to the ChatGPT Codex backend", async () => {
     const tempDir = createTempDir()
     writeConfigFile(tempDir, {
       providers: {
@@ -151,12 +166,7 @@ describe("provider resolver", () => {
       refreshToken: "codex-refresh-token",
     })
 
-    const output = runScript(
-      tempDir,
-      'const { resolveProviderConfig } = await import("./src/lib/providers/provider-resolver"); const { stopCodexRefreshLoop } = await import("./src/lib/auth/token"); console.log(JSON.stringify(await resolveProviderConfig("codex"))); stopCodexRefreshLoop();',
-    )
-
-    expect(JSON.parse(output)).toMatchObject({
+    expect(await resolveProviderConfig("codex")).toMatchObject({
       apiKey: "codex-access-token",
       authType: "oauth2",
       baseUrl: "https://chatgpt.com/backend-api",
@@ -165,7 +175,7 @@ describe("provider resolver", () => {
     })
   })
 
-  test("returns null when codex provider is disabled", () => {
+  test("returns null when codex provider is disabled", async () => {
     const tempDir = createTempDir()
     writeConfigFile(tempDir, {
       providers: {
@@ -173,15 +183,10 @@ describe("provider resolver", () => {
       },
     })
 
-    const output = runScript(
-      tempDir,
-      'const { resolveProviderConfig } = await import("./src/lib/providers/provider-resolver"); console.log(JSON.stringify(await resolveProviderConfig("codex")));',
-    )
-
-    expect(JSON.parse(output)).toBeNull()
+    expect(await resolveProviderConfig("codex")).toBeNull()
   })
 
-  test("migrates legacy codex credentials into config.providers", () => {
+  test("migrates legacy codex credentials into config.providers", async () => {
     const tempDir = createTempDir()
     writeConfigFile(tempDir, {})
     writeCodexCredentials(tempDir, {
@@ -191,12 +196,7 @@ describe("provider resolver", () => {
       refreshToken: "codex-refresh-token",
     })
 
-    const output = runScript(
-      tempDir,
-      'const { resolveProviderConfig } = await import("./src/lib/providers/provider-resolver"); const { stopCodexRefreshLoop } = await import("./src/lib/auth/token"); console.log(JSON.stringify(await resolveProviderConfig("codex"))); stopCodexRefreshLoop();',
-    )
-
-    expect(JSON.parse(output)).toMatchObject({
+    expect(await resolveProviderConfig("codex")).toMatchObject({
       apiKey: "codex-access-token",
       authType: "oauth2",
       baseUrl: "https://chatgpt.com/backend-api",
@@ -211,7 +211,7 @@ describe("provider resolver", () => {
     })
   })
 
-  test("loads the Codex account selected in provider config", () => {
+  test("loads the Codex account selected in provider config", async () => {
     const tempDir = createTempDir()
     writeConfigFile(tempDir, {
       providers: {
@@ -239,18 +239,17 @@ describe("provider resolver", () => {
       },
     ])
 
-    const output = runScript(
-      tempDir,
-      'const { resolveProviderConfig } = await import("./src/lib/providers/provider-resolver"); const { state } = await import("./src/lib/state"); const { stopCodexRefreshLoop } = await import("./src/lib/auth/token"); const config = await resolveProviderConfig("codex"); console.log(JSON.stringify({ apiKey: config?.apiKey, accountId: state.codexAccountId })); stopCodexRefreshLoop();',
-    )
-
-    expect(JSON.parse(output)).toEqual({
+    const config = await resolveProviderConfig("codex")
+    expect({
+      apiKey: config?.apiKey,
+      accountId: state.codexAccountId,
+    }).toEqual({
       apiKey: "second-access-token",
       accountId: "acct_two",
     })
   })
 
-  test("requires an explicit selection when multiple Codex accounts exist", () => {
+  test("requires an explicit selection when multiple Codex accounts exist", async () => {
     const tempDir = createTempDir()
     writeConfigFile(tempDir, {
       providers: {
@@ -277,17 +276,18 @@ describe("provider resolver", () => {
       },
     ])
 
-    const output = runScript(
-      tempDir,
-      'const { resolveProviderConfig } = await import("./src/lib/providers/provider-resolver"); try { await resolveProviderConfig("codex"); } catch (error) { console.log(error instanceof Error ? error.message : String(error)); }',
-    )
-
-    expect(output).toContain(
+    let message = ""
+    try {
+      await resolveProviderConfig("codex")
+    } catch (error) {
+      message = error instanceof Error ? error.message : String(error)
+    }
+    expect(message).toContain(
       "Multiple Codex accounts found but no account is selected",
     )
   })
 
-  test("preserves a disabled codex provider when credentials are persisted", () => {
+  test("preserves a disabled codex provider when credentials are persisted", async () => {
     const tempDir = createTempDir()
     writeConfigFile(tempDir, {
       providers: {
@@ -300,12 +300,14 @@ describe("provider resolver", () => {
       },
     })
 
-    const output = runScript(
-      tempDir,
-      'const { getRawProviderConfig } = await import("./src/lib/config"); const { persistCodexCredentials } = await import("./src/lib/auth/token"); await persistCodexCredentials({ accessToken: "codex-access-token", accountId: "acct_test", expiresAt: Date.now() + 60 * 60 * 1000, refreshToken: "codex-refresh-token" }); console.log(JSON.stringify(getRawProviderConfig("codex")));',
-    )
+    await persistCodexCredentials({
+      accessToken: "codex-access-token",
+      accountId: "acct_test",
+      expiresAt: Date.now() + 60 * 60 * 1000,
+      refreshToken: "codex-refresh-token",
+    })
 
-    expect(JSON.parse(output)).toMatchObject({
+    expect(getRawProviderConfig("codex")).toMatchObject({
       type: "openai-responses",
       enabled: false,
       authType: "oauth2",
@@ -313,7 +315,7 @@ describe("provider resolver", () => {
     })
   })
 
-  test("resolves azure-entra providers with an Azure access token", () => {
+  test("resolves azure-entra providers with an Azure access token", async () => {
     const tempDir = createTempDir()
     writeConfigFile(tempDir, {
       providers: {
@@ -325,12 +327,11 @@ describe("provider resolver", () => {
       },
     })
 
-    const output = runScript(
-      tempDir,
-      'const { resolveProviderConfig } = await import("./src/lib/providers/provider-resolver"); console.log(JSON.stringify(await resolveProviderConfig("foundry", async () => "entra-access-token")));',
-    )
-
-    expect(JSON.parse(output)).toMatchObject({
+    expect(
+      await resolveProviderConfig("foundry", () =>
+        Promise.resolve("entra-access-token"),
+      ),
+    ).toMatchObject({
       apiKey: "entra-access-token",
       authType: "azure-entra",
       baseUrl: "https://example.openai.azure.com/openai",

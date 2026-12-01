@@ -2,7 +2,20 @@ import { afterEach, describe, expect, test } from "bun:test"
 import fs from "node:fs"
 import os from "node:os"
 import path from "node:path"
-import { fileURLToPath } from "node:url"
+
+import {
+  getExtraPromptForModel,
+  getModelResponsesApiCompactThreshold,
+  getProviderConfig,
+  getReasoningEffortForModel,
+  invalidateConfigCache,
+  isAlphaSearchCodexPriorityEnabled,
+  isContextManagementEnabledForMessages,
+  isContextManagementEnabledForResponses,
+  isGpt56OrAbove,
+  mergeConfigWithDefaults,
+} from "~/lib/config"
+import { PATHS, reconfigurePaths } from "~/lib/storage/paths"
 
 interface ConfigFileShape {
   alphaSearchCodexPriority?: boolean
@@ -26,8 +39,7 @@ interface ConfigFileShape {
   >
 }
 
-const cwd = fileURLToPath(new URL("../", import.meta.url))
-const decoder = new TextDecoder()
+const originalPaths = { ...PATHS }
 const tempDirs: Array<string> = []
 
 function createTempConfigDir(): string {
@@ -35,12 +47,15 @@ function createTempConfigDir(): string {
     path.join(os.tmpdir(), "copilot-api-builtin-provider-"),
   )
   tempDirs.push(tempDir)
+  reconfigurePaths({ homeDir: tempDir, oauthApp: "", enterpriseUrl: "" })
+  invalidateConfigCache()
   return tempDir
 }
 
 function writeConfigFile(tempDir: string, config: ConfigFileShape): string {
   const configPath = path.join(tempDir, "config.json")
   fs.writeFileSync(configPath, `${JSON.stringify(config, null, 2)}\n`, "utf8")
+  invalidateConfigCache()
   return configPath
 }
 
@@ -48,28 +63,9 @@ function readConfigFile(configPath: string): ConfigFileShape {
   return JSON.parse(fs.readFileSync(configPath, "utf8")) as ConfigFileShape
 }
 
-function runScript(tempDir: string, script: string): string {
-  const result = Bun.spawnSync({
-    cmd: [process.execPath, "--eval", script],
-    cwd,
-    env: {
-      ...process.env,
-      COPILOT_API_HOME: tempDir,
-      COPILOT_API_OAUTH_APP: "",
-      COPILOT_API_ENTERPRISE_URL: "",
-    },
-  })
-
-  if (result.exitCode !== 0) {
-    throw new Error(
-      `Script failed with exit code ${result.exitCode}\nstdout:\n${decoder.decode(result.stdout)}\nstderr:\n${decoder.decode(result.stderr)}`,
-    )
-  }
-
-  return decoder.decode(result.stdout).trim()
-}
-
 afterEach(() => {
+  Object.assign(PATHS, originalPaths)
+  invalidateConfigCache()
   while (tempDirs.length > 0) {
     const tempDir = tempDirs.pop()
     if (tempDir) fs.rmSync(tempDir, { recursive: true, force: true })
@@ -81,10 +77,7 @@ describe("builtin provider config", () => {
     const tempDir = createTempConfigDir()
     const configPath = writeConfigFile(tempDir, {})
 
-    runScript(
-      tempDir,
-      'const { mergeConfigWithDefaults } = await import("./src/lib/config"); mergeConfigWithDefaults();',
-    )
+    mergeConfigWithDefaults()
 
     expect(readConfigFile(configPath).builtinProviders).toBeUndefined()
   })
@@ -93,12 +86,10 @@ describe("builtin provider config", () => {
     const tempDir = createTempConfigDir()
     const configPath = path.join(tempDir, "config.json")
 
-    const output = runScript(
-      tempDir,
-      'const { isContextManagementEnabledForMessages, isContextManagementEnabledForResponses } = await import("./src/lib/config"); console.log(JSON.stringify({ messages: isContextManagementEnabledForMessages(), responses: isContextManagementEnabledForResponses() }));',
-    )
-
-    expect(JSON.parse(output)).toEqual({
+    expect({
+      messages: isContextManagementEnabledForMessages(),
+      responses: isContextManagementEnabledForResponses(),
+    }).toEqual({
       messages: true,
       responses: false,
     })
@@ -112,12 +103,7 @@ describe("builtin provider config", () => {
     const tempDir = createTempConfigDir()
     const configPath = path.join(tempDir, "config.json")
 
-    const output = runScript(
-      tempDir,
-      'const { isAlphaSearchCodexPriorityEnabled } = await import("./src/lib/config"); console.log(JSON.stringify(isAlphaSearchCodexPriorityEnabled()));',
-    )
-
-    expect(JSON.parse(output)).toBe(true)
+    expect(isAlphaSearchCodexPriorityEnabled()).toBe(true)
     expect(readConfigFile(configPath).alphaSearchCodexPriority).toBe(true)
   })
 
@@ -125,12 +111,7 @@ describe("builtin provider config", () => {
     const tempDir = createTempConfigDir()
     writeConfigFile(tempDir, { alphaSearchCodexPriority: false })
 
-    const output = runScript(
-      tempDir,
-      'const { isAlphaSearchCodexPriorityEnabled } = await import("./src/lib/config"); console.log(JSON.stringify(isAlphaSearchCodexPriorityEnabled()));',
-    )
-
-    expect(JSON.parse(output)).toBe(false)
+    expect(isAlphaSearchCodexPriorityEnabled()).toBe(false)
   })
 
   test("allows overriding context management per endpoint", () => {
@@ -142,12 +123,10 @@ describe("builtin provider config", () => {
       },
     })
 
-    const output = runScript(
-      tempDir,
-      'const { isContextManagementEnabledForMessages, isContextManagementEnabledForResponses } = await import("./src/lib/config"); console.log(JSON.stringify({ messages: isContextManagementEnabledForMessages(), responses: isContextManagementEnabledForResponses() }));',
-    )
-
-    expect(JSON.parse(output)).toEqual({
+    expect({
+      messages: isContextManagementEnabledForMessages(),
+      responses: isContextManagementEnabledForResponses(),
+    }).toEqual({
       messages: false,
       responses: true,
     })
@@ -157,23 +136,24 @@ describe("builtin provider config", () => {
     const tempDir = createTempConfigDir()
     const configPath = path.join(tempDir, "config.json")
 
-    runScript(
-      tempDir,
-      'const { mergeConfigWithDefaults } = await import("./src/lib/config"); mergeConfigWithDefaults();',
-    )
+    mergeConfigWithDefaults()
 
     expect(readConfigFile(configPath).providers).toEqual({})
   })
 
   test("isGpt56OrAbove detects gpt-5.6 and above models", () => {
-    const tempDir = createTempConfigDir()
+    createTempConfigDir()
 
-    const output = runScript(
-      tempDir,
-      'const { isGpt56OrAbove } = await import("./src/lib/config"); console.log(JSON.stringify({ "gpt-5.5": isGpt56OrAbove("gpt-5.5"), "gpt-5.6": isGpt56OrAbove("gpt-5.6"), "gpt-5.6-sol": isGpt56OrAbove("gpt-5.6-sol"), "gpt-5.6-terra": isGpt56OrAbove("gpt-5.6-terra"), "gpt-5.6-luna": isGpt56OrAbove("gpt-5.6-luna"), "gpt-6": isGpt56OrAbove("gpt-6"), "gpt-5-mini": isGpt56OrAbove("gpt-5-mini"), "claude-opus": isGpt56OrAbove("claude-opus") }));',
-    )
-
-    expect(JSON.parse(output)).toEqual({
+    expect({
+      "gpt-5.5": isGpt56OrAbove("gpt-5.5"),
+      "gpt-5.6": isGpt56OrAbove("gpt-5.6"),
+      "gpt-5.6-sol": isGpt56OrAbove("gpt-5.6-sol"),
+      "gpt-5.6-terra": isGpt56OrAbove("gpt-5.6-terra"),
+      "gpt-5.6-luna": isGpt56OrAbove("gpt-5.6-luna"),
+      "gpt-6": isGpt56OrAbove("gpt-6"),
+      "gpt-5-mini": isGpt56OrAbove("gpt-5-mini"),
+      "claude-opus": isGpt56OrAbove("claude-opus"),
+    }).toEqual({
       "gpt-5.5": false,
       "gpt-5.6": true,
       "gpt-5.6-sol": true,
@@ -198,10 +178,7 @@ describe("builtin provider config", () => {
       },
     })
 
-    runScript(
-      tempDir,
-      'const { mergeConfigWithDefaults } = await import("./src/lib/config"); mergeConfigWithDefaults();',
-    )
+    mergeConfigWithDefaults()
 
     expect(readConfigFile(configPath).providers).toEqual({
       deepseek: {
@@ -221,12 +198,13 @@ describe("builtin provider config", () => {
       },
     })
 
-    const output = runScript(
-      tempDir,
-      'const { getModelResponsesApiCompactThreshold } = await import("./src/lib/config"); console.log(JSON.stringify({ gpt54: getModelResponsesApiCompactThreshold("gpt-5.4"), gpt55: getModelResponsesApiCompactThreshold("gpt-5.5"), gpt56Sol: getModelResponsesApiCompactThreshold("gpt-5.6-sol") ?? null, gpt56Terra: getModelResponsesApiCompactThreshold("gpt-5.6-terra") ?? null, gpt56Luna: getModelResponsesApiCompactThreshold("gpt-5.6-luna") ?? null }));',
-    )
-
-    expect(JSON.parse(output)).toEqual({
+    expect({
+      gpt54: getModelResponsesApiCompactThreshold("gpt-5.4"),
+      gpt55: getModelResponsesApiCompactThreshold("gpt-5.5"),
+      gpt56Sol: getModelResponsesApiCompactThreshold("gpt-5.6-sol") ?? null,
+      gpt56Terra: getModelResponsesApiCompactThreshold("gpt-5.6-terra") ?? null,
+      gpt56Luna: getModelResponsesApiCompactThreshold("gpt-5.6-luna") ?? null,
+    }).toEqual({
       gpt54: 123456,
       gpt55: 217600,
       gpt56Sol: null,
@@ -247,12 +225,7 @@ describe("builtin provider config", () => {
       },
     })
 
-    const output = runScript(
-      tempDir,
-      'const { getProviderConfig } = await import("./src/lib/config"); console.log(JSON.stringify(getProviderConfig("codex")));',
-    )
-
-    expect(JSON.parse(output)).toMatchObject({
+    expect(getProviderConfig("codex")).toMatchObject({
       name: "codex",
       type: "openai-responses",
       authType: "oauth2",
@@ -273,12 +246,7 @@ describe("builtin provider config", () => {
       },
     })
 
-    const output = runScript(
-      tempDir,
-      'const { getProviderConfig } = await import("./src/lib/config"); console.log(JSON.stringify(getProviderConfig("copilot")));',
-    )
-
-    expect(JSON.parse(output)).toBeNull()
+    expect(getProviderConfig("copilot")).toBeNull()
   })
 
   test("requires apiKey for non-codex oauth2 providers", () => {
@@ -293,24 +261,21 @@ describe("builtin provider config", () => {
       },
     })
 
-    const output = runScript(
-      tempDir,
-      'const { getProviderConfig } = await import("./src/lib/config"); console.log(JSON.stringify(getProviderConfig("custom")));',
-    )
-
-    expect(JSON.parse(output)).toBeNull()
+    expect(getProviderConfig("custom")).toBeNull()
   })
 
   test("returns commentary prompt for gpt-5.3+ models by default", () => {
     const tempDir = createTempConfigDir()
     writeConfigFile(tempDir, {})
 
-    const output = runScript(
-      tempDir,
-      'const { getExtraPromptForModel } = await import("./src/lib/config"); console.log(JSON.stringify({ codex: getExtraPromptForModel("gpt-5.3-codex").length > 0, gpt54: getExtraPromptForModel("gpt-5.4").length > 0, gpt55: getExtraPromptForModel("gpt-5.5").length > 0, gpt6: getExtraPromptForModel("gpt-6").length > 0, gpt52: getExtraPromptForModel("gpt-5.2").length > 0, unknown: getExtraPromptForModel("gpt-test") }));',
-    )
-
-    expect(JSON.parse(output)).toEqual({
+    expect({
+      codex: getExtraPromptForModel("gpt-5.3-codex").length > 0,
+      gpt54: getExtraPromptForModel("gpt-5.4").length > 0,
+      gpt55: getExtraPromptForModel("gpt-5.5").length > 0,
+      gpt6: getExtraPromptForModel("gpt-6").length > 0,
+      gpt52: getExtraPromptForModel("gpt-5.2").length > 0,
+      unknown: getExtraPromptForModel("gpt-test"),
+    }).toEqual({
       codex: true,
       gpt54: true,
       gpt55: true,
@@ -324,12 +289,14 @@ describe("builtin provider config", () => {
     const tempDir = createTempConfigDir()
     writeConfigFile(tempDir, {})
 
-    const output = runScript(
-      tempDir,
-      'const { getReasoningEffortForModel } = await import("./src/lib/config"); console.log(JSON.stringify({ codex: getReasoningEffortForModel("gpt-5.3-codex"), gpt54: getReasoningEffortForModel("gpt-5.4"), gpt55: getReasoningEffortForModel("gpt-5.5"), gpt6: getReasoningEffortForModel("gpt-6"), gpt52: getReasoningEffortForModel("gpt-5.2"), unknown: getReasoningEffortForModel("gpt-test") }));',
-    )
-
-    expect(JSON.parse(output)).toEqual({
+    expect({
+      codex: getReasoningEffortForModel("gpt-5.3-codex"),
+      gpt54: getReasoningEffortForModel("gpt-5.4"),
+      gpt55: getReasoningEffortForModel("gpt-5.5"),
+      gpt6: getReasoningEffortForModel("gpt-6"),
+      gpt52: getReasoningEffortForModel("gpt-5.2"),
+      unknown: getReasoningEffortForModel("gpt-test"),
+    }).toEqual({
       codex: "xhigh",
       gpt54: "xhigh",
       gpt55: "xhigh",
@@ -347,12 +314,10 @@ describe("builtin provider config", () => {
       },
     })
 
-    const output = runScript(
-      tempDir,
-      'const { getExtraPromptForModel } = await import("./src/lib/config"); console.log(JSON.stringify({ gpt54: getExtraPromptForModel("gpt-5.4"), gpt55HasPrompt: getExtraPromptForModel("gpt-5.5").length > 0 }));',
-    )
-
-    expect(JSON.parse(output)).toEqual({
+    expect({
+      gpt54: getExtraPromptForModel("gpt-5.4"),
+      gpt55HasPrompt: getExtraPromptForModel("gpt-5.5").length > 0,
+    }).toEqual({
       gpt54: "custom prompt",
       gpt55HasPrompt: true,
     })
@@ -366,12 +331,10 @@ describe("builtin provider config", () => {
       },
     })
 
-    const output = runScript(
-      tempDir,
-      'const { getReasoningEffortForModel } = await import("./src/lib/config"); console.log(JSON.stringify({ gpt54: getReasoningEffortForModel("gpt-5.4"), gpt55: getReasoningEffortForModel("gpt-5.5") }));',
-    )
-
-    expect(JSON.parse(output)).toEqual({
+    expect({
+      gpt54: getReasoningEffortForModel("gpt-5.4"),
+      gpt55: getReasoningEffortForModel("gpt-5.5"),
+    }).toEqual({
       gpt54: "medium",
       gpt55: "xhigh",
     })
@@ -381,10 +344,7 @@ describe("builtin provider config", () => {
     const tempDir = createTempConfigDir()
     const configPath = writeConfigFile(tempDir, {})
 
-    runScript(
-      tempDir,
-      'const { mergeConfigWithDefaults } = await import("./src/lib/config"); mergeConfigWithDefaults();',
-    )
+    mergeConfigWithDefaults()
 
     const writtenConfig = readConfigFile(configPath)
     expect(writtenConfig.extraPrompts).toBeDefined()
@@ -395,10 +355,7 @@ describe("builtin provider config", () => {
     const tempDir = createTempConfigDir()
     const configPath = writeConfigFile(tempDir, {})
 
-    runScript(
-      tempDir,
-      'const { mergeConfigWithDefaults } = await import("./src/lib/config"); mergeConfigWithDefaults();',
-    )
+    mergeConfigWithDefaults()
 
     expect(readConfigFile(configPath).modelReasoningEfforts).toEqual({})
   })

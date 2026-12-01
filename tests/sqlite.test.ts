@@ -6,9 +6,11 @@ import path from "node:path"
 import {
   isNodeSqliteSupportedVersion,
   isSqliteRuntimeSupported,
+  openSqliteDatabase,
   SqliteDbStore,
   type SqliteDatabase,
 } from "~/lib/storage/sqlite"
+import { ensurePaths, PATHS, reconfigurePaths } from "~/lib/storage/paths"
 import { initializeTokenUsageDb } from "~/lib/token-usage/db"
 
 describe("sqlite runtime support", () => {
@@ -122,5 +124,55 @@ describe("SqliteDbStore", () => {
     const walIndex = statements.indexOf("PRAGMA journal_mode = WAL")
     expect(busyIndex).toBeGreaterThanOrEqual(0)
     expect(walIndex).toBeGreaterThan(busyIndex)
+  })
+
+  test("finalizes prepared statements on close so WAL database directories can be removed immediately", async () => {
+    const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "copilot-sqlite-rm-"))
+    const dbPath = path.join(tempDir, "usage.sqlite")
+    const db = await openSqliteDatabase(dbPath)
+    try {
+      initializeTokenUsageDb(db)
+      db.prepare("SELECT COUNT(*) AS count FROM token_usage_events").get()
+      db.exec("PRAGMA wal_checkpoint(TRUNCATE)")
+    } finally {
+      db.close?.()
+    }
+    fs.rmSync(tempDir, { recursive: true, force: true })
+    expect(fs.existsSync(tempDir)).toBe(false)
+  })
+})
+
+describe("storage paths reconfiguration", () => {
+  test("reconfigures PATHS dynamically and ensures nested oauthApp directories", async () => {
+    const originalPaths = { ...PATHS }
+    const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "copilot-paths-"))
+    try {
+      reconfigurePaths({
+        homeDir: tempDir,
+        oauthApp: "opencode",
+        enterpriseUrl: "https://ghe.example.com",
+      })
+      expect(PATHS.APP_DIR).toBe(tempDir)
+      expect(PATHS.CONFIG_PATH).toBe(path.join(tempDir, "config.json"))
+      expect(PATHS.GITHUB_TOKEN_PATH).toBe(
+        path.join(tempDir, "opencode", "ent_github_token"),
+      )
+      expect(PATHS.CODEX_CREDENTIAL_PATH).toBe(
+        path.join(tempDir, "codex_credentials.json"),
+      )
+      expect(PATHS.XAI_CREDENTIAL_PATH).toBe(
+        path.join(tempDir, "xai_credentials.json"),
+      )
+
+      await ensurePaths()
+      expect(fs.existsSync(PATHS.GITHUB_TOKEN_PATH)).toBe(true)
+      expect(fs.existsSync(PATHS.CONFIG_PATH)).toBe(true)
+
+      // Default call resolves from environment without throwing.
+      reconfigurePaths()
+    } finally {
+      Object.assign(PATHS, originalPaths)
+      fs.rmSync(tempDir, { recursive: true, force: true })
+    }
   })
 })

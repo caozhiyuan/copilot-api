@@ -7,11 +7,17 @@ import {
 import { SqliteDbStore, type SqliteDatabase } from "~/lib/storage/sqlite"
 import { initializeVideoUsageJobs } from "~/lib/video-settlement/db"
 
+let inlineUsageDbPath: string | null = null
+
+export function setInlineUsageDbPath(dbPath: string | null): void {
+  inlineUsageDbPath = dbPath
+}
+
 const tokenUsageDbStore = new SqliteDbStore({
   getPath: () => {
-    if (typeof workerData !== "string")
-      throw new Error("SQLite usage database requires a worker")
-    return workerData
+    if (typeof workerData === "string") return workerData
+    if (inlineUsageDbPath !== null) return inlineUsageDbPath
+    throw new Error("SQLite usage database requires a worker")
   },
   initialize: initializeTokenUsageDb,
 })

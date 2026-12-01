@@ -1,8 +1,21 @@
-import { afterEach, describe, expect, test } from "bun:test"
+import {
+  afterEach,
+  beforeEach,
+  describe,
+  expect,
+  mock,
+  spyOn,
+  test,
+} from "bun:test"
+import consola from "consola"
 import fs from "node:fs"
 import os from "node:os"
 import path from "node:path"
-import { fileURLToPath, pathToFileURL } from "node:url"
+
+import { runAuthKeys } from "~/auth"
+import { getMissingApiKeysMessage } from "~/lib/auth/request-auth"
+import { invalidateConfigCache } from "~/lib/config"
+import { PATHS, reconfigurePaths } from "~/lib/storage/paths"
 
 interface ConfigFileShape {
   auth?: {
@@ -20,18 +33,18 @@ interface ConfigFileShape {
   modelMappings?: Record<string, string>
 }
 
-const cwd = fileURLToPath(new URL("../", import.meta.url))
-const decoder = new TextDecoder()
-const requestAuthModuleUrl = pathToFileURL(
-  path.join(cwd, "src", "lib", "auth", "request-auth.ts"),
-).href
+const originalPaths = { ...PATHS }
 const tempDirs: Array<string> = []
+let infoMessages: Array<string> = []
+let successMessages: Array<string> = []
 
 function createTempConfigDir(): string {
   const tempDir = fs.mkdtempSync(
     path.join(os.tmpdir(), "copilot-api-auth-keys-"),
   )
   tempDirs.push(tempDir)
+  reconfigurePaths({ homeDir: tempDir, oauthApp: "", enterpriseUrl: "" })
+  invalidateConfigCache()
   return tempDir
 }
 
@@ -45,6 +58,7 @@ function writeConfigFile(tempDir: string, config: ConfigFileShape): void {
     `${JSON.stringify(config, null, 2)}\n`,
     "utf8",
   )
+  invalidateConfigCache()
 }
 
 function readConfigFile(tempDir: string): ConfigFileShape {
@@ -53,57 +67,47 @@ function readConfigFile(tempDir: string): ConfigFileShape {
   ) as ConfigFileShape
 }
 
-function runAuthKeys(
-  tempDir: string,
-  ...args: Array<string>
-): { exitCode: number; stdout: string; stderr: string } {
-  const result = Bun.spawnSync({
-    cmd: [process.execPath, "run", "./src/main.ts", "auth", "keys", ...args],
-    cwd,
-    env: {
-      ...process.env,
-      COPILOT_API_HOME: tempDir,
-      COPILOT_API_OAUTH_APP: "",
-      COPILOT_API_ENTERPRISE_URL: "",
-      NODE_ENV: "production",
-    },
-  })
-  return {
-    exitCode: result.exitCode ?? -1,
-    stdout: decoder.decode(result.stdout),
-    stderr: decoder.decode(result.stderr),
-  }
+async function invokeAuthKeys(
+  options: Parameters<typeof runAuthKeys>[0] = {},
+): Promise<{ output: string }> {
+  infoMessages = []
+  successMessages = []
+  await runAuthKeys(options)
+  return { output: [...infoMessages, ...successMessages].join("\n") }
 }
 
-function runWarningCheck(tempDir: string): boolean {
-  const script =
-    `import { getMissingApiKeysMessage } from ${JSON.stringify(requestAuthModuleUrl)}\n`
-    + "process.stdout.write(String(getMissingApiKeysMessage() !== null))"
-  const result = Bun.spawnSync({
-    cmd: [process.execPath, "--eval", script],
-    env: {
-      ...process.env,
-      COPILOT_API_HOME: tempDir,
-      COPILOT_API_OAUTH_APP: "",
-      COPILOT_API_ENTERPRISE_URL: "",
-    },
-  })
-  if (result.exitCode !== 0) {
-    throw new Error(
-      `Warning check failed with exit code ${result.exitCode}\nstdout: ${decoder.decode(result.stdout)}\nstderr: ${decoder.decode(result.stderr)}`,
-    )
-  }
-  return decoder.decode(result.stdout).trim() === "true"
-}
+beforeEach(() => {
+  infoMessages = []
+  successMessages = []
+  spyOn(consola, "info").mockImplementation(
+    Object.assign(
+      (...args: Array<unknown>) => {
+        infoMessages.push(args.map(String).join(" "))
+      },
+      { raw: () => {} },
+    ),
+  )
+  spyOn(consola, "success").mockImplementation(
+    Object.assign(
+      (...args: Array<unknown>) => {
+        successMessages.push(args.map(String).join(" "))
+      },
+      { raw: () => {} },
+    ),
+  )
+})
 
 afterEach(() => {
+  mock.restore()
+  Object.assign(PATHS, originalPaths)
+  invalidateConfigCache()
   while (tempDirs.length > 0) {
     fs.rmSync(tempDirs.pop()!, { recursive: true, force: true })
   }
 })
 
 describe("auth keys CLI", () => {
-  test("adds an API key and preserves other config fields", () => {
+  test("adds an API key and preserves other config fields", async () => {
     const tempDir = createTempConfigDir()
     writeConfigFile(tempDir, {
       auth: { adminApiKey: "existing-admin-key" },
@@ -111,9 +115,8 @@ describe("auth keys CLI", () => {
       modelMappings: { old: "new" },
     })
 
-    const result = runAuthKeys(tempDir, "--add", " key-1 ")
+    await invokeAuthKeys({ add: " key-1 " })
 
-    expect(result.exitCode).toBe(0)
     const config = readConfigFile(tempDir)
     expect(config.auth?.apiKeyConfigs?.map((key) => key.key)).toEqual(["key-1"])
     expect(config.auth?.adminApiKey).toBe("existing-admin-key")
@@ -125,82 +128,83 @@ describe("auth keys CLI", () => {
     })
   })
 
-  test("does not duplicate an existing key", () => {
+  test("does not duplicate an existing key", async () => {
     const tempDir = createTempConfigDir()
     writeConfigFile(tempDir, { auth: { apiKeys: ["key-1"] } })
 
-    const result = runAuthKeys(tempDir, "--add", "key-1")
+    const result = await invokeAuthKeys({ add: "key-1" })
 
-    expect(result.exitCode).toBe(0)
-    expect(result.stdout).toContain("already configured")
+    expect(result.output).toContain("already configured")
     expect(
       readConfigFile(tempDir).auth?.apiKeyConfigs?.map((key) => key.key),
     ).toEqual(["key-1"])
   })
 
-  test("removes an API key", () => {
+  test("removes an API key", async () => {
     const tempDir = createTempConfigDir()
     writeConfigFile(tempDir, { auth: { apiKeys: ["key-1", "key-2"] } })
 
-    const result = runAuthKeys(tempDir, "--remove", "key-1")
+    await invokeAuthKeys({ remove: "key-1" })
 
-    expect(result.exitCode).toBe(0)
     expect(
       readConfigFile(tempDir).auth?.apiKeyConfigs?.map((key) => key.key),
     ).toEqual(["key-2"])
   })
 
-  test("lists configured API keys", () => {
+  test("lists configured API keys", async () => {
     const tempDir = createTempConfigDir()
     writeConfigFile(tempDir, { auth: { apiKeys: ["key-1", "key-2"] } })
 
-    const result = runAuthKeys(tempDir, "--list")
+    const result = await invokeAuthKeys({ list: true })
 
-    expect(result.exitCode).toBe(0)
-    expect(result.stdout).toContain("key-1")
-    expect(result.stdout).toContain("key-2")
+    expect(result.output).toContain("key-1")
+    expect(result.output).toContain("key-2")
   })
 
-  test("lists a hint when no keys are configured", () => {
+  test("lists a hint when no keys are configured", async () => {
     const tempDir = createTempConfigDir()
     writeConfigFile(tempDir, {})
 
-    const result = runAuthKeys(tempDir)
+    const result = await invokeAuthKeys()
 
-    expect(result.exitCode).toBe(0)
-    expect(result.stdout).toContain("No API keys configured")
+    expect(result.output).toContain("No API keys configured")
   })
 
-  test("clears all keys", () => {
+  test("clears all keys", async () => {
     const tempDir = createTempConfigDir()
     writeConfigFile(tempDir, { auth: { apiKeys: ["key-1", "key-2"] } })
 
-    const result = runAuthKeys(tempDir, "--clear")
+    await invokeAuthKeys({ clear: true })
 
-    expect(result.exitCode).toBe(0)
     expect(
       readConfigFile(tempDir).auth?.apiKeyConfigs?.map((key) => key.key),
     ).toEqual([])
   })
 
-  test("rejects combining multiple operations", () => {
+  test("rejects combining multiple operations", async () => {
     const tempDir = createTempConfigDir()
     writeConfigFile(tempDir, {})
 
-    const result = runAuthKeys(tempDir, "--add", "key-1", "--clear")
-
-    expect(result.exitCode).toBe(1)
-    expect(result.stderr).toContain("only one")
+    let message = ""
+    try {
+      await invokeAuthKeys({ add: "key-1", clear: true })
+    } catch (error) {
+      message = error instanceof Error ? error.message : String(error)
+    }
+    expect(message).toContain("only one")
   })
 
-  test("rejects adding an empty key", () => {
+  test("rejects adding an empty key", async () => {
     const tempDir = createTempConfigDir()
     writeConfigFile(tempDir, {})
 
-    const result = runAuthKeys(tempDir, "--add", "  ")
-
-    expect(result.exitCode).toBe(1)
-    expect(result.stderr).toContain("non-empty")
+    let message = ""
+    try {
+      await invokeAuthKeys({ add: "  " })
+    } catch (error) {
+      message = error instanceof Error ? error.message : String(error)
+    }
+    expect(message).toContain("non-empty")
   })
 })
 
@@ -208,18 +212,18 @@ describe("missing API keys startup warning", () => {
   test("returns a message when no API keys are configured", () => {
     const tempDir = createTempConfigDir()
     writeConfigFile(tempDir, {})
-    expect(runWarningCheck(tempDir)).toBe(true)
+    expect(getMissingApiKeysMessage() !== null).toBe(true)
   })
 
   test("returns no message when API keys are configured", () => {
     const tempDir = createTempConfigDir()
     writeConfigFile(tempDir, { auth: { apiKeys: ["key-1"] } })
-    expect(runWarningCheck(tempDir)).toBe(false)
+    expect(getMissingApiKeysMessage() !== null).toBe(false)
   })
 })
 
 describe("API key migration and legacy CLI", () => {
-  test("keeps policies when adding and removing keys and leaves old JSON untouched", () => {
+  test("keeps policies when adding and removing keys and leaves old JSON untouched", async () => {
     const tempDir = createTempConfigDir()
     const policy = {
       id: "existing",
@@ -231,18 +235,25 @@ describe("API key migration and legacy CLI", () => {
     writeConfigFile(tempDir, {
       auth: { apiKeys: ["ignored-old"], apiKeyConfigs: [policy] },
     })
-    expect(runAuthKeys(tempDir, "--add", "new").exitCode).toBe(0)
+
+    await invokeAuthKeys({ add: "new" })
     const added = readConfigFile(tempDir)
     expect(added.auth?.apiKeys).toEqual(["ignored-old"])
     expect(
       added.auth?.apiKeyConfigs?.find((key) => key.id === "existing"),
     ).toEqual(policy)
-    expect(runAuthKeys(tempDir, "--list").stdout).not.toContain("ignored-old")
-    expect(runAuthKeys(tempDir, "--remove", "new").exitCode).toBe(0)
+    expect((await invokeAuthKeys({ list: true })).output).not.toContain(
+      "ignored-old",
+    )
+
+    await invokeAuthKeys({ remove: "new" })
     expect(readConfigFile(tempDir).auth?.apiKeyConfigs).toEqual([policy])
-    expect(runAuthKeys(tempDir, "--clear").exitCode).toBe(0)
+
+    await invokeAuthKeys({ clear: true })
     expect(readConfigFile(tempDir).auth?.apiKeyConfigs).toEqual([])
     expect(readConfigFile(tempDir).auth?.apiKeys).toEqual(["ignored-old"])
-    expect(runAuthKeys(tempDir, "--list").stdout).not.toContain("ignored-old")
+    expect((await invokeAuthKeys({ list: true })).output).not.toContain(
+      "ignored-old",
+    )
   })
 })

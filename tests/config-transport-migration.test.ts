@@ -2,15 +2,16 @@ import { afterEach, describe, expect, test } from "bun:test"
 import fs from "node:fs"
 import os from "node:os"
 import path from "node:path"
-import { fileURLToPath } from "node:url"
+
+import { invalidateConfigCache, mergeConfigWithDefaults } from "~/lib/config"
+import { PATHS, reconfigurePaths } from "~/lib/storage/paths"
 
 interface StoredConfig {
   responsesTransport?: Record<string, number>
   upstreamTransport?: Record<string, number>
 }
 
-const cwd = fileURLToPath(new URL("../", import.meta.url))
-const decoder = new TextDecoder()
+const originalPaths = { ...PATHS }
 const tempDirs: Array<string> = []
 
 function createTempConfigDir(): string {
@@ -18,6 +19,8 @@ function createTempConfigDir(): string {
     path.join(os.tmpdir(), "copilot-api-transport-migration-"),
   )
   tempDirs.push(tempDir)
+  reconfigurePaths({ homeDir: tempDir, oauthApp: "", enterpriseUrl: "" })
+  invalidateConfigCache()
   return tempDir
 }
 
@@ -32,6 +35,7 @@ function writeConfigFile(tempDir: string, transport: StoredConfig): string {
     )}\n`,
     "utf8",
   )
+  invalidateConfigCache()
   return configPath
 }
 
@@ -39,30 +43,14 @@ function readStoredConfig(configPath: string): StoredConfig {
   return JSON.parse(fs.readFileSync(configPath, "utf8")) as StoredConfig
 }
 
-function runStartupMerge(tempDir: string): void {
-  const result = Bun.spawnSync({
-    cmd: [
-      process.execPath,
-      "--eval",
-      'const { mergeConfigWithDefaults } = await import("./src/lib/config"); mergeConfigWithDefaults();',
-    ],
-    cwd,
-    env: {
-      ...process.env,
-      COPILOT_API_HOME: tempDir,
-      COPILOT_API_OAUTH_APP: "",
-      COPILOT_API_ENTERPRISE_URL: "",
-    },
-  })
-
-  if (result.exitCode !== 0) {
-    throw new Error(
-      `Startup merge failed with exit code ${result.exitCode}\nstdout:\n${decoder.decode(result.stdout)}\nstderr:\n${decoder.decode(result.stderr)}`,
-    )
-  }
+function runStartupMerge(): void {
+  invalidateConfigCache()
+  mergeConfigWithDefaults()
 }
 
 afterEach(() => {
+  Object.assign(PATHS, originalPaths)
+  invalidateConfigCache()
   while (tempDirs.length > 0) {
     fs.rmSync(tempDirs.pop()!, { recursive: true, force: true })
   }
@@ -75,7 +63,7 @@ describe("upstreamTransport legacy key migration", () => {
       responsesTransport: { streamInactivityTimeoutMs: 120_000 },
     })
 
-    runStartupMerge(tempDir)
+    runStartupMerge()
 
     const stored = readStoredConfig(configPath)
     expect(stored.upstreamTransport?.streamInactivityTimeoutMs).toBe(120_000)
@@ -89,7 +77,7 @@ describe("upstreamTransport legacy key migration", () => {
       responsesTransport: { headersTimeoutMsV2: 60_000 },
     })
 
-    runStartupMerge(tempDir)
+    runStartupMerge()
 
     const stored = readStoredConfig(configPath)
     expect(stored.upstreamTransport?.headersTimeoutMs).toBe(60_000)
@@ -104,7 +92,7 @@ describe("upstreamTransport legacy key migration", () => {
       upstreamTransport: { headersTimeoutMs: 90_000 },
     })
 
-    runStartupMerge(tempDir)
+    runStartupMerge()
 
     const stored = readStoredConfig(configPath)
     expect(stored.upstreamTransport?.headersTimeoutMs).toBe(90_000)
@@ -117,7 +105,7 @@ describe("upstreamTransport legacy key migration", () => {
       upstreamTransport: { headersTimeoutMs: 45_000 },
     })
 
-    runStartupMerge(tempDir)
+    runStartupMerge()
 
     const stored = readStoredConfig(configPath)
     expect(stored.upstreamTransport?.headersTimeoutMs).toBe(45_000)

@@ -81,10 +81,38 @@ export class UnsupportedNodeSqliteRuntimeError extends Error {
 
 async function openBunDatabase(dbPath: string): Promise<SqliteDatabase> {
   const specifier = ["bun", "sqlite"].join(":")
-  const sqlite = (await import(specifier)) as {
-    Database: new (filename: string) => SqliteDatabase
+  type FinalizableStatement<Row = SqliteRow> = SqliteStatement<Row> & {
+    finalize?: () => void
   }
-  return new sqlite.Database(dbPath)
+  const sqlite = (await import(specifier)) as {
+    Database: new (filename: string) => Omit<SqliteDatabase, "prepare"> & {
+      prepare: <Row = SqliteRow>(sql: string) => FinalizableStatement<Row>
+    }
+  }
+  const db = new sqlite.Database(dbPath)
+  const statements = new Set<WeakRef<{ finalize?: () => void }>>()
+  const registry = new FinalizationRegistry<WeakRef<{ finalize?: () => void }>>(
+    (ref) => {
+      statements.delete(ref)
+    },
+  )
+  return {
+    exec: (sql) => db.exec(sql),
+    prepare: <Row = SqliteRow>(sql: string) => {
+      const statement = db.prepare<Row>(sql)
+      const ref = new WeakRef(statement)
+      statements.add(ref)
+      registry.register(statement, ref)
+      return statement
+    },
+    close: () => {
+      for (const ref of statements) {
+        ref.deref()?.finalize?.()
+      }
+      statements.clear()
+      db.close?.()
+    },
+  }
 }
 
 async function loadNodeSqliteModule(): Promise<{

@@ -96,7 +96,78 @@ interface PendingOperation {
   reject: (reason: Error) => void
 }
 
-export class UsageWorker {
+export interface UsageWorkerClient {
+  execute<Name extends UsageOperation>(
+    operation: Name,
+    ...args: OperationArgs[Name]
+  ): Promise<OperationResult[Name]>
+  readonly failed: boolean
+  waitForIdle(): Promise<void>
+  terminate(): Promise<void>
+}
+
+export class InlineUsageWorker implements UsageWorkerClient {
+  private queue = Promise.resolve()
+  private pendingCount = 0
+  private idle: PromiseWithResolvers<void> | undefined
+  private failure: Error | undefined
+  private readonly handlers: UsageDatabaseHandlers
+  private readonly onTerminate?: () => void
+
+  constructor(options: {
+    handlers: UsageDatabaseHandlers
+    onTerminate?: () => void
+  }) {
+    this.handlers = options.handlers
+    this.onTerminate = options.onTerminate
+  }
+
+  execute<Name extends UsageOperation>(
+    operation: Name,
+    ...args: OperationArgs[Name]
+  ): Promise<OperationResult[Name]> {
+    if (this.failure) return Promise.reject(this.failure)
+
+    this.pendingCount += 1
+    return new Promise<OperationResult[Name]>((resolve, reject) => {
+      this.queue = this.queue.then(async () => {
+        try {
+          const handler = this.handlers[operation] as (
+            ...operationArgs: OperationArgs[Name]
+          ) => Promise<OperationResult[Name]>
+          resolve(await handler(...args))
+        } catch (error) {
+          reject(error instanceof Error ? error : new Error(String(error)))
+        } finally {
+          this.pendingCount -= 1
+          if (this.pendingCount === 0) {
+            this.idle?.resolve()
+            this.idle = undefined
+          }
+        }
+      })
+    })
+  }
+
+  get failed(): boolean {
+    return this.failure !== undefined
+  }
+
+  async waitForIdle(): Promise<void> {
+    while (this.pendingCount > 0) {
+      this.idle ??= Promise.withResolvers<void>()
+      await this.idle.promise
+    }
+  }
+
+  terminate(): Promise<void> {
+    this.failure ??= new Error("SQLite inline usage worker terminated")
+    this.onTerminate?.()
+    return Promise.resolve()
+  }
+}
+
+export class UsageWorker implements UsageWorkerClient {
   private readonly worker: Worker
   private readonly pending = new Map<number, PendingOperation>()
   private idle: PromiseWithResolvers<void> | undefined

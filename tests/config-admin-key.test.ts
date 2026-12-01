@@ -2,7 +2,14 @@ import { afterEach, describe, expect, test } from "bun:test"
 import fs from "node:fs"
 import os from "node:os"
 import path from "node:path"
-import { fileURLToPath } from "node:url"
+
+import {
+  invalidateConfigCache,
+  mergeConfigWithDefaults,
+  resolveMappedModel,
+  setModelMappings,
+} from "~/lib/config"
+import { PATHS, reconfigurePaths } from "~/lib/storage/paths"
 
 interface ConfigFileShape {
   auth?: {
@@ -12,8 +19,7 @@ interface ConfigFileShape {
   modelMappings?: Record<string, string>
 }
 
-const cwd = fileURLToPath(new URL("../", import.meta.url))
-const decoder = new TextDecoder()
+const originalPaths = { ...PATHS }
 const tempDirs: Array<string> = []
 
 function createTempConfigDir(): string {
@@ -21,12 +27,15 @@ function createTempConfigDir(): string {
     path.join(os.tmpdir(), "copilot-api-admin-key-"),
   )
   tempDirs.push(tempDir)
+  reconfigurePaths({ homeDir: tempDir, oauthApp: "", enterpriseUrl: "" })
+  invalidateConfigCache()
   return tempDir
 }
 
 function writeConfigFile(tempDir: string, config: ConfigFileShape): string {
   const configPath = path.join(tempDir, "config.json")
   fs.writeFileSync(configPath, `${JSON.stringify(config, null, 2)}\n`, "utf8")
+  invalidateConfigCache()
   return configPath
 }
 
@@ -34,28 +43,9 @@ function readConfigFile(configPath: string): ConfigFileShape {
   return JSON.parse(fs.readFileSync(configPath, "utf8")) as ConfigFileShape
 }
 
-function runConfigScript(tempDir: string, script: string): void {
-  const result = Bun.spawnSync({
-    cmd: [process.execPath, "--eval", script],
-    cwd,
-    env: {
-      ...process.env,
-      COPILOT_API_HOME: tempDir,
-      COPILOT_API_OAUTH_APP: "",
-      COPILOT_API_ENTERPRISE_URL: "",
-    },
-  })
-
-  if (result.exitCode !== 0) {
-    const stdout = decoder.decode(result.stdout)
-    const stderr = decoder.decode(result.stderr)
-    throw new Error(
-      `Config script failed with exit code ${result.exitCode}\nstdout:\n${stdout}\nstderr:\n${stderr}`,
-    )
-  }
-}
-
 afterEach(() => {
+  Object.assign(PATHS, originalPaths)
+  invalidateConfigCache()
   while (tempDirs.length > 0) {
     fs.rmSync(tempDirs.pop()!, { recursive: true, force: true })
   }
@@ -72,15 +62,11 @@ describe("config admin api key", () => {
       },
     })
 
-    runConfigScript(
-      tempDir,
-      `import assert from "node:assert/strict";
-       const { mergeConfigWithDefaults, resolveMappedModel } = await import("./src/lib/config");
-       mergeConfigWithDefaults();
-       assert.equal(resolveMappedModel("codex-auto-review"), "gpt-5.6-luna");
-       assert.equal(resolveMappedModel("gpt-reserve"), "codex/gpt-reserve");
-       assert.equal(resolveMappedModel("custom"), "provider/model");`,
-    )
+    mergeConfigWithDefaults()
+    expect(resolveMappedModel("codex-auto-review")).toBe("gpt-5.6-luna")
+    expect(resolveMappedModel("gpt-reserve")).toBe("codex/gpt-reserve")
+    expect(resolveMappedModel("custom")).toBe("provider/model")
+
     expect(readConfigFile(configPath).modelMappings).toEqual({
       "codex-auto-review": "gpt-5.6-luna",
       "gpt-reserve": "codex/gpt-reserve",
@@ -99,10 +85,7 @@ describe("config admin api key", () => {
       },
     })
 
-    runConfigScript(
-      tempDir,
-      'const { mergeConfigWithDefaults } = await import("./src/lib/config"); mergeConfigWithDefaults();',
-    )
+    mergeConfigWithDefaults()
 
     const config = readConfigFile(configPath)
     expect(config.auth?.apiKeys).toEqual(["regular-key"])
@@ -124,10 +107,7 @@ describe("config admin api key", () => {
       },
     })
 
-    runConfigScript(
-      tempDir,
-      'const { mergeConfigWithDefaults } = await import("./src/lib/config"); mergeConfigWithDefaults();',
-    )
+    mergeConfigWithDefaults()
 
     const config = readConfigFile(configPath)
     expect(config.auth?.adminApiKey).toBe("existing-admin-key")
@@ -141,16 +121,12 @@ describe("config admin api key", () => {
       },
     })
 
-    runConfigScript(
-      tempDir,
-      'const { mergeConfigWithDefaults } = await import("./src/lib/config"); mergeConfigWithDefaults();',
-    )
+    mergeConfigWithDefaults()
     const generatedAdminApiKey = readConfigFile(configPath).auth?.adminApiKey
 
-    runConfigScript(
-      tempDir,
-      'const { mergeConfigWithDefaults, setModelMappings } = await import("./src/lib/config"); mergeConfigWithDefaults(); setModelMappings({ "claude-opus-4-7": "dash/qwen-plus" });',
-    )
+    invalidateConfigCache()
+    mergeConfigWithDefaults()
+    setModelMappings({ "claude-opus-4-7": "dash/qwen-plus" })
 
     const config = readConfigFile(configPath)
     expect(config.auth?.adminApiKey).toBe(generatedAdminApiKey)
@@ -169,11 +145,7 @@ describe("config admin api key", () => {
       },
     })
 
-    runConfigScript(
-      tempDir,
-      'const { mergeConfigWithDefaults } = await import("./src/lib/config"); mergeConfigWithDefaults();',
-    )
-
+    mergeConfigWithDefaults()
     const generatedAdminApiKey = readConfigFile(configPath).auth?.adminApiKey
 
     writeConfigFile(tempDir, {
@@ -182,10 +154,7 @@ describe("config admin api key", () => {
       },
     })
 
-    runConfigScript(
-      tempDir,
-      'const { setModelMappings } = await import("./src/lib/config"); setModelMappings({ "claude-opus-4-7": "gpt-5-mini" });',
-    )
+    setModelMappings({ "claude-opus-4-7": "gpt-5-mini" })
 
     const config = readConfigFile(configPath)
     expect(config.auth?.adminApiKey).not.toBeUndefined()

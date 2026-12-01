@@ -1,8 +1,26 @@
-import { afterEach, describe, expect, test } from "bun:test"
+import {
+  afterEach,
+  beforeEach,
+  describe,
+  expect,
+  mock,
+  spyOn,
+  test,
+} from "bun:test"
+import consola from "consola"
 import fs from "node:fs"
 import os from "node:os"
 import path from "node:path"
 import { fileURLToPath } from "node:url"
+
+import { runAuthCodex, runAuthLogin } from "~/auth"
+import {
+  invalidateCodexRuntime,
+  removeCodexAccount,
+  stopCodexRefreshLoop,
+} from "~/lib/auth/token"
+import { getRawProviderConfig, invalidateConfigCache } from "~/lib/config"
+import { PATHS, reconfigurePaths } from "~/lib/storage/paths"
 
 import { modelsDevCatalogFixture } from "./fixtures/models-dev-catalog"
 
@@ -34,12 +52,18 @@ interface PromptCall {
 }
 
 const cwd = fileURLToPath(new URL("../", import.meta.url))
-const decoder = new TextDecoder()
+const originalPaths = { ...PATHS }
 const tempDirs: Array<string> = []
+let infoMessages: Array<string> = []
+let successMessages: Array<string> = []
 
 function createTempDir(): string {
   const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "copilot-api-auth-"))
   tempDirs.push(tempDir)
+  stopCodexRefreshLoop()
+  invalidateCodexRuntime()
+  reconfigurePaths({ homeDir: tempDir, oauthApp: "", enterpriseUrl: "" })
+  invalidateConfigCache()
   return tempDir
 }
 
@@ -49,6 +73,7 @@ function writeConfigFile(tempDir: string, config: ConfigFileShape): void {
     `${JSON.stringify(config, null, 2)}\n`,
     "utf8",
   )
+  invalidateConfigCache()
 }
 
 function readConfigFile(tempDir: string): ConfigFileShape {
@@ -57,41 +82,69 @@ function readConfigFile(tempDir: string): ConfigFileShape {
   ) as ConfigFileShape
 }
 
-function runScript(tempDir: string, script: string): string {
-  const result = Bun.spawnSync({
-    cmd: [process.execPath, "--eval", script],
-    cwd,
-    env: {
-      ...process.env,
-      COPILOT_API_HOME: tempDir,
-      COPILOT_API_OAUTH_APP: "",
-      COPILOT_API_ENTERPRISE_URL: "",
-    },
-  })
-
-  if (result.exitCode !== 0) {
-    throw new Error(
-      `Script failed with exit code ${result.exitCode}\nstdout:\n${decoder.decode(result.stdout)}\nstderr:\n${decoder.decode(result.stderr)}`,
-    )
-  }
-
-  return decoder.decode(result.stdout).trim()
+function mockPrompts(answers: Array<string>): Array<PromptCall> {
+  const remaining = [...answers]
+  const calls: Array<PromptCall> = []
+  spyOn(consola, "prompt").mockImplementation(((
+    message: string,
+    options?: PromptCall["options"],
+  ) => {
+    calls.push({ message, options: options ?? {} })
+    return Promise.resolve(remaining.shift())
+  }) as unknown as typeof consola.prompt)
+  return calls
 }
 
+async function captureErrorMessage(
+  fn: () => Promise<unknown>,
+): Promise<string> {
+  try {
+    await fn()
+    return "unexpected-success"
+  } catch (error) {
+    return (error instanceof Error ? error.message : String(error)).trim()
+  }
+}
+
+beforeEach(() => {
+  infoMessages = []
+  successMessages = []
+  spyOn(consola, "info").mockImplementation(
+    Object.assign(
+      (...args: Array<unknown>) => {
+        infoMessages.push(args.map(String).join(" "))
+      },
+      { raw: () => {} },
+    ),
+  )
+  spyOn(consola, "success").mockImplementation(
+    Object.assign(
+      (...args: Array<unknown>) => {
+        successMessages.push(args.map(String).join(" "))
+      },
+      { raw: () => {} },
+    ),
+  )
+})
+
 afterEach(() => {
+  mock.restore()
+  stopCodexRefreshLoop()
+  invalidateCodexRuntime()
+  Object.assign(PATHS, originalPaths)
+  invalidateConfigCache()
   while (tempDirs.length > 0) {
     fs.rmSync(tempDirs.pop()!, { recursive: true, force: true })
   }
 })
 
 describe("auth login validation", () => {
-  test("rejects an unknown provider name before starting a login flow", () => {
+  test("rejects an unknown provider name before starting a login flow", async () => {
     const tempDir = createTempDir()
     writeConfigFile(tempDir, {})
 
-    const output = runScript(
-      tempDir,
-      'const { runAuthLogin } = await import("./src/auth"); try { await runAuthLogin({ provider: "unknown", verbose: false, showToken: false }); console.log("unexpected-success"); } catch (error) { console.log((error instanceof Error ? error.message : String(error)).trim()); }',
+    const output = await captureErrorMessage(() =>
+      runAuthLogin({ provider: "unknown", verbose: false, showToken: false }),
     )
 
     expect(output).toBe(
@@ -99,30 +152,17 @@ describe("auth login validation", () => {
     )
   })
 
-  test("configures deepseek from the quick provider template with defaults", () => {
+  test("configures deepseek from the quick provider template with defaults", async () => {
     const tempDir = createTempDir()
     writeConfigFile(tempDir, {})
+    const promptCalls = mockPrompts(["deepseek-key", "__default__", ""])
 
-    const output = runScript(
-      tempDir,
-      `
-      const consolaModule = await import("consola");
-      const consola = consolaModule.default ?? consolaModule;
-      const answers = ["deepseek-key", "__default__", ""];
-      const promptCalls = [];
-      consola.prompt = async (message, options) => {
-        promptCalls.push({ message, options });
-        return answers.shift();
-      };
-      consola.info = () => {};
-      consola.success = () => {};
-      const { runAuthLogin } = await import("./src/auth");
-      await runAuthLogin({ provider: "deepseek", verbose: false, showToken: false });
-      console.log(JSON.stringify(promptCalls));
-      `,
-    )
+    await runAuthLogin({
+      provider: "deepseek",
+      verbose: false,
+      showToken: false,
+    })
 
-    const promptCalls = JSON.parse(output) as Array<PromptCall>
     expect(promptCalls[2]).toMatchObject({
       message:
         "Enter provider baseUrl (default: https://api.deepseek.com/anthropic)",
@@ -141,56 +181,99 @@ describe("auth login validation", () => {
     })
   })
 
-  test("masks quick provider apiKey input in an interactive terminal", () => {
+  test("masks quick provider apiKey input in an interactive terminal", async () => {
     const tempDir = createTempDir()
     writeConfigFile(tempDir, {})
+    mockPrompts(["__default__", ""])
 
-    const output = runScript(
-      tempDir,
-      `
-      const consolaModule = await import("consola");
-      const consola = consolaModule.default ?? consolaModule;
-      const answers = ["__default__", ""];
-      const writes = [];
-      const rawModes = [];
-      const originalWrite = process.stdout.write.bind(process.stdout);
-      Object.defineProperty(process.stdin, "isTTY", { value: true, configurable: true });
-      Object.defineProperty(process.stdout, "isTTY", { value: true, configurable: true });
-      process.stdin.setRawMode = (enabled) => {
-        rawModes.push(enabled);
-        return process.stdin;
-      };
-      process.stdin.resume = () => {
-        queueMicrotask(() => process.stdin.emit("data", Buffer.from("masked-key\\r")));
-        return process.stdin;
-      };
-      process.stdin.pause = () => process.stdin;
-      process.stdout.write = (chunk, encoding, callback) => {
-        writes.push(String(chunk));
-        if (typeof encoding === "function") encoding();
-        if (typeof callback === "function") callback();
-        return true;
-      };
-      consola.prompt = async () => answers.shift();
-      consola.info = () => {};
-      consola.success = () => {};
-      const { runAuthLogin } = await import("./src/auth");
-      await runAuthLogin({ provider: "deepseek", verbose: false, showToken: false });
-      process.stdout.write = originalWrite;
-      console.log(JSON.stringify({ rawModes, writes: writes.join("") }));
-      `,
+    const writes: Array<string> = []
+    const rawModes: Array<boolean> = []
+    const stdinIsTTYDesc = Object.getOwnPropertyDescriptor(
+      process.stdin,
+      "isTTY",
+    )
+    const stdoutIsTTYDesc = Object.getOwnPropertyDescriptor(
+      process.stdout,
+      "isTTY",
+    )
+    const originalSetRawMode = Object.getOwnPropertyDescriptor(
+      process.stdin,
+      "setRawMode",
+    )
+    const originalResume = Object.getOwnPropertyDescriptor(
+      process.stdin,
+      "resume",
+    )
+    const originalPause = Object.getOwnPropertyDescriptor(
+      process.stdin,
+      "pause",
+    )
+    const originalWrite = Object.getOwnPropertyDescriptor(
+      process.stdout,
+      "write",
     )
 
-    const maskedPromptOutput = JSON.parse(output) as {
-      rawModes: Array<boolean>
-      writes: string
+    try {
+      Object.defineProperty(process.stdin, "isTTY", {
+        value: true,
+        configurable: true,
+      })
+      Object.defineProperty(process.stdout, "isTTY", {
+        value: true,
+        configurable: true,
+      })
+      process.stdin.setRawMode = (enabled: boolean) => {
+        rawModes.push(enabled)
+        return process.stdin
+      }
+      process.stdin.resume = () => {
+        queueMicrotask(() =>
+          process.stdin.emit("data", Buffer.from("masked-key\r")),
+        )
+        return process.stdin
+      }
+      process.stdin.pause = () => process.stdin
+      process.stdout.write = ((
+        chunk: string | Uint8Array,
+        encoding?: BufferEncoding | ((error?: Error | null) => void),
+        callback?: (error?: Error | null) => void,
+      ) => {
+        writes.push(String(chunk))
+        if (typeof encoding === "function") encoding()
+        if (typeof callback === "function") callback()
+        return true
+      }) as typeof process.stdout.write
+
+      await runAuthLogin({
+        provider: "deepseek",
+        verbose: false,
+        showToken: false,
+      })
+    } finally {
+      if (originalWrite)
+        Object.defineProperty(process.stdout, "write", originalWrite)
+      else Reflect.deleteProperty(process.stdout, "write")
+      if (originalSetRawMode)
+        Object.defineProperty(process.stdin, "setRawMode", originalSetRawMode)
+      else Reflect.deleteProperty(process.stdin, "setRawMode")
+      if (originalResume)
+        Object.defineProperty(process.stdin, "resume", originalResume)
+      else Reflect.deleteProperty(process.stdin, "resume")
+      if (originalPause)
+        Object.defineProperty(process.stdin, "pause", originalPause)
+      else Reflect.deleteProperty(process.stdin, "pause")
+      if (stdinIsTTYDesc)
+        Object.defineProperty(process.stdin, "isTTY", stdinIsTTYDesc)
+      else Reflect.deleteProperty(process.stdin, "isTTY")
+      if (stdoutIsTTYDesc)
+        Object.defineProperty(process.stdout, "isTTY", stdoutIsTTYDesc)
+      else Reflect.deleteProperty(process.stdout, "isTTY")
     }
 
-    expect(maskedPromptOutput.rawModes).toEqual([true, false])
-    expect(maskedPromptOutput.writes).toContain(
-      "Enter deepseek apiKey: **********\n",
-    )
-    expect(maskedPromptOutput.writes).not.toContain("masked-key")
+    const written = writes.join("")
+    expect(rawModes).toEqual([true, false])
+    expect(written).toContain("Enter deepseek apiKey: **********\n")
+    expect(written).not.toContain("masked-key")
     expect(readConfigFile(tempDir).providers?.deepseek).toEqual({
       apiKey: "masked-key",
       baseUrl: "https://api.deepseek.com/anthropic",
@@ -200,23 +283,16 @@ describe("auth login validation", () => {
     })
   })
 
-  test("configures deepseek with custom quick provider type and baseUrl", () => {
+  test("configures deepseek with custom quick provider type and baseUrl", async () => {
     const tempDir = createTempDir()
     writeConfigFile(tempDir, {})
+    mockPrompts(["deepseek-key", "anthropic", "https://deepseek.example///"])
 
-    runScript(
-      tempDir,
-      `
-      const consolaModule = await import("consola");
-      const consola = consolaModule.default ?? consolaModule;
-      const answers = ["deepseek-key", "anthropic", "https://deepseek.example///"];
-      consola.prompt = async () => answers.shift();
-      consola.info = () => {};
-      consola.success = () => {};
-      const { runAuthLogin } = await import("./src/auth");
-      await runAuthLogin({ provider: "deepseek", verbose: false, showToken: false });
-      `,
-    )
+    await runAuthLogin({
+      provider: "deepseek",
+      verbose: false,
+      showToken: false,
+    })
 
     expect(readConfigFile(tempDir).providers?.deepseek).toEqual({
       apiKey: "deepseek-key",
@@ -227,23 +303,16 @@ describe("auth login validation", () => {
     })
   })
 
-  test("configures dashscope from the quick provider template with defaults", () => {
+  test("configures dashscope from the quick provider template with defaults", async () => {
     const tempDir = createTempDir()
     writeConfigFile(tempDir, {})
+    mockPrompts(["dashscope-key", "__default__", ""])
 
-    runScript(
-      tempDir,
-      `
-      const consolaModule = await import("consola");
-      const consola = consolaModule.default ?? consolaModule;
-      const answers = ["dashscope-key", "__default__", ""];
-      consola.prompt = async () => answers.shift();
-      consola.info = () => {};
-      consola.success = () => {};
-      const { runAuthLogin } = await import("./src/auth");
-      await runAuthLogin({ provider: "dashscope", verbose: false, showToken: false });
-      `,
-    )
+    await runAuthLogin({
+      provider: "dashscope",
+      verbose: false,
+      showToken: false,
+    })
 
     expect(readConfigFile(tempDir).providers?.dashscope).toEqual({
       apiKey: "dashscope-key",
@@ -254,23 +323,20 @@ describe("auth login validation", () => {
     })
   })
 
-  test("configures dashscope with custom quick provider type and baseUrl", () => {
+  test("configures dashscope with custom quick provider type and baseUrl", async () => {
     const tempDir = createTempDir()
     writeConfigFile(tempDir, {})
+    mockPrompts([
+      "dashscope-key",
+      "openai-responses",
+      "https://dashscope.example/api///",
+    ])
 
-    runScript(
-      tempDir,
-      `
-      const consolaModule = await import("consola");
-      const consola = consolaModule.default ?? consolaModule;
-      const answers = ["dashscope-key", "openai-responses", "https://dashscope.example/api///"];
-      consola.prompt = async () => answers.shift();
-      consola.info = () => {};
-      consola.success = () => {};
-      const { runAuthLogin } = await import("./src/auth");
-      await runAuthLogin({ provider: "dashscope", verbose: false, showToken: false });
-      `,
-    )
+    await runAuthLogin({
+      provider: "dashscope",
+      verbose: false,
+      showToken: false,
+    })
 
     expect(readConfigFile(tempDir).providers?.dashscope).toEqual({
       apiKey: "dashscope-key",
@@ -281,23 +347,16 @@ describe("auth login validation", () => {
     })
   })
 
-  test("configures openrouter as an anthropic quick provider", () => {
+  test("configures openrouter as an anthropic quick provider", async () => {
     const tempDir = createTempDir()
     writeConfigFile(tempDir, {})
+    mockPrompts(["openrouter-key", ""])
 
-    runScript(
-      tempDir,
-      `
-      const consolaModule = await import("consola");
-      const consola = consolaModule.default ?? consolaModule;
-      const answers = ["openrouter-key", ""];
-      consola.prompt = async () => answers.shift();
-      consola.info = () => {};
-      consola.success = () => {};
-      const { runAuthLogin } = await import("./src/auth");
-      await runAuthLogin({ provider: "openrouter", verbose: false, showToken: false });
-      `,
-    )
+    await runAuthLogin({
+      provider: "openrouter",
+      verbose: false,
+      showToken: false,
+    })
 
     expect(readConfigFile(tempDir).providers?.openrouter).toEqual({
       apiKey: "openrouter-key",
@@ -308,23 +367,16 @@ describe("auth login validation", () => {
     })
   })
 
-  test("configures openrouter with a custom baseUrl but fixed anthropic type", () => {
+  test("configures openrouter with a custom baseUrl but fixed anthropic type", async () => {
     const tempDir = createTempDir()
     writeConfigFile(tempDir, {})
+    mockPrompts(["openrouter-key", "https://openrouter.example/api///"])
 
-    runScript(
-      tempDir,
-      `
-      const consolaModule = await import("consola");
-      const consola = consolaModule.default ?? consolaModule;
-      const answers = ["openrouter-key", "https://openrouter.example/api///"];
-      consola.prompt = async () => answers.shift();
-      consola.info = () => {};
-      consola.success = () => {};
-      const { runAuthLogin } = await import("./src/auth");
-      await runAuthLogin({ provider: "openrouter", verbose: false, showToken: false });
-      `,
-    )
+    await runAuthLogin({
+      provider: "openrouter",
+      verbose: false,
+      showToken: false,
+    })
 
     expect(readConfigFile(tempDir).providers?.openrouter).toEqual({
       apiKey: "openrouter-key",
@@ -335,23 +387,16 @@ describe("auth login validation", () => {
     })
   })
 
-  test("configures opencode-go as a fixed openai-compatible quick provider", () => {
+  test("configures opencode-go as a fixed openai-compatible quick provider", async () => {
     const tempDir = createTempDir()
     writeConfigFile(tempDir, {})
+    mockPrompts(["opencode-key", ""])
 
-    runScript(
-      tempDir,
-      `
-      const consolaModule = await import("consola");
-      const consola = consolaModule.default ?? consolaModule;
-      const answers = ["opencode-key", ""];
-      consola.prompt = async () => answers.shift();
-      consola.info = () => {};
-      consola.success = () => {};
-      const { runAuthLogin } = await import("./src/auth");
-      await runAuthLogin({ provider: "opencode-go", verbose: false, showToken: false });
-      `,
-    )
+    await runAuthLogin({
+      provider: "opencode-go",
+      verbose: false,
+      showToken: false,
+    })
 
     expect(readConfigFile(tempDir).providers?.["opencode-go"]).toEqual({
       apiKey: "opencode-key",
@@ -362,23 +407,12 @@ describe("auth login validation", () => {
     })
   })
 
-  test("configures kimi with openai-compatible defaults and an editable type", () => {
+  test("configures kimi with openai-compatible defaults and an editable type", async () => {
     const tempDir = createTempDir()
     writeConfigFile(tempDir, {})
+    mockPrompts(["kimi-key", "__default__", ""])
 
-    runScript(
-      tempDir,
-      `
-      const consolaModule = await import("consola");
-      const consola = consolaModule.default ?? consolaModule;
-      const answers = ["kimi-key", "__default__", ""];
-      consola.prompt = async () => answers.shift();
-      consola.info = () => {};
-      consola.success = () => {};
-      const { runAuthLogin } = await import("./src/auth");
-      await runAuthLogin({ provider: "kimi", verbose: false, showToken: false });
-      `,
-    )
+    await runAuthLogin({ provider: "kimi", verbose: false, showToken: false })
 
     expect(readConfigFile(tempDir).providers?.kimi).toEqual({
       apiKey: "kimi-key",
@@ -389,23 +423,16 @@ describe("auth login validation", () => {
     })
   })
 
-  test("configures opencode-go with a custom baseUrl but fixed openai-compatible type", () => {
+  test("configures opencode-go with a custom baseUrl but fixed openai-compatible type", async () => {
     const tempDir = createTempDir()
     writeConfigFile(tempDir, {})
+    mockPrompts(["opencode-key", "https://opencode.example/zen/go///"])
 
-    runScript(
-      tempDir,
-      `
-      const consolaModule = await import("consola");
-      const consola = consolaModule.default ?? consolaModule;
-      const answers = ["opencode-key", "https://opencode.example/zen/go///"];
-      consola.prompt = async () => answers.shift();
-      consola.info = () => {};
-      consola.success = () => {};
-      const { runAuthLogin } = await import("./src/auth");
-      await runAuthLogin({ provider: "opencode-go", verbose: false, showToken: false });
-      `,
-    )
+    await runAuthLogin({
+      provider: "opencode-go",
+      verbose: false,
+      showToken: false,
+    })
 
     expect(readConfigFile(tempDir).providers?.["opencode-go"]).toEqual({
       apiKey: "opencode-key",
@@ -416,7 +443,7 @@ describe("auth login validation", () => {
     })
   })
 
-  test("preserves quick provider model settings and hidden Codex selection when reconfiguring credentials", () => {
+  test("preserves quick provider model settings and hidden Codex selection when reconfiguring credentials", async () => {
     const tempDir = createTempDir()
     writeConfigFile(tempDir, {
       providers: {
@@ -434,20 +461,13 @@ describe("auth login validation", () => {
         },
       },
     })
+    mockPrompts(["new-key", "__default__", ""])
 
-    runScript(
-      tempDir,
-      `
-      const consolaModule = await import("consola");
-      const consola = consolaModule.default ?? consolaModule;
-      const answers = ["new-key", "__default__", ""];
-      consola.prompt = async () => answers.shift();
-      consola.info = () => {};
-      consola.success = () => {};
-      const { runAuthLogin } = await import("./src/auth");
-      await runAuthLogin({ provider: "dashscope", verbose: false, showToken: false });
-      `,
-    )
+    await runAuthLogin({
+      provider: "dashscope",
+      verbose: false,
+      showToken: false,
+    })
 
     expect(readConfigFile(tempDir).providers?.dashscope).toEqual({
       apiKey: "new-key",
@@ -464,23 +484,19 @@ describe("auth login validation", () => {
     })
   })
 
-  test("configures a custom provider with the default auth type", () => {
+  test("configures a custom provider with the default auth type", async () => {
     const tempDir = createTempDir()
     writeConfigFile(tempDir, {})
+    mockPrompts([
+      "manual",
+      "dash",
+      "openai-compatible",
+      "https://dashscope.example///",
+      "provider-key",
+      "__default__",
+    ])
 
-    runScript(
-      tempDir,
-      `
-      const consolaModule = await import("consola");
-      const consola = consolaModule.default ?? consolaModule;
-      const answers = ["manual", "dash", "openai-compatible", "https://dashscope.example///", "provider-key", "__default__"];
-      consola.prompt = async () => answers.shift();
-      consola.info = () => {};
-      consola.success = () => {};
-      const { runAuthLogin } = await import("./src/auth");
-      await runAuthLogin({ provider: "custom", verbose: false, showToken: false });
-      `,
-    )
+    await runAuthLogin({ provider: "custom", verbose: false, showToken: false })
 
     expect(readConfigFile(tempDir).providers?.dash).toEqual({
       apiKey: "provider-key",
@@ -490,7 +506,7 @@ describe("auth login validation", () => {
     })
   })
 
-  test("configures a models.dev provider using the cached API URL and protocol", () => {
+  test("configures a models.dev provider using the cached API URL and protocol", async () => {
     const tempDir = createTempDir()
     writeConfigFile(tempDir, {})
     fs.writeFileSync(
@@ -506,20 +522,18 @@ describe("auth login validation", () => {
         },
       }),
     )
+    mockPrompts([
+      "models-dev",
+      "exam",
+      "example",
+      "",
+      "openai-responses",
+      "",
+      "provider-key",
+      "__default__",
+    ])
 
-    runScript(
-      tempDir,
-      `
-      const consolaModule = await import("consola");
-      const consola = consolaModule.default ?? consolaModule;
-      const answers = ["models-dev", "exam", "example", "", "openai-responses", "", "provider-key", "__default__"];
-      consola.prompt = async () => answers.shift();
-      consola.info = () => {};
-      consola.success = () => {};
-      const { runAuthLogin } = await import("./src/auth");
-      await runAuthLogin({ provider: "custom", verbose: false, showToken: false });
-      `,
-    )
+    await runAuthLogin({ provider: "custom", verbose: false, showToken: false })
 
     expect(readConfigFile(tempDir).providers?.example).toEqual({
       apiKey: "provider-key",
@@ -530,23 +544,24 @@ describe("auth login validation", () => {
     })
   })
 
-  test("configures a custom provider selected from the provider prompt", () => {
+  test("configures a custom provider selected from the provider prompt", async () => {
     const tempDir = createTempDir()
     writeConfigFile(tempDir, {})
+    mockPrompts([
+      "custom",
+      "manual",
+      "claude",
+      "anthropic",
+      "https://api.anthropic.example",
+      "provider-key",
+      "x-api-key",
+    ])
 
-    runScript(
-      tempDir,
-      `
-      const consolaModule = await import("consola");
-      const consola = consolaModule.default ?? consolaModule;
-      const answers = ["custom", "manual", "claude", "anthropic", "https://api.anthropic.example", "provider-key", "x-api-key"];
-      consola.prompt = async () => answers.shift();
-      consola.info = () => {};
-      consola.success = () => {};
-      const { runAuthLogin } = await import("./src/auth");
-      await runAuthLogin({ provider: undefined, verbose: false, showToken: false });
-      `,
-    )
+    await runAuthLogin({
+      provider: undefined,
+      verbose: false,
+      showToken: false,
+    })
 
     expect(readConfigFile(tempDir).providers?.claude).toEqual({
       apiKey: "provider-key",
@@ -559,22 +574,24 @@ describe("auth login validation", () => {
 
   test.each(["__default__", "x-goog-api-key"])(
     "configures Google with %s auth from the CLI",
-    (authType) => {
+    async (authType) => {
       const tempDir = createTempDir()
       writeConfigFile(tempDir, {})
-      runScript(
-        tempDir,
-        `
-      const consolaModule = await import("consola");
-      const consola = consolaModule.default ?? consolaModule;
-      const answers = ["manual", "google", "google", "https://generativelanguage.googleapis.com/v1beta", "google-key", "${authType}"];
-      consola.prompt = async () => answers.shift();
-      consola.info = () => {};
-      consola.success = () => {};
-      const { runAuthLogin } = await import("./src/auth");
-      await runAuthLogin({ provider: "custom", verbose: false, showToken: false });
-    `,
-      )
+      mockPrompts([
+        "manual",
+        "google",
+        "google",
+        "https://generativelanguage.googleapis.com/v1beta",
+        "google-key",
+        authType,
+      ])
+
+      await runAuthLogin({
+        provider: "custom",
+        verbose: false,
+        showToken: false,
+      })
+
       expect(readConfigFile(tempDir).providers?.google).toEqual({
         apiKey: "google-key",
         baseUrl: "https://generativelanguage.googleapis.com/v1beta",
@@ -585,23 +602,19 @@ describe("auth login validation", () => {
     },
   )
 
-  test("writes the selected authorization auth type", () => {
+  test("writes the selected authorization auth type", async () => {
     const tempDir = createTempDir()
     writeConfigFile(tempDir, {})
+    mockPrompts([
+      "manual",
+      "responses",
+      "openai-responses",
+      "https://responses.example",
+      "provider-key",
+      "authorization",
+    ])
 
-    runScript(
-      tempDir,
-      `
-      const consolaModule = await import("consola");
-      const consola = consolaModule.default ?? consolaModule;
-      const answers = ["manual", "responses", "openai-responses", "https://responses.example", "provider-key", "authorization"];
-      consola.prompt = async () => answers.shift();
-      consola.info = () => {};
-      consola.success = () => {};
-      const { runAuthLogin } = await import("./src/auth");
-      await runAuthLogin({ provider: "custom", verbose: false, showToken: false });
-      `,
-    )
+    await runAuthLogin({ provider: "custom", verbose: false, showToken: false })
 
     expect(readConfigFile(tempDir).providers?.responses).toEqual({
       apiKey: "provider-key",
@@ -612,7 +625,7 @@ describe("auth login validation", () => {
     })
   })
 
-  test("preserves custom provider model settings and Codex selection when reconfiguring credentials", () => {
+  test("preserves custom provider model settings and Codex selection when reconfiguring credentials", async () => {
     const tempDir = createTempDir()
     writeConfigFile(tempDir, {
       providers: {
@@ -631,20 +644,16 @@ describe("auth login validation", () => {
         },
       },
     })
+    mockPrompts([
+      "manual",
+      "dash",
+      "openai-compatible",
+      "https://new.example",
+      "new-key",
+      "__default__",
+    ])
 
-    runScript(
-      tempDir,
-      `
-      const consolaModule = await import("consola");
-      const consola = consolaModule.default ?? consolaModule;
-      const answers = ["manual", "dash", "openai-compatible", "https://new.example", "new-key", "__default__"];
-      consola.prompt = async () => answers.shift();
-      consola.info = () => {};
-      consola.success = () => {};
-      const { runAuthLogin } = await import("./src/auth");
-      await runAuthLogin({ provider: "custom", verbose: false, showToken: false });
-      `,
-    )
+    await runAuthLogin({ provider: "custom", verbose: false, showToken: false })
 
     expect(readConfigFile(tempDir).providers?.dash).toEqual({
       apiKey: "new-key",
@@ -660,7 +669,7 @@ describe("auth login validation", () => {
     })
   })
 
-  test("rejects invalid custom provider inputs without writing provider config", () => {
+  test("rejects invalid custom provider inputs without writing provider config", async () => {
     const cases: Array<{ answers: Array<string>; message: string }> = [
       {
         answers: ["copilot"],
@@ -702,24 +711,10 @@ describe("auth login validation", () => {
     for (const item of cases) {
       const tempDir = createTempDir()
       writeConfigFile(tempDir, {})
+      mockPrompts(["manual", ...item.answers])
 
-      const output = runScript(
-        tempDir,
-        `
-        const consolaModule = await import("consola");
-        const consola = consolaModule.default ?? consolaModule;
-        const answers = ["manual", ...${JSON.stringify(item.answers)}];
-        consola.prompt = async () => answers.shift();
-        consola.info = () => {};
-        consola.success = () => {};
-        const { runAuthLogin } = await import("./src/auth");
-        try {
-          await runAuthLogin({ provider: "custom", verbose: false, showToken: false });
-          console.log("unexpected-success");
-        } catch (error) {
-          console.log((error instanceof Error ? error.message : String(error)).trim());
-        }
-        `,
+      const output = await captureErrorMessage(() =>
+        runAuthLogin({ provider: "custom", verbose: false, showToken: false }),
       )
 
       expect(output).toBe(item.message)
@@ -764,55 +759,32 @@ describe("Codex account commands", () => {
     return store.accounts.map((account) => account.accountId)
   }
 
-  test("lists Codex accounts without exposing credentials", () => {
+  test("lists Codex accounts without exposing credentials", async () => {
     const tempDir = createTempDir()
     writeConfigFile(tempDir, {
       providers: { codex: { accountId: "acct_two" } },
     })
     writeCodexAccounts(tempDir)
 
-    const output = runScript(
-      tempDir,
-      `
-      const consolaModule = await import("consola");
-      const consola = consolaModule.default ?? consolaModule;
-      const messages = [];
-      consola.info = (...args) => messages.push(args.join(" "));
-      const { runAuthCodex } = await import("./src/auth");
-      await runAuthCodex({ list: true });
-      console.log(JSON.stringify(messages));
-      `,
-    )
+    await runAuthCodex({ list: true })
 
-    const messages = JSON.parse(output) as Array<string>
-    expect(messages).toContain("- Work (acct_one)")
-    expect(messages).toContain("* Personal (acct_two)")
-    expect(output).not.toContain("secret-access")
-    expect(output).not.toContain("secret-refresh")
+    const serialized = JSON.stringify(infoMessages)
+    expect(infoMessages).toContain("- Work (acct_one)")
+    expect(infoMessages).toContain("* Personal (acct_two)")
+    expect(serialized).not.toContain("secret-access")
+    expect(serialized).not.toContain("secret-refresh")
   })
 
-  test("selects a Codex account by case-insensitive alias", () => {
+  test("selects a Codex account by case-insensitive alias", async () => {
     const tempDir = createTempDir()
     writeConfigFile(tempDir, {
       providers: { codex: { accountId: "acct_two", enabled: true } },
     })
     writeCodexAccounts(tempDir)
 
-    const output = runScript(
-      tempDir,
-      `
-      const consolaModule = await import("consola");
-      const consola = consolaModule.default ?? consolaModule;
-      consola.info = () => {};
-      consola.success = () => {};
-      const { runAuthCodex } = await import("./src/auth");
-      const { getRawProviderConfig } = await import("./src/lib/config");
-      await runAuthCodex({ use: "work" });
-      console.log(JSON.stringify(getRawProviderConfig("codex")));
-      `,
-    )
+    await runAuthCodex({ use: "work" })
 
-    expect(JSON.parse(output)).toMatchObject({
+    expect(getRawProviderConfig("codex")).toMatchObject({
       accountId: "acct_one",
       enabled: true,
       authType: "oauth2",
@@ -821,90 +793,64 @@ describe("Codex account commands", () => {
     })
   })
 
-  test("rejects an unknown Codex account without changing selection", () => {
+  test("rejects an unknown Codex account without changing selection", async () => {
     const tempDir = createTempDir()
     writeConfigFile(tempDir, {
       providers: { codex: { accountId: "acct_two", enabled: true } },
     })
     writeCodexAccounts(tempDir)
 
-    const output = runScript(
-      tempDir,
-      `
-      const { runAuthCodex } = await import("./src/auth");
-      try {
-        await runAuthCodex({ use: "missing" });
-      } catch (error) {
-        console.log(error instanceof Error ? error.message : String(error));
-      }
-      `,
+    const output = await captureErrorMessage(() =>
+      runAuthCodex({ use: "missing" }),
     )
 
     expect(output).toBe("Codex account 'missing' was not found")
     expect(readConfigFile(tempDir).providers?.codex?.accountId).toBe("acct_two")
   })
 
-  test("removes an unused Codex account by alias", () => {
+  test("removes an unused Codex account by alias", async () => {
     const tempDir = createTempDir()
     writeConfigFile(tempDir, {
       providers: { codex: { accountId: "acct_two", enabled: true } },
     })
     writeCodexAccounts(tempDir)
 
-    const output = runScript(
-      tempDir,
-      `
-      const consolaModule = await import("consola");
-      const consola = consolaModule.default ?? consolaModule;
-      const messages = [];
-      consola.success = (...args) => messages.push(args.join(" "));
-      consola.info = () => {};
-      const { runAuthCodex } = await import("./src/auth");
-      await runAuthCodex({ remove: "work" });
-      console.log(JSON.stringify(messages));
-      `,
-    )
+    await runAuthCodex({ remove: "work" })
 
-    expect(JSON.parse(output)).toEqual([
-      "Removed Codex account Work (acct_one)",
-    ])
+    expect(successMessages).toEqual(["Removed Codex account Work (acct_one)"])
     expect(readCodexAccountIds(tempDir)).toEqual(["acct_two"])
     expect(readConfigFile(tempDir).providers?.codex?.accountId).toBe("acct_two")
   })
 
-  test("keeps an account selected by another process after local config was cached", () => {
+  test("keeps an account selected by another process after local config was cached", async () => {
     const tempDir = createTempDir()
     writeConfigFile(tempDir, {
       providers: { codex: { accountId: "acct_one", enabled: true } },
     })
     writeCodexAccounts(tempDir)
 
-    const output = runScript(
-      tempDir,
-      `
-      const { getRawProviderConfig } = await import("./src/lib/config");
-      const { removeCodexAccount } = await import("./src/lib/auth/token");
-      getRawProviderConfig("codex");
+    getRawProviderConfig("codex")
 
-      const switchResult = Bun.spawnSync({
-        cmd: [
-          process.execPath,
-          "--eval",
-          'const { selectCodexAccount } = await import("./src/lib/auth/token"); await selectCodexAccount("acct_two");',
-        ],
-        cwd: process.cwd(),
-        env: { ...process.env },
-      });
-      if (switchResult.exitCode !== 0) {
-        throw new Error(new TextDecoder().decode(switchResult.stderr));
-      }
+    const switchResult = Bun.spawnSync({
+      cmd: [
+        process.execPath,
+        "--eval",
+        'const { selectCodexAccount } = await import("./src/lib/auth/token"); await selectCodexAccount("acct_two");',
+      ],
+      cwd,
+      env: {
+        ...process.env,
+        COPILOT_API_HOME: tempDir,
+        COPILOT_API_OAUTH_APP: "",
+        COPILOT_API_ENTERPRISE_URL: "",
+      },
+    })
+    if (switchResult.exitCode !== 0) {
+      throw new Error(new TextDecoder().decode(switchResult.stderr))
+    }
 
-      try {
-        await removeCodexAccount("acct_two");
-      } catch (error) {
-        console.log(error instanceof Error ? error.message : String(error));
-      }
-      `,
+    const output = await captureErrorMessage(() =>
+      removeCodexAccount("acct_two"),
     )
 
     expect(output).toBe(
@@ -917,23 +863,15 @@ describe("Codex account commands", () => {
     ).toBe(false)
   })
 
-  test("rejects removing the Codex account that is in use", () => {
+  test("rejects removing the Codex account that is in use", async () => {
     const tempDir = createTempDir()
     writeConfigFile(tempDir, {
       providers: { codex: { accountId: "acct_one", enabled: true } },
     })
     writeCodexAccounts(tempDir)
 
-    const output = runScript(
-      tempDir,
-      `
-      const { runAuthCodex } = await import("./src/auth");
-      try {
-        await runAuthCodex({ remove: "Work" });
-      } catch (error) {
-        console.log(error instanceof Error ? error.message : String(error));
-      }
-      `,
+    const output = await captureErrorMessage(() =>
+      runAuthCodex({ remove: "Work" }),
     )
 
     expect(output).toBe(
@@ -942,21 +880,13 @@ describe("Codex account commands", () => {
     expect(readCodexAccountIds(tempDir)).toEqual(["acct_one", "acct_two"])
   })
 
-  test("rejects removing the only stored Codex account", () => {
+  test("rejects removing the only stored Codex account", async () => {
     const tempDir = createTempDir()
     writeConfigFile(tempDir, {})
     writeCodexAccounts(tempDir, [codexAccounts[0]])
 
-    const output = runScript(
-      tempDir,
-      `
-      const { runAuthCodex } = await import("./src/auth");
-      try {
-        await runAuthCodex({ remove: "acct_one" });
-      } catch (error) {
-        console.log(error instanceof Error ? error.message : String(error));
-      }
-      `,
+    const output = await captureErrorMessage(() =>
+      runAuthCodex({ remove: "acct_one" }),
     )
 
     expect(output).toBe(
@@ -965,21 +895,13 @@ describe("Codex account commands", () => {
     expect(readCodexAccountIds(tempDir)).toEqual(["acct_one"])
   })
 
-  test("rejects combining Codex account operations", () => {
+  test("rejects combining Codex account operations", async () => {
     const tempDir = createTempDir()
     writeConfigFile(tempDir, {})
     writeCodexAccounts(tempDir)
 
-    const output = runScript(
-      tempDir,
-      `
-      const { runAuthCodex } = await import("./src/auth");
-      try {
-        await runAuthCodex({ list: true, remove: "work" });
-      } catch (error) {
-        console.log(error instanceof Error ? error.message : String(error));
-      }
-      `,
+    const output = await captureErrorMessage(() =>
+      runAuthCodex({ list: true, remove: "work" }),
     )
 
     expect(output).toBe(

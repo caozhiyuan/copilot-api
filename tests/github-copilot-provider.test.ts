@@ -1,11 +1,41 @@
-import { expect, test } from "bun:test"
+import { afterEach, expect, test } from "bun:test"
 import fs from "node:fs"
 import os from "node:os"
 import path from "node:path"
 
-import type { AppConfig } from "~/lib/config/config-store"
-import { isGitHubCopilotAvailable } from "~/lib/providers/github-copilot-provider"
-import type { State } from "~/lib/state"
+import { setupCopilotToken } from "~/lib/auth/token"
+import { createFallbackModel } from "~/lib/catalog/provider-model"
+import {
+  type AppConfig,
+  invalidateConfigCache,
+} from "~/lib/config/config-store"
+import { listEnabledProviders } from "~/lib/config/provider-config"
+import { applyProviderManagementUpdate } from "~/lib/config/provider-management"
+import {
+  copilotHeaders,
+  copilotModelsHeaders,
+  copilotWebSocketHeaders,
+} from "~/lib/providers/api-config"
+import {
+  isGitHubCopilotAvailable,
+  isGitHubCopilotEnabled,
+} from "~/lib/providers/github-copilot-provider"
+import { state, type State } from "~/lib/state"
+import { PATHS, reconfigurePaths } from "~/lib/storage/paths"
+import { modelRoutes } from "~/routes/models/route"
+
+const originalPaths = { ...PATHS }
+const originalFetch = globalThis.fetch
+const originalCopilotToken = state.copilotToken
+const originalModels = state.models
+
+afterEach(() => {
+  globalThis.fetch = originalFetch
+  state.copilotToken = originalCopilotToken
+  state.models = originalModels
+  Object.assign(PATHS, originalPaths)
+  invalidateConfigCache()
+})
 
 test.each<{
   name: string
@@ -74,85 +104,146 @@ test.each<{
   expect(isGitHubCopilotAvailable(config, runtime)).toBe(expected)
 })
 
-// Use a separate module graph so route mocks from other test files cannot hide request guards.
 test("builtin Copilot defaults on, blocks all transports when disabled, and preserves other providers", async () => {
   const directory = fs.mkdtempSync(
     path.join(os.tmpdir(), "copilot-provider-control-"),
   )
   try {
-    const script = `
-      import assert from "node:assert/strict"
-      import fs from "node:fs"
-      import { PATHS } from "./src/lib/storage/paths"
-      import { invalidateConfigCache } from "./src/lib/config/config-store"
-      import { applyProviderManagementUpdate } from "./src/lib/config/provider-management"
-      import { isGitHubCopilotEnabled } from "./src/lib/providers/github-copilot-provider"
-      import { copilotHeaders, copilotModelsHeaders, copilotWebSocketHeaders } from "./src/lib/providers/api-config"
-      import { listEnabledProviders } from "./src/lib/config/provider-config"
-      import { setupCopilotToken } from "./src/lib/auth/token"
-      import { state } from "./src/lib/state"
-      import { createFallbackModel } from "./src/lib/catalog/provider-model"
-      import { modelRoutes } from "./src/routes/models/route"
-      PATHS.CONFIG_PATH = process.env.PROVIDER_CONTROL_CONFIG_PATH
-      let config = { providers: { custom: { type: "openai-compatible", baseUrl: "https://custom.test", apiKey: "retain-key" } } }
-      function save(next) { config = next; fs.writeFileSync(PATHS.CONFIG_PATH, JSON.stringify(config)); invalidateConfigCache() }
-      save(config)
-      assert.equal(isGitHubCopilotEnabled(), true)
-      state.copilotToken = "test-token"
-      assert.equal(copilotHeaders(state).Authorization, "Bearer test-token")
-      assert.ok(copilotModelsHeaders(state))
-      assert.ok(copilotWebSocketHeaders({}))
-      const model = createFallbackModel("copilot-test-model")
-      model.supported_endpoints = ["/chat/completions"]
-      state.models = { object: "list", data: [model] }
-      globalThis.fetch = async (url) => {
-        assert.ok(String(url).startsWith("https://custom.test"), "disabled Copilot must never be fetched")
-        return Response.json({ data: [{ id: "custom-model" }] })
-      }
-      const models = async (codex = false) => (await (await modelRoutes.request("http://local/", { headers: codex ? { "User-Agent": "codex/0.160.0", version: "0.160.0" } : {} })).json())
-      assert.ok((await models()).data.some(entry => entry.id === "copilot-test-model"))
-      save(applyProviderManagementUpdate(config, { providers: { "github-copilot": { enabled: false } } }))
-      assert.equal(isGitHubCopilotEnabled(), false)
-      assert.deepEqual(listEnabledProviders(), ["custom"])
-      for (const build of [() => copilotHeaders(state), () => copilotModelsHeaders(state), () => copilotWebSocketHeaders({})]) {
-        assert.throws(build, error => error.response?.status === 403)
-      }
-      let tokenCalls = 0
-      await assert.rejects(setupCopilotToken({ getCopilotToken: async () => { tokenCalls++; throw Error("unexpected token fetch") } }), error => error.response?.status === 403)
-      assert.equal(tokenCalls, 0)
-      assert.deepEqual((await models()).data.map(entry => entry.id), ["custom/custom-model"])
-      const hiddenCatalog = await models(true)
-      assert.ok(hiddenCatalog.models.every(entry => entry.slug.startsWith("custom/")))
-      save(applyProviderManagementUpdate(config, { providers: { "github-copilot": { enabled: true, agentsModels: ["copilot-test-model"] } } }))
-      const selected = await models(true)
-      assert.ok(selected.models.some(entry => entry.slug === "copilot-test-model"))
-      assert.ok(selected.models.every(entry => entry.slug === "copilot-test-model" || entry.slug.startsWith("custom/")))
-      save(applyProviderManagementUpdate(config, { providers: { "github-copilot": { agentsModels: [] } } }))
-      assert.ok((await models()).data.some(entry => entry.id === "copilot-test-model"))
-      assert.ok((await models(true)).models.every(entry => entry.slug.startsWith("custom/")))
-      assert.equal(config.providers.custom.apiKey, "retain-key")
-      console.log("builtin-provider-checks-ok")
-    `
-    const child = Bun.spawn([process.execPath, "--eval", script], {
-      cwd: path.resolve(import.meta.dir, ".."),
-      env: {
-        ...process.env,
-        COPILOT_API_HOME: directory,
-        PROVIDER_CONTROL_CONFIG_PATH: path.join(directory, "config.json"),
+    reconfigurePaths({ homeDir: directory, oauthApp: "", enterpriseUrl: "" })
+    let config: AppConfig = {
+      providers: {
+        custom: {
+          type: "openai-compatible",
+          baseUrl: "https://custom.test",
+          apiKey: "retain-key",
+        },
       },
-      stdout: "pipe",
-      stderr: "pipe",
-    })
-    const [stdout, stderr, exit] = await Promise.all([
-      new Response(child.stdout).text(),
-      new Response(child.stderr).text(),
-      child.exited,
+    }
+    const save = (next: AppConfig) => {
+      config = next
+      fs.writeFileSync(PATHS.CONFIG_PATH, JSON.stringify(config))
+      invalidateConfigCache()
+    }
+    save(config)
+    expect(isGitHubCopilotEnabled()).toBe(true)
+
+    state.copilotToken = "test-token"
+    expect(copilotHeaders(state).Authorization).toBe("Bearer test-token")
+    expect(copilotModelsHeaders(state)).toBeTruthy()
+    expect(copilotWebSocketHeaders({})).toBeTruthy()
+
+    const model = createFallbackModel("copilot-test-model")
+    model.supported_endpoints = ["/chat/completions"]
+    state.models = { object: "list", data: [model] }
+
+    globalThis.fetch = ((url: string | URL | Request) => {
+      const href = url instanceof Request ? url.url : url.toString()
+      expect(href.startsWith("https://custom.test")).toBe(true)
+      return Promise.resolve(Response.json({ data: [{ id: "custom-model" }] }))
+    }) as unknown as typeof fetch
+
+    const models = async (codex = false) =>
+      (await (
+        await modelRoutes.request("http://local/", {
+          headers:
+            codex ? { "User-Agent": "codex/0.160.0", version: "0.160.0" } : {},
+        })
+      ).json()) as {
+        data?: Array<{ id: string }>
+        models?: Array<{ slug: string }>
+      }
+
+    expect(
+      (await models()).data?.some((entry) => entry.id === "copilot-test-model"),
+    ).toBe(true)
+
+    save(
+      applyProviderManagementUpdate(config, {
+        providers: { "github-copilot": { enabled: false } },
+      }),
+    )
+    expect(isGitHubCopilotEnabled()).toBe(false)
+    expect(listEnabledProviders()).toEqual(["custom"])
+
+    for (const build of [
+      () => copilotHeaders(state),
+      () => copilotModelsHeaders(state),
+      () => copilotWebSocketHeaders({}),
+    ]) {
+      let caught: unknown
+      try {
+        build()
+      } catch (error) {
+        caught = error
+      }
+      expect(
+        (caught as { response?: { status?: number } })?.response?.status,
+      ).toBe(403)
+    }
+
+    let tokenCalls = 0
+    let tokenError: unknown
+    try {
+      await setupCopilotToken({
+        getCopilotToken: () => {
+          tokenCalls += 1
+          return Promise.reject(new Error("unexpected token fetch"))
+        },
+        getCopilotUsage: () =>
+          Promise.reject(new Error("unexpected usage fetch")),
+      })
+    } catch (error) {
+      tokenError = error
+    }
+    expect(
+      (tokenError as { response?: { status?: number } })?.response?.status,
+    ).toBe(403)
+    expect(tokenCalls).toBe(0)
+
+    expect((await models()).data?.map((entry) => entry.id)).toEqual([
+      "custom/custom-model",
     ])
-    expect({ exit, stderr: exit === 0 ? "" : stderr }).toEqual({
-      exit: 0,
-      stderr: "",
-    })
-    expect(stdout).toContain("builtin-provider-checks-ok")
+    const hiddenCatalog = await models(true)
+    expect(
+      hiddenCatalog.models?.every((entry) => entry.slug.startsWith("custom/")),
+    ).toBe(true)
+
+    save(
+      applyProviderManagementUpdate(config, {
+        providers: {
+          "github-copilot": {
+            enabled: true,
+            agentsModels: ["copilot-test-model"],
+          },
+        },
+      }),
+    )
+    const selected = await models(true)
+    expect(
+      selected.models?.some((entry) => entry.slug === "copilot-test-model"),
+    ).toBe(true)
+    expect(
+      selected.models?.every(
+        (entry) =>
+          entry.slug === "copilot-test-model"
+          || entry.slug.startsWith("custom/"),
+      ),
+    ).toBe(true)
+
+    save(
+      applyProviderManagementUpdate(config, {
+        providers: { "github-copilot": { agentsModels: [] } },
+      }),
+    )
+    expect(
+      (await models()).data?.some((entry) => entry.id === "copilot-test-model"),
+    ).toBe(true)
+    expect(
+      (await models(true)).models?.every((entry) =>
+        entry.slug.startsWith("custom/"),
+      ),
+    ).toBe(true)
+    expect(config.providers?.custom?.apiKey).toBe("retain-key")
   } finally {
     fs.rmSync(directory, { recursive: true, force: true })
   }

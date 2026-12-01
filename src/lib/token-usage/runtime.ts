@@ -4,12 +4,19 @@ import { registerProcessCleanup } from "~/lib/process-cleanup"
 import { PATHS } from "~/lib/storage/paths"
 import { isSqliteRuntimeSupported } from "~/lib/storage/sqlite"
 
-import { UsageWorker } from "./worker-client"
+import { setInlineUsageDbPath } from "./db"
+import { usageDatabaseOperations } from "./operations"
+import {
+  InlineUsageWorker,
+  UsageWorker,
+  type UsageWorkerClient,
+} from "./worker-client"
 
 const DB_PATH_ENV = "COPILOT_API_SQLITE_DB_PATH"
+const INLINE_WORKER_ENV = "COPILOT_API_SQLITE_INLINE"
 const DEFAULT_DB_FILENAME = "copilot-api.sqlite"
 
-let worker: UsageWorker | undefined
+let worker: UsageWorkerClient | undefined
 let closing: Promise<void> | undefined
 let closingWorker = false
 
@@ -34,10 +41,19 @@ export function isUsageWorkerFailed(): boolean {
   return worker?.failed === true
 }
 
-export function getUsageWorker(): UsageWorker {
+export function getUsageWorker(): UsageWorkerClient {
   if (closingWorker) throw new Error("SQLite usage store is closing")
   if (!worker) {
-    worker = new UsageWorker(getDbPath())
+    const dbPath = getDbPath()
+    if (process.env[INLINE_WORKER_ENV] === "1") {
+      setInlineUsageDbPath(dbPath)
+      worker = new InlineUsageWorker({
+        handlers: usageDatabaseOperations,
+        onTerminate: () => setInlineUsageDbPath(null),
+      })
+    } else {
+      worker = new UsageWorker(dbPath)
+    }
     registerProcessCleanup(closeUsageStore)
   }
   return worker

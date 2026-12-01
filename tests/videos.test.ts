@@ -150,62 +150,71 @@ afterEach(async () => {
 
 describe("video routes", () => {
   test("persists usage while shutdown drains the video poll and SQLite writes", async () => {
-    const dbPath = path.join(tempDir, "shutdown-usage.sqlite")
-    process.env.COPILOT_API_SQLITE_DB_PATH = dbPath
-    const apiKey = { id: "owner", key: "fixture-key" }
-    const job = {
-      provider_name: "xai",
-      request_id: "video-job",
-      api_key_id: apiKey.id,
-      api_key_name: null,
-      model: doneResult.model,
-      trace_id: "video-trace",
-      session_id: "video-session",
-      settled: 0,
-      next_poll_at_ms: null,
-    }
-    await saveVideoUsageJob(job)
+    const previousInline = process.env.COPILOT_API_SQLITE_INLINE
+    process.env.COPILOT_API_SQLITE_INLINE = "0"
+    try {
+      const dbPath = path.join(tempDir, "shutdown-usage.sqlite")
+      process.env.COPILOT_API_SQLITE_DB_PATH = dbPath
+      const apiKey = { id: "owner", key: "fixture-key" }
+      const job = {
+        provider_name: "xai",
+        request_id: "video-job",
+        api_key_id: apiKey.id,
+        api_key_name: null,
+        model: doneResult.model,
+        trace_id: "video-trace",
+        session_id: "video-session",
+        settled: 0,
+        next_poll_at_ms: null,
+      }
+      await saveVideoUsageJob(job)
 
-    const locker = await openSqliteDatabase(dbPath)
-    locker.exec("BEGIN IMMEDIATE")
-    const finishPoll = Promise.withResolvers<void>()
-    const usageRecorded = Promise.withResolvers<void>()
-    startVideoUsageSettlement(async () => {
-      await finishPoll.promise
+      const locker = await openSqliteDatabase(dbPath)
+      locker.exec("BEGIN IMMEDIATE")
+      const finishPoll = Promise.withResolvers<void>()
+      const usageRecorded = Promise.withResolvers<void>()
+      startVideoUsageSettlement(async () => {
+        await finishPoll.promise
+        try {
+          await recordVideoResultUsage(Response.json(doneResult), {
+            providerConfig,
+            requestId: job.request_id,
+            defaultModel: job.model,
+            job,
+          })
+        } finally {
+          usageRecorded.resolve()
+        }
+      })
+
+      const closing = closeUsageStore()
       try {
-        await recordVideoResultUsage(Response.json(doneResult), {
-          providerConfig,
-          requestId: job.request_id,
-          defaultModel: job.model,
-          job,
+        finishPoll.resolve()
+        await usageRecorded.promise
+        // The video write stays queued while the store drains its worker.
+        await Bun.sleep(20)
+        recordTokenUsageEvent({
+          source: "provider",
+          endpoint: "responses",
+          providerName: "xai",
+          model: "grok-4",
+          apiKey,
+          cost: 0.25,
         })
       } finally {
-        usageRecorded.resolve()
+        locker.exec("COMMIT")
+        locker.close?.()
+        await closing
       }
-    })
 
-    const closing = closeUsageStore()
-    try {
-      finishPoll.resolve()
-      await usageRecorded.promise
-      // The video write stays queued while the store drains its worker.
-      await Bun.sleep(20)
-      recordTokenUsageEvent({
-        source: "provider",
-        endpoint: "responses",
-        providerName: "xai",
-        model: "grok-4",
-        apiKey,
-        cost: 0.25,
-      })
+      expect((await events()).total).toBe(2)
+      expect((await getApiKeyQuotaUsage(apiKey)).usedAmount).toBe(1.38)
     } finally {
-      locker.exec("COMMIT")
-      locker.close?.()
-      await closing
+      await closeUsageStore()
+      if (previousInline === undefined)
+        delete process.env.COPILOT_API_SQLITE_INLINE
+      else process.env.COPILOT_API_SQLITE_INLINE = previousInline
     }
-
-    expect((await events()).total).toBe(2)
-    expect((await getApiKeyQuotaUsage(apiKey)).usedAmount).toBe(1.38)
   })
 
   test("settles persisted video jobs after restart and charges results once after history pruning", async () => {

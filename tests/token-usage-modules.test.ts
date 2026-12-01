@@ -40,7 +40,16 @@ import {
   pruneTokenUsageEvents,
   startTokenUsageRetention,
 } from "~/lib/token-usage/retention"
-import { closeUsageStore } from "~/lib/token-usage/runtime"
+import {
+  closeUsageStore,
+  getUsageWorker,
+  isUsageWorkerFailed,
+} from "~/lib/token-usage/runtime"
+import { usageDatabaseOperations } from "~/lib/token-usage/operations"
+import {
+  InlineUsageWorker,
+  type UsageDatabaseHandlers,
+} from "~/lib/token-usage/worker-client"
 import type {
   PersistedTokenUsageEvent,
   TokenUsagePeriod,
@@ -661,5 +670,117 @@ describe("api-key-quota-runtime and retention lifecycle", () => {
     expect(await pruneTokenUsageEvents()).toBe(0)
 
     await closeUsageStore()
+  })
+
+  test("serializes InlineUsageWorker operations, propagates errors, drains idle, and rejects after terminate", async () => {
+    const order: Array<string> = []
+    let terminated = false
+    const gate = Promise.withResolvers<void>()
+
+    const handlers = {
+      ...usageDatabaseOperations,
+      flushApiKeyQuotas: async () => {
+        order.push("first-start")
+        await gate.promise
+        order.push("first-end")
+      },
+      pruneTokenUsageEvents: () => {
+        order.push("second-error")
+        return Promise.reject(new Error("prune boom"))
+      },
+      closeUsageDatabase: () => {
+        order.push("third-after-error")
+        return Promise.resolve()
+      },
+    } satisfies UsageDatabaseHandlers
+
+    const inlineWorker = new InlineUsageWorker({
+      handlers,
+      onTerminate: () => {
+        terminated = true
+      },
+    })
+
+    expect(inlineWorker.failed).toBe(false)
+    const first = inlineWorker.execute("flushApiKeyQuotas")
+    const second = inlineWorker.execute("pruneTokenUsageEvents", 0)
+    const third = inlineWorker.execute("closeUsageDatabase")
+    const idlePromise = inlineWorker.waitForIdle()
+
+    gate.resolve()
+    await first
+    let secondError: unknown
+    try {
+      await second
+    } catch (error) {
+      secondError = error
+    }
+    expect(secondError).toBeInstanceOf(Error)
+    expect((secondError as Error).message).toBe("prune boom")
+    await third
+    await idlePromise
+    expect(order).toEqual([
+      "first-start",
+      "first-end",
+      "second-error",
+      "third-after-error",
+    ])
+    expect(inlineWorker.failed).toBe(false)
+
+    await inlineWorker.terminate()
+    expect(terminated).toBe(true)
+    expect(inlineWorker.failed).toBe(true)
+
+    let afterTerminateError: unknown
+    try {
+      await inlineWorker.execute("flushApiKeyQuotas")
+    } catch (error) {
+      afterTerminateError = error
+    }
+    expect(afterTerminateError).toBeInstanceOf(Error)
+    expect((afterTerminateError as Error).message).toBe(
+      "SQLite inline usage worker terminated",
+    )
+  })
+
+  test("switches between inline and real worker transports cleanly via runtime env", async () => {
+    const previousInline = process.env.COPILOT_API_SQLITE_INLINE
+    try {
+      process.env[DB_PATH_ENV] = ":memory:"
+      process.env.COPILOT_API_SQLITE_INLINE = "1"
+      await closeUsageStore()
+
+      const inline = getUsageWorker()
+      expect(inline).toBeInstanceOf(InlineUsageWorker)
+      expect(isUsageWorkerFailed()).toBe(false)
+      await inline.execute("flushApiKeyQuotas")
+      expect(await inline.execute("readQuotaBuckets", 0, 0)).toEqual([])
+      await closeUsageStore()
+
+      // Closing clears the inline DB path so worker-only getUsageDb stays guarded.
+      let guardedError: unknown
+      try {
+        await getUsageDb()
+      } catch (error) {
+        guardedError = error
+      }
+      expect(guardedError).toBeInstanceOf(Error)
+      try {
+        await closeUsageDatabase()
+      } catch {
+        // Clear cached rejection on tokenUsageDbStore.
+      }
+
+      process.env.COPILOT_API_SQLITE_INLINE = "0"
+      const realWorker = getUsageWorker()
+      expect(realWorker).not.toBeInstanceOf(InlineUsageWorker)
+      expect(await realWorker.execute("readQuotaBuckets", 0, 0)).toEqual([])
+      await closeUsageStore()
+    } finally {
+      await closeUsageStore()
+      if (previousInline === undefined)
+        Reflect.deleteProperty(process.env, "COPILOT_API_SQLITE_INLINE")
+      else process.env.COPILOT_API_SQLITE_INLINE = previousInline
+    }
   })
 })

@@ -6,13 +6,15 @@ import path from 'node:path'
 import type { DesktopProxySettings, DesktopSettings } from '../src/types/ipc'
 import { createDefaultSettings } from '../shared/default-settings'
 
-const SETTINGS_PATH = path.join(
-  os.homedir(),
-  '.local',
-  'share',
-  'copilot-api',
-  'desktop-config.json',
-)
+function getSettingsPath(): string {
+  return path.join(
+    os.homedir(),
+    '.local',
+    'share',
+    'copilot-api',
+    'desktop-config.json',
+  )
+}
 
 const DEFAULT_SETTINGS: DesktopSettings = createDefaultSettings()
 
@@ -139,7 +141,7 @@ export function normalizeSettings(
 
 export function readSettingsSync(): DesktopSettings {
   try {
-    const raw = fsSync.readFileSync(SETTINGS_PATH, 'utf8')
+    const raw = fsSync.readFileSync(getSettingsPath(), 'utf8')
     return normalizeSettings(JSON.parse(raw) as Partial<DesktopSettings>)
   } catch {
     return normalizeSettings(null)
@@ -148,7 +150,7 @@ export function readSettingsSync(): DesktopSettings {
 
 export async function readSettings(): Promise<DesktopSettings> {
   try {
-    const raw = await fs.readFile(SETTINGS_PATH, 'utf8')
+    const raw = await fs.readFile(getSettingsPath(), 'utf8')
     return normalizeSettings(JSON.parse(raw) as Partial<DesktopSettings>)
   } catch {
     return normalizeSettings(null)
@@ -156,9 +158,10 @@ export async function readSettings(): Promise<DesktopSettings> {
 }
 
 export async function writeSettings(settings: DesktopSettings): Promise<void> {
-  await fs.mkdir(path.dirname(SETTINGS_PATH), { recursive: true })
+  const settingsPath = getSettingsPath()
+  await fs.mkdir(path.dirname(settingsPath), { recursive: true })
   await fs.writeFile(
-    SETTINGS_PATH,
+    settingsPath,
     JSON.stringify(normalizeSettings(settings), null, 2),
     'utf8',
   )

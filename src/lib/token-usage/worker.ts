@@ -1,6 +1,6 @@
 import { parentPort } from "node:worker_threads"
 
-import { usageDatabaseOperations } from "./store"
+import { usageDatabaseOperations } from "./operations"
 import type {
   UsageDatabaseHandlers,
   UsageOperation,

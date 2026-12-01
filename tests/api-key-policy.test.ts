@@ -161,49 +161,60 @@ test("restores active quotas and reloads a past period if the clock moves back",
 })
 
 test("admits requests with available balance while a SQLite write is blocked", async () => {
-  const roomy: GatewayApiKeyConfig = {
-    id: "roomy",
-    key: "roomy",
-    quota: { period: "lifetime", amount: 5 },
-  }
-  const tight: GatewayApiKeyConfig = {
-    id: "tight",
-    key: "tight",
-    quota: { period: "lifetime", amount: 1 },
-  }
-  await initializeApiKeyQuotas()
-  const locker = await openSqliteDatabase(path.join(home, "usage.sqlite"))
-  locker.exec("BEGIN IMMEDIATE")
-  let locked = true
-  const unlock = () => {
-    if (!locked) return
-    locker.exec("COMMIT")
-    locked = false
-  }
-
-  recordCharge(roomy, "first")
-  recordCharge(tight, "second")
-  let tightSettled = false
-  const tightResponse = Promise.resolve(
-    app(tight).request("/responses", { method: "POST" }),
-  ).then((response) => {
-    tightSettled = true
-    return response
-  })
-  const fallback = setTimeout(unlock, 1000)
+  const previousInline = process.env.COPILOT_API_SQLITE_INLINE
+  process.env.COPILOT_API_SQLITE_INLINE = "0"
   try {
-    await Bun.sleep(30)
-    const response = await app(roomy).request("/responses", { method: "POST" })
-    expect(response.status).toBe(200)
-    expect(locked).toBe(true)
-    expect(tightSettled).toBe(false)
+    const roomy: GatewayApiKeyConfig = {
+      id: "roomy",
+      key: "roomy",
+      quota: { period: "lifetime", amount: 5 },
+    }
+    const tight: GatewayApiKeyConfig = {
+      id: "tight",
+      key: "tight",
+      quota: { period: "lifetime", amount: 1 },
+    }
+    await initializeApiKeyQuotas()
+    const locker = await openSqliteDatabase(path.join(home, "usage.sqlite"))
+    locker.exec("BEGIN IMMEDIATE")
+    let locked = true
+    const unlock = () => {
+      if (!locked) return
+      locker.exec("COMMIT")
+      locked = false
+    }
+
+    recordCharge(roomy, "first")
+    recordCharge(tight, "second")
+    let tightSettled = false
+    const tightResponse = Promise.resolve(
+      app(tight).request("/responses", { method: "POST" }),
+    ).then((response) => {
+      tightSettled = true
+      return response
+    })
+    const fallback = setTimeout(unlock, 1000)
+    try {
+      await Bun.sleep(30)
+      const response = await app(roomy).request("/responses", {
+        method: "POST",
+      })
+      expect(response.status).toBe(200)
+      expect(locked).toBe(true)
+      expect(tightSettled).toBe(false)
+    } finally {
+      clearTimeout(fallback)
+      unlock()
+      locker.close?.()
+    }
+    expect((await tightResponse).status).toBe(429)
+    expect((await getApiKeyQuotaUsage(roomy)).usedAmount).toBe(2)
   } finally {
-    clearTimeout(fallback)
-    unlock()
-    locker.close?.()
+    await closeUsageStore()
+    if (previousInline === undefined)
+      delete process.env.COPILOT_API_SQLITE_INLINE
+    else process.env.COPILOT_API_SQLITE_INLINE = previousInline
   }
-  expect((await tightResponse).status).toBe(429)
-  expect((await getApiKeyQuotaUsage(roomy)).usedAmount).toBe(2)
 })
 
 test("checks the durable charge when a pending duplicate could exhaust a key", async () => {
