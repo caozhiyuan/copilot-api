@@ -278,6 +278,9 @@ export const normalizeInputImageDetails = (
   return normalizedCount
 }
 
+export const countInputImages = (payload: ResponsesPayload): number =>
+  Array.isArray(payload.input) ? collectInputImages(payload.input).length : 0
+
 interface InputImageDataUrl {
   decodedBytes: number
   record: ResponseInputImage
