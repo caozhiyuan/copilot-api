@@ -17,6 +17,7 @@ import {
 import { useLanguage } from '../contexts/LanguageContext'
 import { copyTextToClipboard, downloadTextFile } from '../lib/browser-compat'
 import {
+  CLIENT_AGENT_LABELS,
   createDefaultWebClientInput,
   generateWebClientConfig,
   WEB_CLIENT_AGENTS,
@@ -32,13 +33,7 @@ type ClientModelReply = Awaited<
   ReturnType<Window['electronAPI']['getClientModels']>
 >
 
-const AGENT_LABELS: Record<WebClientAgent, string> = {
-  codex: 'Codex',
-  claude: 'Claude Code',
-  opencode: 'OpenCode',
-  harness: 'DeepSeek Harness',
-  agy: 'AGY CLI',
-}
+const AGENT_LABELS = CLIENT_AGENT_LABELS
 
 const fieldClass = `mt-1.5 block ${formFieldClass}`
 const buttonClass = `${secondaryButtonClass} px-3 py-1.5 text-xs`
