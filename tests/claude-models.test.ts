@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test"
 
 import {
   fromClaudeDiscoveryModelId,
+  isClaudePrintUserAgent,
   isClaudeUserAgent,
   toClaudeDiscoveryModelId,
 } from "~/lib/catalog/claude-models"
@@ -23,6 +24,37 @@ describe("Claude gateway model discovery", () => {
     "recognizes user agent $userAgent as Claude: $expected",
     ({ userAgent, expected }) => {
       expect(isClaudeUserAgent(userAgent)).toBe(expected)
+    },
+  )
+
+  test.each([
+    { userAgent: undefined, expected: false },
+    { userAgent: "", expected: false },
+    { userAgent: "claude-cli/2.1.258 (external, sdk-cli)", expected: true },
+    { userAgent: "claude-cli/2.1.325 (sdk-cli)", expected: true },
+    { userAgent: "Claude-CLI/2.1.258 (external, SDK-CLI)", expected: true },
+    { userAgent: "claude-cli/2.1.258 (external, cli)", expected: false },
+    {
+      userAgent: "vscode_claude_code/2.1.258 (external, sdk-ts)",
+      expected: false,
+    },
+    {
+      userAgent: "claude-cli/2.1.258 (external, claude-vscode)",
+      expected: false,
+    },
+    {
+      userAgent: "claude-cli/2.1.258 (external, sdk-cli-custom)",
+      expected: false,
+    },
+    { userAgent: "curl/8.0 (external, sdk-cli)", expected: false },
+    {
+      userAgent: "antigravity/cli/1.5.15 (aidev_client; auth_method=gateway)",
+      expected: false,
+    },
+  ])(
+    "recognizes user agent $userAgent as Claude print mode (sdk-cli): $expected",
+    ({ userAgent, expected }) => {
+      expect(isClaudePrintUserAgent(userAgent)).toBe(expected)
     },
   )
 

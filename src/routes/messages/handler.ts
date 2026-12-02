@@ -11,7 +11,10 @@ import {
   resolveMappedModel,
 } from "~/lib/config"
 import { createHandlerLogger, debugJson } from "~/lib/logger"
-import { fromClaudeDiscoveryModelId } from "~/lib/catalog/claude-models"
+import {
+  fromClaudeDiscoveryModelId,
+  isClaudePrintUserAgent,
+} from "~/lib/catalog/claude-models"
 import { findEndpointModel } from "~/lib/catalog/models"
 import { resolveConfiguredProviderModelAlias } from "~/lib/providers/provider-resolver"
 import { state } from "~/lib/state"
@@ -62,14 +65,18 @@ export async function handleCompletion(c: Context) {
   const anthropicPayload = await c.req.json<AnthropicMessagesPayload>()
   setPluginRequestModel(anthropicPayload.model)
   anthropicPayload.model = fromClaudeDiscoveryModelId(anthropicPayload.model)
-  applyClaudeNoToolsEffort(anthropicPayload, c.req.header("user-agent"))
+  const userAgent = c.req.header("user-agent")
+  applyClaudeNoToolsEffort(anthropicPayload, userAgent)
 
-  return await handleCompletionPayload(c, anthropicPayload)
+  return await handleCompletionPayload(c, anthropicPayload, {
+    omitTrailingThinkingSignature: isClaudePrintUserAgent(userAgent),
+  })
 }
 
 export interface CompletionPayloadOptions {
   compactType?: ReturnType<typeof getCompactType>
   forwardStructuredOutput?: boolean
+  omitTrailingThinkingSignature?: boolean
   skipClaudeAutoModel?: boolean
   skipModelMapping?: boolean
   skipWebSearch?: boolean
@@ -134,6 +141,8 @@ export async function handleCompletionPayload(
       payload: anthropicPayload,
       provider: providerModelAlias.provider,
       forwardStructuredOutput: dispatchOptions.forwardStructuredOutput,
+      omitTrailingThinkingSignature:
+        dispatchOptions.omitTrailingThinkingSignature,
       usageEndpoint: dispatchOptions.usageEndpoint,
     })
   }
@@ -257,6 +266,8 @@ export async function handleCompletionPayload(
       compactType,
       logger,
       forwardStructuredOutput: dispatchOptions.forwardStructuredOutput,
+      omitTrailingThinkingSignature:
+        dispatchOptions.omitTrailingThinkingSignature,
       usageEndpoint: dispatchOptions.usageEndpoint,
     },
   )

@@ -1,8 +1,17 @@
 const DISCOVERY_MODEL_PREFIX = "my-claude-"
 const DISCOVERY_MODEL_SUFFIX = "[1m]"
+const CLAUDE_PRINT_ENTRYPOINT_PATTERN = /(?:^|[\s,(])sdk-cli(?:$|[\s,)])/iu
 
 export function isClaudeUserAgent(userAgent: string | undefined): boolean {
   return userAgent?.toLowerCase().includes("claude") ?? false
+}
+
+export function isClaudePrintUserAgent(userAgent: string | undefined): boolean {
+  return Boolean(
+    userAgent
+      && isClaudeUserAgent(userAgent)
+      && CLAUDE_PRINT_ENTRYPOINT_PATTERN.test(userAgent),
+  )
 }
 
 /** Advertise every discovery ID with [1m], keeping its provider namespace. */

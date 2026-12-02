@@ -408,6 +408,196 @@ describe("OpenAI to Anthropic Streaming Response Translation", () => {
       expect(isValidAnthropicStreamEvent(event)).toBe(true)
     }
   })
+
+  test("preserves finish-chunk reasoning_opaque as a trailing thinking block by default", () => {
+    const makeChunk = (
+      delta: Delta,
+      finish: ChatCompletionChunk["choices"][number]["finish_reason"],
+    ): ChatCompletionChunk => ({
+      id: "cmpl-gemini-text-default",
+      object: "chat.completion.chunk",
+      created: 0,
+      model: "gemini-4-argon",
+      choices: [{ index: 0, delta, finish_reason: finish, logprobs: null }],
+    })
+    const streamState: AnthropicStreamState = {
+      messageStartSent: false,
+      messageCompleted: false,
+      contentBlockIndex: 0,
+      contentBlockOpen: false,
+      toolCalls: {},
+      thinkingBlockOpen: false,
+    }
+
+    const events = [
+      makeChunk({ role: "assistant", content: "Pong!" }, null),
+      makeChunk(
+        { content: null, reasoning_opaque: "gemini-signature" },
+        "stop",
+      ),
+    ].flatMap((chunk) => translateChunkToAnthropicEvents(chunk, streamState))
+    events.push(...flushPendingAnthropicStreamEvents(streamState))
+
+    const blockStarts = events.filter(
+      (event) => event.type === "content_block_start",
+    )
+    expect(blockStarts).toEqual([
+      {
+        type: "content_block_start",
+        index: 0,
+        content_block: { type: "text", text: "" },
+      },
+      {
+        type: "content_block_start",
+        index: 1,
+        content_block: { type: "thinking", thinking: "" },
+      },
+    ])
+    expect(events).toContainEqual({
+      type: "content_block_delta",
+      index: 1,
+      delta: { type: "signature_delta", signature: "gemini-signature" },
+    })
+    expect(events.at(-2)).toMatchObject({
+      type: "message_delta",
+      delta: { stop_reason: "end_turn" },
+    })
+    expect(events.at(-1)).toEqual({ type: "message_stop" })
+  })
+
+  test("omits the trailing thinking block after text when omitTrailingThinkingSignature is enabled", () => {
+    const makeChunk = (
+      delta: Delta,
+      finish: ChatCompletionChunk["choices"][number]["finish_reason"],
+    ): ChatCompletionChunk => ({
+      id: "cmpl-gemini-text-omit",
+      object: "chat.completion.chunk",
+      created: 0,
+      model: "gemini-4-argon",
+      choices: [{ index: 0, delta, finish_reason: finish, logprobs: null }],
+    })
+    const streamState: AnthropicStreamState = {
+      messageStartSent: false,
+      messageCompleted: false,
+      contentBlockIndex: 0,
+      contentBlockOpen: false,
+      toolCalls: {},
+      thinkingBlockOpen: false,
+    }
+
+    const events = [
+      makeChunk({ role: "assistant", content: "Pong!" }, null),
+      makeChunk(
+        { content: null, reasoning_opaque: "gemini-signature" },
+        "stop",
+      ),
+    ].flatMap((chunk) =>
+      translateChunkToAnthropicEvents(chunk, streamState, {
+        omitTrailingThinkingSignature: true,
+      }),
+    )
+    events.push(...flushPendingAnthropicStreamEvents(streamState))
+
+    const blockStarts = events.filter(
+      (event) => event.type === "content_block_start",
+    )
+    expect(blockStarts).toEqual([
+      {
+        type: "content_block_start",
+        index: 0,
+        content_block: { type: "text", text: "" },
+      },
+    ])
+    expect(
+      events.some(
+        (event) =>
+          event.type === "content_block_delta"
+          && event.delta.type === "signature_delta",
+      ),
+    ).toBe(false)
+    expect(events.at(-2)).toMatchObject({
+      type: "message_delta",
+      delta: { stop_reason: "end_turn" },
+    })
+    expect(events.at(-1)).toEqual({ type: "message_stop" })
+  })
+
+  test("still preserves open-thinking and tool-call signatures when omitTrailingThinkingSignature is enabled", () => {
+    const makeChunk = (
+      delta: Delta,
+      finish: ChatCompletionChunk["choices"][number]["finish_reason"],
+    ): ChatCompletionChunk => ({
+      id: "cmpl-gemini-keep-other-sigs",
+      object: "chat.completion.chunk",
+      created: 0,
+      model: "gemini-4-argon",
+      choices: [{ index: 0, delta, finish_reason: finish, logprobs: null }],
+    })
+
+    // Open thinking block closed on finish retains its signature.
+    const thinkingState: AnthropicStreamState = {
+      messageStartSent: false,
+      messageCompleted: false,
+      contentBlockIndex: 0,
+      contentBlockOpen: false,
+      toolCalls: {},
+      thinkingBlockOpen: false,
+    }
+    const thinkingEvents = [
+      makeChunk({ role: "assistant", reasoning_text: "hmm" }, null),
+      makeChunk({ reasoning_opaque: "open-thinking-sig" }, "stop"),
+    ].flatMap((chunk) =>
+      translateChunkToAnthropicEvents(chunk, thinkingState, {
+        omitTrailingThinkingSignature: true,
+      }),
+    )
+    expect(thinkingEvents).toContainEqual({
+      type: "content_block_delta",
+      index: 0,
+      delta: { type: "signature_delta", signature: "open-thinking-sig" },
+    })
+
+    // Tool-call signature before tool_use is preserved.
+    const toolState: AnthropicStreamState = {
+      messageStartSent: false,
+      messageCompleted: false,
+      contentBlockIndex: 0,
+      contentBlockOpen: false,
+      toolCalls: {},
+      thinkingBlockOpen: false,
+    }
+    const toolEvents = [
+      makeChunk({ role: "assistant", content: "Checking..." }, null),
+      makeChunk(
+        {
+          reasoning_opaque: "tool-sig",
+          tool_calls: [
+            {
+              index: 0,
+              id: "call_1",
+              type: "function",
+              function: { name: "lookup", arguments: '{"q":"pong"}' },
+            },
+          ],
+        },
+        null,
+      ),
+      makeChunk({}, "tool_calls"),
+    ].flatMap((chunk) =>
+      translateChunkToAnthropicEvents(chunk, toolState, {
+        omitTrailingThinkingSignature: true,
+      }),
+    )
+    expect(toolEvents).toContainEqual({
+      type: "content_block_delta",
+      index: 1,
+      delta: { type: "signature_delta", signature: "tool-sig" },
+    })
+    const blockTypes = toolEvents
+      .filter((event) => event.type === "content_block_start")
+      .map((event) => event.content_block.type)
+    expect(blockTypes).toEqual(["text", "thinking", "tool_use"])
+  })
 })
 
 describe("OpenAI stream interleaved tool/content translation", () => {

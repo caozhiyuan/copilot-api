@@ -21,9 +21,14 @@ function isToolBlockOpen(state: AnthropicStreamState): boolean {
   )
 }
 
+export interface TranslateChunkToAnthropicOptions {
+  omitTrailingThinkingSignature?: boolean
+}
+
 export function translateChunkToAnthropicEvents(
   chunk: ChatCompletionChunk,
   state: AnthropicStreamState,
+  options?: TranslateChunkToAnthropicOptions,
 ): Array<AnthropicStreamEventData> {
   const events: Array<AnthropicStreamEventData> = []
 
@@ -49,7 +54,7 @@ export function translateChunkToAnthropicEvents(
 
   handleToolCalls(delta, state, events)
 
-  handleFinish(choice, state, { events, chunk })
+  handleFinish(choice, state, { events, chunk, options })
 
   return events
 }
@@ -88,9 +93,10 @@ function handleFinish(
   context: {
     events: Array<AnthropicStreamEventData>
     chunk: ChatCompletionChunk
+    options?: TranslateChunkToAnthropicOptions
   },
 ) {
-  const { events, chunk } = context
+  const { events, chunk, options } = context
   if (choice.finish_reason && choice.finish_reason.length > 0) {
     closeThinkingBlockIfOpen(state, events, choice.delta.reasoning_opaque ?? "")
     if (state.contentBlockOpen) {
@@ -101,7 +107,13 @@ function handleFinish(
       })
       state.contentBlockOpen = false
       state.contentBlockIndex++
-      if (!toolBlockOpen) {
+      // Keep finish-chunk reasoning_opaque by default so Gemini REST
+      // (/v1beta/models/*) and interactive Anthropic clients preserve
+      // thought signatures across plain-text turns. Only omit the trailing
+      // signature-only thinking block when scoped to non-interactive Claude
+      // Code print mode (`sdk-cli`), which reads the last block as the reply
+      // and outputs an empty result if a message ends in a thinking block.
+      if (!toolBlockOpen && !options?.omitTrailingThinkingSignature) {
         handleReasoningOpaque(choice.delta, events, state)
       }
     }

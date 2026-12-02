@@ -89,6 +89,7 @@ export const handleOpenAICompatibleProviderMessages = async (
   options: {
     forwardStructuredOutput?: boolean
     modelConfig: ModelConfig | undefined
+    omitTrailingThinkingSignature?: boolean
     payload: AnthropicMessagesPayload
     provider: string
     providerConfig: ResolvedProviderConfig
@@ -98,6 +99,7 @@ export const handleOpenAICompatibleProviderMessages = async (
   const {
     forwardStructuredOutput,
     modelConfig,
+    omitTrailingThinkingSignature,
     payload,
     provider,
     providerConfig,
@@ -140,6 +142,7 @@ export const handleOpenAICompatibleProviderMessages = async (
     return streamOpenAICompatibleProviderMessages({
       c,
       modelConfig,
+      omitTrailingThinkingSignature,
       payload,
       pricingCurrency: providerConfig.pricingCurrency,
       provider,
@@ -320,6 +323,7 @@ export const applyOpenAICompatibleRequestOverrides = (
 export const streamOpenAICompatibleProviderMessages = ({
   c,
   modelConfig,
+  omitTrailingThinkingSignature,
   payload,
   pricingCurrency,
   provider,
@@ -328,6 +332,7 @@ export const streamOpenAICompatibleProviderMessages = ({
 }: {
   c: Context
   modelConfig: ModelConfig | undefined
+  omitTrailingThinkingSignature?: boolean
   payload: AnthropicMessagesPayload
   pricingCurrency: string | undefined
   provider: string
@@ -335,6 +340,11 @@ export const streamOpenAICompatibleProviderMessages = ({
   usageEndpoint?: TokenUsageEndpoint
 }): Response => {
   logger.debug("provider.messages.openai_compatible.streaming")
+  if (omitTrailingThinkingSignature) {
+    logger.debug(
+      "provider.messages.openai_compatible.omit_trailing_thinking_signature",
+    )
+  }
   const recordUsage = createProviderMessagesUsageRecorder(
     payload,
     provider,
@@ -385,7 +395,9 @@ export const streamOpenAICompatibleProviderMessages = ({
           usage = normalizeOpenAIUsage(parsed.usage)
         }
 
-        const events = translateChunkToAnthropicEvents(parsed, streamState)
+        const events = translateChunkToAnthropicEvents(parsed, streamState, {
+          omitTrailingThinkingSignature,
+        })
         for (const event of events) {
           const eventData = JSON.stringify(event)
           debugLazy(logger, () => [

@@ -1852,6 +1852,87 @@ test("messages API flows only apply schema conversion and capability checks when
   )
 })
 
+test.each([false, true])(
+  "messages Chat Completions stream handles trailing finish-chunk signature with omitTrailingThinkingSignature=%s",
+  async (omitTrailingThinkingSignature) => {
+    createChatCompletions.mockImplementationOnce(
+      () =>
+        Promise.resolve(
+          createChatCompletionsStream([
+            {
+              id: "cmpl-gemini-flow",
+              object: "chat.completion.chunk",
+              created: 0,
+              model: "gemini-4-argon",
+              choices: [
+                {
+                  index: 0,
+                  delta: { role: "assistant", content: "Pong!" },
+                  finish_reason: null,
+                  logprobs: null,
+                },
+              ],
+            },
+            {
+              id: "cmpl-gemini-flow",
+              object: "chat.completion.chunk",
+              created: 0,
+              model: "gemini-4-argon",
+              choices: [
+                {
+                  index: 0,
+                  delta: {
+                    content: null,
+                    reasoning_opaque: "gemini-signature",
+                  },
+                  finish_reason: "stop",
+                  logprobs: null,
+                },
+              ],
+            },
+            "[DONE]",
+          ]),
+        ) as unknown as Promise<ChatCompletionResponse>,
+    )
+
+    const app = new Hono()
+    app.post("/", (c) =>
+      handleWithChatCompletions(
+        c,
+        {
+          model: "gemini-4-argon",
+          max_tokens: 128,
+          stream: true,
+          messages: [{ role: "user", content: "Say pong" }],
+        },
+        {
+          logger,
+          requestId: `req-gemini-sig-${String(omitTrailingThinkingSignature)}`,
+          omitTrailingThinkingSignature,
+        },
+      ),
+    )
+
+    const response = await app.request("/", { method: "POST" })
+    expect(response.status).toBe(200)
+    const events = parseSseEvents(await response.text()).map(
+      (event) =>
+        JSON.parse(event.data) as {
+          type: string
+          content_block?: { type: string }
+        },
+    )
+    const blockTypes = events
+      .filter((event) => event.type === "content_block_start")
+      .map((event) => event.content_block?.type)
+
+    expect(blockTypes).toEqual(
+      omitTrailingThinkingSignature ? ["text"] : ["text", "thinking"],
+    )
+    expect(events.at(-1)).toEqual({ type: "message_stop" })
+  },
+)
+
 const createModel = (
   supportedEndpoints: Array<string>,
   options: {
