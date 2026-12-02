@@ -58,6 +58,7 @@ daemon_auto_start = false
 prevent_idle_sleep = true
 defer_mailbox_preemption = true
 instant_interrupt = false
+unified_image_budget = false
 
 [desktop]
 enabled-reasoning-efforts = ["low", "medium", "high", "xhigh", "ultra", "max"]
@@ -72,6 +73,8 @@ See the [official configuration reference](https://learn.chatgpt.com/docs/config
 > `name` must be set to `"OpenAI"`.
 >
 > **GitHub Copilot users must set `instant_interrupt = false` under `[features]`**, or select **Queue** under **Settings → General → Follow-up behavior** in ChatGPT Desktop. This keeps new messages on Codex's regular steering path, allowing the current model response to finish and preserving the opportunity for WebSocket reuse and incremental continuation.
+>
+> `unified_image_budget = false` uses Codex’s legacy image resizing and can help keep image-heavy requests within GitHub Copilot’s body limit. This is a Codex-wide feature, not a per-model catalog setting.
 >
 > **Multi-Agent V1:** Enable [`codexMultiAgentV1`](configuration.md#codex-multi-agent-compatibility) in the gateway configuration or Desktop Advanced config to mix GPT and third-party models with plain text task messages, avoiding V2's encrypted message compatibility constraints. V2 remains the default; start a new session after switching.
 >

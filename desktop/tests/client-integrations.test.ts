@@ -550,6 +550,7 @@ describe('client setup and restore', () => {
       features: {
         keep: true,
         instant_interrupt: false,
+        unified_image_budget: false,
         remote_compaction_v2: true,
         api_key_model_discovery: true,
         default_mode_request_user_input: true,
@@ -582,7 +583,7 @@ describe('client setup and restore', () => {
   })
   test('fills empty Codex defaults and retains nonempty custom values, false and zero', async () => {
     const source =
-      'model_reasoning_effort = "high"\nmodel_reasoning_summary = ""\nmodel_context_window = ""\nservice_tier = " "\nsandbox_mode = "read-only"\nsuppress_unstable_features_warning = false\n[features]\nremote_compaction_v2 = false\napi_key_model_discovery = false\ninstant_interrupt = true\ndaemon_auto_start = true\n[desktop]\nenabled-reasoning-efforts = []\n[analytics]\nenabled = true\n[model_providers.copilot_api]\nrequest_max_retries = 0\nstream_max_retries = 8\nstream_idle_timeout_ms = 12345\nsupports_standalone_web_search = false\n'
+      'model_reasoning_effort = "high"\nmodel_reasoning_summary = ""\nmodel_context_window = ""\nservice_tier = " "\nsandbox_mode = "read-only"\nsuppress_unstable_features_warning = false\n[features]\nremote_compaction_v2 = false\napi_key_model_discovery = false\ninstant_interrupt = true\nunified_image_budget = true\ndaemon_auto_start = true\n[desktop]\nenabled-reasoning-efforts = []\n[analytics]\nenabled = true\n[model_providers.copilot_api]\nrequest_max_retries = 0\nstream_max_retries = 8\nstream_idle_timeout_ms = 12345\nsupports_standalone_web_search = false\n'
     persist('.codex/config.toml', source)
     const manager = fixture()
     await manager.setup(await input(manager, 'codex'))
@@ -598,6 +599,7 @@ describe('client setup and restore', () => {
         remote_compaction_v2: false,
         api_key_model_discovery: false,
         instant_interrupt: true,
+        unified_image_budget: true,
         daemon_auto_start: true,
       },
       analytics: { enabled: true },

@@ -1,7 +1,7 @@
 import consola from "consola"
 import { events } from "fetch-event-stream"
 
-import type { CompactType } from "~/lib/http/compact"
+import { COMPACT_REQUEST, type CompactType } from "~/lib/http/compact"
 import type { SubagentMarker } from "~/lib/http/subagent"
 import type {
   ChatCompletionResponse,
@@ -21,6 +21,10 @@ import { setPluginRequestActualModel } from "~/lib/http/request-context"
 import { state } from "~/lib/state"
 import { fetchUpstreamWithLifecycle } from "~/services/upstream-http"
 
+const MIB = 1024 * 1024
+
+export class CopilotChatCompletionsContextLengthError extends Error {}
+
 export const createChatCompletions = async (
   payload: ChatCompletionsPayload,
   options: {
@@ -29,9 +33,21 @@ export const createChatCompletions = async (
     requestId: string
     sessionId?: string
     compactType?: CompactType
+    applyResponsesBodyLimit?: boolean
   },
 ) => {
   if (!state.copilotToken) throw new Error("Copilot token not found")
+
+  const body = JSON.stringify(payload)
+  if (options.applyResponsesBodyLimit) {
+    // Leave room for the client's compaction request without changing its history.
+    const limitMiB = options.compactType === COMPACT_REQUEST ? 5 : 4
+    if (Buffer.byteLength(body) > limitMiB * MIB) {
+      throw new CopilotChatCompletionsContextLengthError(
+        `The GitHub Copilot Chat Completions request exceeds ${limitMiB} MiB. Compact the conversation or start a new one with fewer images.`,
+      )
+    }
+  }
 
   const enableVision = payload.messages.some(
     (x) =>
@@ -73,7 +89,7 @@ export const createChatCompletions = async (
     {
       method: "POST",
       headers,
-      body: JSON.stringify(payload),
+      body,
     },
     {
       clientSignal: options.clientSignal,

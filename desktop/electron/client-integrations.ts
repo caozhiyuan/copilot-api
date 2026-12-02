@@ -160,6 +160,7 @@ const CODEX_DEFAULTS: Array<[string[], CodexDefault]> = [
   [['features', 'prevent_idle_sleep'], CODEX_CLIENT_DEFAULTS.preventIdleSleep],
   [['features', 'defer_mailbox_preemption'], true],
   [['features', 'instant_interrupt'], false],
+  [['features', 'unified_image_budget'], false],
   [
     ['desktop', 'enabled-reasoning-efforts'],
     ['low', 'medium', 'high', 'xhigh', 'ultra', 'max'],
