@@ -1467,6 +1467,9 @@ describe("responses handler token usage", () => {
     expect(codexDeepSeekResponse.status).toBe(200)
     expect(otherResponse.status).toBe(200)
     expect(handleMessages).toHaveBeenCalledTimes(3)
+    expect(MESSAGES_TOOL_CALL_TIPS).toContain(
+      "Do not call `notify()` in `functions.exec` scripts.",
+    )
     expect(handleMessages.mock.calls[0]?.[1].system).toEqual([
       {
         type: "text",
