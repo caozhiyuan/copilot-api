@@ -75,7 +75,7 @@ enabled = false
 > `name` 一定要配置为 `"OpenAI"`。
 >
 > **GitHub Copilot 用户需在 `[features]` 中设置 `instant_interrupt = false`**，或在 ChatGPT Desktop 的 **Settings → General → Follow-up behavior** 中选择 **Queue**。这样插话会走常规 steer 路径，等待当前模型响应完成，保留 WebSocket 复用和增量续接的机会。
-
+>
 > `unified_image_budget = false` 会让 Codex 使用旧版图片缩放规则，有助于避免带图请求超过 GitHub Copilot 的请求体限制。此开关对当前 Codex 配置全局生效，不是模型目录中的模型级设置。
 >
 > **多 Agent 混用：** 在网关配置或桌面端高级配置中开启 [`codexMultiAgentV1`](configuration.md#codex-多-agent-兼容性)，使用 V1 明文任务消息混用 GPT 与第三方模型，避开 V2 的 GPT 原生加密消息兼容限制。默认 V2，切换后需新建会话。

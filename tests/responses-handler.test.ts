@@ -13,6 +13,7 @@ import type {
   AnthropicMessagesPayload,
   AnthropicResponse,
 } from "~/lib/types/anthropic"
+import type { ChatCompletionsPayload } from "~/lib/types/chat-completions"
 import type {
   ResponsesPayload,
   ResponsesResult,
@@ -689,11 +690,41 @@ describe("Codex task title model routing on Responses", () => {
 
 describe("Codex Responses via Copilot Chat Completions request size", () => {
   test.each([
-    { imageMiB: 3, stream: false, compaction: false, forwarded: true },
-    { imageMiB: 4, stream: false, compaction: false, forwarded: false },
-    { imageMiB: 4, stream: true, compaction: false, forwarded: false },
-    { imageMiB: 4, stream: false, compaction: true, forwarded: true },
-    { imageMiB: 5, stream: false, compaction: true, forwarded: false },
+    {
+      imageMiB: 3,
+      stream: false,
+      compaction: false,
+      forwarded: true,
+      nonCodex: false,
+    },
+    {
+      imageMiB: 4,
+      stream: false,
+      compaction: false,
+      forwarded: false,
+      nonCodex: false,
+    },
+    {
+      imageMiB: 4,
+      stream: true,
+      compaction: false,
+      forwarded: false,
+      nonCodex: false,
+    },
+    {
+      imageMiB: 4,
+      stream: false,
+      compaction: true,
+      forwarded: true,
+      nonCodex: false,
+    },
+    {
+      imageMiB: 5,
+      stream: false,
+      compaction: true,
+      forwarded: false,
+      nonCodex: false,
+    },
     {
       imageMiB: 4,
       stream: false,
@@ -754,9 +785,18 @@ describe("Codex Responses via Copilot Chat Completions request size", () => {
           expect(
             typeof url === "string" && url.endsWith("/chat/completions"),
           ).toBe(true)
-          expect(
-            typeof init?.body === "string" && init.body.includes(imageUrl),
-          ).toBe(true)
+          expect(typeof init?.body).toBe("string")
+          const forwardedPayload = JSON.parse(
+            init?.body as string,
+          ) as ChatCompletionsPayload
+          const imageUrls = forwardedPayload.messages.flatMap((message) =>
+            Array.isArray(message.content) ?
+              message.content.flatMap((part) =>
+                part.type === "image_url" ? [part.image_url.url] : [],
+              )
+            : [],
+          )
+          expect(imageUrls).toEqual([imageUrl])
         } else if (stream) {
           expect(response.status).toBe(200)
           const events = (await response.text())

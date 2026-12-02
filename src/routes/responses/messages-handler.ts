@@ -125,6 +125,9 @@ export async function handleResponsesViaMessages(
     })
   } catch (error) {
     if (error instanceof CopilotChatCompletionsContextLengthError) {
+      logger.warn(
+        `Rejected Copilot Chat Completions request locally (context_length_exceeded): ${error.message}`,
+      )
       const code = "context_length_exceeded"
       if (!options.payload.stream) {
         return c.json(
