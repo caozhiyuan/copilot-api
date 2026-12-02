@@ -6,7 +6,7 @@ Run Antigravity CLI (`agy`) from your project directory. When signed in directly
 
 ## Connect to copilot-api
 
-Start a version of copilot-api with the Gemini REST endpoints and enable at least one upstream provider. Configure a gateway API key in Desktop's **API Keys** tab or through the CLI, then replace `your-gateway-api-key` below. [Installation and startup](getting-started.md) · [Manage gateway API keys](cli.md#manage-gateway-api-keys)
+Start a version of copilot-api with the Gemini REST endpoints and enable at least one upstream provider. Configure a gateway API key in Desktop's **API Keys** tab or through the CLI, then replace `dummy` below. [Installation and startup](getting-started.md) · [Manage gateway API keys](cli.md#manage-gateway-api-keys)
 
 Set the environment variables and run `agy` in the same terminal. Set `AGY_LLM_GATEWAY_URL` to the gateway base URL. AGY appends the model listing and inference paths. The `genai` setting uses the Gemini protocol. [Google gateway protocol reference](https://docs.cloud.google.com/gemini/enterprise/docs/ai-developer-tools/deploy-enterprise-gateway#supported-wire-protocols)
 
@@ -14,7 +14,7 @@ Set the environment variables and run `agy` in the same terminal. Set `AGY_LLM_G
 
 ```powershell
 $env:AGY_LLM_GATEWAY_URL = "http://127.0.0.1:4141"
-$env:AGY_LLM_GATEWAY_API_KEY = "your-gateway-api-key"
+$env:AGY_LLM_GATEWAY_API_KEY = "dummy"
 $env:AGY_LLM_GATEWAY_WIRE_PROTOCOL = "genai"
 
 $headers = @{ Authorization = "Bearer $env:AGY_LLM_GATEWAY_API_KEY" }
@@ -26,7 +26,7 @@ $headers = @{ Authorization = "Bearer $env:AGY_LLM_GATEWAY_API_KEY" }
 
 ```sh
 export AGY_LLM_GATEWAY_URL="http://127.0.0.1:4141"
-export AGY_LLM_GATEWAY_API_KEY="your-gateway-api-key"
+export AGY_LLM_GATEWAY_API_KEY="dummy"
 export AGY_LLM_GATEWAY_WIRE_PROTOCOL="genai"
 
 curl -fsS "$AGY_LLM_GATEWAY_URL/v1beta/models" \
