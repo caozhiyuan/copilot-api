@@ -687,6 +687,108 @@ describe("Codex task title model routing on Responses", () => {
   })
 })
 
+describe("Codex Responses via Copilot Chat Completions request size", () => {
+  test.each([
+    { imageMiB: 3, stream: false, compaction: false, forwarded: true },
+    { imageMiB: 4, stream: false, compaction: false, forwarded: false },
+    { imageMiB: 4, stream: true, compaction: false, forwarded: false },
+    { imageMiB: 4, stream: false, compaction: true, forwarded: true },
+    { imageMiB: 5, stream: false, compaction: true, forwarded: false },
+    {
+      imageMiB: 4,
+      stream: false,
+      compaction: false,
+      forwarded: true,
+      nonCodex: true,
+    },
+  ])(
+    "handles $imageMiB MiB image (stream: $stream, compact: $compaction, non-Codex: $nonCodex)",
+    async ({ imageMiB, stream, compaction, forwarded, nonCodex }) => {
+      state.models = {
+        object: "list",
+        data: [
+          {
+            capabilities: { limits: {}, supports: {} },
+            id: "gemini-test",
+            supported_endpoints: ["/chat/completions"],
+          },
+        ],
+      } as typeof state.models
+      const upstream = spyOn(globalThis, "fetch").mockResolvedValue(
+        Response.json({
+          id: "chatcmpl-test",
+          model: "gemini-test",
+          choices: [
+            {
+              message: { content: "Summary", role: "assistant" },
+              finish_reason: "stop",
+            },
+          ],
+          usage: { prompt_tokens: 10, completion_tokens: 1 },
+        }),
+      )
+      try {
+        const imageUrl = `data:image/png;base64,${"A".repeat(imageMiB * 1024 * 1024)}`
+        const response = await createApp().request("/v1/responses", {
+          method: "POST",
+          headers: {
+            "content-type": "application/json",
+            "user-agent": nonCodex ? "test-client" : "Codex/0.173.0",
+          },
+          body: JSON.stringify({
+            model: "gemini-test",
+            stream,
+            input: [
+              {
+                role: "user",
+                content: [{ type: "input_image", image_url: imageUrl }],
+              },
+              ...(compaction ? [{ type: "compaction_trigger" }] : []),
+            ],
+          }),
+        })
+        if (forwarded) {
+          expect(response.status).toBe(200)
+          expect(upstream).toHaveBeenCalledTimes(1)
+          const [url, init] = upstream.mock.calls[0]
+          expect(
+            typeof url === "string" && url.endsWith("/chat/completions"),
+          ).toBe(true)
+          expect(
+            typeof init?.body === "string" && init.body.includes(imageUrl),
+          ).toBe(true)
+        } else if (stream) {
+          expect(response.status).toBe(200)
+          const events = (await response.text())
+            .split("\n")
+            .filter((line) => line.startsWith("data: "))
+            .map((line) => JSON.parse(line.slice(6)) as ResponseStreamEvent)
+          expect(events.map((event) => event.type)).toEqual([
+            "error",
+            "response.failed",
+          ])
+          expect(events[1]).toMatchObject({
+            response: { error: { code: "context_length_exceeded" } },
+          })
+          expect(upstream).not.toHaveBeenCalled()
+        } else {
+          expect(response.status).toBe(400)
+          const body = (await response.json()) as {
+            error: { message: string }
+          }
+          expect(body).toMatchObject({
+            error: { code: "context_length_exceeded", param: "input" },
+          })
+          expect(body.error.message).toContain(compaction ? "5 MiB" : "4 MiB")
+          expect(upstream).not.toHaveBeenCalled()
+        }
+      } finally {
+        upstream.mockRestore()
+      }
+    },
+  )
+})
+
 describe("responses injected page context", () => {
   test.each([false, true])(
     "accepts page context with stream=%s",

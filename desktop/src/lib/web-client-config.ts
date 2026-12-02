@@ -249,6 +249,7 @@ function buildCodexConfig(
     `prevent_idle_sleep = ${String(input.codex.preventIdleSleep)}`,
     'defer_mailbox_preemption = true',
     'instant_interrupt = false',
+    'unified_image_budget = false',
     '',
     '[desktop]',
     'enabled-reasoning-efforts = ["low", "medium", "high", "xhigh", "ultra", "max"]',

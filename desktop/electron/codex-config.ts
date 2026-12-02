@@ -43,6 +43,7 @@ const order: Record<string, string[]> = {
     'prevent_idle_sleep',
     'defer_mailbox_preemption',
     'instant_interrupt',
+    'unified_image_budget',
   ],
   desktop: ['enabled-reasoning-efforts'],
   analytics: ['enabled'],

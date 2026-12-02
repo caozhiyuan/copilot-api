@@ -86,6 +86,7 @@ describe('web-client-config helpers and escaping', () => {
     expect(toml.content).toContain(
       'model_catalog_url = "http://nas.local:4141/models"',
     )
+    expect(toml.content).toContain('unified_image_budget = false')
     expect(toml.content).toContain('daemon_auto_start = true')
     expect(toml.content).toContain('default_mode_request_user_input = false')
     expect(toml.content).toContain('prevent_idle_sleep = false')
