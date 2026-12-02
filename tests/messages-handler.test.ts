@@ -45,6 +45,7 @@ type SelectedModel = {
 
 type FlowCallOptions = {
   compactType?: number
+  omitTrailingThinkingSignature?: boolean
   requestId: string
   sessionId?: string
   subagentMarker?: unknown
@@ -1232,5 +1233,118 @@ describe("messages handler orchestration", () => {
     expect(options.sessionId).toBe("dispatch-session")
     expect(options.requestId).toBe("dispatch-request")
     expect(options.subagentMarker).toEqual(dispatchMarker)
+  })
+
+  test.each([
+    {
+      userAgent: "claude-cli/2.1.258 (external, sdk-cli)",
+      expected: true,
+    },
+    {
+      userAgent: "claude-cli/2.1.258 (external, cli)",
+      expected: false,
+    },
+    {
+      userAgent: "vscode_claude_code/2.1.258 (external, sdk-ts)",
+      expected: false,
+    },
+    {
+      userAgent: "opencode/1.0.0",
+      expected: false,
+    },
+  ])(
+    "sets omitTrailingThinkingSignature=$expected on Chat Completions flow for user-agent $userAgent",
+    async ({ userAgent, expected }) => {
+      selectedModel = {
+        id: "gemini-4-argon",
+        supported_endpoints: ["/chat/completions"],
+      }
+
+      const response = await createApp().request("/", {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          "user-agent": userAgent,
+        },
+        body: JSON.stringify(
+          createPayload({ model: "gemini-4-argon", stream: true }),
+        ),
+      })
+
+      expect(response.status).toBe(200)
+      expect(handleWithChatCompletions).toHaveBeenCalledTimes(1)
+      expect(
+        handleWithChatCompletions.mock.calls[0][2]
+          .omitTrailingThinkingSignature,
+      ).toBe(expected)
+    },
+  )
+
+  test("forwards omitTrailingThinkingSignature to provider model aliases on /v1/messages", async () => {
+    const providerResolver = spyOn(
+      actualProviderMessagesModule.providerMessagesHandlerDependencies,
+      "resolveProviderConfig",
+    ).mockResolvedValue({
+      name: "openrouter",
+      type: "openai-compatible",
+      baseUrl: "https://openrouter.example/v1",
+      apiKey: "test-token",
+      authType: "authorization",
+    })
+    const providerHandler = spyOn(
+      actualProviderMessagesModule,
+      "handleProviderMessagesForProvider",
+    ).mockResolvedValue(new Response("provider"))
+    try {
+      const response = await createApp().request("/", {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          "user-agent": "claude-cli/2.1.258 (external, sdk-cli)",
+        },
+        body: JSON.stringify(
+          createPayload({ model: "openrouter/gemini-4-argon", stream: true }),
+        ),
+      })
+
+      expect(response.status).toBe(200)
+      expect(providerHandler).toHaveBeenCalledTimes(1)
+      expect(
+        providerHandler.mock.calls[0][1].omitTrailingThinkingSignature,
+      ).toBe(true)
+    } finally {
+      providerResolver.mockRestore()
+      providerHandler.mockRestore()
+    }
+  })
+
+  test("leaves omitTrailingThinkingSignature undefined when handleCompletionPayload is called directly", async () => {
+    selectedModel = {
+      id: "gemini-4-argon",
+      supported_endpoints: ["/chat/completions"],
+    }
+
+    const app = new Hono()
+    app.post("/", (c) =>
+      handleCompletionPayload(
+        c,
+        createPayload({ model: "gemini-4-argon", stream: true }),
+        { usageEndpoint: "generate_content" },
+      ),
+    )
+
+    const response = await app.request("/", {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        "user-agent": "claude-cli/2.1.258 (external, sdk-cli)",
+      },
+      body: JSON.stringify(createPayload()),
+    })
+
+    expect(response.status).toBe(200)
+    expect(
+      handleWithChatCompletions.mock.calls[0][2].omitTrailingThinkingSignature,
+    ).toBeUndefined()
   })
 })

@@ -515,6 +515,113 @@ describe("Google Gemini /v1beta/models integration via Messages API", () => {
     ).toBe(true)
   })
 
+  test("end-to-end multi-turn SSE round-trip preserves finish-chunk reasoning_opaque as Gemini thoughtSignature for plain-text replies", async () => {
+    const app = createServer()
+    const opaqueToken = Buffer.from("gemini-4-argon-plain-text-sig").toString(
+      "base64",
+    )
+
+    // Turn 1: Copilot streams text first and sends reasoning_opaque only in the finish chunk.
+    createChatCompletions.mockImplementationOnce(() =>
+      Promise.resolve(
+        streamEvents([
+          makeOpenAIChunk({ role: "assistant", content: "Pong!" }),
+          makeOpenAIChunk(
+            { content: null, reasoning_opaque: opaqueToken },
+            {
+              finishReason: "stop",
+              usage: {
+                prompt_tokens: 20,
+                completion_tokens: 4,
+                total_tokens: 24,
+              },
+            },
+          ),
+          { data: "[DONE]" },
+        ]),
+      ),
+    )
+
+    const turn1Res = await app.request(
+      "/v1beta/models/gemini-4-argon:streamGenerateContent?alt=sse",
+      {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          "user-agent":
+            "antigravity/cli/1.5.15 (aidev_client; auth_method=gateway)",
+        },
+        body: JSON.stringify({
+          contents: [{ role: "user", parts: [{ text: "Say pong" }] }],
+        }),
+      },
+    )
+
+    expect(turn1Res.status).toBe(200)
+    expect(turn1Res.headers.get("content-type")).toContain("text/event-stream")
+    const turn1Events = parseSseDataEvents(await turn1Res.text())
+    const allParts = turn1Events.flatMap(
+      (event) => event.candidates?.[0]?.content?.parts ?? [],
+    )
+    expect(allParts).toEqual([
+      { text: "Pong!" },
+      { text: "", thoughtSignature: opaqueToken },
+    ])
+    expect(turn1Events.at(-1)?.candidates?.[0]?.finishReason).toBe("STOP")
+
+    // Turn 2: Gemini REST client replays the text and trailing thoughtSignature back to Copilot.
+    createChatCompletions.mockImplementationOnce((payload) => {
+      const assistantMsg = payload.messages.find((m) => m.role === "assistant")
+      expect(assistantMsg?.content).toBe("Pong!")
+      expect(assistantMsg?.reasoning_opaque).toBe(opaqueToken)
+
+      return Promise.resolve({
+        id: "chatcmpl-plain-turn2",
+        object: "chat.completion" as const,
+        created: 0,
+        model: "gemini-4-argon",
+        choices: [
+          {
+            index: 0,
+            message: { role: "assistant" as const, content: "Pong again!" },
+            logprobs: null,
+            finish_reason: "stop" as const,
+          },
+        ],
+        usage: {
+          prompt_tokens: 30,
+          completion_tokens: 5,
+          total_tokens: 35,
+        },
+      })
+    })
+
+    const turn2Res = await app.request(
+      "/v1beta/models/gemini-4-argon:generateContent",
+      {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          "user-agent":
+            "antigravity/cli/1.5.15 (aidev_client; auth_method=gateway)",
+        },
+        body: JSON.stringify({
+          contents: [
+            { role: "user", parts: [{ text: "Say pong" }] },
+            { role: "model", parts: allParts },
+            { role: "user", parts: [{ text: "Again" }] },
+          ],
+        }),
+      },
+    )
+
+    expect(turn2Res.status).toBe(200)
+    const turn2Body = (await turn2Res.json()) as GoogleGenerateContentResponse
+    expect(turn2Body.candidates?.[0]?.content?.parts).toEqual([
+      { text: "Pong again!" },
+    ])
+  })
+
   test("returns JSON array for :streamGenerateContent without alt=sse", async () => {
     const app = createServer()
     createChatCompletions.mockImplementationOnce(() =>

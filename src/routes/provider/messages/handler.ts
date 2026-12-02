@@ -6,7 +6,10 @@ import type {
 } from "~/lib/types/anthropic"
 
 import { getClaudeAutoModel, resolveProviderConfigForModel } from "~/lib/config"
-import { fromClaudeDiscoveryModelId } from "~/lib/catalog/claude-models"
+import {
+  fromClaudeDiscoveryModelId,
+  isClaudePrintUserAgent,
+} from "~/lib/catalog/claude-models"
 
 import { HTTPError } from "~/lib/http/error"
 
@@ -56,7 +59,8 @@ export async function handleProviderMessages(
   const payload = await c.req.json<AnthropicMessagesPayload>()
   setPluginRequestModel(payload.model)
   payload.model = fromClaudeDiscoveryModelId(payload.model)
-  applyClaudeNoToolsEffort(payload, c.req.header("user-agent"))
+  const userAgent = c.req.header("user-agent")
+  applyClaudeNoToolsEffort(payload, userAgent)
 
   const claudeAutoModel = getClaudeAutoModel()
   if (claudeAutoModel && isClaudeAutoModelRequest(payload)) {
@@ -67,6 +71,7 @@ export async function handleProviderMessages(
   }
 
   return await handleProviderMessagesForProvider(c, {
+    omitTrailingThinkingSignature: isClaudePrintUserAgent(userAgent),
     payload,
     provider,
   })
@@ -78,10 +83,17 @@ export async function handleProviderMessagesForProvider(
     payload: AnthropicMessagesPayload
     provider: string
     forwardStructuredOutput?: boolean
+    omitTrailingThinkingSignature?: boolean
     usageEndpoint?: TokenUsageEndpoint
   },
 ): Promise<Response> {
-  const { payload, provider, forwardStructuredOutput, usageEndpoint } = options
+  const {
+    payload,
+    provider,
+    forwardStructuredOutput,
+    omitTrailingThinkingSignature,
+    usageEndpoint,
+  } = options
   const configuredProvider =
     await providerMessagesHandlerDependencies.resolveProviderConfig(provider)
   if (!configuredProvider) {
@@ -151,6 +163,7 @@ export async function handleProviderMessagesForProvider(
       return await handleOpenAICompatibleProviderMessages(c, {
         forwardStructuredOutput,
         modelConfig,
+        omitTrailingThinkingSignature,
         payload,
         provider,
         providerConfig,

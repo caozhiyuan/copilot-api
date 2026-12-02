@@ -902,4 +902,94 @@ describe("provider Messages per-model type override auth", () => {
     expect(headers["x-api-key"]).toBe("provider-key")
     expect(headers.authorization).toBeUndefined()
   })
+
+  test.each([
+    {
+      userAgent: "claude-cli/2.1.258 (external, sdk-cli)",
+      expectedBlocks: ["text"],
+    },
+    {
+      userAgent: "claude-cli/2.1.258 (external, cli)",
+      expectedBlocks: ["text", "thinking"],
+    },
+    {
+      userAgent: "vscode_claude_code/2.1.258 (external, sdk-ts)",
+      expectedBlocks: ["text", "thinking"],
+    },
+  ])(
+    "openai-compatible stream emits $expectedBlocks for user-agent $userAgent",
+    async ({ userAgent, expectedBlocks }) => {
+      stubResolvedConfig({
+        apiKey: "provider-key",
+        authType: "authorization",
+        baseUrl: "https://compat.example/v1",
+        name: "compat",
+        type: "openai-compatible",
+      })
+      upstreamResponseFactory = () => {
+        const chunks = [
+          {
+            id: "cmpl-compat-gemini",
+            object: "chat.completion.chunk",
+            created: 0,
+            model: "gemini-4-argon",
+            choices: [
+              {
+                index: 0,
+                delta: { role: "assistant", content: "Pong!" },
+                finish_reason: null,
+                logprobs: null,
+              },
+            ],
+          },
+          {
+            id: "cmpl-compat-gemini",
+            object: "chat.completion.chunk",
+            created: 0,
+            model: "gemini-4-argon",
+            choices: [
+              {
+                index: 0,
+                delta: {
+                  content: null,
+                  reasoning_opaque: "gemini-signature",
+                },
+                finish_reason: "stop",
+                logprobs: null,
+              },
+            ],
+          },
+        ]
+        return new Response(
+          `${chunks.map((chunk) => `data: ${JSON.stringify(chunk)}\n\n`).join("")}data: [DONE]\n\n`,
+          {
+            headers: { "content-type": "text/event-stream; charset=utf-8" },
+          },
+        )
+      }
+
+      const response = await createApp().request("/compat/v1/messages", {
+        body: JSON.stringify(
+          createMessagesPayload({ model: "gemini-4-argon", stream: true }),
+        ),
+        headers: {
+          "content-type": "application/json",
+          "user-agent": userAgent,
+        },
+        method: "POST",
+      })
+
+      expect(response.status).toBe(200)
+      const events = parseStreamData(await response.text())
+      const blockTypes = events
+        .filter((event) => event.type === "content_block_start")
+        .map(
+          (event) =>
+            (event as { content_block?: { type?: string } }).content_block
+              ?.type,
+        )
+      expect(blockTypes).toEqual(expectedBlocks)
+      expect(events.at(-1)).toEqual({ type: "message_stop" })
+    },
+  )
 })
