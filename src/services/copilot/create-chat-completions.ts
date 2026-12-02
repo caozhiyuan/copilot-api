@@ -19,6 +19,7 @@ import { logCopilotRateLimits } from "~/lib/providers/copilot-rate-limit"
 import { HTTPError } from "~/lib/http/error"
 import { setPluginRequestActualModel } from "~/lib/http/request-context"
 import { state } from "~/lib/state"
+import { normalizeCopilotGeminiAssistantMessages } from "~/services/copilot/chat-completions-gemini"
 import { fetchUpstreamWithLifecycle } from "~/services/upstream-http"
 
 export const createChatCompletions = async (
@@ -32,6 +33,8 @@ export const createChatCompletions = async (
   },
 ) => {
   if (!state.copilotToken) throw new Error("Copilot token not found")
+
+  normalizeCopilotGeminiAssistantMessages(payload)
 
   const enableVision = payload.messages.some(
     (x) =>
