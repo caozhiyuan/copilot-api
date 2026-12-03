@@ -2,6 +2,25 @@
 
 [项目首页](../../../README.zh-CN.md) · [文档目录](README.md) · [English](../en/usage.md)
 
+> 保存 Token 用量历史需要 Bun >= 1.4.4 或 Node.js `^22.23.4 || ^24.22.1 || >=26.12.1`。内置 `node:sqlite` 从 22.13.0 起可用；更早的 Node.js 上服务会正常运行，但无法保存 Token 用量历史。
+
+<a id="token-usage-in-web-console"></a>
+
+## Web 管理台的 Token 使用面板
+
+构建了前端资源后（npm 发布包与 Docker 镜像已预构建；从源码运行可使用 `bun run start:web` 或先执行 `bun run build:web`），服务启动时会优先打印 Web 管理台地址：
+
+`http://localhost:4141/console`
+
+使用 `auth.adminApiKey` 登录后，切换到 **Token 使用** 标签页（与桌面端同款分析面板）即可查看整个网关的用量统计：
+
+- **用量概览与时间范围**：**看板** 首页提供 **用量概览** 摘要并可一键跳转到 **Token 使用**；支持切换 `今天`、`本周`、`近 7 天`、`本月`、`近 30 天` 和 `全部` 六个周期。
+- **全局统计指标**：通过 Admin Key 访问 `/admin/token-usage*` 接口，汇总全网关的总计、输入、输出、缓存读、缓存写、请求数与预估费用，不受普通 API Key 用量隔离限制。
+- **按天趋势图**：支持按模型和指标筛选的交互式折线图。
+- **模型明细与 Session 明细**：可在 **模型明细**（展示请求数、输入/输出/缓存 Token、缓存命中率、平均首 token、输出速度与预估费用）与分页的 **Session 明细** 之间切换。
+- **事件明细**：分页查看逐条请求的时间、用户、模型、Session、Trace、各维度 Token、总耗时与费用。
+- **订阅额度**：各服务商的订阅额度可在相邻的 **订阅额度** 标签页查看；如果只需要不登录 Admin Key 的只读看板，可继续使用下方的 `/usage-viewer`。
+
 <a id="using-the-usage-viewer"></a>
 
 ## 打开用量看板
@@ -13,13 +32,11 @@
    bunx --bun @jeffreycao/copilot-api start
    ```
 2. 将终端显示的看板地址复制到浏览器中，通常是：
-   `http://localhost:4141/usage-viewer?endpoint=http://localhost:4141/usage`
+   `http://localhost:4141/usage-viewer`
 
 ### 看板里可以查看什么
 
-> 保存 Token 用量历史需要 Bun >= 1.4.4 或 Node.js `^22.23.4 || ^24.22.1 || >=26.12.1`。内置 `node:sqlite` 从 22.13.0 起可用；更早的 Node.js 上服务会正常运行，但无法保存 Token 用量历史。
-
-- **服务地址（API Endpoint URL）**：默认连接本地服务，也可切换到其他兼容的网关地址。地址通过链接中的查询参数指定。
+- **服务地址（API Endpoint URL）**：通过网关的 `/usage-viewer` 打开时默认连接当前网关的 `/usage` 接口，也可通过 `endpoint` 查询参数或输入框切换到其他兼容的网关地址。
 - **连接密钥（API Key）**：如果启用了 API Key 认证，可填入原始 API key（默认通过 `x-api-key` 请求头发送）或 `Authorization: Bearer <key>`。密钥保存在当前浏览器中，按服务的协议、主机和端口分别记住。切换到不同地址时，不会自动发送其他地址的密钥。
 - **时间范围（Period）**：按时间范围查看数据：`today`（当前本地日历日至今）、`this_week`（本周一 00:00 至现在）、`last_7_days`（滚动 7 个日历日至现在）、`this_month`（本月 1 日 00:00 至现在）、`last_30_days`（滚动 30 个日历日至现在）和 `lifetime`（从最早记录事件至现在）。默认选择 Today，选择器旁会显示具体日期范围；切换时 URL 参数会自动同步，方便收藏和分享。旧版取值 `day`、`week`、`month` 仍被兼容，会自动映射到对应的新值。
 - **刷新数据（Refresh）**：点击 "Refresh" 按钮加载或刷新使用数据。页面加载时也会自动拉取数据。
@@ -55,7 +72,7 @@ SQLite 按 provider、端点和上游任务 ID 去重，同一任务重复查询
 
 ### 请求计时
 
-桌面端的 **Token 使用 → 模型明细** 和网页的 **Model Breakdown** 显示所选时间范围的平均首 Token 延迟与输出速度。请求记录还显示每次请求的总耗时。`—` 表示没有可用的测量数据，不表示耗时为零。
+桌面端与 Web 管理台的 **Token 使用 → 模型明细** 以及 Usage Viewer 的 **Model Breakdown** 显示所选时间范围的平均首 Token 延迟与输出速度。请求记录还显示每次请求的总耗时。`—` 表示没有可用的测量数据，不表示耗时为零。
 
 - **首 Token 延迟（TTFT）**：网关通过认证后开始计时，直到收到模型开始思考的标记或第一段有效输出。它包含上传请求、解压和等待上游的时间；不一定等到答案文字出现才结束。
 - **总耗时**：从同一个起点算起，直到响应接收完毕。

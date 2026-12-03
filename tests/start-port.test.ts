@@ -7,7 +7,7 @@ process.env.COPILOT_API_HOME = mkdtempSync(
   path.join(tmpdir(), "copilot-api-port-"),
 )
 
-const { parseServerPort, start } = await import("~/start")
+const { formatStartupLinks, parseServerPort, start } = await import("~/start")
 
 const originalWrite = process.stderr.write.bind(process.stderr)
 let stderr = ""
@@ -59,3 +59,26 @@ const captureStderr = (): void => {
     return true
   }) as typeof process.stderr.write
 }
+
+test("formatStartupLinks omits endpoint query and aligns box columns", () => {
+  const serverUrl = "http://127.0.0.1:4141"
+  expect(formatStartupLinks(serverUrl, false)).toEqual([
+    "🌐 Dashboard Viewer: http://127.0.0.1:4141/usage-viewer",
+  ])
+
+  const links = formatStartupLinks(serverUrl, true)
+  expect(links).toEqual([
+    "💻 Web Console:      http://127.0.0.1:4141/console",
+    "🌐 Dashboard Viewer: http://127.0.0.1:4141/usage-viewer",
+  ])
+
+  for (const line of links) {
+    // consola.box calculates padding using UTF-16 code units (.length), so
+    // matching terminal display width keeps the right border aligned.
+    expect(Bun.stringWidth(line)).toBe(line.length)
+  }
+
+  expect(Bun.stringWidth(links[0].split("http://")[0])).toBe(
+    Bun.stringWidth(links[1].split("http://")[0]),
+  )
+})

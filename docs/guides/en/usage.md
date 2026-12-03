@@ -2,6 +2,23 @@
 
 [Home](../../../README.md) · [Documentation](README.md) · [简体中文](../zh-CN/usage.md)
 
+> Token usage history requires Bun >= 1.4.4 or Node.js `^22.23.4 || ^24.22.1 || >=26.12.1`. Built-in `node:sqlite` has existed since 22.13.0; on older Node.js the server still runs, but token usage storage is disabled.
+
+## Token Usage in Web Console
+
+When Web Console assets are built (pre-built in npm packages and Docker images; from source run `bun run start:web` or `bun run build:web`), the server prints the Web Console URL first at startup:
+
+`http://localhost:4141/console`
+
+Sign in with `auth.adminApiKey` and open the **Token usage** tab (shared with the Desktop app) to view gateway-wide analytics:
+
+- **Usage Snapshot & Period Selector**: The **Dashboard** tab shows a **Usage snapshot** summary that jumps straight into **Token usage**. Switch across six time ranges: `Today`, `This week`, `7 days`, `This month`, `30 days`, and `Lifetime`.
+- **Gateway-wide Metrics**: Reads from `/admin/token-usage*` using Admin Key authentication, displaying Total, Input, Output, Cache read, Cache write, Requests, and estimated Cost across all API keys regardless of per-key usage isolation.
+- **Daily Trend Chart**: Interactive trend chart with model and metric filters.
+- **Model & Session Breakdown**: Switch between **Model breakdown** (requests, input/output/cache tokens, cache hit rate, Avg. TTFT, Output speed, and estimated cost) and paginated **Session breakdown**.
+- **Event Details**: Paginated request list showing Time, User, Model, Session, Trace, token counts, Duration, and Total Cost.
+- **Subscription Quotas**: Provider subscription allowances are available in the adjacent **Subscriptions** tab. For read-only usage viewing without Admin Key login, use `/usage-viewer` below.
+
 ## Using the Usage Viewer
 
 Open the usage viewer URL printed by the server to inspect request usage, estimated costs, and provider subscription allowances.
@@ -11,13 +28,11 @@ Open the usage viewer URL printed by the server to inspect request usage, estima
     bunx --bun @jeffreycao/copilot-api start
     ```
 2.  The server will output a URL to the usage viewer. Copy and paste this URL into your browser. It will look something like this:
-    `http://localhost:4141/usage-viewer?endpoint=http://localhost:4141/usage`
+    `http://localhost:4141/usage-viewer`
 
 ### What the dashboard shows
 
-> Token usage history requires Bun >= 1.4.4 or Node.js `^22.23.4 || ^24.22.1 || >=26.12.1`. Built-in `node:sqlite` has existed since 22.13.0; on older Node.js the server still runs, but token usage storage is disabled.
-
-- **API Endpoint URL**: The dashboard is pre-configured to fetch data from your local server endpoint via a URL query parameter. You can manually switch this to any other compatible API endpoint.
+- **API Endpoint URL**: When opened from the gateway's `/usage-viewer` route, the dashboard automatically connects to that gateway's `/usage` endpoint. You can also override it with the `endpoint` query parameter or manually switch to any other compatible API endpoint.
 - **API Key Authentication**: If API Key authentication is enabled, enter a raw API key (sent as the `x-api-key` header) or `Authorization: Bearer <key>`. Credentials are remembered in the browser's local storage per endpoint origin, and switching to a different endpoint origin does not automatically send the previous credential.
 - **Period Selector**: Choose from six time ranges: `today` (the current local calendar day so far), `this_week` (Monday at 00:00 through now), `last_7_days` (the rolling seven calendar days through now), `this_month` (the first day of the current month at 00:00 through now), `last_30_days` (the rolling 30 calendar days through now), and `lifetime` (the earliest recorded event through now). Today is selected by default, and the exact date range appears next to the selector. The URL query parameter updates automatically when you switch, making it easy to bookmark and share. The legacy values `day`, `week`, and `month` are still accepted and mapped to their new equivalents.
 - **Fetch Data**: Click the "Refresh" button to load or refresh the usage data. The dashboard also fetches data automatically on page load.
@@ -53,7 +68,7 @@ SQLite deduplicates by provider, endpoint, and upstream task ID, so repeated que
 
 ### Request timing
 
-Desktop **Token usage → Model breakdown** and Web **Model Breakdown** display
+Desktop and Web Console **Token usage → Model breakdown** and Usage Viewer **Model Breakdown** display
 average TTFT and output speed immediately before Total Tokens for the selected
 period. Request Events display total duration immediately before Total Tokens. Missing
 measurements, including historical rows, display `—`.

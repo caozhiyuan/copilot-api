@@ -3178,6 +3178,43 @@
           currentEndpointOrigin = endpointOrigin;
         }
 
+        function resolveHostedUsageEndpoint(locationHref) {
+          try {
+            const currentUrl = new URL(locationHref);
+            if (!/^https?:$/.test(currentUrl.protocol)) {
+              return "";
+            }
+            const normalizedPath = currentUrl.pathname.replace(/\/+$/, "");
+            if (!/\/usage-viewer$/.test(normalizedPath)) {
+              return "";
+            }
+            currentUrl.pathname = normalizedPath.replace(
+              /\/usage-viewer$/,
+              "/usage"
+            );
+            currentUrl.search = "";
+            currentUrl.hash = "";
+            return currentUrl.toString();
+          } catch {
+            return "";
+          }
+        }
+
+        function resolveInitialEndpoint(
+          urlParams,
+          locationHref = window.location.href
+        ) {
+          const endpointFromUrl = (urlParams.get("endpoint") || "").trim();
+          if (endpointFromUrl) {
+            return { endpoint: endpointFromUrl, autoFetch: true };
+          }
+          const hostedEndpoint = resolveHostedUsageEndpoint(locationHref);
+          if (hostedEndpoint) {
+            return { endpoint: hostedEndpoint, autoFetch: true };
+          }
+          return { endpoint: DEFAULT_ENDPOINT, autoFetch: false };
+        }
+
         /**
          * Initializes the application.
          */
@@ -3209,8 +3246,8 @@
 
           const urlParams = new URLSearchParams(window.location.search);
           const periodFromUrl = normalizePeriod(urlParams.get("period"));
-          const endpointFromUrl = urlParams.get("endpoint");
-          const initialEndpoint = endpointFromUrl || DEFAULT_ENDPOINT;
+          const { endpoint: initialEndpoint, autoFetch } =
+            resolveInitialEndpoint(urlParams);
 
           const initialTab = urlParams.get("tab");
           if (["usage", "subscriptions", "models"].includes(initialTab)) state.activeTab = initialTab;
@@ -3221,7 +3258,7 @@
           syncEndpointCredential();
           state.collapsedSections = readCollapsedSections();
 
-          if (endpointFromUrl) {
+          if (autoFetch) {
             if (state.activeTab === "subscriptions") void refreshSubscriptionQuotas();
             else if (state.activeTab === "models") void fetchModels();
             else void fetchData();

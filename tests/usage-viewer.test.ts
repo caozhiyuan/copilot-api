@@ -1490,3 +1490,111 @@ describe("usage viewer request/model timing", () => {
     }
   })
 })
+
+describe("usage viewer default endpoint resolution", () => {
+  test("auto-targets gateway /usage when hosted at /usage-viewer and preserves static fallback", async () => {
+    const html = await readUsageViewerPage()
+    const source = [
+      extractInlineFunctionRange(
+        html,
+        "        const DEFAULT_ENDPOINT =",
+        "        const DEFAULT_TOKEN_USAGE_PERIOD =",
+      ),
+      extractInlineFunctionRange(
+        html,
+        "        function resolveHostedUsageEndpoint(locationHref) {",
+        "        /**\n         * Initializes the application.",
+      ),
+      "({ resolveHostedUsageEndpoint, resolveInitialEndpoint })",
+    ].join("\n")
+
+    const createResolver = (locationHref: string) =>
+      runInNewContext(source, {
+        URL,
+        window: { location: { href: locationHref } },
+      }) as {
+        resolveHostedUsageEndpoint: (href: string) => string
+        resolveInitialEndpoint: (
+          urlParams: URLSearchParams,
+          locationHref?: string,
+        ) => { endpoint: string; autoFetch: boolean }
+      }
+
+    const localGateway = createResolver("http://127.0.0.1:4141/usage-viewer")
+    expect(
+      localGateway.resolveInitialEndpoint(new URLSearchParams("")),
+    ).toEqual({
+      endpoint: "http://127.0.0.1:4141/usage",
+      autoFetch: true,
+    })
+
+    expect(
+      localGateway.resolveInitialEndpoint(
+        new URLSearchParams("period=this_week"),
+        "http://127.0.0.1:8080/usage-viewer?period=this_week#summary",
+      ),
+    ).toEqual({
+      endpoint: "http://127.0.0.1:8080/usage",
+      autoFetch: true,
+    })
+
+    expect(
+      localGateway.resolveInitialEndpoint(
+        new URLSearchParams(""),
+        "https://gateway.example/proxy/usage-viewer/",
+      ),
+    ).toEqual({
+      endpoint: "https://gateway.example/proxy/usage",
+      autoFetch: true,
+    })
+
+    // Explicit query parameter overrides the hosted gateway endpoint.
+    expect(
+      localGateway.resolveInitialEndpoint(
+        new URLSearchParams("endpoint= http://remote:9000/usage "),
+      ),
+    ).toEqual({
+      endpoint: "http://remote:9000/usage",
+      autoFetch: true,
+    })
+
+    // Blank endpoint param falls back to hosted gateway endpoint.
+    expect(
+      localGateway.resolveInitialEndpoint(new URLSearchParams("endpoint=   ")),
+    ).toEqual({
+      endpoint: "http://127.0.0.1:4141/usage",
+      autoFetch: true,
+    })
+
+    // Static GitHub Pages or non-gateway routes keep the legacy manual-fetch default.
+    for (const nonGatewayHref of [
+      "https://user.github.io/copilot-api/",
+      "https://user.github.io/copilot-api/index.html",
+      "https://gateway.example/my-usage-viewer",
+      "file:///tmp/usage-viewer",
+      "not-a-valid-url",
+    ]) {
+      const staticViewer = createResolver(nonGatewayHref)
+      expect(
+        staticViewer.resolveInitialEndpoint(new URLSearchParams("")),
+      ).toEqual({
+        endpoint: "http://localhost:4141/usage",
+        autoFetch: false,
+      })
+    }
+
+    // Explicit endpoint on static GitHub Pages still auto-fetches.
+    const pagesViewer = createResolver("https://user.github.io/copilot-api/")
+    expect(
+      pagesViewer.resolveInitialEndpoint(
+        new URLSearchParams("endpoint=http://127.0.0.1:4141/usage"),
+      ),
+    ).toEqual({
+      endpoint: "http://127.0.0.1:4141/usage",
+      autoFetch: true,
+    })
+
+    expect(html).toContain("resolveInitialEndpoint(urlParams)")
+    expect(html).toContain("if (autoFetch) {")
+  })
+})
