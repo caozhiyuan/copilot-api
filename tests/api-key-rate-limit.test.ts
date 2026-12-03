@@ -7,6 +7,7 @@ import {
   test,
 } from "bun:test"
 import { Hono } from "hono"
+import { cors } from "hono/cors"
 import { streamSSE } from "hono/streaming"
 import fs from "node:fs"
 import os from "node:os"
@@ -21,7 +22,7 @@ import {
 } from "~/lib/auth/api-key-rate-limit"
 import { reloadServerConfig } from "~/lib/config/config-reload"
 import { invalidateConfigCache } from "~/lib/config/config-store"
-import { forwardError } from "~/lib/http/error"
+import { forwardError, HTTPError } from "~/lib/http/error"
 import { requestContext } from "~/lib/http/request-context"
 import { traceIdMiddleware } from "~/lib/http/trace"
 import { PATHS } from "~/lib/storage/paths"
@@ -225,11 +226,22 @@ describe("ApiKeyRateLimiter", () => {
     limiter.pruneIdle()
     expect(limiter.inspect(keyB).activeRequests).toBe(1)
 
+    // Releasing a long-lived lease refreshes lastActiveAt so teardown token
+    // settlement right after release is not lost to an immediate pruneIdle().
     if (leaseB?.allowed) leaseB.lease.release()
-    now = 200_000
+    limiter.pruneIdle()
+    if (leaseB?.allowed) leaseB.lease.settleTokens(400)
+    expect(limiter.inspect(keyB)).toMatchObject({
+      activeRequests: 0,
+      tokensInWindow: 400,
+    })
+
+    // Once idle TTL elapses after the last release/settlement, state is evicted.
+    now = 320_000
     limiter.pruneIdle()
     expect(limiter.inspect(keyB).activeRequests).toBe(0)
     expect(limiter.inspect(keyB).requestsInWindow).toBe(0)
+    expect(limiter.inspect(keyB).tokensInWindow).toBe(0)
   })
 
   test("ignores future-stamped buckets if system clock moves backward", () => {
@@ -272,6 +284,10 @@ describe("isRateLimitedRequest", () => {
     ["POST", "/v1/videos/generations", true],
     ["POST", "/v1beta/models/gemini-2.5-pro:generateContent", true],
     ["POST", "/v1beta/models/gemini-2.5-pro:streamGenerateContent", true],
+    ["POST", "/v1beta/models/gemini-2.5-pro\n:generateContent", true],
+    ["POST", "/v1beta/models/gemini-2.5-pro\r:streamGenerateContent", true],
+    ["POST", "/v1beta/models/gemini-2.5-pro\u2028:generateContent", true],
+    ["POST", "/v1beta/models/gemini-2.5-pro\u2029:streamGenerateContent", true],
     ["POST", "/v1/messages/count_tokens", false],
     ["POST", "/anthropic/v1/messages/count_tokens", false],
     ["POST", "/v1beta:batchCreate", false],
@@ -665,5 +681,216 @@ describe("apiKeyPolicyMiddleware rate limiting", () => {
       requestsInWindow: 0,
       tokensInWindow: 0,
     })
+  })
+
+  test("blocks percent-encoded line terminators on Gemini /v1beta/models routes on createServer()", async () => {
+    fs.writeFileSync(
+      PATHS.CONFIG_PATH,
+      JSON.stringify({
+        auth: {
+          apiKeyConfigs: [
+            {
+              id: "gemini-rl",
+              key: "sk-gemini",
+              rateLimit: { rpm: 1, tpm: 100, maxConcurrency: 1 },
+            },
+          ],
+        },
+      }),
+    )
+    invalidateConfigCache()
+    const server = createServer()
+
+    // First request hits rate limiter (consumes the 1 RPM slot even if downstream validation fails).
+    const first = await server.request(
+      "/v1beta/models/gemini-2.5-pro%0A:generateContent",
+      {
+        method: "POST",
+        headers: {
+          "x-api-key": "sk-gemini",
+          "content-type": "application/json",
+        },
+        body: JSON.stringify({}),
+      },
+    )
+    expect(first.status).not.toBe(429)
+    expect(first.headers.get("X-RateLimit-Limit-Requests")).toBe("1")
+    expect(first.headers.get("X-RateLimit-Remaining-Requests")).toBe("0")
+
+    // Subsequent %0A and %0D requests must be rejected with 429 by the gateway limiter.
+    for (const encodedPath of [
+      "/v1beta/models/gemini-2.5-pro%0A:generateContent",
+      "/v1beta/models/gemini-2.5-pro%0D:streamGenerateContent",
+    ]) {
+      const blocked = await server.request(encodedPath, {
+        method: "POST",
+        headers: {
+          "x-api-key": "sk-gemini",
+          "content-type": "application/json",
+        },
+        body: JSON.stringify({}),
+      })
+      expect(blocked.status).toBe(429)
+      expect(blocked.headers.get("X-RateLimit-Source")).toBe("gateway")
+      expect(await blocked.json()).toMatchObject({
+        error: { code: "api_key_rpm_exceeded" },
+      })
+    }
+  })
+
+  test("preserves upstream 429 headers and applies authoritative gateway headers on admitted raw and JSON responses", async () => {
+    const key: GatewayApiKeyConfig = {
+      id: "headers-key",
+      key: "sk-headers",
+      rateLimit: { rpm: 10, tpm: 5_000 },
+    }
+
+    const buildApp = (withCors: boolean) => {
+      const app = new Hono()
+      app.onError((error, c) => forwardError(c, error))
+      app.use("*", traceIdMiddleware)
+      if (withCors) app.use("*", cors())
+      app.use("*", async (_c, next) => {
+        const context = requestContext.getStore()
+        if (context) context.apiKey = key
+        await next()
+      })
+      app.use("*", apiKeyPolicyMiddleware)
+
+      app.post("/v1/images/generations", () => {
+        return new Response(
+          JSON.stringify({ error: { message: "upstream limited" } }),
+          {
+            status: 429,
+            headers: {
+              "content-type": "application/json",
+              "retry-after": "33",
+              "x-ratelimit-remaining-requests": "0",
+            },
+          },
+        )
+      })
+      app.post("/v1/images/edits", () => {
+        return new Response(JSON.stringify({ ok: true }), {
+          status: 200,
+          headers: {
+            "content-type": "application/json",
+            "x-ratelimit-limit-requests": "999",
+            "x-ratelimit-remaining-requests": "998",
+          },
+        })
+      })
+      app.post("/v1/responses", () => {
+        throw new HTTPError(
+          "Upstream rate limited",
+          new Response(JSON.stringify({ error: { message: "upstream 429" } }), {
+            status: 429,
+            headers: {
+              "content-type": "application/json",
+              "retry-after": "17",
+              "x-ratelimit-remaining-requests": "0",
+            },
+          }),
+        )
+      })
+      return app
+    }
+
+    for (const withCors of [true, false]) {
+      resetApiKeyRateLimits()
+      const app = buildApp(withCors)
+
+      // Raw proxy 429 preserves upstream rate-limit headers without gateway clobbering.
+      const proxy429 = await app.request("/v1/images/generations", {
+        method: "POST",
+      })
+      expect(proxy429.status).toBe(429)
+      expect(proxy429.headers.get("retry-after")).toBe("33")
+      expect(proxy429.headers.get("x-ratelimit-remaining-requests")).toBe("0")
+      expect(proxy429.headers.get("x-ratelimit-limit-tokens")).toBeNull()
+      expect(proxy429.headers.get("x-ratelimit-source")).toBeNull()
+
+      // Raw proxy 200 consistently receives authoritative gateway headers (even without cors()).
+      const proxy200 = await app.request("/v1/images/edits", { method: "POST" })
+      expect(proxy200.status).toBe(200)
+      expect(proxy200.headers.get("x-ratelimit-limit-requests")).toBe("10")
+      expect(proxy200.headers.get("x-ratelimit-remaining-requests")).toBe("8")
+      expect(proxy200.headers.get("x-ratelimit-limit-tokens")).toBe("5000")
+
+      // HTTPError(429) forwarded via forwardError preserves upstream headers without mixing gateway headers.
+      const httpErr429 = await app.request("/v1/responses", { method: "POST" })
+      expect(httpErr429.status).toBe(429)
+      expect(httpErr429.headers.get("retry-after")).toBe("17")
+      expect(httpErr429.headers.get("x-ratelimit-remaining-requests")).toBe("0")
+      expect(httpErr429.headers.get("x-ratelimit-limit-tokens")).toBeNull()
+      expect(httpErr429.headers.get("x-ratelimit-source")).toBeNull()
+    }
+  })
+
+  test("returns live rateLimit usage on /admin/api-keys/usage without SQLite for uncapped keys while failing closed for capped keys", async () => {
+    process.env.COPILOT_API_SQLITE_DB_PATH = home
+    fs.writeFileSync(
+      PATHS.CONFIG_PATH,
+      JSON.stringify({
+        auth: {
+          adminApiKey: "admin-key",
+          apiKeyConfigs: [
+            {
+              id: "k-rl-only",
+              key: "sk-rl-only",
+              rateLimit: { rpm: 10, tpm: 2000, maxConcurrency: 2 },
+            },
+          ],
+        },
+      }),
+    )
+    invalidateConfigCache()
+    const server = createServer()
+
+    const uncappedRes = await server.request("/admin/api-keys/usage", {
+      headers: { "x-api-key": "admin-key" },
+    })
+    expect(uncappedRes.status).toBe(200)
+    expect(await uncappedRes.json()).toEqual([
+      {
+        id: "k-rl-only",
+        usedAmount: 0,
+        remainingAmount: null,
+        resetsAt: null,
+        rateLimit: {
+          requestsInWindow: 0,
+          tokensInWindow: 0,
+          activeRequests: 0,
+          remainingRequests: 10,
+          remainingTokens: 2000,
+          remainingConcurrency: 2,
+          requestsResetAt: null,
+          tokensResetAt: null,
+        },
+      },
+    ])
+
+    // When a key has a spending quota and SQLite fails, the endpoint still surfaces an error.
+    fs.writeFileSync(
+      PATHS.CONFIG_PATH,
+      JSON.stringify({
+        auth: {
+          adminApiKey: "admin-key",
+          apiKeyConfigs: [
+            {
+              id: "k-capped",
+              key: "sk-capped",
+              quota: { period: "lifetime", amount: 5 },
+              rateLimit: { rpm: 10 },
+            },
+          ],
+        },
+      }),
+    )
+    invalidateConfigCache()
+    const cappedRes = await server.request("/admin/api-keys/usage", {
+      headers: { "x-api-key": "admin-key" },
+    })
+    expect(cappedRes.status).toBe(500)
   })
 })

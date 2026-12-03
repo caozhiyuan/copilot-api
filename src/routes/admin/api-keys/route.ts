@@ -59,11 +59,24 @@ export const apiKeyUsageRoutes = new Hono()
 apiKeyUsageRoutes.get("/", async (c) => {
   const keys = normalizeApiKeyRecords(getConfig().auth?.apiKeyConfigs)
   const usage: Array<ApiKeyQuotaUsage> = await Promise.all(
-    keys.map(async (key) => ({
-      id: key.id,
-      ...(await getApiKeyQuotaUsage(key)),
-      ...(key.rateLimit ? { rateLimit: getApiKeyRateLimitUsage(key) } : {}),
-    })),
+    keys.map(async (key) => {
+      let quotaUsage: Omit<ApiKeyQuotaUsage, "id">
+      try {
+        quotaUsage = await getApiKeyQuotaUsage(key)
+      } catch (error) {
+        if (key.quota) throw error
+        quotaUsage = {
+          usedAmount: 0,
+          remainingAmount: null,
+          resetsAt: null,
+        }
+      }
+      return {
+        id: key.id,
+        ...quotaUsage,
+        ...(key.rateLimit ? { rateLimit: getApiKeyRateLimitUsage(key) } : {}),
+      }
+    }),
   )
   return c.json(usage)
 })

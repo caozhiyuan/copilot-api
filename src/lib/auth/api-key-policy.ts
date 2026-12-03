@@ -12,30 +12,43 @@ import {
 } from "./api-key-rate-limit"
 import type { GatewayApiKeyConfig } from "../types/api-key"
 
+function rateLimitHeaderEntries(
+  values: ApiKeyRateLimitHeaders,
+): Array<[string, string]> {
+  const entries: Array<[string, string]> = []
+  if (values.limitRequests !== undefined) {
+    entries.push(["X-RateLimit-Limit-Requests", String(values.limitRequests)])
+  }
+  if (values.remainingRequests !== undefined) {
+    entries.push([
+      "X-RateLimit-Remaining-Requests",
+      String(values.remainingRequests),
+    ])
+  }
+  if (values.resetRequestsSec !== undefined) {
+    entries.push(["X-RateLimit-Reset-Requests", `${values.resetRequestsSec}s`])
+  }
+  if (values.limitTokens !== undefined) {
+    entries.push(["X-RateLimit-Limit-Tokens", String(values.limitTokens)])
+  }
+  if (values.remainingTokens !== undefined) {
+    entries.push([
+      "X-RateLimit-Remaining-Tokens",
+      String(values.remainingTokens),
+    ])
+  }
+  if (values.resetTokensSec !== undefined) {
+    entries.push(["X-RateLimit-Reset-Tokens", `${values.resetTokensSec}s`])
+  }
+  return entries
+}
+
 function applyRateLimitHeaders(
   c: Context,
   headers: ApiKeyRateLimitHeaders,
 ): void {
-  if (headers.limitRequests !== undefined) {
-    c.header("X-RateLimit-Limit-Requests", String(headers.limitRequests))
-  }
-  if (headers.remainingRequests !== undefined) {
-    c.header(
-      "X-RateLimit-Remaining-Requests",
-      String(headers.remainingRequests),
-    )
-  }
-  if (headers.resetRequestsSec !== undefined) {
-    c.header("X-RateLimit-Reset-Requests", `${headers.resetRequestsSec}s`)
-  }
-  if (headers.limitTokens !== undefined) {
-    c.header("X-RateLimit-Limit-Tokens", String(headers.limitTokens))
-  }
-  if (headers.remainingTokens !== undefined) {
-    c.header("X-RateLimit-Remaining-Tokens", String(headers.remainingTokens))
-  }
-  if (headers.resetTokensSec !== undefined) {
-    c.header("X-RateLimit-Reset-Tokens", `${headers.resetTokensSec}s`)
+  for (const [name, value] of rateLimitHeaderEntries(headers)) {
+    c.header(name, value)
   }
 }
 
@@ -179,10 +192,6 @@ export const apiKeyPolicyMiddleware: MiddlewareHandler = async (c, next) => {
     }
   }
 
-  if (rateLimitHeaders) {
-    applyRateLimitHeaders(c, rateLimitHeaders)
-  }
-
   if (!lease) {
     try {
       await next()
@@ -201,11 +210,20 @@ export const apiKeyPolicyMiddleware: MiddlewareHandler = async (c, next) => {
 
   try {
     await next()
+    if (rateLimitHeaders && c.res.status !== 429) {
+      applyRateLimitHeaders(c, rateLimitHeaders)
+    }
     deferredToStream = attachStreamRelease(c, activeLease, () => {
       signal.removeEventListener("abort", onAbort)
     })
   } catch (error) {
-    return await forwardError(c, error)
+    const response = await forwardError(c, error)
+    if (rateLimitHeaders && response.status !== 429) {
+      for (const [name, value] of rateLimitHeaderEntries(rateLimitHeaders)) {
+        response.headers.set(name, value)
+      }
+    }
+    return response
   } finally {
     if (!deferredToStream) {
       signal.removeEventListener("abort", onAbort)
