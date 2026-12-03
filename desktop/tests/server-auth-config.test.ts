@@ -49,7 +49,22 @@ afterEach(() => {
 describe('desktop server-auth-config', () => {
   test('validates quota usage returned by the gateway', () => {
     const usage = [
-      { id: 'daily', usedAmount: 1.5, remainingAmount: 0, resetsAt: 12345 },
+      {
+        id: 'daily',
+        usedAmount: 1.5,
+        remainingAmount: 0,
+        resetsAt: 12345,
+        rateLimit: {
+          requestsInWindow: 2,
+          tokensInWindow: 500,
+          activeRequests: 1,
+          remainingRequests: 8,
+          remainingTokens: 500,
+          remainingConcurrency: 1,
+          requestsResetAt: 20000,
+          tokensResetAt: 20000,
+        },
+      },
       { id: 'unlimited', usedAmount: 0, remainingAmount: null, resetsAt: null },
     ]
     expect(parseApiKeyQuotaUsage(usage)).toEqual(usage)
@@ -58,6 +73,14 @@ describe('desktop server-auth-config', () => {
     )
     expect(() =>
       parseApiKeyQuotaUsage([{ ...usage[0], remainingAmount: '0' }]),
+    ).toThrow('Failed to load API key quotas')
+    expect(() =>
+      parseApiKeyQuotaUsage([
+        {
+          ...usage[0],
+          rateLimit: { ...usage[0].rateLimit, activeRequests: '1' },
+        },
+      ]),
     ).toThrow('Failed to load API key quotas')
   })
 

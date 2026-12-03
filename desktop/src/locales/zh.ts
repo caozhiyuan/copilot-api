@@ -51,6 +51,12 @@ const zh: Locale = {
     unattributed: '未归属历史',
     keyFilter: 'API Key',
     required: '请填写密钥和非负的美元金额。',
+    rateLimit: '速率限制',
+    rpm: 'RPM（每分钟请求数）',
+    tpm: 'TPM（每分钟 Token 数）',
+    maxConcurrency: '最大并发数',
+    concurrencyShort: '并发',
+    invalidRateLimit: '速率限制（RPM、TPM、最大并发数）必须为正整数。',
   },
   clients: {
     title: '客户端接入',

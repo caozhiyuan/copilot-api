@@ -156,7 +156,18 @@ describe("network-exposed server policy", () => {
 
     expect(response.headers.get("access-control-allow-origin")).toBe("*")
     expect(response.headers.get("access-control-expose-headers")).toBe(
-      "X-API-Key-Usage-Isolated,X-Gateway-Instance-Id",
+      [
+        "X-API-Key-Usage-Isolated",
+        "X-Gateway-Instance-Id",
+        "Retry-After",
+        "X-RateLimit-Source",
+        "X-RateLimit-Limit-Requests",
+        "X-RateLimit-Remaining-Requests",
+        "X-RateLimit-Reset-Requests",
+        "X-RateLimit-Limit-Tokens",
+        "X-RateLimit-Remaining-Tokens",
+        "X-RateLimit-Reset-Tokens",
+      ].join(","),
     )
   })
 })

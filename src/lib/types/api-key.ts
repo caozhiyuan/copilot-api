@@ -1,5 +1,28 @@
 export type ApiKeyQuotaPeriod = "day" | "month" | "lifetime"
 
+export interface ApiKeyRateLimitConfig {
+  rpm?: number
+  tpm?: number
+  maxConcurrency?: number
+}
+
+export interface ApiKeyRateLimitUsage {
+  requestsInWindow: number
+  tokensInWindow: number
+  activeRequests: number
+  remainingRequests: number | null
+  remainingTokens: number | null
+  remainingConcurrency: number | null
+  requestsResetAt: number | null
+  tokensResetAt: number | null
+}
+
+export interface ApiKeyRateLimitLease {
+  readonly apiKeyId: string
+  settleTokens: (tokens: number) => void
+  release: (options?: { refundRequest?: boolean }) => void
+}
+
 export interface GatewayApiKeyConfig {
   id: string
   key: string
@@ -11,6 +34,7 @@ export interface GatewayApiKeyConfig {
     period: ApiKeyQuotaPeriod
     amount: number
   }
+  rateLimit?: ApiKeyRateLimitConfig
 }
 
 export interface ApiKeyQuotaBucket {
@@ -25,4 +49,5 @@ export interface ApiKeyQuotaUsage {
   usedAmount: number
   remainingAmount: number | null
   resetsAt: number | null
+  rateLimit?: ApiKeyRateLimitUsage
 }

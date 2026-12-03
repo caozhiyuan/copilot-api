@@ -17,12 +17,24 @@ import type {
   ServerKeysConfigUpdate,
 } from '../src/types/ipc'
 
+const apiKeyRateLimitUsageSchema = z.looseObject({
+  requestsInWindow: z.number(),
+  tokensInWindow: z.number(),
+  activeRequests: z.number(),
+  remainingRequests: z.number().nullable(),
+  remainingTokens: z.number().nullable(),
+  remainingConcurrency: z.number().nullable(),
+  requestsResetAt: z.number().nullable(),
+  tokensResetAt: z.number().nullable(),
+})
+
 const apiKeyQuotaUsageSchema = z.array(
   z.looseObject({
     id: z.string(),
     usedAmount: z.number(),
     remainingAmount: z.number().nullable(),
     resetsAt: z.number().nullable(),
+    rateLimit: apiKeyRateLimitUsageSchema.optional(),
   }),
 )
 

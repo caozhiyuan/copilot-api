@@ -52,6 +52,13 @@ const en = {
     unattributed: 'Unattributed history',
     keyFilter: 'API key',
     required: 'Enter a key and a non-negative USD amount.',
+    rateLimit: 'Rate limit',
+    rpm: 'RPM (requests/min)',
+    tpm: 'TPM (tokens/min)',
+    maxConcurrency: 'Max concurrency',
+    concurrencyShort: 'Concurrency',
+    invalidRateLimit:
+      'Rate limits (RPM, TPM, max concurrency) must be positive integers.',
   },
   clients: {
     title: 'Client integrations',

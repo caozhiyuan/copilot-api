@@ -197,8 +197,9 @@ export function recordTokenUsageEvent(input: TokenUsageEventInput): void {
     if (context.apiKeyUsageIds.has(usageId)) return
     context.apiKeyUsageIds.add(usageId)
   }
-  const observer = requestContext.getStore()?.pluginRequest
-  const timing = requestContext.getStore()?.requestTiming
+  context?.rateLimitLease?.settleTokens(event.total_tokens)
+  const observer = context?.pluginRequest
+  const timing = context?.requestTiming
   if (timing) timing.hasUsage = true
   observer?.setSessionId(event.session_id)
   observer?.recordUsage(event)

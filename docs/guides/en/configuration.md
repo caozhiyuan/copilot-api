@@ -225,7 +225,8 @@ Multimodal tool results use stable, unique `inlineData.displayName` values and m
         "name": "Claude Code",
         "enabled": true,
         "allowedModels": ["codex/*"],
-        "quota": { "period": "month", "amount": 10 }
+        "quota": { "period": "month", "amount": 10 },
+        "rateLimit": { "rpm": 60, "tpm": 100000, "maxConcurrency": 5 }
       }
     ]
   }
@@ -235,6 +236,7 @@ Multimodal tool results use stable, unique `inlineData.displayName` values and m
 - Legacy `auth.apiKeys` is imported only when the new field is absent and remains in JSON for reference. Once the new field exists, old values never participate in authentication or CLI/Desktop management. An empty new list never reimports old keys.
 - Keep `id` stable when renaming or rotating `key`; it owns usage history and quota counters. CLI and Desktop generate IDs. Expiration uses an ISO date string.
 - Quota periods are `day`, `month`, and `lifetime`. Calendar periods use the gateway's local timezone; Desktop displays the next reset. Limits are in USD and include text, native Alpha Search, images, and completed video results. CNY costs use the existing fixed 6.7 CNY/USD conversion shared with the OpenCode model catalog. Reported upstream costs take priority over configured/catalog estimates; Copilot AIU and xAI USD ticks are converted by the existing usage pipeline. Capped keys cannot call models without supported pricing or a known reported-cost source. Video results must be queried with the creating key; repeated queries do not charge twice.
+- Optional `rateLimit` enforces pure in-memory limits per API key across inference `POST` routes (excluding `count_tokens` and read-only `GET` endpoints): `rpm` (requests per 60-second sliding window), `tpm` (total tokens per 60-second sliding window, settled from reported usage), and `maxConcurrency` (active in-flight requests, held until SSE streams finish or disconnect). Rejections return `429` with `Retry-After`, `X-RateLimit-Source: gateway`, and `X-RateLimit-*` headers.
 - Completed requests update in-memory consumption immediately. Exhausted keys receive `429` on subsequent requests. Already admitted concurrent or long-running requests still settle, so these are soft limits.
 - Usage events remain in SQLite. Quota snapshots flush every five seconds and on orderly shutdown. Startup replays persisted events after the checkpoint; pruning usage history never restores quota.
 - Regular keys see all `/token-usage` data by default, including unattributed history. With `auth.isolateApiKeyUsage: true`, each key sees only its own records and cannot access subscription usage. Admin Key can read all data at `/admin/token-usage` or filter by `api_key_id`; `__unattributed__` selects historical and unauthenticated events. Old history is not assigned to a key without evidence.

@@ -2,8 +2,15 @@ import consola from "consola"
 import { createHash } from "node:crypto"
 
 import { isValidCostAmount } from "../token-usage/currency"
-import type { GatewayApiKeyConfig } from "../types/api-key"
-export type { GatewayApiKeyConfig, ApiKeyQuotaPeriod } from "../types/api-key"
+import type {
+  ApiKeyRateLimitConfig,
+  GatewayApiKeyConfig,
+} from "../types/api-key"
+export type {
+  ApiKeyQuotaPeriod,
+  ApiKeyRateLimitConfig,
+  GatewayApiKeyConfig,
+} from "../types/api-key"
 
 export function normalizeApiKeys(apiKeys: unknown): Array<string> {
   if (!Array.isArray(apiKeys)) {
@@ -51,6 +58,13 @@ function nonEmptyString(value: unknown, field: string): string {
     throw new Error(field + " must be a non-empty string")
   }
   return value.trim()
+}
+
+function positiveInteger(value: unknown, field: string): number {
+  if (typeof value !== "number" || !Number.isSafeInteger(value) || value <= 0) {
+    throw new Error(field + " must be a positive integer")
+  }
+  return value
 }
 
 export function normalizeApiKeyRecord(value: unknown): GatewayApiKeyConfig {
@@ -108,6 +122,31 @@ export function normalizeApiKeyRecord(value: unknown): GatewayApiKeyConfig {
       )
     }
     result.quota = { period: quota.period, amount: quota.amount }
+  }
+  if (input.rateLimit !== undefined) {
+    const rateLimit = record(input.rateLimit)
+    const normalizedRateLimit: ApiKeyRateLimitConfig = {}
+    if (rateLimit.rpm !== undefined) {
+      normalizedRateLimit.rpm = positiveInteger(
+        rateLimit.rpm,
+        "API key rateLimit.rpm",
+      )
+    }
+    if (rateLimit.tpm !== undefined) {
+      normalizedRateLimit.tpm = positiveInteger(
+        rateLimit.tpm,
+        "API key rateLimit.tpm",
+      )
+    }
+    if (rateLimit.maxConcurrency !== undefined) {
+      normalizedRateLimit.maxConcurrency = positiveInteger(
+        rateLimit.maxConcurrency,
+        "API key rateLimit.maxConcurrency",
+      )
+    }
+    if (Object.keys(normalizedRateLimit).length > 0) {
+      result.rateLimit = normalizedRateLimit
+    }
   }
   return result
 }

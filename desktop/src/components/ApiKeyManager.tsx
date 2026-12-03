@@ -24,6 +24,13 @@ function localExpiry(value?: string): string {
     .toISOString()
     .slice(0, 16)
 }
+function parseOptionalPositiveInteger(raw: string): number | undefined | null {
+  const trimmed = raw.trim()
+  if (!trimmed) return undefined
+  if (!/^\d+$/.test(trimmed)) return null
+  const parsed = Number(trimmed)
+  return Number.isSafeInteger(parsed) && parsed > 0 ? parsed : null
+}
 
 export default function ApiKeyManager() {
   const { langPref, t } = useLanguage()
@@ -46,6 +53,9 @@ export default function ApiKeyManager() {
     'none',
   )
   const [limit, setLimit] = useState('')
+  const [rpm, setRpm] = useState('')
+  const [tpm, setTpm] = useState('')
+  const [maxConcurrency, setMaxConcurrency] = useState('')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const [usageIsolation, setUsageIsolation] = useState<boolean | null>(null)
@@ -102,6 +112,13 @@ export default function ApiKeyManager() {
     setRestricted(key.allowedModels !== undefined)
     setPeriod(key.quota?.period ?? 'none')
     setLimit(key.quota ? String(key.quota.amount) : '')
+    setRpm(key.rateLimit?.rpm !== undefined ? String(key.rateLimit.rpm) : '')
+    setTpm(key.rateLimit?.tpm !== undefined ? String(key.rateLimit.tpm) : '')
+    setMaxConcurrency(
+      key.rateLimit?.maxConcurrency !== undefined ?
+        String(key.rateLimit.maxConcurrency)
+      : '',
+    )
     setError('')
   }
   const save = async () => {
@@ -113,6 +130,24 @@ export default function ApiKeyManager() {
     ) {
       setError(t('apiKeys.required'))
       return
+    }
+    const parsedRpm = parseOptionalPositiveInteger(rpm)
+    const parsedTpm = parseOptionalPositiveInteger(tpm)
+    const parsedMaxConcurrency = parseOptionalPositiveInteger(maxConcurrency)
+    if (
+      parsedRpm === null
+      || parsedTpm === null
+      || parsedMaxConcurrency === null
+    ) {
+      setError(t('apiKeys.invalidRateLimit'))
+      return
+    }
+    const rateLimit = {
+      ...(parsedRpm !== undefined ? { rpm: parsedRpm } : {}),
+      ...(parsedTpm !== undefined ? { tpm: parsedTpm } : {}),
+      ...(parsedMaxConcurrency !== undefined ?
+        { maxConcurrency: parsedMaxConcurrency }
+      : {}),
     }
     let expiresAt = expiry ? draft.expiresAt : undefined
     if (expiry && expiry !== localExpiry(expiresAt)) {
@@ -147,6 +182,7 @@ export default function ApiKeyManager() {
           }
         : {}),
         ...(period === 'none' ? {} : { quota: { period, amount } }),
+        ...(Object.keys(rateLimit).length > 0 ? { rateLimit } : {}),
       }
       setKeys(await window.electronAPI.saveManagedApiKey(key))
       setDraft(null)
@@ -284,6 +320,24 @@ export default function ApiKeyManager() {
                 <div className="mt-1 text-ink-faint">
                   {t('apiKeys.resets')}:{' '}
                   {displayDateTime.format(current.resetsAt)}
+                </div>
+              )}
+              {key.rateLimit && (
+                <div className="mt-1 text-ink-faint">
+                  {t('apiKeys.rateLimit')}:{' '}
+                  {[
+                    key.rateLimit.rpm !== undefined ?
+                      `RPM ${current?.rateLimit ? `${current.rateLimit.requestsInWindow.toLocaleString(locale)}/` : ''}${key.rateLimit.rpm.toLocaleString(locale)}`
+                    : null,
+                    key.rateLimit.tpm !== undefined ?
+                      `TPM ${current?.rateLimit ? `${current.rateLimit.tokensInWindow.toLocaleString(locale)}/` : ''}${key.rateLimit.tpm.toLocaleString(locale)}`
+                    : null,
+                    key.rateLimit.maxConcurrency !== undefined ?
+                      `${t('apiKeys.concurrencyShort')} ${current?.rateLimit ? `${current.rateLimit.activeRequests.toLocaleString(locale)}/` : ''}${key.rateLimit.maxConcurrency.toLocaleString(locale)}`
+                    : null,
+                  ]
+                    .filter(Boolean)
+                    .join(' · ')}
                 </div>
               )}
               {key.expiresAt && (
@@ -472,6 +526,44 @@ export default function ApiKeyManager() {
               />
             </label>
           )}
+          <div className="grid gap-4 sm:col-span-2 sm:grid-cols-3">
+            <label className="block text-xs text-ink-soft">
+              {t('apiKeys.rpm')}
+              <input
+                aria-label={t('apiKeys.rpm')}
+                type="text"
+                inputMode="numeric"
+                placeholder={t('apiKeys.unlimited')}
+                className={`mt-1.5 ${field}`}
+                value={rpm}
+                onChange={(event) => setRpm(event.target.value)}
+              />
+            </label>
+            <label className="block text-xs text-ink-soft">
+              {t('apiKeys.tpm')}
+              <input
+                aria-label={t('apiKeys.tpm')}
+                type="text"
+                inputMode="numeric"
+                placeholder={t('apiKeys.unlimited')}
+                className={`mt-1.5 ${field}`}
+                value={tpm}
+                onChange={(event) => setTpm(event.target.value)}
+              />
+            </label>
+            <label className="block text-xs text-ink-soft">
+              {t('apiKeys.maxConcurrency')}
+              <input
+                aria-label={t('apiKeys.maxConcurrency')}
+                type="text"
+                inputMode="numeric"
+                placeholder={t('apiKeys.unlimited')}
+                className={`mt-1.5 ${field}`}
+                value={maxConcurrency}
+                onChange={(event) => setMaxConcurrency(event.target.value)}
+              />
+            </label>
+          </div>
           <div className="flex gap-2 sm:col-span-2">
             <button type="submit" className={primaryButton} disabled={busy}>
               {t('apiKeys.save')}
