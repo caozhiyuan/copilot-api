@@ -32,9 +32,11 @@ const originalState = {
 const originalConfigPath = PATHS.CONFIG_PATH
 const originalDependencies = { ...imageRouteDependencies }
 const environmentKeys = [
+  "COPILOT_API_BASE_URL",
   "COPILOT_API_ENTERPRISE_URL",
   "COPILOT_API_OAUTH_APP",
   "COPILOT_API_SQLITE_DB_PATH",
+  "GITHUB_COPILOT_PROVIDER_BASE_URL",
 ] as const
 const originalEnvironment = environmentKeys.map(
   (key) => [key, process.env[key]] as const,
@@ -581,7 +583,8 @@ describe("Copilot images upstream selection", () => {
     },
   )
 
-  test("uses the API URL supplied by the Copilot session", () => {
+  test("uses the session API URL when the client gateway URL is configured", () => {
+    process.env.COPILOT_API_BASE_URL = "http://localhost:4141"
     state.copilotApiUrl = "https://copilot.example.test"
     expect(
       resolveCopilotImagesUrl(
@@ -589,6 +592,21 @@ describe("Copilot images upstream selection", () => {
         "generations",
       ),
     ).toBe("https://copilot.example.test/v1/images/generations")
+  })
+
+  test("forwards images to the explicit upstream host", async () => {
+    process.env.GITHUB_COPILOT_PROVIDER_BASE_URL =
+      "https://api.githubcopilot.com/"
+    state.copilotApiUrl = "https://api.business.githubcopilot.com"
+    const response = await post("/v1/images/generations?test=1", {
+      model: alias,
+      prompt: "cat",
+    })
+    expect(response.status).toBe(200)
+    expect(fetchMock.mock.calls[0][0]).toBe(
+      "https://api.githubcopilot.com/v1/images/generations?test=1",
+    )
+    await response.text()
   })
 
   test("honors the enterprise domain", () => {

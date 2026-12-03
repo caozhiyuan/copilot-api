@@ -161,7 +161,17 @@ const EDITOR_WEBSOCKET_PLUGIN_VERSION = `copilot-chat/${COPILOT_WEBSOCKET_VERSIO
 const API_VERSION = "2026-08-01"
 const WEBSOCKET_API_VERSION = API_VERSION
 
+export const getCopilotBaseUrlOverride = (): string | undefined => {
+  return (
+    process.env.GITHUB_COPILOT_PROVIDER_BASE_URL?.trim().replace(/\/+$/u, "")
+    || undefined
+  )
+}
+
 export const copilotBaseUrl = (state: State) => {
+  const override = getCopilotBaseUrlOverride()
+  if (override) return override
+
   const enterpriseDomain = getEnterpriseDomain()
   if (enterpriseDomain) {
     return `https://copilot-api.${enterpriseDomain}`

@@ -4,7 +4,10 @@ import {
   type RequestInit as UndiciRequestInit,
 } from "undici"
 
-import { copilotBaseUrl } from "~/lib/providers/api-config"
+import {
+  copilotBaseUrl,
+  getCopilotBaseUrlOverride,
+} from "~/lib/providers/api-config"
 import { logCopilotRateLimits } from "~/lib/providers/copilot-rate-limit"
 import { HTTPError } from "~/lib/http/error"
 import { assertGitHubCopilotEnabled } from "~/lib/providers/github-copilot-provider"
@@ -28,7 +31,10 @@ export function resolveCopilotImagesUrl(
   const upstreamUrl = new URL(
     `${copilotBaseUrl(state).replace(/\/+$/u, "")}/v1/images/${operation}`,
   )
-  if (upstreamUrl.hostname === "api.githubcopilot.com") {
+  if (
+    upstreamUrl.hostname === "api.githubcopilot.com"
+    && !getCopilotBaseUrlOverride()
+  ) {
     upstreamUrl.hostname = `api.${state.accountType}.githubcopilot.com`
   }
   upstreamUrl.search = new URL(requestUrl).search
