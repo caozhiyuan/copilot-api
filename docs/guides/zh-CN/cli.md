@@ -43,6 +43,16 @@
 
 不建议把 GitHub token 放在命令行上：本机任意用户都能从进程列表里读到它，请优先使用 `COPILOT_API_GITHUB_TOKEN` 环境变量。token 的解析顺序为：`--github-token` → `COPILOT_API_GITHUB_TOKEN` → `auth login` 写入的 token 文件。
 
+#### GitHub Copilot 上游地址
+
+设置 `GITHUB_COPILOT_PROVIDER_BASE_URL` 后，网关会优先使用指定的 GitHub Copilot API 地址。如果代理允许访问 `api.githubcopilot.com`，可以显式指定该域名。
+
+```sh
+GITHUB_COPILOT_PROVIDER_BASE_URL=https://api.githubcopilot.com npx @jeffreycao/copilot-api start --proxy-env
+```
+
+发往该地址的 Copilot 请求会携带认证令牌，请使用可信的 HTTPS 地址。
+
 ### Auth 命令选项
 
 | 选项 | 说明 | 默认值 | 别名 |

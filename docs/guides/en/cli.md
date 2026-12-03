@@ -39,6 +39,16 @@ The following command line options are available for the `start` command:
 
 Passing the GitHub token on the command line exposes it to every local user through the process list, so prefer the `COPILOT_API_GITHUB_TOKEN` environment variable. The gateway resolves the token in this order: `--github-token` → `COPILOT_API_GITHUB_TOKEN` → the token file written by `auth login`.
 
+#### GitHub Copilot upstream URL
+
+Set `GITHUB_COPILOT_PROVIDER_BASE_URL` to override the GitHub Copilot API endpoint selected for your account. If your proxy allows `api.githubcopilot.com`, you can select that host explicitly.
+
+```sh
+GITHUB_COPILOT_PROVIDER_BASE_URL=https://api.githubcopilot.com npx @jeffreycao/copilot-api start --proxy-env
+```
+
+Use a trusted HTTPS URL. Copilot requests to this endpoint carry authentication tokens.
+
 ### Auth Command Options
 
 | Option       | Description               | Default | Alias |
