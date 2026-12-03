@@ -346,3 +346,59 @@ test('does not refetch API keys when switching language', async () => {
   await render('zh')
   expect(getManagedApiKeys).toHaveBeenCalledTimes(1)
 })
+
+test('displays, edits, validates, and clears API key rate limits', async () => {
+  keys[0].rateLimit = { rpm: 60, tpm: 100_000, maxConcurrency: 4 }
+  window.electronAPI.getApiKeyQuotaUsage = () =>
+    Promise.resolve([
+      {
+        id: 'stable',
+        usedAmount: 0,
+        remainingAmount: 1000,
+        resetsAt: null,
+        rateLimit: {
+          requestsInWindow: 3,
+          tokensInWindow: 2500,
+          activeRequests: 1,
+          remainingRequests: 57,
+          remainingTokens: 97_500,
+          remainingConcurrency: 3,
+          requestsResetAt: null,
+          tokensResetAt: null,
+        },
+      },
+    ])
+
+  await render('en')
+  expect(dom.container.textContent).toContain('Rate limit:')
+  expect(dom.container.textContent).toContain('RPM 3/60')
+  expect(dom.container.textContent).toContain('TPM 2,500/100,000')
+  expect(dom.container.textContent).toContain('Concurrency 1/4')
+
+  await click('Edit')
+  await type('RPM (requests/min)', '0')
+  await click('Save key')
+  expect(save).not.toHaveBeenCalled()
+  expect(dom.container.querySelector('[role="alert"]')?.textContent).toContain(
+    'positive integers',
+  )
+
+  await type('RPM (requests/min)', '30')
+  await type('TPM (tokens/min)', '50000')
+  await type('Max concurrency', '2')
+  await click('Save key')
+  expect(save).toHaveBeenCalledTimes(1)
+  expect(save.mock.calls[0]?.[0].rateLimit).toEqual({
+    rpm: 30,
+    tpm: 50_000,
+    maxConcurrency: 2,
+  })
+
+  await click('Edit')
+  await type('RPM (requests/min)', '')
+  await type('TPM (tokens/min)', '')
+  await type('Max concurrency', '')
+  await click('Save key')
+  expect(save).toHaveBeenCalledTimes(2)
+  expect(save.mock.calls[1]?.[0].rateLimit).toBeUndefined()
+})

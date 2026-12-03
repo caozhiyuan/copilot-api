@@ -2,6 +2,7 @@ import { Hono } from "hono"
 import { z } from "zod"
 
 import { getApiKeyQuotaUsage } from "~/lib/auth/api-key-quota-runtime"
+import { getApiKeyRateLimitUsage } from "~/lib/auth/api-key-rate-limit"
 import {
   getConfig,
   readEditableConfigFromDisk,
@@ -61,6 +62,7 @@ apiKeyUsageRoutes.get("/", async (c) => {
     keys.map(async (key) => ({
       id: key.id,
       ...(await getApiKeyQuotaUsage(key)),
+      ...(key.rateLimit ? { rateLimit: getApiKeyRateLimitUsage(key) } : {}),
     })),
   )
   return c.json(usage)

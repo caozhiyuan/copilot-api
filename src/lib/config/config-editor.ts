@@ -113,6 +113,13 @@ export const appConfigSchema = z.looseObject({
                   ),
               })
               .optional(),
+            rateLimit: z
+              .looseObject({
+                rpm: positiveInteger.optional(),
+                tpm: positiveInteger.optional(),
+                maxConcurrency: positiveInteger.optional(),
+              })
+              .optional(),
           }),
         )
         .optional(),
