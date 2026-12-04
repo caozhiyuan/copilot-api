@@ -4,7 +4,6 @@ import { streamSSE } from "hono/streaming"
 
 import {
   isResponsesApiWebSearchEnabled as isConfiguredResponsesApiWebSearchEnabled,
-  resolveMappedModel,
   resolveMappedModelTargets,
 } from "~/lib/config"
 import { createHandlerLogger, debugJson, debugJsonTail } from "~/lib/logger"
@@ -42,7 +41,7 @@ import { createResponses as createCopilotResponses } from "~/services/copilot/cr
 import { createResponsesErrorServerSentEventChunk } from "~/services/responses-websocket-helpers"
 import {
   executeWithModelTargetFailover,
-  extractEarlyStreamHttpError,
+  peekResponsesStreamForFailover,
   withUpstreamResponseHeaders,
 } from "~/services/upstream-failover"
 import { buildForwardedProviderResponseHeaders } from "~/routes/provider/utils"
@@ -80,7 +79,6 @@ export const responsesHandlerDependencies = {
   createResponses: createCopilotResponses,
   findEndpointModel,
   isResponsesApiWebSearchEnabled: isConfiguredResponsesApiWebSearchEnabled,
-  resolveMappedModel,
   resolveMappedModelTargets,
 }
 
@@ -89,9 +87,7 @@ export const handleResponses = async (c: Context) => {
   setPluginRequestModel(originalPayload.model)
   const requestedModel = originalPayload.model
   const targets =
-    responsesHandlerDependencies.resolveMappedModel !== resolveMappedModel ?
-      [responsesHandlerDependencies.resolveMappedModel(requestedModel)]
-    : responsesHandlerDependencies.resolveMappedModelTargets(requestedModel)
+    responsesHandlerDependencies.resolveMappedModelTargets(requestedModel)
   const hasFallbackTargets = targets.length > 1
   const { response } = await executeWithModelTargetFailover({
     requestedModel,
@@ -331,80 +327,26 @@ const handleResponsesForTarget = async (
       !imageLimitMessage
       && hasFallbackTargets
       && responsesTransport === "websocket"
-    const iterator = response[Symbol.asyncIterator]()
-    type StreamChunk =
-      Awaited<ReturnType<typeof iterator.next>> extends (
-        IteratorResult<infer T>
-      ) ?
-        T
-      : never
-    const prefetchedChunks: Array<{
-      chunk: StreamChunk
-      parsedEvent?: ReturnType<typeof readResponsesStreamEvent>
-    }> = []
-    let iteratorDone = false
-
-    if (shouldPeekEarlyWebSocketError) {
-      while (true) {
-        const nextResult = await iterator.next()
-        if (nextResult.done) {
-          iteratorDone = true
-          break
-        }
-        const chunk = nextResult.value
-        if (chunk.event === "ping" || !chunk.data || chunk.data === "[DONE]") {
-          prefetchedChunks.push({ chunk })
-          if (chunk.data === "[DONE]") {
-            break
-          }
-          continue
-        }
-
-        let parsedEvent: ReturnType<typeof readResponsesStreamEvent>
-        try {
-          parsedEvent = readResponsesStreamEvent(chunk)
-        } catch {
-          prefetchedChunks.push({ chunk })
-          break
-        }
-        if (!parsedEvent) {
-          prefetchedChunks.push({ chunk, parsedEvent })
-          break
-        }
-        if (parsedEvent.type === "error") {
-          const earlyError = extractEarlyStreamHttpError(parsedEvent)
-          if (earlyError) {
-            await iterator.return?.()
-            const headers = buildForwardedProviderResponseHeaders(
-              earlyError.headers,
-            )
-            headers.set("content-type", "application/json; charset=UTF-8")
-            return new Response(
-              JSON.stringify({
-                error: {
-                  message: earlyError.message,
-                  ...earlyError.error,
-                },
-              }),
-              {
-                status: earlyError.statusCode,
-                headers,
-              },
-            )
-          }
-          prefetchedChunks.push({ chunk, parsedEvent })
-          break
-        }
-        if (
-          typeof parsedEvent.type === "string"
-          && !parsedEvent.type.startsWith("response.")
-        ) {
-          prefetchedChunks.push({ chunk, parsedEvent })
-          continue
-        }
-        prefetchedChunks.push({ chunk, parsedEvent })
-        break
-      }
+    const prepared =
+      shouldPeekEarlyWebSocketError ?
+        await peekResponsesStreamForFailover(response)
+      : { stream: response }
+    if ("error" in prepared) {
+      const { error } = prepared
+      const headers = buildForwardedProviderResponseHeaders(error.headers)
+      headers.set("content-type", "application/json; charset=UTF-8")
+      return new Response(
+        JSON.stringify({
+          error: {
+            message: error.message,
+            ...error.error,
+          },
+        }),
+        {
+          status: error.statusCode,
+          headers,
+        },
+      )
     }
 
     const streamResponse = streamSSE(c, async (stream) => {
@@ -412,50 +354,32 @@ const handleResponsesForTarget = async (
       const terminalTracker = createResponsesStreamTerminalTracker(publicModel)
       let usage: UsageTokens = {}
 
-      const processChunk = async (
-        chunk: StreamChunk,
-        predecodedEvent?: ReturnType<typeof readResponsesStreamEvent>,
-      ): Promise<void> => {
-        debugJson(logger, "Responses stream chunk:", chunk)
-        const parsedEvent =
-          predecodedEvent !== undefined ? predecodedEvent : (
-            readResponsesStreamEvent(chunk)
-          )
-        terminalTracker.observe(parsedEvent)
-        recordResponsesFirstToken(parsedEvent)
-        if (
-          parsedEvent?.type === "response.completed"
-          || parsedEvent?.type === "response.failed"
-          || parsedEvent?.type === "response.incomplete"
-        ) {
-          usage = {
-            ...normalizeResponsesUsage(parsedEvent.response.usage),
-            total_nano_aiu: normalizeOptionalToken(
-              parsedEvent.copilot_usage?.total_nano_aiu,
-            ),
-          }
-        }
-
-        await writeSSEIfConnected(
-          stream,
-          createCopilotResponsesSseMessage(chunk, parsedEvent, idTracker),
-          parsedEvent?.type,
-        )
-      }
-
       try {
-        for (const entry of prefetchedChunks) {
-          await processChunk(entry.chunk, entry.parsedEvent)
-        }
-        if (!iteratorDone) {
-          for await (const chunk of {
-            [Symbol.asyncIterator]: () => iterator,
-          }) {
-            await processChunk(chunk)
+        for await (const chunk of prepared.stream) {
+          debugJson(logger, "Responses stream chunk:", chunk)
+          const parsedEvent = readResponsesStreamEvent(chunk)
+          terminalTracker.observe(parsedEvent)
+          recordResponsesFirstToken(parsedEvent)
+          if (
+            parsedEvent?.type === "response.completed"
+            || parsedEvent?.type === "response.failed"
+            || parsedEvent?.type === "response.incomplete"
+          ) {
+            usage = {
+              ...normalizeResponsesUsage(parsedEvent.response.usage),
+              total_nano_aiu: normalizeOptionalToken(
+                parsedEvent.copilot_usage?.total_nano_aiu,
+              ),
+            }
           }
+
+          await writeSSEIfConnected(
+            stream,
+            createCopilotResponsesSseMessage(chunk, parsedEvent, idTracker),
+            parsedEvent?.type,
+          )
         }
       } finally {
-        await iterator.return?.()
         recordUsage(usage)
 
         const failure = terminalTracker.finalize(idTracker.responseId)

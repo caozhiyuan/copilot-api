@@ -90,9 +90,9 @@ await mock.module("~/lib/config", () => ({
   ...actualConfigModule,
   isMessagesApiEnabled: () => messagesApiEnabled,
   isResponsesApiWebSocketEnabled: () => responsesApiWebSocketEnabled,
-  resolveMappedModel: (model: string) => {
+  resolveMappedModelTargets: (model: string) => {
     const mapped = modelMappings[model]
-    return Array.isArray(mapped) ? (mapped[0] ?? model) : (mapped ?? model)
+    return Array.isArray(mapped) ? mapped : [mapped ?? model]
   },
 }))
 await mock.module("~/lib/utils", () => ({

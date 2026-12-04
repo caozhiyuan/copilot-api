@@ -8,7 +8,6 @@ import {
   getClaudeAutoModel,
   getSmallModel,
   isMessagesApiEnabled,
-  resolveMappedModel,
   resolveMappedModelTargets,
 } from "~/lib/config"
 import { createHandlerLogger, debugJson } from "~/lib/logger"
@@ -34,7 +33,6 @@ import {
 import { getResponsesTransportForModel } from "~/routes/responses/utils"
 import {
   executeWithModelTargetFailover,
-  resolveEffectiveModelTargets,
   withUpstreamResponseHeaders,
 } from "~/services/upstream-failover"
 
@@ -100,16 +98,13 @@ export async function handleCompletionPayload(
   dispatchOptions: CompletionPayloadOptions = {},
 ): Promise<Response> {
   const requestedModel = anthropicPayload.model
+  const requestedTargets =
+    dispatchOptions.skipModelMapping ?
+      [requestedModel]
+    : resolveMappedModelTargets(requestedModel)
 
   if (!dispatchOptions.skipWebSearch) {
-    const primaryMappedModel =
-      dispatchOptions.skipModelMapping ? requestedModel : (
-        (resolveEffectiveModelTargets(
-          requestedModel,
-          resolveMappedModel,
-          resolveMappedModelTargets,
-        )[0] ?? requestedModel)
-      )
+    const primaryMappedModel = requestedTargets[0] ?? requestedModel
     const webSearchPayload =
       primaryMappedModel === requestedModel ? anthropicPayload : (
         { ...anthropicPayload, model: primaryMappedModel }
@@ -145,11 +140,10 @@ export async function handleCompletionPayload(
     )
 
   if (!dispatchOptions.skipModelMapping) {
-    const targets = resolveEffectiveModelTargets(
-      modelToMap,
-      resolveMappedModel,
-      resolveMappedModelTargets,
-    )
+    const targets =
+      modelToMap === requestedModel ? requestedTargets : (
+        resolveMappedModelTargets(modelToMap)
+      )
     if (claudeAutoModel && shouldUseClaudeAutoModel) {
       consola.debug(
         `Claude auto model override: ${requestedModel} -> ${targets[0] ?? modelToMap}`,

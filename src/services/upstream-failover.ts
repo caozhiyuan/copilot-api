@@ -3,6 +3,11 @@ import consola from "consola"
 import type { ResolvedProviderConfig } from "~/lib/config"
 import { HTTPError } from "~/lib/http/http-error"
 import {
+  decodedResponsesEvent,
+  readResponsesStreamEvent,
+  type ResponsesStreamChunk,
+} from "~/lib/http/responses-stream-event"
+import {
   classifyUpstreamError,
   classifyUpstreamResponse,
   getCredentialSlotId,
@@ -14,6 +19,7 @@ import {
 import type {
   ResponseErrorEvent,
   ResponseStreamEvent,
+  ResponsesStream,
 } from "~/lib/types/responses"
 
 export const DEFAULT_MAX_FAILOVER_ATTEMPTS = 3
@@ -142,6 +148,82 @@ export function toEarlyStreamHttpError(
   )
 }
 
+async function* replayResponsesStream(
+  prefetched: Array<ResponsesStreamChunk>,
+  iterator?: AsyncIterator<ResponsesStreamChunk>,
+): ResponsesStream {
+  try {
+    yield* prefetched
+    if (!iterator) return
+    for (
+      let next = await iterator.next();
+      !next.done;
+      next = await iterator.next()
+    ) {
+      yield next.value
+    }
+  } finally {
+    await iterator?.return?.()
+  }
+}
+
+export async function peekResponsesStreamForFailover(
+  source: ResponsesStream,
+  {
+    parseEvent = readResponsesStreamEvent,
+    forwardNonResponseEvents = true,
+  }: {
+    parseEvent?: typeof readResponsesStreamEvent
+    forwardNonResponseEvents?: boolean
+  } = {},
+): Promise<{ stream: ResponsesStream } | { error: EarlyStreamHttpError }> {
+  const iterator = source[Symbol.asyncIterator]()
+  const prefetched: Array<ResponsesStreamChunk> = []
+
+  try {
+    while (true) {
+      const next = await iterator.next()
+      if (next.done) return { stream: replayResponsesStream(prefetched) }
+
+      const chunk = next.value
+      if (chunk.event === "ping" || !chunk.data || chunk.data === "[DONE]") {
+        prefetched.push(chunk)
+        if (chunk.data === "[DONE]") break
+        continue
+      }
+
+      let event: ResponseStreamEvent | null
+      try {
+        event = parseEvent(chunk)
+      } catch {
+        prefetched.push(chunk)
+        break
+      }
+      if (!event && !forwardNonResponseEvents) continue
+
+      const error = extractEarlyStreamHttpError(event)
+      if (error) {
+        await iterator.return?.()
+        return { error }
+      }
+
+      const informational =
+        typeof event?.type === "string"
+        && event.type !== "error"
+        && !event.type.startsWith("response.")
+      if (!informational || forwardNonResponseEvents) {
+        prefetched.push({ ...chunk, [decodedResponsesEvent]: event })
+      }
+      if (!informational) break
+    }
+  } catch (error) {
+    await iterator.return?.()
+    throw error
+  }
+
+  return { stream: replayResponsesStream(prefetched, iterator) }
+}
+
 function cancelHttpErrorBody(error: unknown): void {
   const httpError =
     error instanceof HTTPError ? error
@@ -158,16 +240,6 @@ export interface FailoverOptions {
   sessionId?: string
   maxAttempts?: number
   tracker?: UpstreamCooldownTracker
-}
-
-export function resolveEffectiveModelTargets(
-  requestedModel: string,
-  resolvePrimary: (model: string) => string,
-  resolveTargets: (model: string) => Array<string>,
-): Array<string> {
-  const primary = resolvePrimary(requestedModel)
-  const targets = resolveTargets(requestedModel)
-  return targets[0] === primary ? targets : [primary]
 }
 
 export function withUpstreamResponseHeaders(

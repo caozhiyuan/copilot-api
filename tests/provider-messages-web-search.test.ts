@@ -40,7 +40,7 @@ await mock.module("~/lib/config", () => ({
   getProviderConfig: (name: string) => providerConfigs[name] ?? null,
   isResponsesApiWebSearchEnabled: () => true,
   isResponsesApiWebSocketEnabled: () => false,
-  resolveMappedModel: (model: string) => model,
+  resolveMappedModelTargets: (model: string) => [model],
 }))
 
 await mock.module("~/lib/state", () => ({

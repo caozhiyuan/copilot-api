@@ -4,7 +4,7 @@ import type { Context } from "hono"
 import { streamSSE, type SSEMessage } from "hono/streaming"
 
 import { guardChatCompletionsStream } from "~/lib/http/chat-completions-stream"
-import { resolveMappedModel, resolveMappedModelTargets } from "~/lib/config"
+import { resolveMappedModelTargets } from "~/lib/config"
 import { recordChatCompletionFirstToken } from "~/lib/http/first-token"
 import { createHandlerLogger, debugJson } from "~/lib/logger"
 import { findEndpointModel } from "~/lib/catalog/models"
@@ -28,7 +28,6 @@ import type {
 import { createChatCompletions } from "~/services/copilot/create-chat-completions"
 import {
   executeWithModelTargetFailover,
-  resolveEffectiveModelTargets,
   withUpstreamResponseHeaders,
 } from "~/services/upstream-failover"
 
@@ -42,11 +41,7 @@ export async function handleCompletion(c: Context) {
   const originalPayload = await c.req.json<ChatCompletionsPayload>()
   setPluginRequestModel(originalPayload.model)
   const requestedModel = originalPayload.model
-  const targets = resolveEffectiveModelTargets(
-    requestedModel,
-    resolveMappedModel,
-    resolveMappedModelTargets,
-  )
+  const targets = resolveMappedModelTargets(requestedModel)
   const { response } = await executeWithModelTargetFailover({
     requestedModel,
     targets,

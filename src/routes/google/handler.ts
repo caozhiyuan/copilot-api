@@ -10,7 +10,6 @@ import {
   getMessageApiWebSearchModel,
   getProviderConfig,
   isResponsesApiWebSearchEnabled,
-  resolveMappedModel,
   resolveMappedModelTargets,
   resolveProviderConfigForModel,
   type ModelConfig,
@@ -18,7 +17,6 @@ import {
 } from "~/lib/config"
 import {
   executeWithModelTargetFailover,
-  resolveEffectiveModelTargets,
   UPSTREAM_MODEL_HEADER,
   UPSTREAM_PROVIDER_HEADER,
   withUpstreamResponseHeaders,
@@ -287,13 +285,7 @@ export async function handleGoogleGenerateContent(
     applyAntigravitySessionLabels(requestBody?.labels)
     setPluginRequestModel(parsedPath.model)
 
-    const resolveGoogleTargets = (model: string): Array<string> =>
-      resolveEffectiveModelTargets(
-        model,
-        resolveMappedModel,
-        resolveMappedModelTargets,
-      )
-    let mappedTargets = resolveGoogleTargets(parsedPath.model)
+    let mappedTargets = resolveMappedModelTargets(parsedPath.model)
     if (
       mappedTargets.length === 1
       && mappedTargets[0] === parsedPath.model
@@ -301,13 +293,15 @@ export async function handleGoogleGenerateContent(
     ) {
       const { mediaAliases, variants } = await getModelAliases(c)
       const model = mediaAliases.get(parsedPath.model) ?? parsedPath.model
-      mappedTargets = resolveGoogleTargets(model)
+      if (model !== parsedPath.model) {
+        mappedTargets = resolveMappedModelTargets(model)
+      }
       const variant =
         mappedTargets.length === 1 && mappedTargets[0] === model ?
           variants.get(model)
         : undefined
       if (variant) {
-        mappedTargets = resolveGoogleTargets(variant.model)
+        mappedTargets = resolveMappedModelTargets(variant.model)
         applyAntigravityModelEffort(requestBody, variant.effort)
       }
     }

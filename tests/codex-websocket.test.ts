@@ -1009,8 +1009,8 @@ test("provider Responses handles a first Codex websocket error without metadata"
 test("Codex auto-review replays a Messages-backed model's compaction as text over websocket", async () => {
   const originalResolveProviderConfig =
     providerResponsesHandlerDependencies.resolveProviderConfig
-  const originalResolveMappedModel =
-    responsesHandlerDependencies.resolveMappedModel
+  const originalResolveMappedModelTargets =
+    responsesHandlerDependencies.resolveMappedModelTargets
   providerResponsesHandlerDependencies.resolveProviderConfig = () =>
     Promise.resolve({
       apiKey: "",
@@ -1020,8 +1020,9 @@ test("Codex auto-review replays a Messages-backed model's compaction as text ove
       name: "codex",
       type: "openai-responses",
     })
-  responsesHandlerDependencies.resolveMappedModel = (model) =>
-    model === "codex-auto-review" ? "codex/codex-auto-review" : model
+  responsesHandlerDependencies.resolveMappedModelTargets = (model) => [
+    model === "codex-auto-review" ? "codex/codex-auto-review" : model,
+  ]
   const summary =
     "The user approved reading src/main.ts. DeepSeek is inspecting the gateway."
   const review = { role: "developer", content: "Review the pending file read" }
@@ -1077,7 +1078,8 @@ test("Codex auto-review replays a Messages-backed model's compaction as text ove
   } finally {
     providerResponsesHandlerDependencies.resolveProviderConfig =
       originalResolveProviderConfig
-    responsesHandlerDependencies.resolveMappedModel = originalResolveMappedModel
+    responsesHandlerDependencies.resolveMappedModelTargets =
+      originalResolveMappedModelTargets
   }
 })
 

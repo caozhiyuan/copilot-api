@@ -52,6 +52,7 @@ await mock.module("~/lib/config", () => ({
   getRawProviderConfig: (name: string) =>
     providerConfig && name === providerConfig.name ? providerConfig : null,
   resolveMappedModel: (model: string) => modelMappings[model] ?? model,
+  resolveMappedModelTargets: (model: string) => [modelMappings[model] ?? model],
 }))
 
 const { messageRoutes } = await import("~/routes/messages/route")
