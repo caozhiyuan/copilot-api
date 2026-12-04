@@ -586,8 +586,115 @@ describe("Codex multi-account failover", () => {
     ).toBeGreaterThan(0)
   })
 
-  test("lists and resolves stored Codex failover accounts including refreshing expired backups without clobbering active state", async () => {
+  test("defaults Codex failover to the selected account and requires explicit accountIds opt-in", async () => {
     const now = Date.now()
+    writeTempConfig({
+      providers: {
+        codex: {
+          accountId: "acc-work",
+          authType: "oauth2",
+          baseUrl: "https://chatgpt.example/backend-api",
+          enabled: true,
+          type: "openai-responses",
+        },
+      },
+    })
+    writeTempCodexAccounts([
+      {
+        accountId: "acc-work",
+        accessToken: "work-token",
+        refreshToken: "work-refresh",
+        expiresAt: now + 3_600_000,
+      },
+      {
+        accountId: "acc-personal",
+        accessToken: "personal-token",
+        refreshToken: "personal-refresh",
+        expiresAt: now + 3_600_000,
+      },
+    ])
+    state.codexAccountId = "acc-work"
+    state.codexAccessToken = "work-token"
+    state.codexRefreshToken = "work-refresh"
+    state.codexExpiresAt = now + 3_600_000
+
+    // Without explicit accountIds, personal account is NEVER included in failover
+    expect(await listCodexFailoverAccountIds()).toEqual(["acc-work"])
+
+    const seenAccounts: Array<string> = []
+    const fetchMock = mock((_url: unknown, init?: RequestInit) => {
+      const accountId = new Headers(init?.headers).get("chatgpt-account-id")
+      seenAccounts.push(accountId ?? "")
+      return Promise.resolve(new Response("rate limited", { status: 429 }))
+    })
+    ;(globalThis as unknown as { fetch: typeof fetch }).fetch =
+      fetchMock as unknown as typeof fetch
+
+    await Promise.resolve(
+      expect(
+        forwardCodexResponses(
+          { model: "gpt-5.4", input: "work prompt", stream: false },
+          new Headers(),
+          undefined,
+          { transport: "http" },
+        ),
+      ).rejects.toBeInstanceOf(HTTPError),
+    )
+    expect(seenAccounts).toEqual(["acc-work"])
+
+    // With explicit accountIds, only opted-in backups are included
+    writeTempConfig({
+      providers: {
+        codex: {
+          accountId: "acc-work",
+          accountIds: ["acc-secondary"],
+          authType: "oauth2",
+          baseUrl: "https://chatgpt.example/backend-api",
+          enabled: true,
+          type: "openai-responses",
+        },
+      },
+    })
+    writeTempCodexAccounts([
+      {
+        accountId: "acc-work",
+        accessToken: "work-token",
+        refreshToken: "work-refresh",
+        expiresAt: now + 3_600_000,
+      },
+      {
+        accountId: "acc-secondary",
+        accessToken: "secondary-token",
+        refreshToken: "secondary-refresh",
+        expiresAt: now + 3_600_000,
+      },
+      {
+        accountId: "acc-personal",
+        accessToken: "personal-token",
+        refreshToken: "personal-refresh",
+        expiresAt: now + 3_600_000,
+      },
+    ])
+    expect(await listCodexFailoverAccountIds()).toEqual([
+      "acc-work",
+      "acc-secondary",
+    ])
+  })
+
+  test("lists and resolves opted-in Codex failover accounts including refreshing expired backups without clobbering active state", async () => {
+    const now = Date.now()
+    writeTempConfig({
+      providers: {
+        codex: {
+          accountId: "acc-primary",
+          accountIds: ["acc-secondary"],
+          authType: "oauth2",
+          baseUrl: "https://chatgpt.example/backend-api",
+          enabled: true,
+          type: "openai-responses",
+        },
+      },
+    })
     writeTempCodexAccounts([
       {
         accountId: "acc-secondary",
@@ -666,12 +773,107 @@ describe("Codex multi-account failover", () => {
     )
   })
 
-  test("resolveProviderConfig cools down broken primary Codex account when backups exist and wraps single-account refresh failures in HTTPError", async () => {
+  test("does not cache rotated backup credentials before disk persistence succeeds and retries pending write on next attempt", async () => {
+    const credentialStore = await import("~/lib/auth/credential-store")
+    const now = Date.now()
+    writeTempCodexAccounts([
+      {
+        accountId: "acc-backup-write",
+        accessToken: "stale-access",
+        refreshToken: "refresh-old",
+        expiresAt: now - 60_000,
+      },
+    ])
+
+    const jwtPayload = Buffer.from(
+      JSON.stringify({
+        "https://api.openai.com/auth": {
+          chatgpt_account_id: "acc-backup-write",
+        },
+      }),
+    ).toString("base64url")
+    const rotatedAccess = `hdr.${jwtPayload}.rotated`
+
+    const fetchMock = mock(() =>
+      Promise.resolve(
+        Response.json({
+          access_token: rotatedAccess,
+          refresh_token: "refresh-new",
+          expires_in: 3600,
+        }),
+      ),
+    )
+    ;(globalThis as unknown as { fetch: typeof fetch }).fetch =
+      fetchMock as unknown as typeof fetch
+
+    const writeSpy = spyOn(
+      credentialStore,
+      "writeCodexCredentials",
+    ).mockRejectedValueOnce(new Error("simulated disk write failure"))
+
+    try {
+      // First attempt refreshes upstream, fails to write to disk, and must NOT publish to memory cache
+      await Promise.resolve(
+        expect(resolveCodexAuthForAccount("acc-backup-write")).rejects.toThrow(
+          "simulated disk write failure",
+        ),
+      )
+      expect(fetchMock).toHaveBeenCalledTimes(1)
+
+      // Disk still holds the old refresh token
+      const beforeRetry =
+        await credentialStore.readCodexCredentials("acc-backup-write")
+      expect(beforeRetry?.refreshToken).toBe("refresh-old")
+
+      // Next attempt reuses pendingPersistence (no second OAuth call) and persists the rotated token to disk
+      const recovered = await resolveCodexAuthForAccount("acc-backup-write")
+      expect(recovered).toEqual({
+        accountId: "acc-backup-write",
+        accessToken: rotatedAccess,
+      })
+      expect(fetchMock).toHaveBeenCalledTimes(1)
+
+      const afterRetry =
+        await credentialStore.readCodexCredentials("acc-backup-write")
+      expect(afterRetry?.refreshToken).toBe("refresh-new")
+      expect(afterRetry?.accessToken).toBe(rotatedAccess)
+    } finally {
+      writeSpy.mockRestore()
+    }
+  })
+
+  test("wraps exhausted multi-account Codex HTTP OAuth refresh errors in HTTPError so outer modelMappings failover triggers", async () => {
+    const tracker = new UpstreamCooldownTracker({ now: () => 2_500_000 })
+    codexResponsesDependencies.cooldownTracker = tracker
+    codexResponsesDependencies.listCodexFailoverAccountIds = () =>
+      Promise.resolve(["acc-a", "acc-b"])
+    codexResponsesDependencies.resolveCodexAuthForAccount = () =>
+      Promise.reject(
+        new Error("Codex token refresh failed (401): invalid_grant"),
+      )
+
+    let caught: unknown
+    try {
+      await forwardCodexResponses(
+        { model: "gpt-5.4", input: "hello", stream: false },
+        new Headers(),
+        undefined,
+        { transport: "http" },
+      )
+    } catch (error) {
+      caught = error
+    }
+    expect(caught).toBeInstanceOf(HTTPError)
+    expect((caught as HTTPError).response.status).toBe(401)
+  })
+
+  test("resolveProviderConfig cools down broken primary Codex account when backups are explicitly configured and wraps single-account refresh failures in HTTPError", async () => {
     const now = Date.now()
     writeTempConfig({
       providers: {
         codex: {
           accountId: "acc-broken",
+          accountIds: ["acc-backup"],
           authType: "oauth2",
           baseUrl: "https://chatgpt.example/backend-api",
           enabled: true,
@@ -719,17 +921,20 @@ describe("Codex multi-account failover", () => {
     expect(resolvedCached?.name).toBe("codex")
     expect(refreshAttempts).toBe(1)
 
-    // Single-account refresh failure throws HTTPError(401) so outer modelMappings failover can catch it
+    // Without explicit accountIds (even with another saved account), refresh failure throws HTTPError(401)
     upstreamCooldownTracker.clear()
     invalidateCodexRuntime()
-    writeTempCodexAccounts([
-      {
-        accountId: "acc-broken",
-        accessToken: "expired-broken",
-        refreshToken: "revoked-refresh",
-        expiresAt: now - 60_000,
+    writeTempConfig({
+      providers: {
+        codex: {
+          accountId: "acc-broken",
+          authType: "oauth2",
+          baseUrl: "https://chatgpt.example/backend-api",
+          enabled: true,
+          type: "openai-responses",
+        },
       },
-    ])
+    })
     await Promise.resolve(
       expect(resolveProviderConfig("codex")).rejects.toBeInstanceOf(HTTPError),
     )

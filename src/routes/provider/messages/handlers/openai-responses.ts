@@ -50,7 +50,11 @@ import { forwardCodexResponses } from "~/services/codex/create-responses"
 import { forwardProviderResponses } from "~/services/providers/provider-proxy"
 import { createResponsesHttpEventStream } from "~/services/responses-http"
 import { createResponsesSafeStream } from "~/services/responses-websocket-helpers"
-import { normalizeProviderResponsesReasoningEffort } from "~/routes/provider/utils"
+import { extractEarlyStreamHttpError } from "~/services/upstream-failover"
+import {
+  buildForwardedProviderResponseHeaders,
+  normalizeProviderResponsesReasoningEffort,
+} from "~/routes/provider/utils"
 
 import { logger } from "./log"
 import { createProviderMessagesUsageRecorder } from "./usage"
@@ -235,7 +239,7 @@ export const handleOpenAIResponsesProviderMessages = async (
 
     if (isResponsesStream(upstreamResponse)) {
       if (wantsStream) {
-        return streamResponsesProviderMessages({
+        return await streamResponsesProviderMessages({
           c,
           modelConfig,
           payload,
@@ -289,7 +293,7 @@ export const handleOpenAIResponsesProviderMessages = async (
   }
 
   if (responsesPayload.stream) {
-    return streamResponsesProviderMessages({
+    return await streamResponsesProviderMessages({
       c,
       modelConfig,
       payload,
@@ -315,7 +319,27 @@ export const handleOpenAIResponsesProviderMessages = async (
   })
 }
 
-export const streamResponsesProviderMessages = ({
+const replayResponsesStream = async function* <T>(
+  prefetched: Array<T>,
+  iterator: AsyncIterator<T>,
+  iteratorDone: boolean,
+): AsyncGenerator<T, void, unknown> {
+  for (const chunk of prefetched) {
+    yield chunk
+  }
+  if (iteratorDone) {
+    return
+  }
+  while (true) {
+    const nextResult = await iterator.next()
+    if (nextResult.done) {
+      return
+    }
+    yield nextResult.value
+  }
+}
+
+export const streamResponsesProviderMessages = async ({
   c,
   modelConfig,
   payload,
@@ -333,10 +357,69 @@ export const streamResponsesProviderMessages = ({
   providerConfig: ResolvedProviderConfig
   upstreamResponse: ResponsesStream
   usageEndpoint?: TokenUsageEndpoint
-}): Response => {
+}): Promise<Response> => {
   logger.debug("provider.messages.responses.streaming", {
     provider,
   })
+  const iterator = upstreamResponse[Symbol.asyncIterator]()
+  const prefetchedChunks: Array<{ data?: string; event?: string }> = []
+  let iteratorDone = false
+
+  while (true) {
+    const nextResult = await iterator.next()
+    if (nextResult.done) {
+      iteratorDone = true
+      break
+    }
+    const chunk = nextResult.value
+    if (chunk.event === "ping" || !chunk.data || chunk.data === "[DONE]") {
+      prefetchedChunks.push(chunk)
+      if (chunk.data === "[DONE]") {
+        break
+      }
+      continue
+    }
+
+    const parsed = parseResponsesProviderStreamChunk(chunk.data, providerConfig)
+    if (!parsed) {
+      // Informational event (e.g., codex.rate_limits) already processed; keep peeking.
+      continue
+    }
+
+    if (parsed.type === "error") {
+      const earlyError = extractEarlyStreamHttpError(parsed)
+      if (earlyError) {
+        await iterator.return?.()
+        const headers = buildForwardedProviderResponseHeaders(
+          earlyError.headers,
+        )
+        headers.set("content-type", "application/json; charset=UTF-8")
+        const errorType =
+          earlyError.statusCode === 429 ? "rate_limit_error"
+          : earlyError.statusCode === 401 ? "authentication_error"
+          : earlyError.statusCode === 403 ? "permission_error"
+          : earlyError.statusCode >= 500 ? "api_error"
+          : "invalid_request_error"
+        return new Response(
+          JSON.stringify({
+            type: "error",
+            error: {
+              type: errorType,
+              message: earlyError.message,
+            },
+          }),
+          {
+            status: earlyError.statusCode,
+            headers,
+          },
+        )
+      }
+    }
+
+    prefetchedChunks.push(chunk)
+    break
+  }
+
   const recordUsage = createProviderMessagesUsageRecorder(
     payload,
     provider,
@@ -355,7 +438,11 @@ export const streamResponsesProviderMessages = ({
     let streamErrorMessage: string | undefined
 
     try {
-      for await (const chunk of upstreamResponse) {
+      for await (const chunk of replayResponsesStream(
+        prefetchedChunks,
+        iterator,
+        iteratorDone,
+      )) {
         logger.debug(
           "provider.messages.responses.raw_stream_event:",
           chunk.data,
@@ -414,6 +501,7 @@ export const streamResponsesProviderMessages = ({
           : String(error)
       }
     } finally {
+      await iterator.return?.()
       if (!streamState.messageCompleted && !c.req.raw.signal.aborted) {
         const errorEvent = buildErrorEvent(
           streamErrorMessage

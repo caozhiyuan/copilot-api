@@ -16,6 +16,7 @@ import type {
 import {
   listCodexFailoverAccountIds,
   resolveCodexAuthForAccount,
+  toCodexRefreshHttpError,
   type CodexAuthContext,
 } from "~/lib/auth/token"
 import { isAntigravityUserAgent } from "~/lib/cli/antigravity"
@@ -571,7 +572,7 @@ export async function forwardCodexResponses(
           { kind: "auth" },
         )
       if (!hasNextAttempt) {
-        throw error
+        throw toCodexRefreshHttpError(error) ?? error
       }
       consola.warn(
         `Codex account '${accountId}' auth failed, cooling down ${Math.round(cooldownMs / 1000)}s and trying next account`,
@@ -981,6 +982,11 @@ const createFailoverCodexWebSocketStream = async function* (
           { kind: "auth" },
         )
       if (!hasNextAttempt) {
+        const refreshHttpError = toCodexRefreshHttpError(error)
+        if (refreshHttpError) {
+          yield await createCodexHttpFallbackErrorChunk(refreshHttpError)
+          return
+        }
         throw error
       }
       consola.warn(
@@ -995,11 +1001,9 @@ const createFailoverCodexWebSocketStream = async function* (
       options.requestHeaders,
       options.baseUrl,
       options.clientSignal,
-      options.onResponseHeaders ?
-        (headers) => {
-          bufferedHeaders.push(headers)
-        }
-      : undefined,
+      (headers) => {
+        bufferedHeaders.push(headers)
+      },
       auth,
     )
 
@@ -1009,7 +1013,8 @@ const createFailoverCodexWebSocketStream = async function* (
 
     for await (const chunk of wsStream) {
       if (!emittedNonError && chunk.event === "error") {
-        const classified = classifyCodexWebSocketErrorChunk(chunk)
+        const enrichedChunk = attachHeadersToErrorChunk(chunk, bufferedHeaders)
+        const classified = classifyCodexWebSocketErrorChunk(enrichedChunk)
         if (classified && !options.clientSignal?.aborted) {
           if (classified.isOpenError && options.allowHttpFallback) {
             consola.warn(
@@ -1091,7 +1096,7 @@ const createFailoverCodexWebSocketStream = async function* (
           }
         }
 
-        yield attachHeadersToErrorChunk(chunk, bufferedHeaders)
+        yield enrichedChunk
         continue
       }
 

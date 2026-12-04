@@ -9,10 +9,14 @@ import {
   parseProviderModelAlias,
   type ProviderModelAlias,
 } from "~/lib/catalog/provider-model"
-import { HTTPError } from "~/lib/http/http-error"
 import { upstreamCooldownTracker } from "~/lib/providers/upstream-cooldown"
 import { state } from "~/lib/state"
-import { listCodexFailoverAccountIds, setupCodexToken } from "~/lib/auth/token"
+import {
+  listCodexFailoverAccountIds,
+  parseCodexRefreshFailureStatus,
+  setupCodexToken,
+  wrapCodexRefreshError,
+} from "~/lib/auth/token"
 import { getXaiAccessToken } from "~/lib/auth/xai-token"
 import { XAI_API_BASE_URL } from "~/lib/auth/oauth/xai"
 
@@ -57,39 +61,6 @@ function isMissingCodexCredentialsError(error: unknown): boolean {
     error instanceof Error
     && error.message
       === "Codex credentials not found. Run `copilot-api auth login --provider codex` first."
-  )
-}
-
-function parseCodexRefreshFailureStatus(error: unknown): number | null {
-  if (!(error instanceof Error)) {
-    return null
-  }
-  if (error.message.startsWith("Codex token refresh timed out")) {
-    return 503
-  }
-  const match = /^Codex token refresh failed \((\d{3})\)/u.exec(error.message)
-  if (!match) {
-    return null
-  }
-  const parsed = Number(match[1])
-  if (parsed === 400) {
-    return 401
-  }
-  return parsed >= 400 && parsed <= 599 ? parsed : 503
-}
-
-function wrapCodexRefreshError(error: Error, status: number): HTTPError {
-  return new HTTPError(
-    error.message,
-    Response.json(
-      {
-        error: {
-          message: error.message,
-          type: status >= 500 ? "upstream_error" : "authentication_error",
-        },
-      },
-      { status },
-    ),
   )
 }
 

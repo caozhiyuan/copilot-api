@@ -78,6 +78,7 @@ const providerSchema = z.looseObject({
     ])
     .optional(),
   accountId: z.string().optional(),
+  accountIds: z.array(nonEmptyString).optional(),
   pricingCurrency: z.string().optional(),
   agentsModels: z.array(z.string()).optional(),
   models: z.record(z.string(), modelSchema).optional(),

@@ -79,6 +79,7 @@ export interface ProviderConfig {
   apiKeys?: Array<string>
   authType?: ProviderAuthType
   accountId?: string
+  accountIds?: Array<string>
   pricingCurrency?: string
   models?: Record<string, ModelConfig>
   agentsModels?: Array<string>

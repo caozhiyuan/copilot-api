@@ -42,8 +42,10 @@ import { createResponses as createCopilotResponses } from "~/services/copilot/cr
 import { createResponsesErrorServerSentEventChunk } from "~/services/responses-websocket-helpers"
 import {
   executeWithModelTargetFailover,
+  extractEarlyStreamHttpError,
   withUpstreamResponseHeaders,
 } from "~/services/upstream-failover"
+import { buildForwardedProviderResponseHeaders } from "~/routes/provider/utils"
 
 import { handleResponsesViaMessages } from "./messages-handler"
 import { createResponsesStreamTerminalTracker } from "./stream-failure"
@@ -322,38 +324,119 @@ const handleResponsesForTarget = async (
 
   if (isStreamingRequested(payload) && isResponsesStream(response)) {
     logger.debug("Forwarding native Responses stream")
+    const iterator = response[Symbol.asyncIterator]()
+    type StreamChunk =
+      Awaited<ReturnType<typeof iterator.next>> extends (
+        IteratorResult<infer T>
+      ) ?
+        T
+      : never
+    const prefetchedChunks: Array<{
+      chunk: StreamChunk
+      parsedEvent?: ReturnType<typeof readResponsesStreamEvent>
+    }> = []
+    let iteratorDone = false
+
+    if (!imageLimitMessage) {
+      while (true) {
+        const nextResult = await iterator.next()
+        if (nextResult.done) {
+          iteratorDone = true
+          break
+        }
+        const chunk = nextResult.value
+        if (chunk.event === "ping" || !chunk.data || chunk.data === "[DONE]") {
+          prefetchedChunks.push({ chunk })
+          if (chunk.data === "[DONE]") {
+            break
+          }
+          continue
+        }
+
+        let parsedEvent: ReturnType<typeof readResponsesStreamEvent>
+        try {
+          parsedEvent = readResponsesStreamEvent(chunk)
+        } catch {
+          prefetchedChunks.push({ chunk })
+          break
+        }
+        if (!parsedEvent) {
+          prefetchedChunks.push({ chunk, parsedEvent })
+          continue
+        }
+        if (parsedEvent.type === "error") {
+          const earlyError = extractEarlyStreamHttpError(parsedEvent)
+          if (earlyError) {
+            await iterator.return?.()
+            const headers = buildForwardedProviderResponseHeaders(
+              earlyError.headers,
+            )
+            headers.set("content-type", "application/json; charset=UTF-8")
+            return new Response(
+              JSON.stringify({
+                error: {
+                  message: earlyError.message,
+                  ...earlyError.error,
+                },
+              }),
+              {
+                status: earlyError.statusCode,
+                headers,
+              },
+            )
+          }
+        }
+        prefetchedChunks.push({ chunk, parsedEvent })
+        break
+      }
+    }
+
     const streamResponse = streamSSE(c, async (stream) => {
       const idTracker = createStreamIdTracker()
       const terminalTracker = createResponsesStreamTerminalTracker(publicModel)
       let usage: UsageTokens = {}
-      const iterator = response[Symbol.asyncIterator]()
+
+      const processChunk = async (
+        chunk: StreamChunk,
+        predecodedEvent?: ReturnType<typeof readResponsesStreamEvent>,
+      ): Promise<void> => {
+        debugJson(logger, "Responses stream chunk:", chunk)
+        const parsedEvent =
+          predecodedEvent !== undefined ? predecodedEvent : (
+            readResponsesStreamEvent(chunk)
+          )
+        terminalTracker.observe(parsedEvent)
+        recordResponsesFirstToken(parsedEvent)
+        if (
+          parsedEvent?.type === "response.completed"
+          || parsedEvent?.type === "response.failed"
+          || parsedEvent?.type === "response.incomplete"
+        ) {
+          usage = {
+            ...normalizeResponsesUsage(parsedEvent.response.usage),
+            total_nano_aiu: normalizeOptionalToken(
+              parsedEvent.copilot_usage?.total_nano_aiu,
+            ),
+          }
+        }
+
+        await writeSSEIfConnected(
+          stream,
+          createCopilotResponsesSseMessage(chunk, parsedEvent, idTracker),
+          parsedEvent?.type,
+        )
+      }
 
       try {
-        for await (const chunk of {
-          [Symbol.asyncIterator]: () => iterator,
-        }) {
-          debugJson(logger, "Responses stream chunk:", chunk)
-          const parsedEvent = readResponsesStreamEvent(chunk)
-          terminalTracker.observe(parsedEvent)
-          recordResponsesFirstToken(parsedEvent)
-          if (
-            parsedEvent?.type === "response.completed"
-            || parsedEvent?.type === "response.failed"
-            || parsedEvent?.type === "response.incomplete"
-          ) {
-            usage = {
-              ...normalizeResponsesUsage(parsedEvent.response.usage),
-              total_nano_aiu: normalizeOptionalToken(
-                parsedEvent.copilot_usage?.total_nano_aiu,
-              ),
-            }
+        for (const entry of prefetchedChunks) {
+          await processChunk(entry.chunk, entry.parsedEvent)
+        }
+        if (!iteratorDone) {
+          for await (const chunk of {
+            [Symbol.asyncIterator]: () => iterator,
+          }) {
+            await processChunk(chunk)
           }
-
-          await writeSSEIfConnected(
-            stream,
-            createCopilotResponsesSseMessage(chunk, parsedEvent, idTracker),
-            parsedEvent?.type,
-          )
         }
       } finally {
         await iterator.return?.()

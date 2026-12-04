@@ -1458,7 +1458,7 @@ test("provider Responses route falls back from auto Codex WS to HTTP and preserv
   }
 })
 
-test("provider Responses route isolates failed Codex WS metadata headers and honors WS Retry-After cooldown", async () => {
+test("provider Responses route isolates failed Codex WS metadata headers and honors metadata-only Retry-After cooldown", async () => {
   const originalResolveProviderConfig =
     providerResponsesHandlerDependencies.resolveProviderConfig
   const tracker = new UpstreamCooldownTracker({ now: () => 5_000_000 })
@@ -1472,7 +1472,6 @@ test("provider Responses route isolates failed Codex WS metadata headers and hon
     })
   MockWebSocket.responseErrorForAccounts.set("acc-1", {
     code: "rate_limit_exceeded",
-    headers: { "retry-after": "90" },
     message: "Too many requests",
     metadataHeaders: {
       "retry-after": "90",
@@ -1511,6 +1510,280 @@ test("provider Responses route isolates failed Codex WS metadata headers and hon
   } finally {
     providerResponsesHandlerDependencies.resolveProviderConfig =
       originalResolveProviderConfig
+  }
+})
+
+test("early WebSocket 429 triggers modelMappings fallback on streaming and non-streaming Codex Messages and native Copilot streaming Responses", async () => {
+  const { messageRoutes } = await import("~/routes/messages/route")
+  const {
+    UPSTREAM_MODEL_HEADER,
+    UPSTREAM_PROVIDER_HEADER,
+    executeWithModelTargetFailover,
+  } = await import("~/services/upstream-failover")
+  const { handleCompletionPayload } = await import("~/routes/messages/handler")
+  const { handleResponses } = await import("~/routes/responses/handler")
+
+  const originalMessagesResolver =
+    providerMessagesHandlerDependencies.resolveProviderConfig
+  const originalResponsesResolver =
+    providerResponsesHandlerDependencies.resolveProviderConfig
+  const originalCreateCopilotResponses =
+    responsesHandlerDependencies.createResponses
+  const originalFindEndpointModel =
+    responsesHandlerDependencies.findEndpointModel
+
+  codexResponsesDependencies.listCodexFailoverAccountIds = () =>
+    Promise.resolve(["codex-account"])
+  MockWebSocket.responseErrorForAccounts.set("codex-account", {
+    code: "rate_limit_exceeded",
+    headers: { "retry-after": "30" },
+    message: "Too many requests",
+    statusCode: 429,
+  })
+
+  const resolveTestProvider = (providerName: string) => {
+    if (providerName === "codex") {
+      return Promise.resolve({
+        apiKey: "codex-token",
+        authType: "oauth2" as const,
+        baseUrl: "https://chatgpt.example/backend-api",
+        models: { "gpt-5.4": {} },
+        name: "codex",
+        type: "openai-responses" as const,
+      })
+    }
+    if (providerName === "backup") {
+      return Promise.resolve({
+        apiKey: "sk-backup",
+        authType: "x-api-key" as const,
+        baseUrl: "https://backup.example",
+        models: {
+          "m-msg": { type: "anthropic" as const },
+          "m-resp": { type: "openai-responses" as const },
+        },
+        name: "backup",
+        type: "anthropic" as const,
+      })
+    }
+    return Promise.resolve(null)
+  }
+
+  providerMessagesHandlerDependencies.resolveProviderConfig =
+    resolveTestProvider
+  providerResponsesHandlerDependencies.resolveProviderConfig =
+    resolveTestProvider
+
+  fetchMock.mockImplementation((input: string | URL | Request) => {
+    const url =
+      typeof input === "string" ? input
+      : input instanceof URL ? input.toString()
+      : input.url
+    if (url.includes("/v1/messages")) {
+      return Promise.resolve(
+        Response.json({
+          id: "msg_backup",
+          type: "message",
+          role: "assistant",
+          model: "m-msg",
+          content: [{ type: "text", text: "from backup" }],
+          stop_reason: "end_turn",
+          stop_sequence: null,
+          usage: { input_tokens: 1, output_tokens: 1 },
+        }),
+      )
+    }
+    if (url.includes("/responses")) {
+      const sseBody =
+        'event: response.created\ndata: {"type":"response.created","response":{"id":"resp-backup","object":"response","model":"m-resp","output":[],"status":"in_progress"}}\n\n'
+        + 'event: response.completed\ndata: {"type":"response.completed","response":{"id":"resp-backup","object":"response","model":"m-resp","output":[],"status":"completed"}}\n\n'
+      return Promise.resolve(
+        new Response(sseBody, {
+          status: 200,
+          headers: { "content-type": "text/event-stream" },
+        }),
+      )
+    }
+    return Promise.resolve(new Response("unexpected", { status: 500 }))
+  })
+
+  try {
+    // 1. Streaming Codex-backed /v1/messages falls back to backup on early WS 429
+    const msgStreamTracker = new UpstreamCooldownTracker({
+      now: () => 6_000_000,
+    })
+    const msgApp = new Hono()
+    msgApp.use(traceIdMiddleware)
+    msgApp.post("/v1/messages", async (c) => {
+      const payload =
+        await c.req.json<Parameters<typeof handleCompletionPayload>[1]>()
+      const { response } = await executeWithModelTargetFailover({
+        requestedModel: payload.model,
+        targets: ["codex/gpt-5.4", "backup/m-msg"],
+        tracker: msgStreamTracker,
+        execute: (targetModel) =>
+          handleCompletionPayload(
+            c,
+            { ...structuredClone(payload), model: targetModel },
+            { skipModelMapping: true },
+          ),
+      })
+      return response
+    })
+    msgApp.route("/unused", messageRoutes)
+
+    const streamMsgRes = await msgApp.request("/v1/messages", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        model: "smart-msg",
+        max_tokens: 16,
+        stream: true,
+        messages: [{ role: "user", content: "hi" }],
+      }),
+    })
+    expect(streamMsgRes.status).toBe(200)
+    expect(streamMsgRes.headers.get(UPSTREAM_PROVIDER_HEADER)).toBe("backup")
+    expect(streamMsgRes.headers.get(UPSTREAM_MODEL_HEADER)).toBe("m-msg")
+    expect(
+      msgStreamTracker.getCooldownRemainingMs(
+        "route:smart-msg",
+        "codex/gpt-5.4",
+      ),
+    ).toBe(30_000)
+
+    // 2. Non-streaming Codex-backed /v1/messages falls back to backup on early WS 429
+    const msgJsonTracker = new UpstreamCooldownTracker({
+      now: () => 6_100_000,
+    })
+    const msgJsonApp = new Hono()
+    msgJsonApp.use(traceIdMiddleware)
+    msgJsonApp.post("/v1/messages", async (c) => {
+      const payload =
+        await c.req.json<Parameters<typeof handleCompletionPayload>[1]>()
+      const { response } = await executeWithModelTargetFailover({
+        requestedModel: payload.model,
+        targets: ["codex/gpt-5.4", "backup/m-msg"],
+        tracker: msgJsonTracker,
+        execute: (targetModel) =>
+          handleCompletionPayload(
+            c,
+            { ...structuredClone(payload), model: targetModel },
+            { skipModelMapping: true },
+          ),
+      })
+      return response
+    })
+
+    const jsonMsgRes = await msgJsonApp.request("/v1/messages", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        model: "smart-msg-json",
+        max_tokens: 16,
+        stream: false,
+        messages: [{ role: "user", content: "hi" }],
+      }),
+    })
+    expect(jsonMsgRes.status).toBe(200)
+    expect(jsonMsgRes.headers.get(UPSTREAM_PROVIDER_HEADER)).toBe("backup")
+    expect(jsonMsgRes.headers.get(UPSTREAM_MODEL_HEADER)).toBe("m-msg")
+    expect(
+      msgJsonTracker.getCooldownRemainingMs(
+        "route:smart-msg-json",
+        "codex/gpt-5.4",
+      ),
+    ).toBe(30_000)
+
+    // 3. Native Copilot streaming /v1/responses falls back to backup on early WS 429
+    responsesHandlerDependencies.findEndpointModel = () => ({
+      capabilities: {
+        family: "gpt",
+        limits: {},
+        object: "model_capabilities",
+        supports: {},
+        tokenizer: "o200k_base",
+        type: "chat",
+      },
+      id: "gpt-5.4",
+      model_picker_enabled: true,
+      name: "GPT-5.4",
+      object: "model",
+      preview: false,
+      supported_endpoints: ["/responses"],
+      vendor: "openai",
+      version: "1",
+    })
+    responsesHandlerDependencies.createResponses = () =>
+      Promise.resolve(
+        (async function* () {
+          await Promise.resolve()
+          yield {
+            event: "error",
+            data: JSON.stringify({
+              type: "error",
+              code: "rate_limit_exceeded",
+              message: "Copilot rate limited",
+              param: null,
+              sequence_number: 0,
+              status_code: 429,
+              headers: { "retry-after": "45" },
+              error: {
+                code: "rate_limit_exceeded",
+                message: "Copilot rate limited",
+              },
+            }),
+          }
+        })(),
+      )
+
+    const { upstreamCooldownTracker: globalTracker } = await import(
+      "~/lib/providers/upstream-cooldown"
+    )
+    globalTracker.clear()
+    const respApp = new Hono()
+    respApp.use(traceIdMiddleware)
+    respApp.post("/v1/responses", async (c) => {
+      const originalResolveTargets =
+        responsesHandlerDependencies.resolveMappedModelTargets
+      responsesHandlerDependencies.resolveMappedModelTargets = () => [
+        "gpt-5.4",
+        "backup/m-resp",
+      ]
+      try {
+        return await handleResponses(c)
+      } finally {
+        responsesHandlerDependencies.resolveMappedModelTargets =
+          originalResolveTargets
+      }
+    })
+
+    const copilotFallbackRes = await respApp.request("/v1/responses", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        model: "smart-resp",
+        input: "hi",
+        stream: true,
+      }),
+    })
+    expect(copilotFallbackRes.status).toBe(200)
+    expect(copilotFallbackRes.headers.get(UPSTREAM_PROVIDER_HEADER)).toBe(
+      "backup",
+    )
+    expect(copilotFallbackRes.headers.get(UPSTREAM_MODEL_HEADER)).toBe("m-resp")
+    expect(await copilotFallbackRes.text()).toContain("resp-backup")
+    expect(
+      globalTracker.getCooldownRemainingMs("route:smart-resp", "gpt-5.4"),
+    ).toBeGreaterThan(30_000)
+    globalTracker.clear()
+  } finally {
+    providerMessagesHandlerDependencies.resolveProviderConfig =
+      originalMessagesResolver
+    providerResponsesHandlerDependencies.resolveProviderConfig =
+      originalResponsesResolver
+    responsesHandlerDependencies.createResponses =
+      originalCreateCopilotResponses
+    responsesHandlerDependencies.findEndpointModel = originalFindEndpointModel
   }
 })
 

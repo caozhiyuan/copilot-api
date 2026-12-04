@@ -11,10 +11,136 @@ import {
   type FailoverCandidate,
   type UpstreamCooldownTracker,
 } from "~/lib/providers/upstream-cooldown"
+import type {
+  ResponseErrorEvent,
+  ResponseStreamEvent,
+} from "~/lib/types/responses"
 
 export const DEFAULT_MAX_FAILOVER_ATTEMPTS = 3
 export const UPSTREAM_PROVIDER_HEADER = "X-Upstream-Provider"
 export const UPSTREAM_MODEL_HEADER = "X-Upstream-Model"
+
+export interface EarlyStreamHttpError {
+  error?: ResponseErrorEvent["error"]
+  headers: Headers
+  message: string
+  statusCode: number
+}
+
+export function extractEarlyStreamHttpError(
+  event: ResponseStreamEvent | null | undefined,
+): EarlyStreamHttpError | null {
+  if (event?.type !== "error") {
+    return null
+  }
+
+  const rawEvent = event as ResponseErrorEvent & {
+    status?: unknown
+    error?: ResponseErrorEvent["error"] & {
+      status?: unknown
+      status_code?: unknown
+    }
+  }
+  const rawStatus =
+    typeof rawEvent.status_code === "number" ? rawEvent.status_code
+    : typeof rawEvent.status === "number" ? rawEvent.status
+    : typeof rawEvent.error?.status_code === "number" ?
+      rawEvent.error.status_code
+    : typeof rawEvent.error?.status === "number" ? rawEvent.error.status
+    : undefined
+
+  const message =
+    (typeof rawEvent.error?.message === "string" && rawEvent.error.message)
+    || (typeof rawEvent.message === "string" && rawEvent.message)
+    || "Upstream stream error"
+  const code =
+    typeof rawEvent.error?.code === "string" ? rawEvent.error.code
+    : typeof rawEvent.code === "string" ? rawEvent.code
+    : ""
+  const errorType =
+    typeof rawEvent.error?.type === "string" ? rawEvent.error.type : ""
+  const codeAndType = `${code} ${errorType}`.toLowerCase()
+
+  let statusCode: number | undefined
+  if (rawStatus !== undefined && rawStatus >= 400 && rawStatus <= 599) {
+    statusCode = rawStatus
+  } else if (
+    codeAndType.includes("rate_limit")
+    || codeAndType.includes("usage_limit")
+    || codeAndType.includes("insufficient_quota")
+  ) {
+    statusCode = 429
+  } else if (
+    codeAndType.includes("invalid_api_key")
+    || codeAndType.includes("token_expired")
+    || codeAndType.includes("authentication")
+  ) {
+    statusCode = 401
+  } else if (
+    codeAndType.includes("server_error")
+    || codeAndType.includes("overloaded")
+  ) {
+    statusCode = 503
+  } else if (
+    (message.startsWith("Failed to create ") && message.includes("websocket"))
+    || message.startsWith("Responses websocket did not open within ")
+  ) {
+    statusCode = 502
+  }
+
+  if (statusCode === undefined) {
+    return null
+  }
+
+  const headers = new Headers()
+  if (rawEvent.headers && typeof rawEvent.headers === "object") {
+    for (const [name, value] of Object.entries(rawEvent.headers)) {
+      if (typeof value === "string") {
+        try {
+          headers.set(name, value)
+        } catch {
+          // Ignore invalid header entries.
+        }
+      }
+    }
+  }
+
+  return {
+    error: rawEvent.error,
+    headers,
+    message,
+    statusCode,
+  }
+}
+
+export function toEarlyStreamHttpError(
+  event: ResponseStreamEvent | null | undefined,
+  fallbackMessage?: string,
+): HTTPError | null {
+  const earlyError = extractEarlyStreamHttpError(event)
+  if (!earlyError) {
+    return null
+  }
+  const message =
+    earlyError.message || fallbackMessage || "Upstream stream error"
+  const headers = new Headers(earlyError.headers)
+  headers.set("content-type", "application/json; charset=UTF-8")
+  return new HTTPError(
+    message,
+    new Response(
+      JSON.stringify({
+        error: {
+          message,
+          ...earlyError.error,
+        },
+      }),
+      {
+        status: earlyError.statusCode,
+        headers,
+      },
+    ),
+  )
+}
 
 function cancelHttpErrorBody(error: unknown): void {
   const httpError =
