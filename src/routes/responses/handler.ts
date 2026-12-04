@@ -92,6 +92,7 @@ export const handleResponses = async (c: Context) => {
     responsesHandlerDependencies.resolveMappedModel !== resolveMappedModel ?
       [responsesHandlerDependencies.resolveMappedModel(requestedModel)]
     : responsesHandlerDependencies.resolveMappedModelTargets(requestedModel)
+  const hasFallbackTargets = targets.length > 1
   const { response } = await executeWithModelTargetFailover({
     requestedModel,
     targets,
@@ -99,10 +100,11 @@ export const handleResponses = async (c: Context) => {
     execute: (targetModel) =>
       handleResponsesForTarget(
         c,
-        targets.length > 1 ?
+        hasFallbackTargets ?
           { ...structuredClone(originalPayload), model: targetModel }
         : { ...originalPayload, model: targetModel },
         requestedModel,
+        hasFallbackTargets,
       ),
   })
   return response
@@ -112,6 +114,7 @@ const handleResponsesForTarget = async (
   c: Context,
   payload: ResponsesPayload,
   requestedModel: string,
+  hasFallbackTargets = false,
 ): Promise<Response> => {
   if (payload.model !== requestedModel) {
     consola.debug(
@@ -324,6 +327,10 @@ const handleResponsesForTarget = async (
 
   if (isStreamingRequested(payload) && isResponsesStream(response)) {
     logger.debug("Forwarding native Responses stream")
+    const shouldPeekEarlyWebSocketError =
+      !imageLimitMessage
+      && hasFallbackTargets
+      && responsesTransport === "websocket"
     const iterator = response[Symbol.asyncIterator]()
     type StreamChunk =
       Awaited<ReturnType<typeof iterator.next>> extends (
@@ -337,7 +344,7 @@ const handleResponsesForTarget = async (
     }> = []
     let iteratorDone = false
 
-    if (!imageLimitMessage) {
+    if (shouldPeekEarlyWebSocketError) {
       while (true) {
         const nextResult = await iterator.next()
         if (nextResult.done) {
@@ -362,7 +369,7 @@ const handleResponsesForTarget = async (
         }
         if (!parsedEvent) {
           prefetchedChunks.push({ chunk, parsedEvent })
-          continue
+          break
         }
         if (parsedEvent.type === "error") {
           const earlyError = extractEarlyStreamHttpError(parsedEvent)
@@ -385,6 +392,15 @@ const handleResponsesForTarget = async (
               },
             )
           }
+          prefetchedChunks.push({ chunk, parsedEvent })
+          break
+        }
+        if (
+          typeof parsedEvent.type === "string"
+          && !parsedEvent.type.startsWith("response.")
+        ) {
+          prefetchedChunks.push({ chunk, parsedEvent })
+          continue
         }
         prefetchedChunks.push({ chunk, parsedEvent })
         break

@@ -46,7 +46,10 @@ import {
   compactInputByLatestCompaction,
 } from "~/routes/responses/utils"
 import { getModels as getCodexModels } from "~/services/codex/get-models"
-import { forwardCodexResponses } from "~/services/codex/create-responses"
+import {
+  forwardCodexResponses,
+  resolveCodexResponsesTransport,
+} from "~/services/codex/create-responses"
 import { forwardProviderResponses } from "~/services/providers/provider-proxy"
 import { createResponsesHttpEventStream } from "~/services/responses-http"
 import { createResponsesSafeStream } from "~/services/responses-websocket-helpers"
@@ -175,6 +178,7 @@ export const handleOpenAIResponsesProviderMessages = async (
   c: Context,
   options: {
     forwardStructuredOutput?: boolean
+    hasFallbackTargets?: boolean
     modelConfig: ModelConfig | undefined
     payload: AnthropicMessagesPayload
     provider: string
@@ -184,6 +188,7 @@ export const handleOpenAIResponsesProviderMessages = async (
 ): Promise<Response> => {
   const {
     forwardStructuredOutput,
+    hasFallbackTargets,
     modelConfig,
     payload,
     provider,
@@ -230,6 +235,7 @@ export const handleOpenAIResponsesProviderMessages = async (
   })
 
   if (providerConfig.name === "codex") {
+    const codexTransport = resolveCodexResponsesTransport()
     const upstreamResponse = await forwardCodexResponses(
       responsesPayload,
       c.req.raw.headers,
@@ -243,6 +249,9 @@ export const handleOpenAIResponsesProviderMessages = async (
           c,
           modelConfig,
           payload,
+          peekEarlyWebSocketError: Boolean(
+            hasFallbackTargets && codexTransport === "websocket",
+          ),
           pricingCurrency: providerConfig.pricingCurrency,
           provider,
           providerConfig,
@@ -319,13 +328,18 @@ export const handleOpenAIResponsesProviderMessages = async (
   })
 }
 
-const replayResponsesStream = async function* <T>(
-  prefetched: Array<T>,
-  iterator: AsyncIterator<T>,
+interface PrefetchedProviderStreamChunk {
+  chunk: { data?: string; event?: string }
+  parsed?: ResponseStreamEvent | null
+}
+
+const replayResponsesStream = async function* (
+  prefetched: Array<PrefetchedProviderStreamChunk>,
+  iterator: AsyncIterator<{ data?: string; event?: string }>,
   iteratorDone: boolean,
-): AsyncGenerator<T, void, unknown> {
-  for (const chunk of prefetched) {
-    yield chunk
+): AsyncGenerator<PrefetchedProviderStreamChunk, void, unknown> {
+  for (const entry of prefetched) {
+    yield entry
   }
   if (iteratorDone) {
     return
@@ -335,7 +349,15 @@ const replayResponsesStream = async function* <T>(
     if (nextResult.done) {
       return
     }
-    yield nextResult.value
+    yield { chunk: nextResult.value }
+  }
+}
+
+const wrapResponsesStreamEntries = async function* (
+  source: AsyncIterable<{ data?: string; event?: string }>,
+): AsyncGenerator<PrefetchedProviderStreamChunk, void, unknown> {
+  for await (const chunk of source) {
+    yield { chunk }
   }
 }
 
@@ -343,6 +365,7 @@ export const streamResponsesProviderMessages = async ({
   c,
   modelConfig,
   payload,
+  peekEarlyWebSocketError = false,
   pricingCurrency,
   provider,
   providerConfig,
@@ -352,6 +375,7 @@ export const streamResponsesProviderMessages = async ({
   c: Context
   modelConfig: ModelConfig | undefined
   payload: AnthropicMessagesPayload
+  peekEarlyWebSocketError?: boolean
   pricingCurrency: string | undefined
   provider: string
   providerConfig: ResolvedProviderConfig
@@ -361,63 +385,93 @@ export const streamResponsesProviderMessages = async ({
   logger.debug("provider.messages.responses.streaming", {
     provider,
   })
-  const iterator = upstreamResponse[Symbol.asyncIterator]()
-  const prefetchedChunks: Array<{ data?: string; event?: string }> = []
-  let iteratorDone = false
+  let streamEntries: AsyncIterable<PrefetchedProviderStreamChunk> =
+    wrapResponsesStreamEntries(upstreamResponse)
+  let peekIterator: AsyncIterator<{ data?: string; event?: string }> | undefined
 
-  while (true) {
-    const nextResult = await iterator.next()
-    if (nextResult.done) {
-      iteratorDone = true
-      break
-    }
-    const chunk = nextResult.value
-    if (chunk.event === "ping" || !chunk.data || chunk.data === "[DONE]") {
-      prefetchedChunks.push(chunk)
-      if (chunk.data === "[DONE]") {
+  if (peekEarlyWebSocketError) {
+    const iterator = upstreamResponse[Symbol.asyncIterator]()
+    peekIterator = iterator
+    const prefetchedChunks: Array<PrefetchedProviderStreamChunk> = []
+    let iteratorDone = false
+
+    try {
+      while (true) {
+        const nextResult = await iterator.next()
+        if (nextResult.done) {
+          iteratorDone = true
+          break
+        }
+        const chunk = nextResult.value
+        if (chunk.event === "ping" || !chunk.data || chunk.data === "[DONE]") {
+          prefetchedChunks.push({ chunk })
+          if (chunk.data === "[DONE]") {
+            break
+          }
+          continue
+        }
+
+        const parsed = parseResponsesProviderStreamChunk(
+          chunk.data,
+          providerConfig,
+        )
+        if (!parsed) {
+          continue
+        }
+
+        if (parsed.type === "error") {
+          const earlyError = extractEarlyStreamHttpError(parsed)
+          if (earlyError) {
+            await iterator.return?.()
+            const headers = buildForwardedProviderResponseHeaders(
+              earlyError.headers,
+            )
+            headers.set("content-type", "application/json; charset=UTF-8")
+            const errorType =
+              earlyError.statusCode === 429 ? "rate_limit_error"
+              : earlyError.statusCode === 401 ? "authentication_error"
+              : earlyError.statusCode === 403 ? "permission_error"
+              : earlyError.statusCode >= 500 ? "api_error"
+              : "invalid_request_error"
+            return new Response(
+              JSON.stringify({
+                type: "error",
+                error: {
+                  type: errorType,
+                  message: earlyError.message,
+                },
+              }),
+              {
+                status: earlyError.statusCode,
+                headers,
+              },
+            )
+          }
+          prefetchedChunks.push({ chunk, parsed })
+          break
+        }
+
+        if (
+          typeof parsed.type === "string"
+          && !parsed.type.startsWith("response.")
+        ) {
+          // Informational event (e.g., codex.rate_limits) already processed; keep peeking.
+          continue
+        }
+
+        prefetchedChunks.push({ chunk, parsed })
         break
       }
-      continue
+    } catch (error) {
+      await iterator.return?.()
+      throw error
     }
 
-    const parsed = parseResponsesProviderStreamChunk(chunk.data, providerConfig)
-    if (!parsed) {
-      // Informational event (e.g., codex.rate_limits) already processed; keep peeking.
-      continue
-    }
-
-    if (parsed.type === "error") {
-      const earlyError = extractEarlyStreamHttpError(parsed)
-      if (earlyError) {
-        await iterator.return?.()
-        const headers = buildForwardedProviderResponseHeaders(
-          earlyError.headers,
-        )
-        headers.set("content-type", "application/json; charset=UTF-8")
-        const errorType =
-          earlyError.statusCode === 429 ? "rate_limit_error"
-          : earlyError.statusCode === 401 ? "authentication_error"
-          : earlyError.statusCode === 403 ? "permission_error"
-          : earlyError.statusCode >= 500 ? "api_error"
-          : "invalid_request_error"
-        return new Response(
-          JSON.stringify({
-            type: "error",
-            error: {
-              type: errorType,
-              message: earlyError.message,
-            },
-          }),
-          {
-            status: earlyError.statusCode,
-            headers,
-          },
-        )
-      }
-    }
-
-    prefetchedChunks.push(chunk)
-    break
+    streamEntries = replayResponsesStream(
+      prefetchedChunks,
+      iterator,
+      iteratorDone,
+    )
   }
 
   const recordUsage = createProviderMessagesUsageRecorder(
@@ -438,11 +492,7 @@ export const streamResponsesProviderMessages = async ({
     let streamErrorMessage: string | undefined
 
     try {
-      for await (const chunk of replayResponsesStream(
-        prefetchedChunks,
-        iterator,
-        iteratorDone,
-      )) {
+      for await (const { chunk, parsed: predecoded } of streamEntries) {
         logger.debug(
           "provider.messages.responses.raw_stream_event:",
           chunk.data,
@@ -463,10 +513,10 @@ export const streamResponsesProviderMessages = async ({
           continue
         }
 
-        const parsed = parseResponsesProviderStreamChunk(
-          chunk.data,
-          providerConfig,
-        )
+        const parsed =
+          predecoded !== undefined ? predecoded : (
+            parseResponsesProviderStreamChunk(chunk.data, providerConfig)
+          )
         recordResponsesFirstToken(parsed)
         if (!parsed) {
           continue
@@ -501,7 +551,7 @@ export const streamResponsesProviderMessages = async ({
           : String(error)
       }
     } finally {
-      await iterator.return?.()
+      await peekIterator?.return?.()
       if (!streamState.messageCompleted && !c.req.raw.signal.aborted) {
         const errorEvent = buildErrorEvent(
           streamErrorMessage

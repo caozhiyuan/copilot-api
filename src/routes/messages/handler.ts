@@ -82,6 +82,7 @@ export async function handleCompletion(c: Context) {
 export interface CompletionPayloadOptions {
   compactType?: ReturnType<typeof getCompactType>
   forwardStructuredOutput?: boolean
+  hasFallbackTargets?: boolean
   isClaudeAutoModel?: boolean
   omitTrailingThinkingSignature?: boolean
   skipClaudeAutoModel?: boolean
@@ -165,6 +166,7 @@ export async function handleCompletionPayload(
             { ...structuredClone(anthropicPayload), model: targetModel },
             {
               ...dispatchOptions,
+              hasFallbackTargets: true,
               isClaudeAutoModel,
               skipClaudeAutoModel: true,
               skipModelMapping: true,
@@ -197,6 +199,7 @@ export async function handleCompletionPayload(
       payload: anthropicPayload,
       provider: providerModelAlias.provider,
       forwardStructuredOutput: dispatchOptions.forwardStructuredOutput,
+      hasFallbackTargets: dispatchOptions.hasFallbackTargets,
       omitTrailingThinkingSignature:
         dispatchOptions.omitTrailingThinkingSignature,
       usageEndpoint: dispatchOptions.usageEndpoint,

@@ -67,7 +67,7 @@ import consola from "consola"
 export { CODEX_API_BASE_URL }
 
 const CODEX_RESPONSE_METADATA_EVENT = "codex.response.metadata"
-const RESPONSE_CREATED_EVENT = "response.created"
+const RESPONSE_EVENT_PREFIX = "response."
 const CODEX_USER_AGENT_VERSION_PATTERN =
   /\bcodex(?:[-_ ][a-z0-9]+)*\/(\d+\.\d+\.\d+)(?:-[a-z0-9.-]+)?(?:\+[a-z0-9.-]+)?(?=$|[\s;)])/iu
 const CODEX_RESPONSES_LITE_HEADER = "x-openai-internal-codex-responses-lite"
@@ -417,7 +417,7 @@ function buildHeadersFromRecord(record: unknown): Headers | undefined {
 function classifyCodexWebSocketErrorChunk(
   chunk: ResponsesStreamChunk,
 ): { failure: UpstreamFailure; isOpenError: boolean } | null {
-  if (chunk.event !== "error") return null
+  if (getCodexStreamChunkEventType(chunk) !== "error") return null
   const parsed = readResponsesStreamEvent(chunk) as {
     headers?: unknown
     status?: unknown
@@ -854,7 +854,10 @@ function attachHeadersToErrorChunk(
   chunk: ResponsesStreamChunk,
   bufferedHeaders: Array<Headers>,
 ): ResponsesStreamChunk {
-  if (bufferedHeaders.length === 0 || chunk.event !== "error") {
+  if (
+    bufferedHeaders.length === 0
+    || getCodexStreamChunkEventType(chunk) !== "error"
+  ) {
     return chunk
   }
   const parsed = readResponsesStreamEvent(chunk)
@@ -1007,12 +1010,15 @@ const createFailoverCodexWebSocketStream = async function* (
       auth,
     )
 
-    let emittedNonError = false
+    let responseStarted = false
     let retryNextAccount = false
     let lastErrorChunk: ResponsesStreamChunk | undefined
+    const pendingPreResponseChunks: Array<ResponsesStreamChunk> = []
 
     for await (const chunk of wsStream) {
-      if (!emittedNonError && chunk.event === "error") {
+      const eventType = getCodexStreamChunkEventType(chunk)
+      if (!responseStarted && eventType === "error") {
+        pendingPreResponseChunks.length = 0
         const enrichedChunk = attachHeadersToErrorChunk(chunk, bufferedHeaders)
         const classified = classifyCodexWebSocketErrorChunk(enrichedChunk)
         if (classified && !options.clientSignal?.aborted) {
@@ -1097,11 +1103,16 @@ const createFailoverCodexWebSocketStream = async function* (
         }
 
         yield enrichedChunk
-        continue
+        return
       }
 
-      if (!emittedNonError && chunk.event !== "error") {
-        emittedNonError = true
+      if (!responseStarted) {
+        if (!isCodexResponseStartedChunk(chunk)) {
+          pendingPreResponseChunks.push(chunk)
+          continue
+        }
+
+        responseStarted = true
         for (const headers of bufferedHeaders) {
           options.onResponseHeaders?.(headers)
         }
@@ -1113,6 +1124,10 @@ const createFailoverCodexWebSocketStream = async function* (
             options.sessionId,
           )
         }
+        for (const pendingChunk of pendingPreResponseChunks) {
+          yield pendingChunk
+        }
+        pendingPreResponseChunks.length = 0
       }
       yield chunk
     }
@@ -1122,9 +1137,42 @@ const createFailoverCodexWebSocketStream = async function* (
     }
     if (lastErrorChunk) {
       yield lastErrorChunk
+      return
+    }
+    if (!responseStarted && pendingPreResponseChunks.length > 0) {
+      for (const headers of bufferedHeaders) {
+        options.onResponseHeaders?.(headers)
+      }
+      bufferedHeaders.length = 0
+      for (const pendingChunk of pendingPreResponseChunks) {
+        yield pendingChunk
+      }
     }
     return
   }
+}
+
+function getCodexStreamChunkEventType(
+  chunk: ResponsesStreamChunk,
+): string | undefined {
+  if (typeof chunk.event === "string" && chunk.event.length > 0) {
+    return chunk.event
+  }
+  try {
+    const parsed = readResponsesStreamEvent(chunk) as {
+      type?: unknown
+    } | null
+    return typeof parsed?.type === "string" ? parsed.type : undefined
+  } catch {
+    return undefined
+  }
+}
+
+function isCodexResponseStartedChunk(chunk: ResponsesStreamChunk): boolean {
+  const eventType = getCodexStreamChunkEventType(chunk)
+  return (
+    typeof eventType === "string" && eventType.startsWith(RESPONSE_EVENT_PREFIX)
+  )
 }
 
 const createCodexResponsesWebSocketStream = (
@@ -1183,7 +1231,13 @@ const filterCodexResponsesWebSocketMetadata = async function* (
     }
 
     if (!responseStarted) {
-      if (chunk.event !== RESPONSE_CREATED_EVENT) {
+      const eventType = getCodexStreamChunkEventType(chunk)
+      if (eventType === "error") {
+        pendingChunks.length = 0
+        yield chunk
+        return
+      }
+      if (!isCodexResponseStartedChunk(chunk)) {
         pendingChunks.push(chunk)
         continue
       }
