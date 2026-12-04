@@ -949,10 +949,22 @@ export function translateGoogleToMessages(
     }
 
     const normalizedParts = content.parts.map(normalizeGooglePart)
+    let userParts = normalizedParts
 
     if (content.role === "model") {
-      pendingModelContents.push(normalizedParts)
-      continue
+      const firstFunctionResponseIndex = normalizedParts.findIndex((part) =>
+        Boolean(part.functionResponse),
+      )
+      if (firstFunctionResponseIndex === -1) {
+        pendingModelContents.push(normalizedParts)
+        continue
+      }
+      if (firstFunctionResponseIndex > 0) {
+        pendingModelContents.push(
+          normalizedParts.slice(0, firstFunctionResponseIndex),
+        )
+      }
+      userParts = normalizedParts.slice(firstFunctionResponseIndex)
     }
 
     flushPendingModelParts()
@@ -960,7 +972,7 @@ export function translateGoogleToMessages(
     const toolResults: Array<AnthropicToolResultBlock> = []
     const userBlocks: Array<AnthropicUserContentBlock> = []
 
-    for (const part of normalizedParts) {
+    for (const part of userParts) {
       if (part.functionResponse) {
         const resp = part.functionResponse
         const queue = pendingCallIdsByName.get(resp.name)

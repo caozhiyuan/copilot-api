@@ -748,6 +748,201 @@ describe("translateGoogleToMessages", () => {
       ),
     ).toThrow(GoogleMessagesTranslationError)
   })
+
+  test("translates functionResponse parts sent under role 'model' (Antigravity CLI Gemini API key mode)", () => {
+    const sig = Buffer.from("sig-run-cmd").toString("base64")
+    const request: GoogleGenerateContentRequest = {
+      contents: [
+        { role: "user", parts: [{ text: "Run two shell commands" }] },
+        {
+          role: "model",
+          parts: [
+            {
+              thoughtSignature: sig,
+              functionCall: {
+                id: "call_1",
+                name: "run_command",
+                args: { command: "echo STEP_1" },
+              },
+            },
+            {
+              functionCall: {
+                id: "call_2",
+                name: "run_command",
+                args: { command: "echo STEP_2" },
+              },
+            },
+          ],
+        },
+        {
+          role: "model",
+          parts: [
+            {
+              functionResponse: {
+                id: "call_1",
+                name: "run_command",
+                response: { output: "STEP_1" },
+              },
+            },
+            {
+              functionResponse: {
+                id: "call_2",
+                name: "run_command",
+                response: { output: "STEP_2" },
+              },
+            },
+          ],
+        },
+        {
+          role: "model",
+          parts: [
+            {
+              functionCall: {
+                id: "call_3",
+                name: "run_command",
+                args: { command: "echo STEP_3" },
+              },
+            },
+          ],
+        },
+        {
+          role: "model",
+          parts: [
+            {
+              functionResponse: {
+                id: "call_3",
+                name: "run_command",
+                response: { output: "STEP_3" },
+              },
+            },
+          ],
+        },
+      ],
+    }
+
+    const translated = translateGoogleToMessages(request, {
+      model: "gemini-4-neon",
+      stream: true,
+    })
+
+    expect(translated.messages).toEqual([
+      {
+        role: "user",
+        content: [{ type: "text", text: "Run two shell commands" }],
+      },
+      {
+        role: "assistant",
+        content: [
+          { type: "thinking", thinking: "", signature: sig },
+          {
+            type: "tool_use",
+            id: "call_1",
+            name: "run_command",
+            input: { command: "echo STEP_1" },
+          },
+          {
+            type: "tool_use",
+            id: "call_2",
+            name: "run_command",
+            input: { command: "echo STEP_2" },
+          },
+        ],
+      },
+      {
+        role: "user",
+        content: [
+          {
+            type: "tool_result",
+            tool_use_id: "call_1",
+            content: "STEP_1",
+          },
+          {
+            type: "tool_result",
+            tool_use_id: "call_2",
+            content: "STEP_2",
+          },
+        ],
+      },
+      {
+        role: "assistant",
+        content: [
+          {
+            type: "tool_use",
+            id: "call_3",
+            name: "run_command",
+            input: { command: "echo STEP_3" },
+          },
+        ],
+      },
+      {
+        role: "user",
+        content: [
+          {
+            type: "tool_result",
+            tool_use_id: "call_3",
+            content: "STEP_3",
+          },
+        ],
+      },
+    ])
+  })
+
+  test("splits leading model parts from functionResponse within the same role 'model' content", () => {
+    const request: GoogleGenerateContentRequest = {
+      contents: [
+        { role: "user", parts: [{ text: "Check status" }] },
+        {
+          role: "model",
+          parts: [
+            { text: "Running status check." },
+            {
+              functionCall: {
+                name: "check_status",
+                args: {},
+              },
+            },
+            {
+              functionResponse: {
+                name: "check_status",
+                response: { output: "ok" },
+              },
+            },
+          ],
+        },
+      ],
+    }
+
+    const translated = translateGoogleToMessages(request, {
+      model: "gemini-4-neon",
+      stream: false,
+    })
+
+    expect(translated.messages).toEqual([
+      { role: "user", content: [{ type: "text", text: "Check status" }] },
+      {
+        role: "assistant",
+        content: [
+          { type: "text", text: "Running status check." },
+          {
+            type: "tool_use",
+            id: "call_google_1",
+            name: "check_status",
+            input: {},
+          },
+        ],
+      },
+      {
+        role: "user",
+        content: [
+          {
+            type: "tool_result",
+            tool_use_id: "call_google_1",
+            content: "ok",
+          },
+        ],
+      },
+    ])
+  })
 })
 
 describe("translateAnthropicResponseToGoogle", () => {
