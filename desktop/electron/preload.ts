@@ -96,7 +96,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
     ipcRenderer.invoke('config:get-provider-model-options'),
   saveProviderManagementConfig: (input: unknown) =>
     ipcRenderer.invoke('config:save-provider-management', input),
-  saveModelMappings: (modelMappings: Record<string, string>) =>
+  saveModelMappings: (modelMappings: Record<string, string | string[]>) =>
     ipcRenderer.invoke('config:save-model-mappings', modelMappings),
 
   openUrl: (url: string) => ipcRenderer.invoke('shell:open-url', url),

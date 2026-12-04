@@ -110,12 +110,19 @@ function resolveInputAuthType(
   throw new Error('No provider auth type selected')
 }
 
-function normalizeRequiredApiKey(apiKey: string): string {
-  const normalizedApiKey = apiKey.trim()
-  if (!normalizedApiKey) {
+function normalizeRequiredApiKeys(apiKey: string): string[] {
+  const keys: string[] = []
+  const seen = new Set<string>()
+  for (const line of apiKey.split(/\r?\n/u)) {
+    const trimmed = line.trim()
+    if (!trimmed || seen.has(trimmed)) continue
+    seen.add(trimmed)
+    keys.push(trimmed)
+  }
+  if (keys.length === 0) {
     throw new Error('apiKey must be a non-empty string')
   }
-  return normalizedApiKey
+  return keys
 }
 
 function normalizeRequiredBaseUrl(baseUrl: string): string {
@@ -136,7 +143,7 @@ function normalizeProviderType(type: string): ProviderType {
 function buildProviderConfig(
   existingProviderConfig: ProviderConfig,
   options: {
-    apiKey: string
+    apiKeys: string[]
     authType?: ProviderAuthType
     baseUrl: string
     pricingCurrency?: string
@@ -151,7 +158,8 @@ function buildProviderConfig(
     ...(options.modelsDevProviderId ?
       { modelsDevProviderId: options.modelsDevProviderId }
     : {}),
-    apiKey: options.apiKey,
+    apiKey: options.apiKeys[0],
+    ...(options.apiKeys.length > 1 ? { apiKeys: options.apiKeys } : {}),
     ...(options.authType ? { authType: options.authType } : {}),
     pricingCurrency:
       options.pricingCurrency ?? existingProviderConfig.pricingCurrency,
@@ -237,7 +245,7 @@ export function configureDesktopProvider(
     writeProviderConfig(
       providerName,
       buildProviderConfig(existingProviderConfig, {
-        apiKey: normalizeRequiredApiKey(input.apiKey),
+        apiKeys: normalizeRequiredApiKeys(input.apiKey),
         authType,
         baseUrl: normalizeRequiredBaseUrl(input.baseUrl),
         modelsDevProviderId: input.modelsDevProviderId,
@@ -265,7 +273,7 @@ export function configureDesktopProvider(
   writeProviderConfig(
     input.provider,
     buildProviderConfig(existingProviderConfig, {
-      apiKey: normalizeRequiredApiKey(input.apiKey),
+      apiKeys: normalizeRequiredApiKeys(input.apiKey),
       baseUrl,
       pricingCurrency: quickProviderConfig.pricingCurrency,
       type,

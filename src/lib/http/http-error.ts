@@ -1,9 +1,15 @@
 export class HTTPError extends Error {
   response: Response
+  readonly isLocalGatewayError: boolean
 
-  constructor(message: string, response: Response) {
+  constructor(
+    message: string,
+    response: Response,
+    options?: { local?: boolean },
+  ) {
     super(message)
     this.response = response
+    this.isLocalGatewayError = options?.local === true
   }
 }
 

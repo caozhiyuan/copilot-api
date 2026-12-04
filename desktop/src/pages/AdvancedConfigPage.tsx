@@ -86,7 +86,10 @@ function mappingRows(
   return modelMappingsToRows(
     Object.fromEntries(
       Object.entries(value).filter(
-        (entry): entry is [string, string] => typeof entry[1] === 'string',
+        (entry): entry is [string, string | string[]] =>
+          typeof entry[1] === 'string'
+          || (Array.isArray(entry[1])
+            && entry[1].every((item) => typeof item === 'string')),
       ),
     ),
   )

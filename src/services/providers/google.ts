@@ -10,6 +10,7 @@ import type {
 } from "~/lib/types/google"
 import { setPluginRequestActualModel } from "~/lib/http/request-context"
 import { fetchUpstreamWithLifecycle } from "~/services/upstream-http"
+import { executeWithProviderKeyFailover } from "~/services/upstream-failover"
 
 import {
   applyOpencodeSessionHeader,
@@ -32,22 +33,35 @@ export async function forwardGoogleGenerateContent(
     resolveProviderEndpointUrl(provider, `models/${modelId}:${method}`),
   )
   if (options.stream) url.searchParams.set("alt", "sse")
-  const headers = buildProviderUpstreamHeaders(provider, requestHeaders)
-  applyOpencodeSessionHeader(provider, headers, options.sessionId)
-  headers.accept = options.stream ? "text/event-stream" : "application/json"
   const transport = getUpstreamTransportConfig()
   setPluginRequestActualModel(upstreamModel, provider)
-  return await fetchUpstreamWithLifecycle(
-    url,
-    {
-      method: "POST",
-      headers,
-      body: JSON.stringify(payload),
+  const body = JSON.stringify(payload)
+  return await executeWithProviderKeyFailover(
+    provider,
+    async (attemptProvider) => {
+      const headers = buildProviderUpstreamHeaders(
+        attemptProvider,
+        requestHeaders,
+      )
+      applyOpencodeSessionHeader(attemptProvider, headers, options.sessionId)
+      headers.accept = options.stream ? "text/event-stream" : "application/json"
+      return await fetchUpstreamWithLifecycle(
+        url,
+        {
+          method: "POST",
+          headers,
+          body,
+        },
+        {
+          clientSignal: options.clientSignal,
+          headersTimeoutMs: transport.headersTimeoutMs,
+          streamInactivityTimeoutMs: transport.streamInactivityTimeoutMs,
+        },
+      )
     },
     {
       clientSignal: options.clientSignal,
-      headersTimeoutMs: transport.headersTimeoutMs,
-      streamInactivityTimeoutMs: transport.streamInactivityTimeoutMs,
+      sessionId: options.sessionId,
     },
   )
 }

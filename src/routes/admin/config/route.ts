@@ -16,7 +16,10 @@ import { PATHS } from "~/lib/storage/paths"
 export const configRoutes = new Hono()
 
 const modelMappingsRequestSchema = z.object({
-  modelMappings: z.record(z.string(), z.string()),
+  modelMappings: z.record(
+    z.string(),
+    z.union([z.string(), z.array(z.string()).min(1)]),
+  ),
 })
 
 async function runAndReloadDocument(

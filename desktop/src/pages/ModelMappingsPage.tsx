@@ -196,7 +196,7 @@ export default function ModelMappingsPage({
               value={row.target}
               disabled={disabled}
               onChange={(e) => changeRow(row.id, 'target', e.target.value)}
-              placeholder="codex/gpt-5.5"
+              placeholder="codex/gpt-5.5, openrouter/openai/gpt-5.5"
               className="w-full min-w-0 rounded-lg border border-line bg-canvas px-2.5 py-1.5 text-[13px] text-ink transition-colors focus:border-blue-400 focus:outline-none focus:ring-2 focus:ring-blue-500/15 disabled:opacity-50"
             />
           </label>

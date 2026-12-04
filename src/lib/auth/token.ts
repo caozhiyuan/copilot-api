@@ -42,6 +42,7 @@ let codexRefreshLoopController: AbortController | null = null
 let codexRuntimeGeneration = 0
 const codexRefreshInFlight = new Map<string, Promise<CodexCredentials>>()
 const codexCredentialsPendingPersistence = new Map<string, CodexCredentials>()
+const recentCodexCredentialsByAccount = new Map<string, CodexCredentials>()
 
 export type CodexAccountSummary = OAuthAccountSummary
 
@@ -94,6 +95,7 @@ export const stopCodexRefreshLoop = () => {
 export const invalidateCodexRuntime = () => {
   codexRuntimeGeneration++
   stopCodexRefreshLoop()
+  recentCodexCredentialsByAccount.clear()
   state.codexAccessToken = undefined
   state.codexRefreshToken = undefined
   state.codexExpiresAt = undefined
@@ -105,6 +107,7 @@ function applyCodexCredentials(credentials: CodexCredentials): void {
   state.codexRefreshToken = credentials.refreshToken
   state.codexExpiresAt = credentials.expiresAt
   state.codexAccountId = credentials.accountId
+  recentCodexCredentialsByAccount.set(credentials.accountId, credentials)
 
   consola.debug("Codex credentials loaded successfully")
   if (state.showToken) {
@@ -159,7 +162,81 @@ const codexAccounts = createOAuthAccountManager({
 })
 export const getCodexAccounts = codexAccounts.list
 export const selectCodexAccount = codexAccounts.select
-export const removeCodexAccount = codexAccounts.remove
+export const removeCodexAccount = async (
+  identifier: string,
+): Promise<CodexAccountSummary> => {
+  const removed = await codexAccounts.remove(identifier)
+  recentCodexCredentialsByAccount.delete(removed.accountId)
+  return removed
+}
+
+export interface CodexAuthContext {
+  accessToken: string
+  accountId: string
+}
+
+export async function listCodexFailoverAccountIds(): Promise<Array<string>> {
+  const store = await readCodexCredentialStore()
+  const accounts = store?.accounts ?? []
+  if (accounts.length <= 1) {
+    return state.codexAccountId ? [state.codexAccountId] : []
+  }
+
+  const activeId = state.codexAccountId ?? getConfiguredCodexAccountId()
+  const accountIds = accounts.map((account) => account.accountId)
+  if (activeId && accountIds.includes(activeId)) {
+    return [activeId, ...accountIds.filter((id) => id !== activeId)]
+  }
+  return accountIds
+}
+
+export async function resolveCodexAuthForAccount(
+  accountId: string,
+): Promise<CodexAuthContext> {
+  const loaded = getLoadedCodexCredentials()
+  if (
+    loaded
+    && loaded.accountId === accountId
+    && !isCodexCredentialsExpired(loaded)
+  ) {
+    return {
+      accessToken: loaded.accessToken,
+      accountId: loaded.accountId,
+    }
+  }
+
+  const cached = recentCodexCredentialsByAccount.get(accountId)
+  if (cached && !isCodexCredentialsExpired(cached)) {
+    return {
+      accessToken: cached.accessToken,
+      accountId: cached.accountId,
+    }
+  }
+
+  const store = await readCodexCredentialStore()
+  const stored = store?.accounts.find(
+    (account) => account.accountId === accountId,
+  )
+  if (!stored) {
+    if (state.codexAccountId === accountId && state.codexAccessToken) {
+      return {
+        accessToken: state.codexAccessToken,
+        accountId: state.codexAccountId,
+      }
+    }
+    throw new Error(`Codex account '${accountId}' was not found`)
+  }
+
+  const credentials =
+    isCodexCredentialsExpired(stored) ?
+      await refreshCodexCredentialsOnce(stored)
+    : stored
+  recentCodexCredentialsByAccount.set(credentials.accountId, credentials)
+  return {
+    accessToken: credentials.accessToken,
+    accountId: credentials.accountId,
+  }
+}
 
 export async function persistCodexCredentials(
   credentials: CodexCredentials,
@@ -178,12 +255,14 @@ export async function persistCodexCredentials(
         enabled: options.enableProvider ? true : undefined,
       })
     }
-    if (
-      generation === codexRuntimeGeneration
-      && (options.syncProvider !== false
-        || getConfiguredCodexAccountId() === credentials.accountId)
-    ) {
-      applyCodexCredentials(credentials)
+    if (generation === codexRuntimeGeneration) {
+      recentCodexCredentialsByAccount.set(credentials.accountId, credentials)
+      if (
+        options.syncProvider !== false
+        || getConfiguredCodexAccountId() === credentials.accountId
+      ) {
+        applyCodexCredentials(credentials)
+      }
     }
     if (options.syncProvider !== false) {
       for (const [key, pending] of codexCredentialsPendingPersistence) {
@@ -243,12 +322,17 @@ export function refreshCodexCredentialsOnce(
   credentials: CodexCredentials,
   dependencies?: CodexRefreshDependencies,
 ): Promise<CodexCredentials> {
+  const generation = codexRuntimeGeneration
   // Prefer a newer snapshot before choosing the single-flight key so callers
   // with old snapshots still share a refresh of the same rotated token.
   const current =
     dependencies ?
       dependencies.getCurrentCredentials()
-    : getLoadedCodexCredentials()
+    : ((getLoadedCodexCredentials()?.accountId === credentials.accountId ?
+        getLoadedCodexCredentials()
+      : null)
+      ?? recentCodexCredentialsByAccount.get(credentials.accountId)
+      ?? null)
   const rotated =
     (
       current
@@ -291,6 +375,9 @@ export function refreshCodexCredentialsOnce(
     }
 
     const refreshed = await refreshDependencies.refreshCodexCredentials(base)
+    if (!dependencies && generation === codexRuntimeGeneration) {
+      recentCodexCredentialsByAccount.set(refreshed.accountId, refreshed)
+    }
     codexCredentialsPendingPersistence.set(refreshKey, refreshed)
     await refreshDependencies.persistCodexCredentials(refreshed)
     if (codexCredentialsPendingPersistence.get(refreshKey) === refreshed) {

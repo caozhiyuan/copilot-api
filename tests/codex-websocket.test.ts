@@ -25,8 +25,19 @@ class MockWebSocket {
   static readonly CLOSING = 2
   static readonly CLOSED = 3
   static autoComplete = true
+  static failOpenForAccounts = new Set<string>()
   static instances: Array<MockWebSocket> = []
   static responseError: { message: string; statusCode: number } | null = null
+  static responseErrorForAccounts = new Map<
+    string,
+    {
+      code?: string
+      headers?: Record<string, string>
+      message: string
+      metadataHeaders?: Record<string, string>
+      statusCode: number
+    }
+  >()
   static responseMetadataHeaders: Record<string, unknown> | null = null
   static responseFrames: Array<string> | null = null
 
@@ -45,7 +56,14 @@ class MockWebSocket {
     this.url = url
     MockWebSocket.instances.push(this)
 
+    const accountId = init.headers?.["chatgpt-account-id"] ?? ""
     originalSetTimeout(() => {
+      if (MockWebSocket.failOpenForAccounts.has(accountId)) {
+        this.readyState = MockWebSocket.CLOSED
+        this.emit("error", { message: "connect failed" })
+        this.emit("close", {})
+        return
+      }
       this.readyState = MockWebSocket.OPEN
       this.emit("open", {})
     }, 0)
@@ -91,6 +109,30 @@ class MockWebSocket {
     }
 
     const parsed = JSON.parse(latestSent) as { model: string }
+    const accountId = this.init.headers?.["chatgpt-account-id"] ?? ""
+    const accountError = MockWebSocket.responseErrorForAccounts.get(accountId)
+    if (accountError) {
+      if (accountError.metadataHeaders) {
+        this.emit("message", {
+          data: JSON.stringify({
+            type: "codex.response.metadata",
+            headers: accountError.metadataHeaders,
+          }),
+        })
+      }
+      this.emit("message", {
+        data: JSON.stringify({
+          error: {
+            code: accountError.code,
+            message: accountError.message,
+          },
+          ...(accountError.headers ? { headers: accountError.headers } : {}),
+          status_code: accountError.statusCode,
+          type: "error",
+        }),
+      })
+      return
+    }
     if (MockWebSocket.responseError) {
       this.emit("message", {
         data: JSON.stringify({
@@ -268,16 +310,32 @@ const mockFetchJsonResponse = (body: unknown): void => {
   )
 }
 
+const { UpstreamCooldownTracker } = await import(
+  "~/lib/providers/upstream-cooldown"
+)
+const originalListCodexFailoverAccountIds =
+  codexResponsesDependencies.listCodexFailoverAccountIds
+const originalResolveCodexAuthForAccount =
+  codexResponsesDependencies.resolveCodexAuthForAccount
+const originalCooldownTracker = codexResponsesDependencies.cooldownTracker
+
 beforeEach(() => {
   globalThis.WebSocket = MockWebSocket as unknown as typeof globalThis.WebSocket
   MockWebSocket.autoComplete = true
+  MockWebSocket.failOpenForAccounts.clear()
   MockWebSocket.instances = []
   MockWebSocket.responseError = null
+  MockWebSocket.responseErrorForAccounts.clear()
   MockWebSocket.responseMetadataHeaders = null
   MockWebSocket.responseFrames = null
   // Other test files mock ~/lib/config with websockets disabled, and Bun keeps
   // module mocks for the whole run, so pin the configured transport here.
   codexResponsesDependencies.isResponsesApiWebSocketEnabled = () => true
+  codexResponsesDependencies.listCodexFailoverAccountIds =
+    originalListCodexFailoverAccountIds
+  codexResponsesDependencies.resolveCodexAuthForAccount =
+    originalResolveCodexAuthForAccount
+  codexResponsesDependencies.cooldownTracker = new UpstreamCooldownTracker()
   state.codexAccessToken = "codex-token"
   state.codexAccountId = "codex-account"
   fetchMock.mockClear()
@@ -293,6 +351,11 @@ afterEach(() => {
 
   codexResponsesDependencies.isResponsesApiWebSocketEnabled =
     originalIsResponsesApiWebSocketEnabled
+  codexResponsesDependencies.listCodexFailoverAccountIds =
+    originalListCodexFailoverAccountIds
+  codexResponsesDependencies.resolveCodexAuthForAccount =
+    originalResolveCodexAuthForAccount
+  codexResponsesDependencies.cooldownTracker = originalCooldownTracker
   state.codexAccessToken = originalState.codexAccessToken
   state.codexAccountId = originalState.codexAccountId
   ;(globalThis as unknown as { fetch: typeof fetch }).fetch = originalFetch
@@ -1171,6 +1234,284 @@ test("Codex websocket automatically continues a stable non-Codex user agent", as
     previous_response_id: "resp-1",
     input: [{ type: "message", role: "user", content: "hello" }],
   })
+})
+
+test("Codex websocket fails over to a backup account on pre-response rate limit error", async () => {
+  const tracker = new UpstreamCooldownTracker({ now: () => 1_000_000 })
+  codexResponsesDependencies.cooldownTracker = tracker
+  codexResponsesDependencies.listCodexFailoverAccountIds = () =>
+    Promise.resolve(["acc-1", "acc-2"])
+  codexResponsesDependencies.resolveCodexAuthForAccount = (accountId) =>
+    Promise.resolve({
+      accountId,
+      accessToken: accountId === "acc-1" ? "token-1" : "token-2",
+    })
+  MockWebSocket.responseErrorForAccounts.set("acc-1", {
+    code: "rate_limit_exceeded",
+    message: "Too many requests",
+    statusCode: 429,
+  })
+
+  const stream = await requestContext.run(
+    {
+      traceId: "codex-ws-failover",
+      startTime: Date.now(),
+      userAgent: "codex/1.0.0",
+      sessionAffinity: "ws-session-1",
+      rootSessionId: "ws-session-1",
+      parentSessionId: undefined,
+    },
+    () =>
+      forwardCodexResponses(
+        { input: "hello", model: "gpt-5.4", stream: true },
+        new Headers(),
+        undefined,
+        { transport: "websocket" },
+      ),
+  )
+
+  const chunks = await collectStreamChunks(stream as AsyncIterable<unknown>)
+  expect(chunks.some((chunk) => chunk.event === "response.completed")).toBe(
+    true,
+  )
+  expect(chunks.some((chunk) => chunk.event === "error")).toBe(false)
+  expect(MockWebSocket.instances).toHaveLength(2)
+  expect(MockWebSocket.instances[0].init.headers?.["chatgpt-account-id"]).toBe(
+    "acc-1",
+  )
+  expect(MockWebSocket.instances[1].init.headers?.["chatgpt-account-id"]).toBe(
+    "acc-2",
+  )
+  expect(
+    tracker.getCooldownRemainingMs("codex:accounts", "acc-1"),
+  ).toBeGreaterThan(0)
+})
+
+test("Codex auto-selected websocket falls back to HTTP on open error and fails over to backup account if HTTP fails", async () => {
+  const tracker = new UpstreamCooldownTracker({ now: () => 2_000_000 })
+  codexResponsesDependencies.cooldownTracker = tracker
+  codexResponsesDependencies.listCodexFailoverAccountIds = () =>
+    Promise.resolve(["acc-1", "acc-2"])
+  codexResponsesDependencies.resolveCodexAuthForAccount = (accountId) =>
+    Promise.resolve({
+      accountId,
+      accessToken: accountId === "acc-1" ? "token-1" : "token-2",
+    })
+  MockWebSocket.failOpenForAccounts.add("acc-1")
+
+  // First case: acc-1 WS open fails, HTTP fallback on acc-1 succeeds.
+  const sseBody =
+    'event: response.created\ndata: {"type":"response.created"}\n\n'
+    + 'event: response.completed\ndata: {"type":"response.completed","response":{"id":"resp-http-fallback","object":"response","model":"gpt-5.4","output":[],"status":"completed"}}\n\n'
+  fetchMock.mockImplementationOnce(() =>
+    Promise.resolve(
+      new Response(sseBody, {
+        status: 200,
+        headers: { "content-type": "text/event-stream" },
+      }),
+    ),
+  )
+
+  const firstStream = await forwardCodexResponses(
+    { input: "hello", model: "gpt-5.4", stream: true },
+    new Headers(),
+  )
+  const firstChunks = await collectStreamChunks(
+    firstStream as AsyncIterable<unknown>,
+  )
+  expect(
+    firstChunks.some((chunk) => chunk.event === "response.completed"),
+  ).toBe(true)
+  expect(fetchMock).toHaveBeenCalledTimes(1)
+  expect(
+    new Headers(fetchMock.mock.calls[0]?.[1]?.headers).get(
+      "chatgpt-account-id",
+    ),
+  ).toBe("acc-1")
+
+  // Second case: acc-1 WS open fails AND HTTP fallback returns 429 -> fails over to acc-2 WS.
+  fetchMock.mockImplementationOnce(() =>
+    Promise.resolve(new Response("rate limited", { status: 429 })),
+  )
+  const secondStream = await forwardCodexResponses(
+    { input: "hello again", model: "gpt-5.4", stream: true },
+    new Headers(),
+  )
+  const secondChunks = await collectStreamChunks(
+    secondStream as AsyncIterable<unknown>,
+  )
+  expect(
+    secondChunks.some((chunk) => chunk.event === "response.completed"),
+  ).toBe(true)
+  expect(
+    MockWebSocket.instances.at(-1)?.init.headers?.["chatgpt-account-id"],
+  ).toBe("acc-2")
+  expect(
+    tracker.getCooldownRemainingMs("codex:accounts", "acc-1"),
+  ).toBeGreaterThan(0)
+})
+
+test("Codex websocket fails over to backup account when primary account auth resolution fails", async () => {
+  const tracker = new UpstreamCooldownTracker({ now: () => 3_000_000 })
+  codexResponsesDependencies.cooldownTracker = tracker
+  codexResponsesDependencies.listCodexFailoverAccountIds = () =>
+    Promise.resolve(["acc-broken", "acc-ok"])
+  codexResponsesDependencies.resolveCodexAuthForAccount = (accountId) => {
+    if (accountId === "acc-broken") {
+      return Promise.reject(
+        new Error("Codex token refresh failed (401): invalid_grant"),
+      )
+    }
+    return Promise.resolve({ accountId, accessToken: "token-ok" })
+  }
+
+  const stream = await forwardCodexResponses(
+    { input: "hello", model: "gpt-5.4", stream: true },
+    new Headers(),
+    undefined,
+    { transport: "websocket" },
+  )
+  const chunks = await collectStreamChunks(stream as AsyncIterable<unknown>)
+  expect(chunks.some((chunk) => chunk.event === "response.completed")).toBe(
+    true,
+  )
+  expect(MockWebSocket.instances).toHaveLength(1)
+  expect(MockWebSocket.instances[0].init.headers?.["chatgpt-account-id"]).toBe(
+    "acc-ok",
+  )
+  expect(
+    tracker.getCooldownRemainingMs("codex:accounts", "acc-broken"),
+  ).toBeGreaterThan(0)
+})
+
+test("provider Responses route falls back from auto Codex WS to HTTP and preserves HTTP 400 status on fallback failure", async () => {
+  const originalResolveProviderConfig =
+    providerResponsesHandlerDependencies.resolveProviderConfig
+  providerResponsesHandlerDependencies.resolveProviderConfig = () =>
+    Promise.resolve({
+      apiKey: "codex-token",
+      authType: "oauth2",
+      baseUrl: "https://chatgpt.example/backend-api",
+      models: { "gpt-5.4": {} },
+      name: "codex",
+      type: "openai-responses",
+    })
+  codexResponsesDependencies.listCodexFailoverAccountIds = () =>
+    Promise.resolve(["codex-account"])
+  MockWebSocket.failOpenForAccounts.add("codex-account")
+
+  try {
+    const app = new Hono()
+    app.use(traceIdMiddleware)
+    app.route("/:provider/v1/responses", providerResponsesRoutes)
+
+    // 1. Single-account auto-WS open error falls back to HTTP SSE and succeeds
+    const sseBody =
+      'event: response.created\ndata: {"type":"response.created"}\n\n'
+      + 'event: response.completed\ndata: {"type":"response.completed","response":{"id":"resp-route-http","object":"response","model":"gpt-5.4","output":[],"status":"completed"}}\n\n'
+    fetchMock.mockImplementationOnce(() =>
+      Promise.resolve(
+        new Response(sseBody, {
+          status: 200,
+          headers: { "content-type": "text/event-stream" },
+        }),
+      ),
+    )
+
+    const okRes = await app.request("/codex/v1/responses", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ input: "hello", model: "gpt-5.4", stream: true }),
+    })
+    expect(okRes.status).toBe(200)
+    expect(await okRes.text()).toContain("resp-route-http")
+
+    // 2. When HTTP fallback returns 400, route preserves HTTP 400 and body (not 500 from WS open error)
+    fetchMock.mockImplementationOnce(() =>
+      Promise.resolve(
+        Response.json(
+          {
+            error: {
+              code: "invalid_prompt",
+              message: "Input is malformed",
+              type: "invalid_request_error",
+            },
+          },
+          { status: 400, headers: { "x-request-id": "req-400" } },
+        ),
+      ),
+    )
+
+    const errRes = await app.request("/codex/v1/responses", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ input: "bad", model: "gpt-5.4", stream: true }),
+    })
+    expect(errRes.status).toBe(400)
+    expect(errRes.headers.get("x-request-id")).toBe("req-400")
+    expect(await errRes.json()).toMatchObject({
+      error: { code: "invalid_prompt", message: "Input is malformed" },
+    })
+  } finally {
+    providerResponsesHandlerDependencies.resolveProviderConfig =
+      originalResolveProviderConfig
+  }
+})
+
+test("provider Responses route isolates failed Codex WS metadata headers and honors WS Retry-After cooldown", async () => {
+  const originalResolveProviderConfig =
+    providerResponsesHandlerDependencies.resolveProviderConfig
+  const tracker = new UpstreamCooldownTracker({ now: () => 5_000_000 })
+  codexResponsesDependencies.cooldownTracker = tracker
+  codexResponsesDependencies.listCodexFailoverAccountIds = () =>
+    Promise.resolve(["acc-1", "acc-2"])
+  codexResponsesDependencies.resolveCodexAuthForAccount = (accountId) =>
+    Promise.resolve({
+      accountId,
+      accessToken: accountId === "acc-1" ? "token-1" : "token-2",
+    })
+  MockWebSocket.responseErrorForAccounts.set("acc-1", {
+    code: "rate_limit_exceeded",
+    headers: { "retry-after": "90" },
+    message: "Too many requests",
+    metadataHeaders: {
+      "retry-after": "90",
+      "x-codex-turn-state": "stale-acc-1-turn-state",
+    },
+    statusCode: 429,
+  })
+  providerResponsesHandlerDependencies.resolveProviderConfig = () =>
+    Promise.resolve({
+      apiKey: "token-1",
+      authType: "oauth2",
+      baseUrl: "https://chatgpt.example/backend-api",
+      models: { "gpt-5.4": {} },
+      name: "codex",
+      type: "openai-responses",
+    })
+
+  try {
+    const app = new Hono()
+    app.use(traceIdMiddleware)
+    app.route("/:provider/v1/responses", providerResponsesRoutes)
+
+    const response = await app.request("/codex/v1/responses", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ input: "hello", model: "gpt-5.4", stream: true }),
+    })
+
+    expect(response.status).toBe(200)
+    expect(response.headers.get("x-codex-turn-state")).toBeNull()
+    expect(response.headers.get("retry-after")).toBeNull()
+    expect(await response.text()).toContain("response.completed")
+    expect(tracker.getCooldownRemainingMs("codex:accounts", "acc-1")).toBe(
+      90_000,
+    )
+  } finally {
+    providerResponsesHandlerDependencies.resolveProviderConfig =
+      originalResolveProviderConfig
+  }
 })
 
 const continuationOutput = [

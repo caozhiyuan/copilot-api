@@ -5,6 +5,7 @@ import { streamSSE } from "hono/streaming"
 import {
   isResponsesApiWebSearchEnabled as isConfiguredResponsesApiWebSearchEnabled,
   resolveMappedModel,
+  resolveMappedModelTargets,
 } from "~/lib/config"
 import { createHandlerLogger, debugJson, debugJsonTail } from "~/lib/logger"
 import { recordResponsesFirstToken } from "~/lib/http/first-token"
@@ -39,6 +40,10 @@ import type {
 } from "~/lib/types/responses"
 import { createResponses as createCopilotResponses } from "~/services/copilot/create-responses"
 import { createResponsesErrorServerSentEventChunk } from "~/services/responses-websocket-helpers"
+import {
+  executeWithModelTargetFailover,
+  withUpstreamResponseHeaders,
+} from "~/services/upstream-failover"
 
 import { handleResponsesViaMessages } from "./messages-handler"
 import { createResponsesStreamTerminalTracker } from "./stream-failure"
@@ -74,13 +79,38 @@ export const responsesHandlerDependencies = {
   findEndpointModel,
   isResponsesApiWebSearchEnabled: isConfiguredResponsesApiWebSearchEnabled,
   resolveMappedModel,
+  resolveMappedModelTargets,
 }
 
 export const handleResponses = async (c: Context) => {
-  const payload = await c.req.json<ResponsesPayload>()
-  setPluginRequestModel(payload.model)
-  const requestedModel = payload.model
-  payload.model = responsesHandlerDependencies.resolveMappedModel(payload.model)
+  const originalPayload = await c.req.json<ResponsesPayload>()
+  setPluginRequestModel(originalPayload.model)
+  const requestedModel = originalPayload.model
+  const targets =
+    responsesHandlerDependencies.resolveMappedModel !== resolveMappedModel ?
+      [responsesHandlerDependencies.resolveMappedModel(requestedModel)]
+    : responsesHandlerDependencies.resolveMappedModelTargets(requestedModel)
+  const { response } = await executeWithModelTargetFailover({
+    requestedModel,
+    targets,
+    clientSignal: c.req.raw.signal,
+    execute: (targetModel) =>
+      handleResponsesForTarget(
+        c,
+        targets.length > 1 ?
+          { ...structuredClone(originalPayload), model: targetModel }
+        : { ...originalPayload, model: targetModel },
+        requestedModel,
+      ),
+  })
+  return response
+}
+
+const handleResponsesForTarget = async (
+  c: Context,
+  payload: ResponsesPayload,
+  requestedModel: string,
+): Promise<Response> => {
   if (payload.model !== requestedModel) {
     consola.debug(
       `Resolved model mapping: ${requestedModel} -> ${payload.model}`,
@@ -93,11 +123,16 @@ export const handleResponses = async (c: Context) => {
   )
   if (providerModelAlias) {
     payload.model = providerModelAlias.model
-    return await handleProviderResponsesForProvider(c, {
+    const response = await handleProviderResponsesForProvider(c, {
       payload,
       provider: providerModelAlias.provider,
       publicModel: requestedModel,
     })
+    return withUpstreamResponseHeaders(
+      response,
+      providerModelAlias.provider,
+      payload.model,
+    )
   }
 
   const taskTitleModel = getCodexTaskTitleModel(
@@ -151,7 +186,7 @@ export const handleResponses = async (c: Context) => {
   )
   if (useMessagesFallback) {
     filterReasoningForTransport(payload, true)
-    return await handleResponsesViaMessages(c, {
+    const messagesResponse = await handleResponsesViaMessages(c, {
       payload,
       publicModel,
       targetModel: payload.model,
@@ -159,6 +194,11 @@ export const handleResponses = async (c: Context) => {
       requestId,
       sessionId: fallbackSessionId,
     })
+    return withUpstreamResponseHeaders(
+      messagesResponse,
+      "github-copilot",
+      payload.model,
+    )
   }
 
   if (!responsesTransport) {
@@ -282,7 +322,7 @@ export const handleResponses = async (c: Context) => {
 
   if (isStreamingRequested(payload) && isResponsesStream(response)) {
     logger.debug("Forwarding native Responses stream")
-    return streamSSE(c, async (stream) => {
+    const streamResponse = streamSSE(c, async (stream) => {
       const idTracker = createStreamIdTracker()
       const terminalTracker = createResponsesStreamTerminalTracker(publicModel)
       let usage: UsageTokens = {}
@@ -330,6 +370,11 @@ export const handleResponses = async (c: Context) => {
         }
       }
     })
+    return withUpstreamResponseHeaders(
+      streamResponse,
+      "github-copilot",
+      payload.model,
+    )
   }
 
   debugJsonTail(logger, "Forwarding native Responses result:", {
@@ -343,7 +388,11 @@ export const handleResponses = async (c: Context) => {
       result.copilot_usage?.total_nano_aiu,
     ),
   })
-  return c.json(result)
+  return withUpstreamResponseHeaders(
+    c.json(result),
+    "github-copilot",
+    payload.model,
+  )
 }
 
 const isStreamingRequested = (payload: ResponsesPayload): boolean =>

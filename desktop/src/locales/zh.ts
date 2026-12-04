@@ -763,7 +763,7 @@ const zh: Locale = {
   },
   advancedConfig: {
     modelMappingsDesc:
-      '将请求模型名映射为另一个模型 ID 或 provider/model。所有接口共用。',
+      '将请求模型名映射为另一个模型 ID 或 provider/model（多个目标用逗号分隔，按顺序自动降级兜底）。所有接口共用。',
     addMapping: '新增映射',
     mapCodex: 'Codex 一键映射',
     mapCopilot: 'GitHub Copilot 一键映射',

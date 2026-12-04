@@ -42,7 +42,7 @@ let providerConfigs: Record<
 > = {}
 let codexSetupError: Error | null = null
 let codexCatalogMetadata: Record<string, unknown> = {}
-let modelMappings: Record<string, string> = {}
+let modelMappings: Record<string, string | Array<string>> = {}
 const originalConfigPath = PATHS.CONFIG_PATH
 let catalogConfigDir: string | undefined
 

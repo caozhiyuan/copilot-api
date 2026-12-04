@@ -124,7 +124,7 @@ export function registerConfigAndSettingsIpcHandlers({
   )
   ipcMain.handle(
     'config:save-model-mappings',
-    async (_event, modelMappings: Record<string, string>) => {
+    async (_event, modelMappings: Record<string, string | string[]>) => {
       await saveAndRefreshConfig(() => saveModelMappingsViaApi(modelMappings))
     },
   )

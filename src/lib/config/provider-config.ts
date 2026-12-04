@@ -135,6 +135,63 @@ export function setProviderConfig(
   return getRawProviderConfig(providerName) ?? provider
 }
 
+const ENV_REF_PREFIX = "env:"
+const ENV_VAR_NAME_PATTERN = /^[A-Za-z_][A-Za-z0-9_]*$/u
+
+export function resolveSecretValue(
+  raw: string,
+  env: NodeJS.ProcessEnv = process.env,
+): string {
+  const trimmed = raw.trim()
+  if (!trimmed) {
+    return ""
+  }
+  if (!trimmed.startsWith(ENV_REF_PREFIX)) {
+    return trimmed
+  }
+  const varName = trimmed.slice(ENV_REF_PREFIX.length).trim()
+  if (!ENV_VAR_NAME_PATTERN.test(varName)) {
+    consola.warn(
+      "Ignoring invalid env: credential reference; expected format env:VAR_NAME",
+    )
+    return ""
+  }
+  const resolved = env[varName]?.trim() ?? ""
+  if (!resolved) {
+    consola.warn(`Environment variable '${varName}' is not set or empty`)
+  }
+  return resolved
+}
+
+export function resolveProviderApiKeys(
+  provider: Pick<ProviderConfig, "apiKey" | "apiKeys">,
+  env: NodeJS.ProcessEnv = process.env,
+): Array<string> {
+  const rawKeys: Array<string> = []
+  if (typeof provider.apiKey === "string") {
+    rawKeys.push(provider.apiKey)
+  }
+  if (Array.isArray(provider.apiKeys)) {
+    for (const entry of provider.apiKeys) {
+      if (typeof entry === "string") {
+        rawKeys.push(entry)
+      }
+    }
+  }
+
+  const resolvedKeys: Array<string> = []
+  const seen = new Set<string>()
+  for (const rawKey of rawKeys) {
+    const resolved = resolveSecretValue(rawKey, env)
+    if (!resolved || seen.has(resolved)) {
+      continue
+    }
+    seen.add(resolved)
+    resolvedKeys.push(resolved)
+  }
+  return resolvedKeys
+}
+
 export function getProviderConfig(name: string): ResolvedProviderConfig | null {
   const providerName = name.trim()
   if (!providerName) {
@@ -171,7 +228,8 @@ export function getProviderConfig(name: string): ResolvedProviderConfig | null {
     provider.authType,
     type,
   )
-  const apiKey = (provider.apiKey ?? "").trim()
+  const apiKeys = resolveProviderApiKeys(provider)
+  const apiKey = apiKeys[0] ?? ""
   const missingFields = [
     ...(baseUrl ? [] : ["baseUrl"]),
     ...(isProviderApiKeyRequired(providerName, authType) && !apiKey ?
@@ -192,6 +250,7 @@ export function getProviderConfig(name: string): ResolvedProviderConfig | null {
     baseUrl,
     modelsDevProviderId: provider.modelsDevProviderId,
     apiKey,
+    ...(apiKeys.length > 0 ? { apiKeys } : {}),
     authType,
     authTypeExplicit: provider.authType !== undefined,
     pricingCurrency: normalizePricingCurrency(provider.pricingCurrency),

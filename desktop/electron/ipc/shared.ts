@@ -120,7 +120,7 @@ export async function fetchModelMappingsConfig(): Promise<ModelMappingsConfig> {
 }
 
 export async function saveModelMappingsViaApi(
-  modelMappings: Record<string, string>,
+  modelMappings: Record<string, string | string[]>,
 ): Promise<void> {
   const headers = await getServerRequestHeaders('admin')
   const response = await fetch(getConfigApiBaseUrl(), {

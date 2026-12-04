@@ -35,7 +35,7 @@ const state = {
 
 let messagesApiEnabled = true
 let responsesApiWebSocketEnabled = true
-let modelMappings: Record<string, string> = {}
+let modelMappings: Record<string, string | Array<string>> = {}
 let claudeAutoModel: string | undefined
 let restoreClaudeAutoModel = () => {}
 type SelectedModel = {
@@ -90,7 +90,10 @@ await mock.module("~/lib/config", () => ({
   ...actualConfigModule,
   isMessagesApiEnabled: () => messagesApiEnabled,
   isResponsesApiWebSocketEnabled: () => responsesApiWebSocketEnabled,
-  resolveMappedModel: (model: string) => modelMappings[model] ?? model,
+  resolveMappedModel: (model: string) => {
+    const mapped = modelMappings[model]
+    return Array.isArray(mapped) ? (mapped[0] ?? model) : (mapped ?? model)
+  },
 }))
 await mock.module("~/lib/utils", () => ({
   ...actualUtilsModule,

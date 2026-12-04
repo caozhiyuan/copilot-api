@@ -49,4 +49,40 @@ describe('model mapping presets', () => {
     ).toEqual({ ok: false, reason: 'duplicate', model: 'a' })
     expect(mergeModelMappingRows(rows, {})).toEqual(rows)
   })
+
+  test('round-trips comma-separated fallback targets to and from arrays', () => {
+    const rows = modelMappingsToRows({
+      primary: ['copilot/claude-4', 'openrouter/claude-4'],
+      single: 'codex/gpt-5',
+    })
+    expect(rows[0].target).toBe('copilot/claude-4, openrouter/claude-4')
+    expect(rows[1].target).toBe('codex/gpt-5')
+
+    expect(buildModelMappingsFromRows(rows)).toEqual({
+      ok: true,
+      modelMappings: {
+        primary: ['copilot/claude-4', 'openrouter/claude-4'],
+        single: 'codex/gpt-5',
+      },
+    })
+
+    // Deduplicates repeated targets and collapses single target to string
+    expect(
+      buildModelMappingsFromRows([
+        createModelMappingRow('dedup', ' a/1 , b/2 , a/1 '),
+        createModelMappingRow('collapsed', ' only/1 , '),
+      ]),
+    ).toEqual({
+      ok: true,
+      modelMappings: {
+        dedup: ['a/1', 'b/2'],
+        collapsed: 'only/1',
+      },
+    })
+
+    // Rejects comma-only targets as incomplete
+    expect(
+      buildModelMappingsFromRows([createModelMappingRow('broken', ' , , ')]),
+    ).toEqual({ ok: false, reason: 'incomplete' })
+  })
 })

@@ -470,7 +470,9 @@ export function createWebElectronAPI(): Window['electronAPI'] {
 
     getModelMappingsConfig: () =>
       adminJson<ModelMappingsConfig>('/admin/config/model-mappings'),
-    saveModelMappings: async (modelMappings: Record<string, string>) => {
+    saveModelMappings: async (
+      modelMappings: Record<string, string | string[]>,
+    ) => {
       await adminJson('/admin/config/model-mappings', {
         method: 'POST',
         headers: { 'content-type': 'application/json' },

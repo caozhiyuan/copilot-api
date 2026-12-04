@@ -228,7 +228,12 @@ export async function handleMergedCodexModels(
     options.includeCodexProviderAliases ?
       visibleUpstreamModels.flatMap((model, index) => {
         const slug = `codex/${model.slug}`
-        if (seenSlugs.has(slug) || modelMappings[model.slug] === slug) return []
+        const mapped = modelMappings[model.slug]
+        const matchesMapped =
+          Array.isArray(mapped) ? mapped.includes(slug) : mapped === slug
+        if (seenSlugs.has(slug) || matchesMapped) {
+          return []
+        }
         seenSlugs.add(slug)
         return [
           {

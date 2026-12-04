@@ -352,67 +352,81 @@ export const streamResponsesProviderMessages = ({
         tools: payload.tools,
       }),
     })
+    let streamErrorMessage: string | undefined
 
-    for await (const chunk of upstreamResponse) {
-      logger.debug("provider.messages.responses.raw_stream_event:", chunk.data)
-      const eventName = chunk.event
-      if (eventName === "ping") {
-        await writeSSEIfConnected(stream, {
-          event: "ping",
-          data: '{"type":"ping"}',
-        })
-        continue
-      }
-
-      if (!chunk.data || chunk.data === "[DONE]") {
-        if (chunk.data === "[DONE]") {
-          break
+    try {
+      for await (const chunk of upstreamResponse) {
+        logger.debug(
+          "provider.messages.responses.raw_stream_event:",
+          chunk.data,
+        )
+        const eventName = chunk.event
+        if (eventName === "ping") {
+          await writeSSEIfConnected(stream, {
+            event: "ping",
+            data: '{"type":"ping"}',
+          })
+          continue
         }
-        continue
-      }
 
-      const parsed = parseResponsesProviderStreamChunk(
-        chunk.data,
-        providerConfig,
-      )
-      recordResponsesFirstToken(parsed)
-      if (!parsed) {
-        continue
-      }
+        if (!chunk.data || chunk.data === "[DONE]") {
+          if (chunk.data === "[DONE]") {
+            break
+          }
+          continue
+        }
 
-      if (
-        parsed.type === "response.completed"
-        || parsed.type === "response.failed"
-        || parsed.type === "response.incomplete"
-      ) {
-        usage = normalizeResponsesUsage(parsed.response.usage)
-      }
+        const parsed = parseResponsesProviderStreamChunk(
+          chunk.data,
+          providerConfig,
+        )
+        recordResponsesFirstToken(parsed)
+        if (!parsed) {
+          continue
+        }
 
-      const events = translateResponsesStreamEvent(parsed, streamState)
-      for (const event of events) {
-        const eventData = JSON.stringify(event)
-        debugLazy(logger, () => [
-          "provider.messages.responses.translated_event:",
-          eventData,
-        ])
+        if (
+          parsed.type === "response.completed"
+          || parsed.type === "response.failed"
+          || parsed.type === "response.incomplete"
+        ) {
+          usage = normalizeResponsesUsage(parsed.response.usage)
+        }
+
+        const events = translateResponsesStreamEvent(parsed, streamState)
+        for (const event of events) {
+          const eventData = JSON.stringify(event)
+          debugLazy(logger, () => [
+            "provider.messages.responses.translated_event:",
+            eventData,
+          ])
+          await writeSSEIfConnected(stream, {
+            event: event.type,
+            data: eventData,
+          })
+        }
+      }
+    } catch (error) {
+      if (!c.req.raw.signal.aborted) {
+        streamErrorMessage =
+          error instanceof Error && error.message ?
+            error.message
+          : String(error)
+      }
+    } finally {
+      if (!streamState.messageCompleted && !c.req.raw.signal.aborted) {
+        const errorEvent = buildErrorEvent(
+          streamErrorMessage
+            ?? `${provider} stream ended without a completion event, retry your request.`,
+        )
         await writeSSEIfConnected(stream, {
-          event: event.type,
-          data: eventData,
-        })
+          event: errorEvent.type,
+          data: JSON.stringify(errorEvent),
+        }).catch(() => undefined)
       }
-    }
 
-    if (!streamState.messageCompleted) {
-      const errorEvent = buildErrorEvent(
-        `${provider} stream ended without a completion event, retry your request.`,
-      )
-      await writeSSEIfConnected(stream, {
-        event: errorEvent.type,
-        data: JSON.stringify(errorEvent),
-      })
+      recordUsage(usage)
     }
-
-    recordUsage(usage)
   })
 }
 

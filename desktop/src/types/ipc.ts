@@ -144,9 +144,11 @@ export interface ServerKeysConfigUpdate {
   adminApiKey?: string | null
 }
 
+export type ModelMappingValue = string | string[]
+
 export interface ModelMappingsConfig {
   configPath: string
-  modelMappings: Record<string, string>
+  modelMappings: Record<string, ModelMappingValue>
 }
 
 export interface AppConfigDocument {
@@ -408,7 +410,7 @@ declare global {
         input: ProviderManagementUpdate,
       ) => Promise<ProviderManagementConfig>
       saveModelMappings: (
-        modelMappings: Record<string, string>,
+        modelMappings: Record<string, ModelMappingValue>,
       ) => Promise<void>
       openUrl: (url: string) => Promise<void>
       fetchUsage: () => Promise<unknown>

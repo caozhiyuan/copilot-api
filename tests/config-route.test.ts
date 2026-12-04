@@ -4,15 +4,17 @@ import { Hono } from "hono"
 const actualConfigModule = await import("~/lib/config")
 const actualPathsModule = await import("~/lib/storage/paths")
 
-let modelMappings: Record<string, string> = {
+let modelMappings: Record<string, string | Array<string>> = {
   "claude-opus-4-7": "gpt-5-mini",
 }
 
 const getModelMappings = mock(() => modelMappings)
-const setModelMappings = mock((nextModelMappings: Record<string, string>) => {
-  modelMappings = nextModelMappings
-  return modelMappings
-})
+const setModelMappings = mock(
+  (nextModelMappings: Record<string, string | Array<string>>) => {
+    modelMappings = nextModelMappings
+    return modelMappings
+  },
+)
 
 await mock.module("~/lib/config", () => ({
   ...actualConfigModule,
@@ -58,7 +60,7 @@ describe("config model mappings route", () => {
     expect(getModelMappings).toHaveBeenCalledTimes(1)
   })
 
-  test("updates model mappings through the config API", async () => {
+  test("updates model mappings including fallback arrays through the config API", async () => {
     const app = createApp()
     const response = await app.request("/admin/config/model-mappings", {
       method: "POST",
@@ -67,7 +69,7 @@ describe("config model mappings route", () => {
       },
       body: JSON.stringify({
         modelMappings: {
-          "claude-opus-4-7": "dash/qwen-plus",
+          "claude-opus-4-7": ["dash/qwen-plus", "gpt-5.4"],
           "claude-sonnet-4": "gpt-5.4",
         },
       }),
@@ -75,19 +77,19 @@ describe("config model mappings route", () => {
 
     expect(response.status).toBe(200)
     expect(setModelMappings).toHaveBeenCalledWith({
-      "claude-opus-4-7": "dash/qwen-plus",
+      "claude-opus-4-7": ["dash/qwen-plus", "gpt-5.4"],
       "claude-sonnet-4": "gpt-5.4",
     })
     expect(await response.json()).toEqual({
       configPath: actualPathsModule.PATHS.CONFIG_PATH,
       modelMappings: {
-        "claude-opus-4-7": "dash/qwen-plus",
+        "claude-opus-4-7": ["dash/qwen-plus", "gpt-5.4"],
         "claude-sonnet-4": "gpt-5.4",
       },
     })
   })
 
-  test("rejects invalid request bodies", async () => {
+  test("rejects invalid request bodies including empty fallback arrays", async () => {
     const app = createApp()
     const response = await app.request("/admin/config/model-mappings", {
       method: "POST",
@@ -108,6 +110,23 @@ describe("config model mappings route", () => {
     }
     expect(json.error.type).toBe("invalid_request_error")
     expect(json.error.message.length).toBeGreaterThan(0)
+    expect(setModelMappings).not.toHaveBeenCalled()
+
+    const emptyArrayResponse = await app.request(
+      "/admin/config/model-mappings",
+      {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+        },
+        body: JSON.stringify({
+          modelMappings: {
+            "claude-opus-4-7": [],
+          },
+        }),
+      },
+    )
+    expect(emptyArrayResponse.status).toBe(400)
     expect(setModelMappings).not.toHaveBeenCalled()
   })
 

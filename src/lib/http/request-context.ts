@@ -45,6 +45,7 @@ export function setPluginRequestActualModel(
         },
         { status: 403 },
       ),
+      { local: true },
     )
   }
   if (key?.quota) {
@@ -75,6 +76,7 @@ export function setPluginRequestActualModel(
           },
           { status: 403 },
         ),
+        { local: true },
       )
   }
   requestContext

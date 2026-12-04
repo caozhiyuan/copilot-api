@@ -37,6 +37,7 @@ import { handleResponsesViaMessages } from "~/routes/responses/messages-handler"
 import { createResponsesStreamTerminalTracker } from "~/routes/responses/stream-failure"
 import { getCodexTaskTitleModel } from "~/routes/responses/task-title"
 import {
+  buildForwardedProviderResponseHeaders,
   forwardProviderResponseHeaders,
   normalizeProviderResponsesReasoningEffort,
 } from "~/routes/provider/utils"
@@ -189,7 +190,6 @@ export async function handleProviderResponsesForProvider(
           : c.req.raw.signal,
         onResponseHeaders: (headers) =>
           forwardProviderResponseHeaders(c, headers),
-        transport,
       },
     )
     const recordUsage = createProviderResponsesUsageRecorder(
@@ -321,17 +321,22 @@ const streamProviderResponses = async (
   if (firstEvent?.type === "error") {
     const statusCode = firstEvent.status_code ?? 500
     await iterator.return?.()
-    if (firstEvent.headers) {
-      forwardProviderResponseHeaders(c, new Headers(firstEvent.headers))
-    }
-    return c.json(
-      {
+    const headers =
+      firstEvent.headers ?
+        buildForwardedProviderResponseHeaders(new Headers(firstEvent.headers))
+      : new Headers()
+    headers.set("content-type", "application/json; charset=UTF-8")
+    return new Response(
+      JSON.stringify({
         error: {
           message: firstEvent.message,
           ...firstEvent.error,
         },
+      }),
+      {
+        status: statusCode as ContentfulStatusCode,
+        headers,
       },
-      statusCode as ContentfulStatusCode,
     )
   }
 
