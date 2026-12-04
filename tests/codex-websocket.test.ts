@@ -25,20 +25,16 @@ class MockWebSocket {
   static readonly CLOSING = 2
   static readonly CLOSED = 3
   static autoComplete = true
-  static failOpenForAccounts = new Set<string>()
+  static failOpen = false
   static instances: Array<MockWebSocket> = []
-  static responseError: { message: string; statusCode: number } | null = null
-  static responseErrorForAccounts = new Map<
-    string,
-    {
-      code?: string
-      headers?: Record<string, string>
-      message: string
-      metadataHeaders?: Record<string, string>
-      preFrames?: Array<object>
-      statusCode: number
-    }
-  >()
+  static responseError: {
+    code?: string
+    headers?: Record<string, string>
+    message: string
+    metadataHeaders?: Record<string, string>
+    preFrames?: Array<object>
+    statusCode: number
+  } | null = null
   static responseMetadataHeaders: Record<string, unknown> | null = null
   static responseFrames: Array<string> | null = null
 
@@ -57,9 +53,8 @@ class MockWebSocket {
     this.url = url
     MockWebSocket.instances.push(this)
 
-    const accountId = init.headers?.["chatgpt-account-id"] ?? ""
     originalSetTimeout(() => {
-      if (MockWebSocket.failOpenForAccounts.has(accountId)) {
+      if (MockWebSocket.failOpen) {
         this.readyState = MockWebSocket.CLOSED
         this.emit("error", { message: "connect failed" })
         this.emit("close", {})
@@ -110,19 +105,18 @@ class MockWebSocket {
     }
 
     const parsed = JSON.parse(latestSent) as { model: string }
-    const accountId = this.init.headers?.["chatgpt-account-id"] ?? ""
-    const accountError = MockWebSocket.responseErrorForAccounts.get(accountId)
-    if (accountError) {
-      if (accountError.metadataHeaders) {
+    const responseError = MockWebSocket.responseError
+    if (responseError) {
+      if (responseError.metadataHeaders) {
         this.emit("message", {
           data: JSON.stringify({
             type: "codex.response.metadata",
-            headers: accountError.metadataHeaders,
+            headers: responseError.metadataHeaders,
           }),
         })
       }
-      if (accountError.preFrames) {
-        for (const frame of accountError.preFrames) {
+      if (responseError.preFrames) {
+        for (const frame of responseError.preFrames) {
           this.emit("message", {
             data: JSON.stringify(frame),
           })
@@ -131,27 +125,16 @@ class MockWebSocket {
       this.emit("message", {
         data: JSON.stringify({
           error: {
-            code: accountError.code,
-            message: accountError.message,
+            code: responseError.code,
+            message: responseError.message,
           },
-          ...(accountError.headers ? { headers: accountError.headers } : {}),
-          status_code: accountError.statusCode,
+          ...(responseError.headers ? { headers: responseError.headers } : {}),
+          status_code: responseError.statusCode,
           type: "error",
         }),
       })
       return
     }
-    if (MockWebSocket.responseError) {
-      this.emit("message", {
-        data: JSON.stringify({
-          error: { message: MockWebSocket.responseError.message },
-          status_code: MockWebSocket.responseError.statusCode,
-          type: "error",
-        }),
-      })
-      return
-    }
-
     if (MockWebSocket.responseMetadataHeaders) {
       this.emit("message", {
         data: JSON.stringify({
@@ -321,29 +304,18 @@ const mockFetchJsonResponse = (body: unknown): void => {
 const { UpstreamCooldownTracker } = await import(
   "~/lib/providers/upstream-cooldown"
 )
-const originalListCodexFailoverAccountIds =
-  codexResponsesDependencies.listCodexFailoverAccountIds
-const originalResolveCodexAuthForAccount =
-  codexResponsesDependencies.resolveCodexAuthForAccount
-const originalCooldownTracker = codexResponsesDependencies.cooldownTracker
 
 beforeEach(() => {
   globalThis.WebSocket = MockWebSocket as unknown as typeof globalThis.WebSocket
   MockWebSocket.autoComplete = true
-  MockWebSocket.failOpenForAccounts.clear()
+  MockWebSocket.failOpen = false
   MockWebSocket.instances = []
   MockWebSocket.responseError = null
-  MockWebSocket.responseErrorForAccounts.clear()
   MockWebSocket.responseMetadataHeaders = null
   MockWebSocket.responseFrames = null
   // Other test files mock ~/lib/config with websockets disabled, and Bun keeps
   // module mocks for the whole run, so pin the configured transport here.
   codexResponsesDependencies.isResponsesApiWebSocketEnabled = () => true
-  codexResponsesDependencies.listCodexFailoverAccountIds =
-    originalListCodexFailoverAccountIds
-  codexResponsesDependencies.resolveCodexAuthForAccount =
-    originalResolveCodexAuthForAccount
-  codexResponsesDependencies.cooldownTracker = new UpstreamCooldownTracker()
   state.codexAccessToken = "codex-token"
   state.codexAccountId = "codex-account"
   fetchMock.mockClear()
@@ -359,11 +331,6 @@ afterEach(() => {
 
   codexResponsesDependencies.isResponsesApiWebSocketEnabled =
     originalIsResponsesApiWebSocketEnabled
-  codexResponsesDependencies.listCodexFailoverAccountIds =
-    originalListCodexFailoverAccountIds
-  codexResponsesDependencies.resolveCodexAuthForAccount =
-    originalResolveCodexAuthForAccount
-  codexResponsesDependencies.cooldownTracker = originalCooldownTracker
   state.codexAccessToken = originalState.codexAccessToken
   state.codexAccountId = originalState.codexAccountId
   ;(globalThis as unknown as { fetch: typeof fetch }).fetch = originalFetch
@@ -827,11 +794,11 @@ test("Gemini SSE falls back when the primary Codex websocket returns an early 42
     googleHandlerDependencies.resolveProviderConfig = resolveProviderConfig
     providerMessagesHandlerDependencies.resolveProviderConfig =
       resolveProviderConfig
-    MockWebSocket.responseErrorForAccounts.set("codex-account", {
+    MockWebSocket.responseError = {
       code: "rate_limit_exceeded",
       message: "Codex rate limited",
       statusCode: 429,
-    })
+    }
     mockFetchJsonResponse({
       id: "msg-backup",
       type: "message",
@@ -1323,152 +1290,36 @@ test("Codex websocket automatically continues a stable non-Codex user agent", as
   })
 })
 
-test("Codex websocket fails over to a backup account on pre-response rate limit error", async () => {
-  const tracker = new UpstreamCooldownTracker({ now: () => 1_000_000 })
-  codexResponsesDependencies.cooldownTracker = tracker
-  codexResponsesDependencies.listCodexFailoverAccountIds = () =>
-    Promise.resolve(["acc-1", "acc-2"])
-  codexResponsesDependencies.resolveCodexAuthForAccount = (accountId) =>
-    Promise.resolve({
-      accountId,
-      accessToken: accountId === "acc-1" ? "token-1" : "token-2",
-    })
-  MockWebSocket.responseErrorForAccounts.set("acc-1", {
-    code: "rate_limit_exceeded",
-    message: "Too many requests",
-    statusCode: 429,
-  })
-
-  const stream = await requestContext.run(
-    {
-      traceId: "codex-ws-failover",
-      startTime: Date.now(),
-      userAgent: "codex/1.0.0",
-      sessionAffinity: "ws-session-1",
-      rootSessionId: "ws-session-1",
-      parentSessionId: undefined,
-    },
-    () =>
-      forwardCodexResponses(
-        { input: "hello", model: "gpt-5.4", stream: true },
-        new Headers(),
-        undefined,
-        { transport: "websocket" },
+test("Codex auto WebSocket fallback uses the same selected credentials for HTTP", async () => {
+  MockWebSocket.failOpen = true
+  fetchMock.mockImplementationOnce((_input, init) => {
+    const headers = new Headers(init?.headers)
+    expect(headers.get("authorization")).toBe("Bearer codex-token")
+    expect(headers.get("chatgpt-account-id")).toBe("codex-account")
+    return Promise.resolve(
+      new Response(
+        'event: response.completed\ndata: {"type":"response.completed","response":{"id":"resp-http-fallback","object":"response","model":"gpt-5.4","output":[],"status":"completed"}}\n\n',
+        { headers: { "content-type": "text/event-stream" } },
       ),
-  )
-
-  const chunks = await collectStreamChunks(stream as AsyncIterable<unknown>)
-  expect(chunks.some((chunk) => chunk.event === "response.completed")).toBe(
-    true,
-  )
-  expect(chunks.some((chunk) => chunk.event === "error")).toBe(false)
-  expect(MockWebSocket.instances).toHaveLength(2)
-  expect(MockWebSocket.instances[0].init.headers?.["chatgpt-account-id"]).toBe(
-    "acc-1",
-  )
-  expect(MockWebSocket.instances[1].init.headers?.["chatgpt-account-id"]).toBe(
-    "acc-2",
-  )
-  expect(
-    tracker.getCooldownRemainingMs("codex:accounts", "acc-1"),
-  ).toBeGreaterThan(0)
-})
-
-test("Codex auto-selected websocket falls back to HTTP on open error and fails over to backup account if HTTP fails", async () => {
-  const tracker = new UpstreamCooldownTracker({ now: () => 2_000_000 })
-  codexResponsesDependencies.cooldownTracker = tracker
-  codexResponsesDependencies.listCodexFailoverAccountIds = () =>
-    Promise.resolve(["acc-1", "acc-2"])
-  codexResponsesDependencies.resolveCodexAuthForAccount = (accountId) =>
-    Promise.resolve({
-      accountId,
-      accessToken: accountId === "acc-1" ? "token-1" : "token-2",
-    })
-  MockWebSocket.failOpenForAccounts.add("acc-1")
-
-  // First case: acc-1 WS open fails, HTTP fallback on acc-1 succeeds.
-  const sseBody =
-    'event: response.created\ndata: {"type":"response.created"}\n\n'
-    + 'event: response.completed\ndata: {"type":"response.completed","response":{"id":"resp-http-fallback","object":"response","model":"gpt-5.4","output":[],"status":"completed"}}\n\n'
-  fetchMock.mockImplementationOnce(() =>
-    Promise.resolve(
-      new Response(sseBody, {
-        status: 200,
-        headers: { "content-type": "text/event-stream" },
-      }),
-    ),
-  )
-
-  const firstStream = await forwardCodexResponses(
-    { input: "hello", model: "gpt-5.4", stream: true },
-    new Headers(),
-  )
-  const firstChunks = await collectStreamChunks(
-    firstStream as AsyncIterable<unknown>,
-  )
-  expect(
-    firstChunks.some((chunk) => chunk.event === "response.completed"),
-  ).toBe(true)
-  expect(fetchMock).toHaveBeenCalledTimes(1)
-  expect(
-    new Headers(fetchMock.mock.calls[0]?.[1]?.headers).get(
-      "chatgpt-account-id",
-    ),
-  ).toBe("acc-1")
-
-  // Second case: acc-1 WS open fails AND HTTP fallback returns 429 -> fails over to acc-2 WS.
-  fetchMock.mockImplementationOnce(() =>
-    Promise.resolve(new Response("rate limited", { status: 429 })),
-  )
-  const secondStream = await forwardCodexResponses(
-    { input: "hello again", model: "gpt-5.4", stream: true },
-    new Headers(),
-  )
-  const secondChunks = await collectStreamChunks(
-    secondStream as AsyncIterable<unknown>,
-  )
-  expect(
-    secondChunks.some((chunk) => chunk.event === "response.completed"),
-  ).toBe(true)
-  expect(
-    MockWebSocket.instances.at(-1)?.init.headers?.["chatgpt-account-id"],
-  ).toBe("acc-2")
-  expect(
-    tracker.getCooldownRemainingMs("codex:accounts", "acc-1"),
-  ).toBeGreaterThan(0)
-})
-
-test("Codex websocket fails over to backup account when primary account auth resolution fails", async () => {
-  const tracker = new UpstreamCooldownTracker({ now: () => 3_000_000 })
-  codexResponsesDependencies.cooldownTracker = tracker
-  codexResponsesDependencies.listCodexFailoverAccountIds = () =>
-    Promise.resolve(["acc-broken", "acc-ok"])
-  codexResponsesDependencies.resolveCodexAuthForAccount = (accountId) => {
-    if (accountId === "acc-broken") {
-      return Promise.reject(
-        new Error("Codex token refresh failed (401): invalid_grant"),
-      )
-    }
-    return Promise.resolve({ accountId, accessToken: "token-ok" })
-  }
+    )
+  })
 
   const stream = await forwardCodexResponses(
     { input: "hello", model: "gpt-5.4", stream: true },
     new Headers(),
-    undefined,
-    { transport: "websocket" },
   )
+  state.codexAccessToken = "other-token"
+  state.codexAccountId = "other-account"
+
   const chunks = await collectStreamChunks(stream as AsyncIterable<unknown>)
   expect(chunks.some((chunk) => chunk.event === "response.completed")).toBe(
     true,
   )
+  expect(fetchMock).toHaveBeenCalledTimes(1)
   expect(MockWebSocket.instances).toHaveLength(1)
   expect(MockWebSocket.instances[0].init.headers?.["chatgpt-account-id"]).toBe(
-    "acc-ok",
+    "codex-account",
   )
-  expect(
-    tracker.getCooldownRemainingMs("codex:accounts", "acc-broken"),
-  ).toBeGreaterThan(0)
 })
 
 test("provider Responses route falls back from auto Codex WS to HTTP and preserves HTTP 400 status on fallback failure", async () => {
@@ -1483,9 +1334,7 @@ test("provider Responses route falls back from auto Codex WS to HTTP and preserv
       name: "codex",
       type: "openai-responses",
     })
-  codexResponsesDependencies.listCodexFailoverAccountIds = () =>
-    Promise.resolve(["codex-account"])
-  MockWebSocket.failOpenForAccounts.add("codex-account")
+  MockWebSocket.failOpen = true
 
   try {
     const app = new Hono()
@@ -1545,30 +1394,18 @@ test("provider Responses route falls back from auto Codex WS to HTTP and preserv
   }
 })
 
-test("provider Responses route isolates failed Codex WS metadata headers and honors metadata-only Retry-After cooldown", async () => {
+test("provider Responses returns Retry-After from Codex WS metadata on an early error", async () => {
   const originalResolveProviderConfig =
     providerResponsesHandlerDependencies.resolveProviderConfig
-  const tracker = new UpstreamCooldownTracker({ now: () => 5_000_000 })
-  codexResponsesDependencies.cooldownTracker = tracker
-  codexResponsesDependencies.listCodexFailoverAccountIds = () =>
-    Promise.resolve(["acc-1", "acc-2"])
-  codexResponsesDependencies.resolveCodexAuthForAccount = (accountId) =>
-    Promise.resolve({
-      accountId,
-      accessToken: accountId === "acc-1" ? "token-1" : "token-2",
-    })
-  MockWebSocket.responseErrorForAccounts.set("acc-1", {
+  MockWebSocket.responseError = {
     code: "rate_limit_exceeded",
     message: "Too many requests",
-    metadataHeaders: {
-      "retry-after": "90",
-      "x-codex-turn-state": "stale-acc-1-turn-state",
-    },
+    metadataHeaders: { "retry-after": "90" },
     statusCode: 429,
-  })
+  }
   providerResponsesHandlerDependencies.resolveProviderConfig = () =>
     Promise.resolve({
-      apiKey: "token-1",
+      apiKey: "codex-token",
       authType: "oauth2",
       baseUrl: "https://chatgpt.example/backend-api",
       models: { "gpt-5.4": {} },
@@ -1587,13 +1424,11 @@ test("provider Responses route isolates failed Codex WS metadata headers and hon
       body: JSON.stringify({ input: "hello", model: "gpt-5.4", stream: true }),
     })
 
-    expect(response.status).toBe(200)
-    expect(response.headers.get("x-codex-turn-state")).toBeNull()
-    expect(response.headers.get("retry-after")).toBeNull()
-    expect(await response.text()).toContain("response.completed")
-    expect(tracker.getCooldownRemainingMs("codex:accounts", "acc-1")).toBe(
-      90_000,
-    )
+    expect(response.status).toBe(429)
+    expect(response.headers.get("retry-after")).toBe("90")
+    expect(await response.json()).toMatchObject({
+      error: { code: "rate_limit_exceeded", message: "Too many requests" },
+    })
   } finally {
     providerResponsesHandlerDependencies.resolveProviderConfig =
       originalResolveProviderConfig
@@ -1619,14 +1454,12 @@ test("early WebSocket 429 triggers modelMappings fallback on streaming and non-s
   const originalFindEndpointModel =
     responsesHandlerDependencies.findEndpointModel
 
-  codexResponsesDependencies.listCodexFailoverAccountIds = () =>
-    Promise.resolve(["codex-account"])
-  MockWebSocket.responseErrorForAccounts.set("codex-account", {
+  MockWebSocket.responseError = {
     code: "rate_limit_exceeded",
     headers: { "retry-after": "30" },
     message: "Too many requests",
     statusCode: 429,
-  })
+  }
 
   const resolveTestProvider = (providerName: string) => {
     if (providerName === "codex") {
@@ -1874,7 +1707,7 @@ test("early WebSocket 429 triggers modelMappings fallback on streaming and non-s
   }
 })
 
-test("codex.rate_limits before WebSocket 429 still fails over to backup Codex account and backup modelMappings on /v1/responses and /v1/messages", async () => {
+test("codex.rate_limits before WebSocket 429 still triggers model fallback on Responses and Messages", async () => {
   const {
     UPSTREAM_MODEL_HEADER,
     UPSTREAM_PROVIDER_HEADER,
@@ -1974,70 +1807,18 @@ test("codex.rate_limits before WebSocket 429 still fails over to backup Codex ac
   }
 
   try {
-    // 1. Multi-account Codex WS: acc-1 sends codex.rate_limits then 429 -> fails over to acc-2
-    const nowMs = 7_000_000
-    const accountTracker = new UpstreamCooldownTracker({ now: () => nowMs })
-    codexResponsesDependencies.cooldownTracker = accountTracker
-    codexResponsesDependencies.listCodexFailoverAccountIds = () =>
-      Promise.resolve(["acc-1", "acc-2"])
-    codexResponsesDependencies.resolveCodexAuthForAccount = (
-      accountId: string,
-    ) =>
-      Promise.resolve({
-        accessToken: `token-${accountId}`,
-        accountId,
-      })
-    MockWebSocket.responseErrorForAccounts.set("acc-1", {
-      code: "rate_limit_exceeded",
-      message: "Usage limit reached",
-      metadataHeaders: { "retry-after": "35" },
-      preFrames: [rateLimitsFrame],
-      statusCode: 429,
-    })
-
-    const providerRespApp = new Hono()
-    providerRespApp.use(traceIdMiddleware)
-    providerRespApp.route("/:provider/v1/responses", providerResponsesRoutes)
-
-    const accountFailoverRes = await providerRespApp.request(
-      "/codex/v1/responses",
-      {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({
-          model: "gpt-5.4",
-          input: "hello",
-          stream: true,
-        }),
-      },
-    )
-    expect(accountFailoverRes.status).toBe(200)
-    const accountFailoverBody = await accountFailoverRes.text()
-    expect(accountFailoverBody).toContain("response.completed")
-    expect(accountFailoverBody).not.toContain("codex.rate_limits")
-    expect(accountFailoverBody).not.toContain("Usage limit reached")
-    expect(
-      accountTracker.getCooldownRemainingMs("codex:accounts", "acc-1"),
-    ).toBe(35_000)
-    expect(
-      MockWebSocket.instances.map(
-        (instance) => instance.init.headers?.["chatgpt-account-id"],
-      ),
-    ).toEqual(["acc-1", "acc-2"])
-
-    // 2. Single Codex account sends codex.rate_limits then 429 -> /v1/responses falls back to backup model
-    MockWebSocket.instances = []
-    MockWebSocket.responseErrorForAccounts.clear()
+    // 1. The Responses route tries the backup model after the early 429.
     globalTracker.clear()
-    codexResponsesDependencies.listCodexFailoverAccountIds = () =>
-      Promise.resolve(["codex-account"])
-    MockWebSocket.responseErrorForAccounts.set("codex-account", {
+    MockWebSocket.responseError = {
       code: "rate_limit_exceeded",
       message: "Usage limit reached",
-      metadataHeaders: { "retry-after": "40" },
+      metadataHeaders: {
+        "retry-after": "40",
+        "x-codex-turn-state": "failed-turn",
+      },
       preFrames: [rateLimitsFrame],
       statusCode: 429,
-    })
+    }
 
     responsesHandlerDependencies.resolveMappedModelTargets = () => [
       "codex/gpt-5.4",
@@ -2059,6 +1840,8 @@ test("codex.rate_limits before WebSocket 429 still fails over to backup Codex ac
     expect(respFallbackRes.status).toBe(200)
     expect(respFallbackRes.headers.get(UPSTREAM_PROVIDER_HEADER)).toBe("backup")
     expect(respFallbackRes.headers.get(UPSTREAM_MODEL_HEADER)).toBe("m-resp")
+    expect(respFallbackRes.headers.get("retry-after")).toBeNull()
+    expect(respFallbackRes.headers.get("x-codex-turn-state")).toBeNull()
     expect(await respFallbackRes.text()).toContain("resp-backup-rate-limits")
     expect(
       globalTracker.getCooldownRemainingMs(
@@ -2067,7 +1850,7 @@ test("codex.rate_limits before WebSocket 429 still fails over to backup Codex ac
       ),
     ).toBeGreaterThan(30_000)
 
-    // 3. Single Codex account sends codex.rate_limits then 429 -> streaming /v1/messages falls back to backup model
+    // 2. Streaming Messages tries the backup model after the early 429.
     const msgTracker = new UpstreamCooldownTracker({ now: () => 7_100_000 })
     const msgApp = new Hono()
     msgApp.use(traceIdMiddleware)
@@ -2111,9 +1894,9 @@ test("codex.rate_limits before WebSocket 429 still fails over to backup Codex ac
       ),
     ).toBe(40_000)
 
-    // 4. Multi-target Codex WS /v1/messages succeeds cleanly when codex.rate_limits precedes response.created
+    // 3. A rate limit frame can precede a successful Codex Messages stream.
     MockWebSocket.instances = []
-    MockWebSocket.responseErrorForAccounts.clear()
+    MockWebSocket.responseError = null
     MockWebSocket.responseFrames = [
       JSON.stringify(rateLimitsFrame),
       JSON.stringify({
@@ -2167,7 +1950,7 @@ test("codex.rate_limits before WebSocket 429 still fails over to backup Codex ac
     expect(msgOkBody).toContain("message_start")
     expect(msgOkBody).toContain("message_stop")
 
-    // 5. Multi-target Copilot WS /v1/responses replays ping and pre-response events when response.created succeeds
+    // 4. A successful Copilot stream replays its ping and informational frames.
     const originalCreateCopilotResponses =
       responsesHandlerDependencies.createResponses
     const originalFindEndpointModel =
@@ -2600,8 +2383,6 @@ test("plain HTTP streams and single-target streams flush HTTP 200 headers and pi
     // 4. Single-target Codex WebSocket /v1/messages (no fallback targets) responds with HTTP 200 headers immediately before WS emits content
     MockWebSocket.autoComplete = false
     MockWebSocket.instances = []
-    codexResponsesDependencies.listCodexFailoverAccountIds = () =>
-      Promise.resolve(["codex-account"])
     providerMessagesHandlerDependencies.resolveProviderConfig = (
       providerName: string,
     ) => {

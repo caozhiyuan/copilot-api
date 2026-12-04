@@ -13,12 +13,6 @@ import type {
   ResponseStreamEvent,
 } from "~/lib/types/responses"
 
-import {
-  listCodexFailoverAccountIds,
-  resolveCodexAuthForAccount,
-  toCodexRefreshHttpError,
-  type CodexAuthContext,
-} from "~/lib/auth/token"
 import { isAntigravityUserAgent } from "~/lib/cli/antigravity"
 import {
   getUpstreamTransportConfig,
@@ -32,14 +26,6 @@ import {
   type ResponsesStreamChunk,
 } from "~/lib/http/responses-stream-event"
 import { FULL_MODEL_CATALOG_HEADER } from "~/lib/http/internal-headers"
-import {
-  classifyUpstreamError,
-  classifyUpstreamResponse,
-  parseRetryAfterMs,
-  resolveActiveSessionId,
-  upstreamCooldownTracker,
-  type UpstreamFailure,
-} from "~/lib/providers/upstream-cooldown"
 import { state } from "~/lib/state"
 import {
   createWebSocketUrl,
@@ -57,7 +43,6 @@ import {
 } from "~/services/responses-websocket-helpers"
 import { createResponsesHttpEventStream } from "~/services/responses-http"
 import { fetchUpstreamWithLifecycle } from "~/services/upstream-http"
-import { DEFAULT_MAX_FAILOVER_ATTEMPTS } from "~/services/upstream-failover"
 import {
   requestContext,
   setPluginRequestActualModel,
@@ -73,7 +58,6 @@ const CODEX_USER_AGENT_VERSION_PATTERN =
 const CODEX_RESPONSES_LITE_HEADER = "x-openai-internal-codex-responses-lite"
 const CODEX_RESPONSES_LITE_METADATA_KEY =
   "ws_request_header_x_openai_internal_codex_responses_lite"
-const CODEX_ACCOUNT_POOL_SCOPE = "codex:accounts"
 const CODEX_WS_OPEN_ERROR_MESSAGE = "Failed to create codex responses websocket"
 
 type CodexResponsesWebSocketPayload = ResponsesPayload & {
@@ -82,6 +66,17 @@ type CodexResponsesWebSocketPayload = ResponsesPayload & {
 
 type CodexResponsesWebSocketRequest =
   PooledWebSocketRequest<CodexResponsesWebSocketPayload>
+
+interface CodexAuthContext {
+  accessToken: string
+  accountId: string
+}
+
+interface CodexForwardOptions {
+  auth: CodexAuthContext
+  clientSignal?: AbortSignal
+  onResponseHeaders?: (headers: Headers) => void
+}
 
 interface CodexResponsesHeaderOptions {
   auth?: CodexAuthContext
@@ -161,9 +156,8 @@ const applyOpencodeCodexHeaders = (headers: Headers): void => {
   }
 }
 
-const requireCodexAuthContext = (auth?: CodexAuthContext): CodexAuthContext => {
-  const accessToken = auth?.accessToken ?? state.codexAccessToken
-  const accountId = auth?.accountId ?? state.codexAccountId
+const requireCodexAuthContext = (): CodexAuthContext => {
+  const { codexAccessToken: accessToken, codexAccountId: accountId } = state
 
   if (!accessToken) {
     throw new Error("Codex access token is not loaded")
@@ -220,9 +214,9 @@ export function buildCodexResponsesHeaders(
 
 export function buildCodexRequestHeaders(
   requestHeaders: Headers,
-  auth?: CodexAuthContext,
+  auth: CodexAuthContext = requireCodexAuthContext(),
 ): Headers {
-  const { accessToken, accountId } = requireCodexAuthContext(auth)
+  const { accessToken, accountId } = auth
   const headers = buildForwardedCodexRequestHeaders(requestHeaders)
 
   headers.set("authorization", `Bearer ${accessToken}`)
@@ -244,9 +238,6 @@ export function buildCodexRequestHeaders(
 export const codexResponsesDependencies = {
   isResponsesApiWebSocketEnabled: () =>
     isConfiguredResponsesApiWebSocketEnabled(),
-  listCodexFailoverAccountIds,
-  resolveCodexAuthForAccount,
-  cooldownTracker: upstreamCooldownTracker,
 }
 
 export function resolveCodexResponsesTransport(
@@ -299,7 +290,7 @@ export function prepareCodexResponsesWebSocketRequest(
   payload: ResponsesPayload,
   requestHeaders: Headers,
   baseUrl: string = CODEX_API_BASE_URL,
-  auth?: CodexAuthContext,
+  auth: CodexAuthContext = requireCodexAuthContext(),
 ): CodexResponsesWebSocketRequest {
   const headers = buildCodexResponsesWebSocketHeaders(requestHeaders, {
     auth,
@@ -332,36 +323,11 @@ export function prepareCodexResponsesWebSocketRequest(
   }
 }
 
-async function resolveOrderedCodexAccountIds(
-  sessionId: string | undefined,
-): Promise<Array<string>> {
-  let accountIds: Array<string>
-  try {
-    accountIds = await codexResponsesDependencies.listCodexFailoverAccountIds()
-  } catch {
-    accountIds = state.codexAccountId ? [state.codexAccountId] : []
-  }
-  if (accountIds.length <= 1) {
-    return accountIds
-  }
-  return codexResponsesDependencies.cooldownTracker
-    .orderCandidates(
-      CODEX_ACCOUNT_POOL_SCOPE,
-      accountIds.map((accountId) => ({ id: accountId, value: accountId })),
-      sessionId,
-    )
-    .map((candidate) => candidate.value)
-}
-
 async function forwardCodexResponsesOverHttp(
   normalizedPayload: ResponsesPayload,
   requestHeaders: Headers,
   baseUrl: string,
-  options: {
-    auth?: CodexAuthContext
-    clientSignal?: AbortSignal
-    onResponseHeaders?: (headers: Headers) => void
-  },
+  options: CodexForwardOptions,
 ): Promise<CreateResponsesReturn> {
   const headers = buildCodexResponsesHeaders(requestHeaders, {
     auth: options.auth,
@@ -397,100 +363,18 @@ async function forwardCodexResponsesOverHttp(
   return (await response.json()) as ResponsesResult
 }
 
-function buildHeadersFromRecord(record: unknown): Headers | undefined {
-  if (typeof record !== "object" || record === null) {
-    return undefined
-  }
-  const headers = new Headers()
-  for (const [name, value] of Object.entries(record)) {
-    if (typeof value === "string") {
-      try {
-        headers.set(name, value)
-      } catch {
-        // Ignore invalid header entries.
-      }
-    }
-  }
-  return headers
-}
+function isCodexWebSocketOpenError(chunk: ResponsesStreamChunk): boolean {
+  const event = readResponsesStreamEvent(chunk)
+  if (event?.type !== "error") return false
 
-function classifyCodexWebSocketErrorChunk(
-  chunk: ResponsesStreamChunk,
-): { failure: UpstreamFailure; isOpenError: boolean } | null {
-  if (getCodexStreamChunkEventType(chunk) !== "error") return null
-  const parsed = readResponsesStreamEvent(chunk) as {
-    headers?: unknown
-    status?: unknown
-    status_code?: unknown
-    message?: unknown
-    error?: {
-      code?: unknown
-      message?: unknown
-      status?: unknown
-      status_code?: unknown
-      type?: unknown
-    }
-  } | null
   const message =
-    (typeof parsed?.error?.message === "string" ? parsed.error.message : "")
-    || (typeof parsed?.message === "string" ? parsed.message : "")
-  if (
+    (typeof event.error?.message === "string" && event.error.message)
+    || (typeof event.message === "string" && event.message)
+    || ""
+  return (
     message.startsWith(CODEX_WS_OPEN_ERROR_MESSAGE)
     || message.startsWith("Responses websocket did not open within ")
-  ) {
-    return { failure: { kind: "transient" }, isOpenError: true }
-  }
-
-  const status =
-    typeof parsed?.status === "number" ? parsed.status
-    : typeof parsed?.status_code === "number" ? parsed.status_code
-    : typeof parsed?.error?.status === "number" ? parsed.error.status
-    : typeof parsed?.error?.status_code === "number" ? parsed.error.status_code
-    : undefined
-  const code =
-    `${typeof parsed?.error?.code === "string" ? parsed.error.code : ""} ${typeof parsed?.error?.type === "string" ? parsed.error.type : ""}`.toLowerCase()
-  if (
-    status === 429
-    || status === 402
-    || code.includes("rate_limit")
-    || code.includes("usage_limit")
-    || code.includes("insufficient_quota")
-  ) {
-    const errorHeaders = buildHeadersFromRecord(parsed?.headers)
-    const retryAfterMs =
-      errorHeaders ? parseRetryAfterMs(errorHeaders) : undefined
-    return {
-      failure: { kind: "rate_limit", status, retryAfterMs },
-      isOpenError: false,
-    }
-  }
-  if (
-    status === 401
-    || status === 403
-    || code.includes("invalid_api_key")
-    || code.includes("token_expired")
-    || code.includes("authentication")
-  ) {
-    return { failure: { kind: "auth", status }, isOpenError: false }
-  }
-  if (
-    (status !== undefined && status >= 500)
-    || code.includes("server_error")
-    || code.includes("overloaded")
-  ) {
-    return { failure: { kind: "transient", status }, isOpenError: false }
-  }
-  return null
-}
-
-async function resolveCodexAttemptAuth(
-  accountId: string | undefined,
-  multiAccount: boolean,
-): Promise<CodexAuthContext> {
-  if (!multiAccount || !accountId) {
-    return requireCodexAuthContext()
-  }
-  return await codexResponsesDependencies.resolveCodexAuthForAccount(accountId)
+  )
 }
 
 export async function forwardCodexResponses(
@@ -506,123 +390,36 @@ export async function forwardCodexResponses(
   consola.log(`<-- model: ${payload.model}`)
   options.clientSignal?.throwIfAborted()
   setPluginRequestActualModel(payload.model, "codex")
+  const forwarding = { ...options, auth: requireCodexAuthContext() }
   const transport = resolveCodexResponsesTransport(options.transport)
-  const sessionId = resolveActiveSessionId()
-  const orderedAccountIds = await resolveOrderedCodexAccountIds(sessionId)
-  const multiAccount = orderedAccountIds.length > 1
 
   if (payload.stream && transport === "websocket") {
-    if (!multiAccount) {
-      requireCodexAuthContext()
-    }
-    if (!multiAccount && options.transport === "websocket") {
+    if (options.transport === "websocket") {
       return forwardCodexResponsesOverWebSocket(
         payload,
         requestHeaders,
         baseUrl,
-        options.clientSignal,
-        options.onResponseHeaders,
+        forwarding,
       )
     }
 
     return createResponsesSafeStream(
-      createFailoverCodexWebSocketStream({
-        allowHttpFallback: options.transport === undefined,
-        baseUrl,
-        clientSignal: options.clientSignal,
-        multiAccount,
-        onResponseHeaders: options.onResponseHeaders,
-        orderedAccountIds,
+      createCodexResponsesWebSocketWithHttpFallback(
         payload,
         requestHeaders,
-        sessionId,
-      }),
+        baseUrl,
+        forwarding,
+      ),
       { signal: options.clientSignal },
     )
   }
 
-  const normalizedPayload = normalizeCodexResponsesPayload(payload)
-  if (!multiAccount) {
-    return await forwardCodexResponsesOverHttp(
-      normalizedPayload,
-      requestHeaders,
-      baseUrl,
-      options,
-    )
-  }
-
-  const maxAttempts = Math.min(
-    orderedAccountIds.length,
-    DEFAULT_MAX_FAILOVER_ATTEMPTS,
+  return await forwardCodexResponsesOverHttp(
+    normalizeCodexResponsesPayload(payload),
+    requestHeaders,
+    baseUrl,
+    forwarding,
   )
-  for (let index = 0; index < maxAttempts; index++) {
-    const accountId = orderedAccountIds[index]
-    const hasNextAttempt = index + 1 < maxAttempts
-    let auth: CodexAuthContext
-    try {
-      auth = await resolveCodexAttemptAuth(accountId, true)
-    } catch (error) {
-      if (options.clientSignal?.aborted) {
-        throw error
-      }
-      const cooldownMs =
-        codexResponsesDependencies.cooldownTracker.recordFailure(
-          CODEX_ACCOUNT_POOL_SCOPE,
-          accountId,
-          { kind: "auth" },
-        )
-      if (!hasNextAttempt) {
-        throw toCodexRefreshHttpError(error) ?? error
-      }
-      consola.warn(
-        `Codex account '${accountId}' auth failed, cooling down ${Math.round(cooldownMs / 1000)}s and trying next account`,
-      )
-      continue
-    }
-
-    try {
-      const result = await forwardCodexResponsesOverHttp(
-        normalizedPayload,
-        requestHeaders,
-        baseUrl,
-        {
-          ...options,
-          auth,
-        },
-      )
-      codexResponsesDependencies.cooldownTracker.recordSuccess(
-        CODEX_ACCOUNT_POOL_SCOPE,
-        accountId,
-        sessionId,
-      )
-      return result
-    } catch (error) {
-      const failure =
-        error instanceof HTTPError ?
-          classifyUpstreamResponse(error.response)
-        : classifyUpstreamError(error, options.clientSignal)
-      if (!failure) {
-        throw error
-      }
-      const cooldownMs =
-        codexResponsesDependencies.cooldownTracker.recordFailure(
-          CODEX_ACCOUNT_POOL_SCOPE,
-          accountId,
-          failure,
-        )
-      if (!hasNextAttempt || options.clientSignal?.aborted) {
-        throw error
-      }
-      if (error instanceof HTTPError) {
-        void error.response.body?.cancel().catch(() => undefined)
-      }
-      consola.warn(
-        `Codex account '${accountId}' failed (${failure.kind}${failure.status ? ` ${failure.status}` : ""}), cooling down ${Math.round(cooldownMs / 1000)}s and trying next account`,
-      )
-    }
-  }
-
-  throw new Error("Exhausted Codex failover accounts")
 }
 
 const normalizeCodexResponsesPayload = (
@@ -773,14 +570,11 @@ const buildCodexResponsesWebSocketPoolKey = (
   payload: ResponsesPayload,
   headers: Record<string, string>,
   baseUrl: string,
-  auth?: CodexAuthContext,
+  auth: CodexAuthContext,
 ): string => {
-  const accessToken = auth?.accessToken ?? state.codexAccessToken
-  const accountId = auth?.accountId ?? state.codexAccountId
+  const { accessToken, accountId } = auth
   const authFingerprint = createHash("sha256")
-    .update(
-      `${accessToken ?? "missing-token"}:${accountId ?? "missing-account"}`,
-    )
+    .update(`${accessToken}:${accountId}`)
     .digest("hex")
     .slice(0, 16)
   const affinityKey =
@@ -811,9 +605,7 @@ const forwardCodexResponsesOverWebSocket = (
   payload: ResponsesPayload,
   requestHeaders: Headers,
   baseUrl: string,
-  clientSignal?: AbortSignal,
-  onResponseHeaders?: (headers: Headers) => void,
-  auth?: CodexAuthContext,
+  { auth, clientSignal, onResponseHeaders }: CodexForwardOptions,
 ): ResponsesStream => {
   const continuationSession = getResponsesContinuationSession()
   const websocketRequest = prepareCodexResponsesWebSocketRequest(
@@ -836,18 +628,6 @@ const forwardCodexResponsesOverWebSocket = (
     onResponseHeaders,
     continuationSession,
   )
-}
-
-interface FailoverCodexWebSocketOptions {
-  allowHttpFallback: boolean
-  baseUrl: string
-  clientSignal?: AbortSignal
-  multiAccount: boolean
-  onResponseHeaders?: (headers: Headers) => void
-  orderedAccountIds: Array<string>
-  payload: ResponsesPayload
-  requestHeaders: Headers
-  sessionId?: string
 }
 
 function attachHeadersToErrorChunk(
@@ -956,199 +736,74 @@ async function createCodexHttpFallbackErrorChunk(
   }
 }
 
-const createFailoverCodexWebSocketStream = async function* (
-  options: FailoverCodexWebSocketOptions,
-): AsyncGenerator<ResponsesStreamChunk, void, unknown> {
-  const accountSlots: Array<string | undefined> =
-    options.multiAccount ?
-      options.orderedAccountIds.slice(0, DEFAULT_MAX_FAILOVER_ATTEMPTS)
-    : [options.orderedAccountIds[0]]
-
-  for (let index = 0; index < accountSlots.length; index++) {
-    const accountId = accountSlots[index]
-    const hasNextAttempt = index + 1 < accountSlots.length
-    let auth: CodexAuthContext
-    try {
-      auth = await resolveCodexAttemptAuth(accountId, options.multiAccount)
-    } catch (error) {
-      if (
-        options.clientSignal?.aborted
-        || !options.multiAccount
-        || !accountId
-      ) {
-        throw error
-      }
-      const cooldownMs =
-        codexResponsesDependencies.cooldownTracker.recordFailure(
-          CODEX_ACCOUNT_POOL_SCOPE,
-          accountId,
-          { kind: "auth" },
-        )
-      if (!hasNextAttempt) {
-        const refreshHttpError = toCodexRefreshHttpError(error)
-        if (refreshHttpError) {
-          yield await createCodexHttpFallbackErrorChunk(refreshHttpError)
-          return
-        }
-        throw error
-      }
-      consola.warn(
-        `Codex account '${accountId}' auth failed, cooling down ${Math.round(cooldownMs / 1000)}s and trying next account`,
-      )
-      continue
-    }
-
-    const bufferedHeaders: Array<Headers> = []
-    const wsStream = forwardCodexResponsesOverWebSocket(
-      options.payload,
-      options.requestHeaders,
-      options.baseUrl,
-      options.clientSignal,
-      (headers) => {
+async function* createCodexResponsesWebSocketWithHttpFallback(
+  payload: ResponsesPayload,
+  requestHeaders: Headers,
+  baseUrl: string,
+  options: CodexForwardOptions,
+): ResponsesStream {
+  const bufferedHeaders: Array<Headers> = []
+  const wsStream = forwardCodexResponsesOverWebSocket(
+    payload,
+    requestHeaders,
+    baseUrl,
+    {
+      ...options,
+      onResponseHeaders: (headers) => {
         bufferedHeaders.push(headers)
       },
-      auth,
-    )
+    },
+  )
 
-    let responseStarted = false
-    let retryNextAccount = false
-    let lastErrorChunk: ResponsesStreamChunk | undefined
-    const pendingPreResponseChunks: Array<ResponsesStreamChunk> = []
-
-    for await (const chunk of wsStream) {
-      const eventType = getCodexStreamChunkEventType(chunk)
-      if (!responseStarted && eventType === "error") {
-        pendingPreResponseChunks.length = 0
-        const enrichedChunk = attachHeadersToErrorChunk(chunk, bufferedHeaders)
-        const classified = classifyCodexWebSocketErrorChunk(enrichedChunk)
-        if (classified && !options.clientSignal?.aborted) {
-          if (classified.isOpenError && options.allowHttpFallback) {
-            consola.warn(
-              `Codex websocket open failed for account '${auth.accountId}', falling back to HTTP transport`,
-            )
-            try {
-              const httpStream = await forwardCodexResponsesOverHttp(
-                normalizeCodexResponsesPayload(options.payload),
-                options.requestHeaders,
-                options.baseUrl,
-                {
-                  auth,
-                  clientSignal: options.clientSignal,
-                  onResponseHeaders: options.onResponseHeaders,
-                },
-              )
-              if (options.multiAccount && accountId) {
-                codexResponsesDependencies.cooldownTracker.recordSuccess(
-                  CODEX_ACCOUNT_POOL_SCOPE,
-                  accountId,
-                  options.sessionId,
-                )
-              }
-              if (Symbol.asyncIterator in httpStream) {
-                yield* httpStream
-                return
-              }
-            } catch (httpError) {
-              if (
-                options.clientSignal?.aborted
-                || (httpError instanceof Error
-                  && httpError.name === "AbortError")
-              ) {
-                if (httpError instanceof HTTPError) {
-                  void httpError.response.body?.cancel().catch(() => undefined)
-                }
-                return
-              }
-              const httpFailure =
-                httpError instanceof HTTPError ?
-                  classifyUpstreamResponse(httpError.response)
-                : classifyUpstreamError(httpError, options.clientSignal)
-              if (options.multiAccount && accountId && httpFailure) {
-                codexResponsesDependencies.cooldownTracker.recordFailure(
-                  CODEX_ACCOUNT_POOL_SCOPE,
-                  accountId,
-                  httpFailure,
-                )
-                if (hasNextAttempt) {
-                  if (httpError instanceof HTTPError) {
-                    void httpError.response.body
-                      ?.cancel()
-                      .catch(() => undefined)
-                  }
-                  retryNextAccount = true
-                  break
-                }
-              }
-              lastErrorChunk =
-                await createCodexHttpFallbackErrorChunk(httpError)
-              break
-            }
-          }
-
-          if (options.multiAccount && accountId) {
-            const cooldownMs =
-              codexResponsesDependencies.cooldownTracker.recordFailure(
-                CODEX_ACCOUNT_POOL_SCOPE,
-                accountId,
-                classified.failure,
-              )
-            if (hasNextAttempt) {
-              consola.warn(
-                `Codex account '${accountId}' websocket failed (${classified.failure.kind}), cooling down ${Math.round(cooldownMs / 1000)}s and trying next account`,
-              )
-              retryNextAccount = true
-              break
-            }
-          }
+  // The WebSocket stream drops buffered informational events on early errors.
+  let firstChunk = true
+  for await (const chunk of wsStream) {
+    if (firstChunk) {
+      firstChunk = false
+      if (getCodexStreamChunkEventType(chunk) === "error") {
+        if (
+          options.clientSignal?.aborted
+          || !isCodexWebSocketOpenError(chunk)
+        ) {
+          yield attachHeadersToErrorChunk(chunk, bufferedHeaders)
+          return
         }
 
-        yield enrichedChunk
+        consola.warn(
+          "Codex websocket open failed, falling back to HTTP transport",
+        )
+        try {
+          const httpStream = await forwardCodexResponsesOverHttp(
+            normalizeCodexResponsesPayload(payload),
+            requestHeaders,
+            baseUrl,
+            options,
+          )
+          if (Symbol.asyncIterator in httpStream) {
+            yield* httpStream
+          }
+        } catch (error) {
+          if (
+            options.clientSignal?.aborted
+            || (error instanceof Error && error.name === "AbortError")
+          ) {
+            if (error instanceof HTTPError) {
+              void error.response.body?.cancel().catch(() => undefined)
+            }
+            return
+          }
+          yield await createCodexHttpFallbackErrorChunk(error)
+        }
         return
       }
 
-      if (!responseStarted) {
-        if (!isCodexResponseStartedChunk(chunk)) {
-          pendingPreResponseChunks.push(chunk)
-          continue
-        }
-
-        responseStarted = true
-        for (const headers of bufferedHeaders) {
-          options.onResponseHeaders?.(headers)
-        }
-        bufferedHeaders.length = 0
-        if (options.multiAccount && accountId) {
-          codexResponsesDependencies.cooldownTracker.recordSuccess(
-            CODEX_ACCOUNT_POOL_SCOPE,
-            accountId,
-            options.sessionId,
-          )
-        }
-        for (const pendingChunk of pendingPreResponseChunks) {
-          yield pendingChunk
-        }
-        pendingPreResponseChunks.length = 0
-      }
-      yield chunk
-    }
-
-    if (retryNextAccount) {
-      continue
-    }
-    if (lastErrorChunk) {
-      yield lastErrorChunk
-      return
-    }
-    if (!responseStarted && pendingPreResponseChunks.length > 0) {
       for (const headers of bufferedHeaders) {
         options.onResponseHeaders?.(headers)
       }
       bufferedHeaders.length = 0
-      for (const pendingChunk of pendingPreResponseChunks) {
-        yield pendingChunk
-      }
     }
-    return
+
+    yield chunk
   }
 }
 
@@ -1166,13 +821,6 @@ function getCodexStreamChunkEventType(
   } catch {
     return undefined
   }
-}
-
-function isCodexResponseStartedChunk(chunk: ResponsesStreamChunk): boolean {
-  const eventType = getCodexStreamChunkEventType(chunk)
-  return (
-    typeof eventType === "string" && eventType.startsWith(RESPONSE_EVENT_PREFIX)
-  )
 }
 
 const createCodexResponsesWebSocketStream = (
@@ -1237,7 +885,7 @@ const filterCodexResponsesWebSocketMetadata = async function* (
         yield chunk
         return
       }
-      if (!isCodexResponseStartedChunk(chunk)) {
+      if (!eventType?.startsWith(RESPONSE_EVENT_PREFIX)) {
         pendingChunks.push(chunk)
         continue
       }
