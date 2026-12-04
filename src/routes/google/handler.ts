@@ -312,6 +312,7 @@ export async function handleGoogleGenerateContent(
       }
     }
 
+    const hasFallbackTargets = mappedTargets.length > 1
     const { response } = await executeWithModelTargetFailover({
       requestedModel: parsedPath.model,
       targets: mappedTargets,
@@ -323,12 +324,11 @@ export async function handleGoogleGenerateContent(
         }
         return handleGoogleGenerateContentForTarget(c, {
           action: parsedPath.action,
+          hasFallbackTargets,
           mappedModel,
           publicModel: parsedPath.model,
           requestBody:
-            mappedTargets.length > 1 ?
-              structuredClone(requestBody)
-            : requestBody,
+            hasFallbackTargets ? structuredClone(requestBody) : requestBody,
           stream,
           useSSE,
         })
@@ -350,6 +350,7 @@ async function handleGoogleGenerateContentForTarget(
   c: Context,
   options: {
     action: string
+    hasFallbackTargets: boolean
     mappedModel: string
     publicModel: string
     requestBody: GoogleGenerateContentRequest
@@ -466,6 +467,7 @@ async function handleGoogleGenerateContentForTarget(
       messagesPayload,
       {
         forwardStructuredOutput: true,
+        hasFallbackTargets: options.hasFallbackTargets,
         skipClaudeAutoModel: true,
         skipModelMapping: true,
         usageEndpoint: "generate_content",

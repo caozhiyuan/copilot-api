@@ -793,6 +793,83 @@ test("Antigravity Gemini turns reuse Codex websockets by cascade ID", async () =
   }
 })
 
+test("Gemini SSE falls back when the primary Codex websocket returns an early 429", async () => {
+  const { getConfig } = await import("~/lib/config")
+  const config = getConfig()
+  const originalModelMappings = config.modelMappings
+  const originalGoogleResolver = googleHandlerDependencies.resolveProviderConfig
+  const originalMessagesResolver =
+    providerMessagesHandlerDependencies.resolveProviderConfig
+  const providers: Record<string, ResolvedProviderConfig> = {
+    codex: {
+      name: "codex",
+      type: "openai-responses",
+      baseUrl: "https://chatgpt.example/backend-api",
+      apiKey: "",
+      authType: "oauth2",
+    },
+    backup: {
+      name: "backup",
+      type: "anthropic",
+      baseUrl: "https://backup.example",
+      apiKey: "backup-key",
+      authType: "x-api-key",
+    },
+  }
+  const resolveProviderConfig = (name: string) =>
+    Promise.resolve(providers[name] ?? null)
+
+  try {
+    config.modelMappings = {
+      ...originalModelMappings,
+      "gemini-failover": ["codex/gpt-5.4", "backup/backup-model"],
+    }
+    googleHandlerDependencies.resolveProviderConfig = resolveProviderConfig
+    providerMessagesHandlerDependencies.resolveProviderConfig =
+      resolveProviderConfig
+    MockWebSocket.responseErrorForAccounts.set("codex-account", {
+      code: "rate_limit_exceeded",
+      message: "Codex rate limited",
+      statusCode: 429,
+    })
+    mockFetchJsonResponse({
+      id: "msg-backup",
+      type: "message",
+      role: "assistant",
+      model: "backup-model",
+      content: [{ type: "text", text: "answer from backup" }],
+      stop_reason: "end_turn",
+      stop_sequence: null,
+      usage: { input_tokens: 1, output_tokens: 1 },
+    })
+
+    const app = new Hono()
+    app.use(traceIdMiddleware)
+    app.route("/v1beta/models", googleRoutes)
+    const response = await app.request(
+      "/v1beta/models/gemini-failover:streamGenerateContent?alt=sse",
+      {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          contents: [{ role: "user", parts: [{ text: "hello" }] }],
+        }),
+      },
+    )
+
+    expect(response.status).toBe(200)
+    expect(await response.text()).toContain("answer from backup")
+    expect(response.headers.get("x-upstream-provider")).toBe("backup")
+    expect(MockWebSocket.instances).toHaveLength(1)
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+  } finally {
+    config.modelMappings = originalModelMappings
+    googleHandlerDependencies.resolveProviderConfig = originalGoogleResolver
+    providerMessagesHandlerDependencies.resolveProviderConfig =
+      originalMessagesResolver
+  }
+})
+
 test("provider Responses forwards Codex websocket metadata as HTTP headers", async () => {
   const originalResolveProviderConfig =
     providerResponsesHandlerDependencies.resolveProviderConfig
