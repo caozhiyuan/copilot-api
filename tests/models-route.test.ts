@@ -2611,15 +2611,39 @@ describe("model routes", () => {
     )
   })
   test.each([
-    { source: "gpt-native", target: undefined, includeAlias: true },
-    { source: "gpt-native", target: "codex/gpt-native", includeAlias: false },
-    { source: "gpt-native", target: "gpt-native", includeAlias: true },
-    { source: "gpt-native", target: "custom/gpt-native", includeAlias: true },
-    { source: "gpt-native", target: "codex/other-model", includeAlias: true },
-    { source: "other-name", target: "codex/gpt-native", includeAlias: true },
+    {
+      source: "gpt-native",
+      target: undefined,
+      expectedSlugs: ["gpt-native", "codex/gpt-native"],
+    },
+    {
+      source: "gpt-native",
+      target: "codex/gpt-native",
+      expectedSlugs: ["gpt-native"],
+    },
+    {
+      source: "gpt-native",
+      target: "gpt-native",
+      expectedSlugs: ["gpt-native", "codex/gpt-native"],
+    },
+    {
+      source: "gpt-native",
+      target: "custom/gpt-native",
+      expectedSlugs: ["gpt-native", "codex/gpt-native"],
+    },
+    {
+      source: "gpt-native",
+      target: "codex/other-model",
+      expectedSlugs: ["gpt-native", "codex/gpt-native"],
+    },
+    {
+      source: "other-name",
+      target: "codex/gpt-native",
+      expectedSlugs: ["gpt-native", "codex/gpt-native", "other-name"],
+    },
   ])(
     "omits a Codex alias only when its bare name maps to that same model: %j",
-    async ({ source, target, includeAlias }) => {
+    async ({ source, target, expectedSlugs }) => {
       enableCodexCatalog()
       if (target !== undefined) modelMappings[source] = target
       for (const fullCatalog of [false, true]) {
@@ -2631,9 +2655,7 @@ describe("model routes", () => {
         })
         expect(response.status).toBe(200)
         const body = (await response.json()) as CodexModelsResponse
-        expect(body.models.map((model) => model.slug)).toEqual(
-          includeAlias ? ["gpt-native", "codex/gpt-native"] : ["gpt-native"],
-        )
+        expect(body.models.map((model) => model.slug)).toEqual(expectedSlugs)
         expect(body.models[0]).toMatchObject({
           display_name: "GPT Native",
           model_messages: { instructions_template: "Native instructions" },
@@ -4417,5 +4439,646 @@ describe("model routes", () => {
     expect(body.data.map((model) => model.id)).toContain("gpt-6-astra")
     expect(body.data.map((model) => model.id)).toContain("gpt-5.6-sol")
     expect(fetchMock).not.toHaveBeenCalled()
+  })
+
+  test("auto-discovers mapped models for OpenCode with inherited target metadata and filtering", async () => {
+    installModelsDevCatalog(modelsDevCatalogFixture)
+    state.githubToken = "test-github-token"
+    state.copilotToken = "test-copilot-token"
+    state.models = {
+      object: "list",
+      data: [
+        {
+          capabilities: {
+            family: "claude",
+            limits: {
+              max_context_window_tokens: 200_000,
+              max_output_tokens: 64_000,
+              max_prompt_tokens: 180_000,
+              vision: {
+                supported_media_types: ["image/png", "application/pdf"],
+              },
+            },
+            object: "model_capabilities",
+            supports: {
+              reasoning_effort: ["low", "medium", "high"],
+              tool_calls: true,
+              vision: true,
+            },
+            tokenizer: "o200k_base",
+            type: "chat",
+          },
+          id: "claude-sonnet-4.6",
+          model_picker_enabled: true,
+          name: "Claude Sonnet 4.6",
+          object: "model",
+          preview: false,
+          vendor: "anthropic",
+          version: "test",
+        },
+        {
+          capabilities: {
+            family: "gpt",
+            limits: { max_context_window_tokens: 128_000 },
+            object: "model_capabilities",
+            supports: {},
+            tokenizer: "o200k_base",
+            type: "chat",
+          },
+          id: "gpt-hidden",
+          model_picker_enabled: true,
+          name: "GPT Hidden",
+          object: "model",
+          preview: false,
+          vendor: "openai",
+          version: "test",
+        },
+      ],
+    }
+    enabledProviders = ["opencode-go"]
+    providerConfigs = {
+      "github-copilot": {
+        ...createProviderConfig("github-copilot", "https://unused.test"),
+        agentsModels: ["claude-sonnet-4.6", "gpt-image-2.5-flare"],
+        pricingCurrency: "USD",
+        models: {
+          "claude-sonnet-4-6": {
+            pricing: { input: 3, output: 15, cachedInput: 0.3 },
+          },
+        },
+      },
+      "opencode-go": {
+        ...createProviderConfig("opencode-go", "https://opencode.example"),
+        agentsModels: ["hy3"],
+        models: {
+          hy3: {
+            supportPdf: true,
+          },
+        },
+      },
+    }
+    fetchMock.mockImplementationOnce(() =>
+      Promise.resolve(
+        Response.json({
+          object: "list",
+          data: [
+            { id: "hy3", name: "Hy3", object: "model" },
+            { id: "qwen3-coder", name: "Qwen3 Coder", object: "model" },
+          ],
+        }),
+      ),
+    )
+    modelMappings = {
+      "my-sonnet": "claude-sonnet-4.6",
+      "my-hy": "opencode-go/hy3",
+      "my-image": "github-copilot/gpt-image-2.5-flare",
+      "missing-target": "opencode-go/does-not-exist",
+      "hidden-copilot": "gpt-hidden",
+      "hidden-provider": "opencode-go/qwen3-coder",
+      "disabled-provider": "offline/model-a",
+      "claude-sonnet-4-6": "opencode-go/hy3",
+    }
+
+    const response = await createApp().request("/v1/models", {
+      headers: { "user-agent": "opencode/2.0" },
+    })
+    expect(response.status).toBe(200)
+    const { data } = (await response.json()) as { data: Array<OpencodeModel> }
+    const ids = data.map((model) => model.id)
+    expect(ids).toEqual([
+      "claude-sonnet-4-6",
+      "github-copilot/gpt-image-2.5-flare",
+      "opencode-go/hy3",
+      "my-sonnet",
+      "my-hy",
+      "my-image",
+    ])
+
+    const targetSonnet = data.find((model) => model.id === "claude-sonnet-4-6")!
+    const mappedSonnet = data.find((model) => model.id === "my-sonnet")!
+    expect(mappedSonnet).toEqual({
+      ...targetSonnet,
+      id: "my-sonnet",
+      modelID: "my-sonnet",
+      name: "my-sonnet",
+    })
+    expect(mappedSonnet.cost).toEqual([
+      { input: 3, output: 15, cache: { read: 0.3, write: 0 } },
+    ])
+    expect(mappedSonnet.capabilities.input).toContain("pdf")
+    expect(mappedSonnet.variants.map((variant) => variant.id)).toEqual([
+      "low",
+      "medium",
+      "high",
+    ])
+
+    const targetHy = data.find((model) => model.id === "opencode-go/hy3")!
+    const mappedHy = data.find((model) => model.id === "my-hy")!
+    expect(mappedHy).toEqual({
+      ...targetHy,
+      id: "my-hy",
+      modelID: "my-hy",
+      name: "my-hy",
+    })
+    expect(mappedHy.family).toBe("Hy")
+    expect(mappedHy.cost).toEqual([
+      { input: 0.14, output: 0.58, cache: { read: 0.035, write: 0 } },
+    ])
+    expect(mappedHy.capabilities.input).toContain("pdf")
+    expect(mappedHy.limit.output).toBe(64_000)
+
+    const targetImage = data.find(
+      (model) => model.id === "github-copilot/gpt-image-2.5-flare",
+    )!
+    const mappedImage = data.find((model) => model.id === "my-image")!
+    expect(mappedImage).toEqual({
+      ...targetImage,
+      id: "my-image",
+      modelID: "my-image",
+      name: "my-image",
+    })
+  })
+
+  test("auto-discovers mapped models for Claude Code, excludes image-only targets, and deduplicates discovery IDs", async () => {
+    state.githubToken = "test-github-token"
+    state.copilotToken = "test-copilot-token"
+    state.models = {
+      object: "list",
+      data: [
+        {
+          capabilities: {
+            family: "claude",
+            limits: {
+              max_context_window_tokens: 200_000,
+              max_output_tokens: 32_000,
+              max_prompt_tokens: 180_000,
+            },
+            object: "model_capabilities",
+            supports: {
+              reasoning_effort: ["low", "high"],
+              vision: true,
+            },
+            tokenizer: "o200k_base",
+            type: "chat",
+          },
+          id: "claude-sonnet-4.6",
+          model_picker_enabled: true,
+          name: "Claude Sonnet 4.6",
+          object: "model",
+          preview: false,
+          vendor: "anthropic",
+          version: "test",
+        },
+      ],
+    }
+    modelMappings = {
+      "fast-code": "claude-sonnet-4.6",
+      "claude-pro": "claude-sonnet-4.6",
+      "team/fast": "claude-sonnet-4.6",
+      "my-claude-pro": "claude-sonnet-4.6",
+      "team/my-claude-fast": "claude-sonnet-4.6",
+      "claude-sonnet-4-6[1m]": "claude-sonnet-4.6",
+      "claude-fast[1m]": "claude-sonnet-4.6",
+      "my-image": "github-copilot/gpt-image-2.5-flare",
+      "missing-model": "unknown/model",
+    }
+
+    const response = await createApp().request("/v1/models", {
+      headers: { "user-agent": "claude-cli/2.1.258 (external, cli)" },
+    })
+    expect(response.status).toBe(200)
+    const body = (await response.json()) as {
+      data: Array<Record<string, unknown>>
+    }
+    expect(body.data.map((model) => model.id)).toEqual([
+      "claude-sonnet-4-6[1m]",
+      "my-claude-fast-code[1m]",
+      "claude-pro[1m]",
+      "team/my-claude-fast[1m]",
+    ])
+    expect(
+      body.data.map((model) => fromClaudeDiscoveryModelId(String(model.id))),
+    ).toEqual(["claude-sonnet-4-6", "fast-code", "claude-pro", "team/fast"])
+    const mappedFast = body.data.find(
+      (model) => model.id === "my-claude-fast-code[1m]",
+    )!
+    expect(mappedFast).toMatchObject({
+      id: "my-claude-fast-code[1m]",
+      claude_model_id: "my-claude-fast-code[1m]",
+      display_name: "fast-code",
+      name: "fast-code",
+      context_window: 200_000,
+      max_output_tokens: 32_000,
+      input_limit: 180_000,
+      reasoning_efforts: ["low", "high"],
+    })
+  })
+
+  test("auto-discovers mapped models for Default and DeepSeek endpoints with inherited metadata", async () => {
+    state.githubToken = "test-github-token"
+    state.copilotToken = "test-copilot-token"
+    state.models = {
+      object: "list",
+      data: [
+        {
+          capabilities: {
+            family: "claude",
+            limits: {
+              max_context_window_tokens: 200_000,
+              max_output_tokens: 16_000,
+              max_prompt_tokens: 190_000,
+            },
+            object: "model_capabilities",
+            supports: {
+              reasoning_effort: ["medium", "high"],
+              vision: true,
+            },
+            tokenizer: "o200k_base",
+            type: "chat",
+          },
+          id: "claude-sonnet-4.6",
+          model_picker_enabled: true,
+          name: "Claude Sonnet 4.6",
+          object: "model",
+          preview: false,
+          vendor: "anthropic",
+          version: "test",
+        },
+        {
+          capabilities: {
+            family: "gpt",
+            limits: { max_context_window_tokens: 128_000 },
+            object: "model_capabilities",
+            supports: {},
+            tokenizer: "o200k_base",
+            type: "chat",
+          },
+          id: "gpt-unselected",
+          model_picker_enabled: true,
+          name: "GPT Unselected",
+          object: "model",
+          preview: false,
+          vendor: "openai",
+          version: "test",
+        },
+      ],
+    }
+    providerConfigs = {
+      "github-copilot": {
+        ...createProviderConfig("github-copilot", "https://unused.test"),
+        agentsModels: ["claude-sonnet-4.6"],
+      },
+    }
+    modelMappings = {
+      "team-default": "claude-sonnet-4.6",
+      "claude-fast[1m]": "claude-sonnet-4.6",
+      "team-unselected": "gpt-unselected",
+      "team-image": "github-copilot/gpt-image-2.5-flare",
+    }
+
+    const defaultRes = await createApp().request("/v1/models", {
+      headers: { "user-agent": "curl/8.0" },
+    })
+    expect(defaultRes.status).toBe(200)
+    const defaultBody = (await defaultRes.json()) as {
+      data: Array<Record<string, unknown>>
+    }
+    expect(defaultBody.data.map((model) => model.id)).toEqual([
+      "claude-sonnet-4-6",
+      "gpt-unselected",
+      "github-copilot/gpt-image-2.5-flare",
+      "team-default",
+      "claude-fast[1m]",
+      "team-unselected",
+      "team-image",
+    ])
+    expect(
+      defaultBody.data.find((model) => model.id === "team-default"),
+    ).toMatchObject({
+      id: "team-default",
+      display_name: "team-default",
+      name: "team-default",
+      claude_model_id: "team-default[1m]",
+      context_window: 200_000,
+      max_output_tokens: 16_000,
+      input_limit: 190_000,
+      reasoning_efforts: ["medium", "high"],
+      input_modalities: ["text", "image"],
+    })
+    expect(
+      defaultBody.data.find((model) => model.id === "claude-fast[1m]"),
+    ).toMatchObject({
+      id: "claude-fast[1m]",
+      claude_model_id: "claude-fast[1m]",
+    })
+
+    const deepseekRes = await createApp().request("/v1/models", {
+      headers: { "user-agent": "DeepSeek-CLI/1.0" },
+    })
+    expect(deepseekRes.status).toBe(200)
+    const deepseekBody = (await deepseekRes.json()) as {
+      data: Array<{ id: string }>
+    }
+    expect(deepseekBody.data.map((model) => model.id)).toEqual([
+      "claude-sonnet-4-6",
+      "team-default",
+      "claude-fast[1m]",
+    ])
+  })
+
+  test("auto-discovers mapped models for Codex including omitted codex/* aliases, Copilot, and third-party targets", async () => {
+    enableCodexCatalog()
+    codexCatalogModels = [
+      {
+        slug: "gpt-native",
+        display_name: "GPT Native",
+        context_window: 400_000,
+        max_output_tokens: 128_000,
+        default_reasoning_level: "high",
+        supported_reasoning_levels: [
+          { effort: "low", description: "low" },
+          { effort: "high", description: "high" },
+        ],
+        input_modalities: ["text", "image"],
+        visibility: "list",
+        base_instructions: "Native instructions",
+        available_in_plans: ["pro"],
+      },
+      {
+        slug: "codex-auto-review",
+        display_name: "Codex Auto Review",
+        context_window: 272_000,
+        max_output_tokens: 64_000,
+        default_reasoning_level: "medium",
+        supported_reasoning_levels: [
+          { effort: "medium", description: "medium" },
+          { effort: "max", description: "max" },
+        ],
+        input_modalities: ["text", "image"],
+        visibility: "hide",
+        base_instructions: "Review instructions",
+        available_in_plans: ["pro"],
+      },
+      {
+        slug: "gpt-5-mini",
+        display_name: "GPT-5 Mini",
+        visibility: "list",
+        base_instructions: "Excluded instructions",
+      },
+      ...Array.from({ length: 20 }, (_, index) => ({
+        slug: `filler-model-${index}`,
+        display_name: `Filler ${index}`,
+        visibility: "list",
+        base_instructions: "Filler instructions",
+      })),
+    ]
+    state.models = {
+      object: "list",
+      data: [
+        {
+          ...createCopilotModels(["claude-sonnet-4.6"]).data[0],
+          capabilities: {
+            ...createCopilotModels(["claude-sonnet-4.6"]).data[0].capabilities,
+            limits: {
+              max_context_window_tokens: 200_000,
+              max_prompt_tokens: 200_000,
+              max_output_tokens: 32_000,
+            },
+          },
+          supported_endpoints: ["/v1/messages"],
+        },
+      ],
+    }
+    enabledProviders.push("custom")
+    providerConfigs.custom = createProviderConfig(
+      "custom",
+      "https://ordinary.example",
+    )
+    modelMappings = {
+      ...defaultConfig.modelMappings,
+      "my-native": "gpt-native",
+      "my-codex-alias": "codex/gpt-native",
+      "my-review": "codex/codex-auto-review",
+      "my-sonnet": "claude-sonnet-4.6",
+      "my-custom": "custom/qwen-plus",
+      "gpt-5.3-codex": "gpt-native",
+      "missing-codex": "codex/does-not-exist",
+      "gpt-native": "custom/qwen-plus",
+    }
+
+    const response = await createApp(false).request(
+      "/models?client_version=0.166.0",
+      {
+        headers: { "user-agent": "codex-tui/0.166.0" },
+      },
+    )
+    expect(response.status).toBe(200)
+    const body = (await response.json()) as CodexModelsResponse
+    const bySlug = new Map(body.models.map((model) => [model.slug, model]))
+
+    expect(bySlug.has("codex/codex-auto-review")).toBe(false)
+    expect(bySlug.has("missing-codex")).toBe(false)
+    expect(bySlug.has("gpt-5-mini")).toBe(false)
+    expect(bySlug.get("gpt-native")?.display_name).toBe("GPT Native")
+
+    // Mapped models inherit full Codex metadata and remain listed even when
+    // the target had visibility: "hide" or the alias matches a default exclusion.
+    expect(bySlug.get("my-native")).toMatchObject({
+      slug: "my-native",
+      display_name: "my-native",
+      visibility: "list",
+      context_window: 400_000,
+      max_output_tokens: 128_000,
+      default_reasoning_level: "high",
+      supported_reasoning_levels: [
+        { effort: "low", description: "low" },
+        { effort: "high", description: "high" },
+      ],
+      input_modalities: ["text", "image"],
+      model_messages: { instructions_template: "Native instructions" },
+    })
+    expect(bySlug.get("my-codex-alias")).toMatchObject({
+      slug: "my-codex-alias",
+      display_name: "my-codex-alias",
+      context_window: 400_000,
+    })
+    expect(bySlug.get("my-review")).toMatchObject({
+      slug: "my-review",
+      display_name: "my-review",
+      visibility: "list",
+      context_window: 272_000,
+      max_output_tokens: 64_000,
+      default_reasoning_level: "medium",
+      model_messages: { instructions_template: "Review instructions" },
+    })
+    expect(bySlug.get("my-sonnet")).toMatchObject({
+      slug: "my-sonnet",
+      display_name: "my-sonnet",
+      visibility: "list",
+      context_window: 200_000,
+    })
+    expect(bySlug.get("my-custom")).toMatchObject({
+      slug: "my-custom",
+      display_name: "my-custom",
+      visibility: "list",
+    })
+    expect(bySlug.has("gpt-5.3-codex")).toBe(true)
+
+    // Disabling Codex prevents codex/* mappings from matching fallback models.
+    enabledProviders = []
+    providerConfigs = {
+      codex: {
+        ...createProviderConfig("codex", "https://codex.example"),
+        enabled: false,
+      },
+    }
+    modelMappings = { "only-when-codex-enabled": "codex/gpt-5.4" }
+    const disabledRes = await createApp(false).request(
+      "/models?client_version=0.166.0",
+      {
+        headers: { "user-agent": "codex-tui/0.166.0" },
+      },
+    )
+    const disabledBody = (await disabledRes.json()) as CodexModelsResponse
+    expect(
+      disabledBody.models.some(
+        (model) => model.slug === "only-when-codex-enabled",
+      ),
+    ).toBe(false)
+  })
+
+  test("auto-discovers mapped models for Google Gemini / Antigravity with variants, media aliases, and agentsModels visibility", async () => {
+    state.models = {
+      object: "list",
+      data: [
+        {
+          capabilities: {
+            family: "claude",
+            limits: {
+              max_context_window_tokens: 200_000,
+              max_output_tokens: 32_000,
+              max_prompt_tokens: 180_000,
+              vision: {
+                supported_media_types: ["image/png", "application/pdf"],
+              },
+            },
+            object: "model_capabilities",
+            supports: {
+              reasoning_effort: ["low", "high"],
+              vision: true,
+            },
+            tokenizer: "o200k_base",
+            type: "chat",
+          },
+          id: "claude-sonnet-4.6",
+          model_picker_enabled: true,
+          name: "Claude Sonnet 4.6",
+          object: "model",
+          preview: false,
+          vendor: "anthropic",
+          version: "test",
+        },
+        {
+          capabilities: {
+            family: "gpt",
+            limits: { max_context_window_tokens: 128_000 },
+            object: "model_capabilities",
+            supports: {},
+            tokenizer: "o200k_base",
+            type: "chat",
+          },
+          id: "gpt-hidden",
+          model_picker_enabled: true,
+          name: "GPT Hidden",
+          object: "model",
+          preview: false,
+          vendor: "openai",
+          version: "test",
+        },
+      ],
+    }
+    providerConfigs = {
+      "github-copilot": {
+        ...createProviderConfig("github-copilot", "https://unused.test"),
+        agentsModels: ["claude-sonnet-4.6"],
+      },
+    }
+    modelMappings = {
+      "team-sonnet": "claude-sonnet-4.6",
+      "team-hidden": "gpt-hidden",
+      "team-missing": "unknown/model",
+    }
+
+    const app = new Hono().route("/v1beta/models", googleRoutes)
+    const response = await app.request("/v1beta/models")
+    expect(response.status).toBe(200)
+    const { models } = (await response.json()) as {
+      models: Array<{
+        name: string
+        displayName: string
+        inputTokenLimit?: number
+        outputTokenLimit?: number
+        supportedGenerationMethods?: Array<string>
+      }>
+    }
+    expect(models.map(({ name }) => name)).toEqual([
+      "models/my-gemini-claude-sonnet-4-6-low",
+      "models/my-gemini-claude-sonnet-4-6-high",
+      "models/my-gemini-team-sonnet-low",
+      "models/my-gemini-team-sonnet-high",
+    ])
+    expect(
+      models.find(({ name }) => name === "models/my-gemini-team-sonnet-high"),
+    ).toEqual({
+      name: "models/my-gemini-team-sonnet-high",
+      displayName: "team-sonnet (High)",
+      inputTokenLimit: 180_000,
+      outputTokenLimit: 32_000,
+      supportedGenerationMethods: ["generateContent", "streamGenerateContent"],
+    })
+  })
+
+  test("appendMappedModels selects the first target from multi-target arrays and enforces single-hop deduplication", async () => {
+    const { appendMappedModels } = await import(
+      "~/routes/models/model-discovery"
+    )
+    const base = [
+      { id: "model-a", label: "Model A", tokens: 128_000 },
+      { id: "model-b", label: "Model B", tokens: 64_000 },
+    ]
+    const emptyResult = appendMappedModels(base, {
+      getId: (model) => model.id,
+      cloneModel: (target, alias) => ({
+        ...target,
+        id: alias,
+        label: alias,
+      }),
+      modelMappings: {},
+    })
+    expect(emptyResult.models).toBe(base)
+    expect(emptyResult.addedIds).toEqual([])
+
+    const result = appendMappedModels(base, {
+      getId: (model) => model.id,
+      cloneModel: (target, alias) => ({
+        ...target,
+        id: alias,
+        label: alias,
+      }),
+      modelMappings: {
+        "multi-target": ["  ", "model-a", "model-b"],
+        "chained-alias": "multi-target",
+        "model-b": "model-a",
+        "   ": "model-a",
+        " untrimmed ": "model-a",
+        "empty-target": ["", "   "],
+      },
+    })
+
+    expect(result.addedIds).toEqual(["multi-target"])
+    expect(result.models).toEqual([
+      ...base,
+      { id: "multi-target", label: "multi-target", tokens: 128_000 },
+    ])
   })
 })

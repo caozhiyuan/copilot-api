@@ -26,7 +26,11 @@ import type {
   CodexReasoningEffort,
   SyntheticCodexModelCandidate,
 } from "~/lib/types/codex-models"
-import { isImageOnlyModel, isRecord } from "~/routes/models/model-discovery"
+import {
+  appendMappedModels,
+  isImageOnlyModel,
+  isRecord,
+} from "~/routes/models/model-discovery"
 import fallbackCodexCatalogJson from "~/routes/models/models.json"
 import { forwardCodexModels } from "~/services/codex/get-models"
 import { createProviderProxyResponse } from "~/services/providers/provider-proxy"
@@ -54,11 +58,12 @@ const addUltraReasoningEffort = (
 
 // Codex clients sort models by the `priority` field. The group bases keep the
 // merged list ordered as: upstream catalog, codex provider aliases, copilot
-// models, opencode-go models, then models from other providers.
+// models, opencode-go models, other providers, then mapped model aliases.
 const CODEX_ALIAS_PRIORITY_BASE = 1_000
 const COPILOT_PRIORITY_BASE = 2_000
 const OPENCODE_GO_PRIORITY_BASE = 3_000
 const PROVIDER_PRIORITY_BASE = 4_000
+const MAPPED_MODEL_PRIORITY_BASE = 5_000
 
 // Bundled copy of the upstream Codex models catalog, downloaded from
 // https://github.com/openai/codex/blob/main/codex-rs/models-manager/models.json
@@ -265,11 +270,43 @@ export async function handleMergedCodexModels(
       ]
     })
 
-  const models = [
+  const visibleUpstreamBySlug = new Map(
+    visibleUpstreamModels.map((model) => [model.slug, model]),
+  )
+  const codexPrefix = `${options.codexProviderName ?? "codex"}/`
+  const baseModels = [
     ...visibleUpstreamModels,
     ...codexProviderAliases,
     ...syntheticModels,
-  ].sort((a, b) => getModelPriority(a) - getModelPriority(b))
+  ]
+  const { models: mergedModels, addedIds: mappedSlugs } = appendMappedModels(
+    baseModels,
+    {
+      getId: (model) => model.slug,
+      modelMappings,
+      resolveTarget: (targetId) =>
+        (
+          options.includeCodexProviderAliases
+          && targetId.startsWith(codexPrefix)
+        ) ?
+          visibleUpstreamBySlug.get(targetId.slice(codexPrefix.length))
+        : undefined,
+      cloneModel: (target, alias, index): CodexModel => ({
+        ...target,
+        slug: alias,
+        display_name: alias,
+        visibility: "list",
+        priority: MAPPED_MODEL_PRIORITY_BASE + index,
+      }),
+    },
+  )
+  for (const slug of mappedSlugs) {
+    explicitSlugs.add(slug)
+  }
+
+  const models = [...mergedModels].sort(
+    (a, b) => getModelPriority(a) - getModelPriority(b),
+  )
 
   const response: CodexModelsResponse = {
     ...(upstreamCatalog ?? {}),
