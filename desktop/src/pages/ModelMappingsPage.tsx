@@ -8,6 +8,9 @@ import {
   type ModelMappingRow,
 } from '../lib/model-mappings-editor'
 
+const targetModelExample =
+  'deepseek/deepseek-flash, openrouter/deepseek/deepseek-v4.1-flash'
+
 interface ModelMappingsPageProps {
   rows: ModelMappingRow[]
   onChange: (rows: ModelMappingRow[]) => void
@@ -170,7 +173,7 @@ export default function ModelMappingsPage({
               value={row.source}
               disabled={disabled}
               onChange={(e) => changeRow(row.id, { source: e.target.value })}
-              placeholder="gpt-5.5"
+              placeholder="deepseek-flash"
               className="w-full min-w-0 rounded-lg border border-line bg-canvas px-2.5 py-1.5 text-[13px] text-ink transition-colors focus:border-blue-400 focus:outline-none focus:ring-2 focus:ring-blue-500/15 disabled:opacity-50"
             />
           </label>
@@ -199,7 +202,8 @@ export default function ModelMappingsPage({
               value={row.target}
               disabled={disabled}
               onChange={(e) => changeRow(row.id, { target: e.target.value })}
-              placeholder="codex/gpt-5.5, openrouter/openai/gpt-5.5"
+              placeholder={targetModelExample}
+              title={row.target ? undefined : targetModelExample}
               className="w-full min-w-0 rounded-lg border border-line bg-canvas px-2.5 py-1.5 text-[13px] text-ink transition-colors focus:border-blue-400 focus:outline-none focus:ring-2 focus:ring-blue-500/15 disabled:opacity-50"
             />
           </label>
