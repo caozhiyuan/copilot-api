@@ -9,15 +9,15 @@
 >
 > - Skill: `copilot-api-code-review` (`.agents/skills/copilot-api-code-review/SKILL.md`)
 > - Invoke it with a prompt such as: "Use the copilot-api-code-review skill to review this PR".
-> - The review output is written in English and **MUST be pasted in full below** (Summary, Context Checked, CHANGESET_SUMMARY, CODE_REVIEW_SUMMARY, Test Notes, Release Risk).
+> - The review output is written in English and **MUST be pasted in full below**, including the optional Suggestions section when present.
 > - A `BLOCKING` review decision must be resolved before merge. PRs without a completed code-review block will not be merged.
 
 ### Review Output
 
-<!-- Paste the full copilot-api-code-review output here. Do not summarize or trim the CODE_REVIEW_SUMMARY block. -->
+<!-- Paste the full copilot-api-code-review output here. Keep the complete CODE_REVIEW_SUMMARY block. -->
 
 - **Summary**:
-- **Context Checked**:
+- **Context Checked**: <!-- Reviewed change set, baseline and rationale, evidence consulted, and material limitations. -->
 - **CHANGESET_SUMMARY**:
 - **CODE_REVIEW_SUMMARY**:
 
@@ -35,16 +35,17 @@
   None
   ```
 
+- **Suggestions** (optional) <!-- Actionable follow-ups outside CODE_REVIEW_SUMMARY. Omit when empty. -->
 - **Test Notes**:
 - **Release Risk**: <!-- low / med / high + why -->
 
 ## Test Evidence
 
-<!-- Check what you actually ran; CI enforces all of these. -->
+<!-- Check what you actually ran. CI runs lint, both typechecks, bun run test:full, and bun run build. -->
 
 - [ ] `bun run lint:all` passes
 - [ ] `bun run typecheck` passes (root and `desktop/` when touched)
-- [ ] `bun test` passes - targeted files run: <!-- e.g. bun test tests/provider-resolver.test.ts -->
+- [ ] Tests pass <!-- Record the command, e.g. bun test --isolate tests/provider-resolver.test.ts or bun run test:full. -->
 - [ ] `bun run build` succeeds (`bun run build:desktop` for desktop/shared changes)
 
 ## Screenshots
