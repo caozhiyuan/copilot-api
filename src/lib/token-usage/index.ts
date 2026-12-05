@@ -68,7 +68,6 @@ export interface TokenUsageEventInput extends UsageTokens {
 }
 
 interface TokenUsageRecorderOptions {
-  codexPlanType?: string
   serviceTier?: string | null
   endpoint: TokenUsageEndpoint
   fallbackSessionId?: string | null
