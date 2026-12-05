@@ -424,6 +424,15 @@ export function createWebElectronAPI(): Window['electronAPI'] {
     checkSavedToken: () => Promise.resolve({ success: true, mode: 'provider' }),
     configureProvider: () => unsupportedInWeb('Provider auth setup'),
     getModelsDevProviders: () => Promise.resolve([]),
+    getCopilotAccounts: () => Promise.resolve([]),
+    switchCopilotAccount: () =>
+      unsupportedInWeb('GitHub Copilot account switching'),
+    removeCopilotAccount: () =>
+      unsupportedInWeb('GitHub Copilot account removal'),
+    startCopilotLogin: () => unsupportedInWeb('GitHub sign-in'),
+    cancelCopilotLogin: () => Promise.resolve(false),
+    onCopilotAuth: () => () => {},
+    onCopilotLoginSaving: () => () => {},
     getCodexAccounts: () => Promise.resolve([]),
     switchCodexAccount: () => unsupportedInWeb('Codex account switching'),
     removeCodexAccount: () => unsupportedInWeb('Codex account removal'),

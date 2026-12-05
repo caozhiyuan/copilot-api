@@ -1,5 +1,11 @@
 import { ipcMain } from 'electron'
 
+import {
+  getCopilotAccounts,
+  removeCopilotAccount,
+  saveCopilotAccount,
+  selectCopilotAccount,
+} from '../../../src/lib/auth/copilot-accounts'
 import { CodexOAuthError } from '../../../src/lib/auth/oauth/codex'
 import {
   XaiOAuthError,
@@ -50,6 +56,8 @@ import { readSettings, writeSettings } from '../settings-store'
 import type {
   AuthResult,
   CodexLoginInput,
+  CopilotDeviceCodeInfo,
+  CopilotLoginInput,
   GatewayApiKeyConfig,
   ProviderAuthInput,
   ServerKeysConfigUpdate,
@@ -63,6 +71,7 @@ export function registerAuthIpcHandlers({
   onMainWindowClosed,
   saveAndRefreshConfig,
   saveCredentialsAndRefresh,
+  switchCopilotAccount,
 }: IpcHandlerContext): void {
   const sendToMainWindow = (channel: string, ...args: unknown[]): void => {
     const win = getMainWindow()
@@ -106,18 +115,81 @@ export function registerAuthIpcHandlers({
   })
   ipcMain.handle('auth:get-device-code', () => startDeviceFlow())
 
+  ipcMain.handle('auth:get-copilot-accounts', () => getCopilotAccounts())
+  ipcMain.handle(
+    'auth:switch-copilot-account',
+    async (_event, accountId: string): Promise<AuthResult> => {
+      try {
+        if (typeof accountId !== 'string' || !accountId.trim())
+          throw new Error('Select a GitHub Copilot account')
+        await switchCopilotAccount(accountId, () =>
+          selectCopilotAccount(accountId),
+        )
+        return { success: true, mode: 'copilot' }
+      } catch (error) {
+        return { success: false, error: (error as Error).message }
+      }
+    },
+  )
+  ipcMain.handle(
+    'auth:remove-copilot-account',
+    async (_event, accountId: string): Promise<AuthResult> => {
+      try {
+        await removeCopilotAccount(accountId)
+        return { success: true, mode: 'copilot' }
+      } catch (error) {
+        return { success: false, error: (error as Error).message }
+      }
+    },
+  )
+
+  const saveCopilotCredentials = async (
+    token: string,
+    input?: { alias?: string; signal?: AbortSignal },
+  ): Promise<AuthResult> => {
+    const account = await saveCopilotAccount(token, input)
+    if (account.active) {
+      await saveCredentialsAndRefresh(() => Promise.resolve())
+      const settings = await readSettings()
+      await writeSettings({ ...settings, accountType: account.accountType })
+    }
+    return { success: true, mode: account.active ? 'copilot' : 'none' }
+  }
+
+  const copilotLogin = createOAuthLoginFlow<
+    CopilotLoginInput,
+    CopilotDeviceCodeInfo
+  >({
+    login: async (input, { signal, onAuth, onSaving }) => {
+      if (input.alias !== undefined && typeof input.alias !== 'string')
+        throw new Error('The account alias must be a string')
+      const code = await getDeviceCode(signal)
+      signal.throwIfAborted()
+      onAuth({
+        user_code: code.user_code,
+        verification_uri: code.verification_uri,
+      })
+      const token = await pollAccessToken(code, undefined, { signal })
+      signal.throwIfAborted()
+      onSaving()
+      return await saveCopilotCredentials(token, { alias: input.alias, signal })
+    },
+    onAuth: (info) => sendToMainWindow('auth:copilot-code', info),
+    onSaving: () => sendToMainWindow('auth:copilot-saving'),
+    inProgressError: () => tMain('auth.copilotLoginInProgress'),
+    formatError: (error) =>
+      Promise.resolve(error instanceof Error ? error.message : String(error)),
+  })
+  ipcMain.handle(
+    'auth:start-copilot-login',
+    (_event, input: CopilotLoginInput = {}) => copilotLogin.start(input),
+  )
+  ipcMain.handle('auth:cancel-copilot-login', () => copilotLogin.cancel())
+
   // Auth: Save token directly
   ipcMain.handle('auth:save-token', async (_event, token: string) => {
     try {
-      const [, accountType] = await Promise.all([
-        getGitHubUser(token),
-        getCopilotAccountType(token),
-      ])
-      await saveCredentialsAndRefresh(() => saveToken(token))
-      // Detect and persist the account type automatically
-      const settings = await readSettings()
-      await writeSettings({ ...settings, accountType })
-      return { success: true, mode: 'copilot' }
+      return await saveCopilotCredentials(token)
     } catch (err) {
       return { success: false, error: (err as Error).message }
     }
@@ -255,6 +327,7 @@ export function registerAuthIpcHandlers({
   )
   ipcMain.handle('auth:cancel-xai-login', () => xaiLogin.cancel())
   onMainWindowClosed(() => {
+    copilotLogin.cancel()
     codexLogin.cancel()
     xaiLogin.cancel()
   })

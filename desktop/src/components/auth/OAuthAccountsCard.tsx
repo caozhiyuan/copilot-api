@@ -21,6 +21,12 @@ interface OAuthAccountsCardProps {
   t: AuthTranslateFn
 }
 
+const accountText = {
+  copilot: { title: 'auth.copilotAccounts', empty: 'auth.copilotNoAccounts' },
+  codex: { title: 'auth.codexAccounts', empty: 'auth.codexNoAccounts' },
+  xai: { title: 'auth.xaiAccounts', empty: 'auth.xaiNoAccounts' },
+} as const
+
 export function OAuthAccountsCard({
   accountProvider,
   accounts,
@@ -39,11 +45,7 @@ export function OAuthAccountsCard({
       <div className="flex items-start justify-between gap-3">
         <div>
           <p className="text-[13px] font-semibold text-ink">
-            {t(
-              accountProvider === 'codex' ? 'auth.codexAccounts' : (
-                'auth.xaiAccounts'
-              ),
-            )}
+            {t(accountText[accountProvider].title)}
           </p>
           <p className="mt-1 text-[12px] text-ink-faint">
             {t('auth.codexAccountLimit')}
@@ -57,11 +59,7 @@ export function OAuthAccountsCard({
       <div className="flex flex-col gap-2">
         {accounts.length === 0 && (
           <p className="rounded-lg border border-dashed border-line px-3 py-4 text-center text-[13px] text-ink-faint">
-            {t(
-              accountProvider === 'codex' ?
-                'auth.codexNoAccounts'
-              : 'auth.xaiNoAccounts',
-            )}
+            {t(accountText[accountProvider].empty)}
           </p>
         )}
         {accounts.map((account) => (
@@ -72,7 +70,10 @@ export function OAuthAccountsCard({
             <div className="min-w-0 flex-1">
               <div className="flex items-center gap-2">
                 <span className="truncate text-[13px] font-medium text-ink">
-                  {account.alias ?? formatAccountId(account.accountId)}
+                  {account.alias
+                    ?? (account.login ?
+                      `@${account.login}`
+                    : formatAccountId(account.accountId))}
                 </span>
                 {account.active && (
                   <span className="shrink-0 rounded-full bg-emerald-500/10 px-2 py-0.5 text-[10px] font-semibold text-emerald-600 dark:text-emerald-400">
@@ -85,7 +86,9 @@ export function OAuthAccountsCard({
                   className="mt-0.5 truncate font-mono text-[11px] text-ink-faint"
                   title={account.accountId}
                 >
-                  {formatAccountId(account.accountId)}
+                  {account.login ?
+                    `@${account.login}`
+                  : formatAccountId(account.accountId)}
                 </p>
               )}
             </div>

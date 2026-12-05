@@ -8,6 +8,7 @@ export interface OAuthCredentials {
 export interface OAuthAccountSummary {
   accountId: string
   alias?: string
+  login?: string
   active: boolean
 }
 

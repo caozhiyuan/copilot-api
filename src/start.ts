@@ -9,9 +9,9 @@ import { runProviderSetup } from "./auth"
 import { isGitHubCopilotEnabled } from "./lib/providers/github-copilot-provider"
 import { listEnabledProviders, mergeConfigWithDefaults } from "./lib/config"
 import { setupCopilotRuntime } from "~/lib/providers/copilot-runtime"
+import { readSelectedGitHubToken } from "./lib/auth/copilot-accounts"
 import {
   GITHUB_TOKEN_ENV,
-  readGitHubToken,
   readGitHubTokenFromEnv,
 } from "./lib/auth/credential-store"
 import { startModelsDevCache } from "./lib/catalog/models-dev-cache"
@@ -56,7 +56,7 @@ async function resolveGitHubToken(
   const envToken = readGitHubTokenFromEnv()
   if (envToken) return { token: envToken, source: "env" }
 
-  const fileToken = await readGitHubToken()
+  const fileToken = await readSelectedGitHubToken()
   if (fileToken) return { token: fileToken, source: "file" }
 
   return null
@@ -66,7 +66,6 @@ async function setupCopilotMode(
   githubToken: string,
   source: GitHubTokenSource,
 ): Promise<void> {
-  state.githubTokenSource = source
   consola.info(
     source === "cli" ? "Using provided GitHub token"
     : source === "env" ?
@@ -74,7 +73,7 @@ async function setupCopilotMode(
     : "Using GitHub token from local file",
   )
 
-  await setupCopilotRuntime(githubToken)
+  await setupCopilotRuntime(githubToken, source)
 }
 
 async function setupProviderMode(): Promise<void> {
@@ -94,9 +93,9 @@ async function setupProviderMode(): Promise<void> {
   consola.info("No enabled providers found. Setting one up...")
   await runProviderSetup()
 
-  if (state.githubToken && isGitHubCopilotEnabled()) {
-    // The setup flow persisted the token with the credential store.
-    await setupCopilotMode(state.githubToken, "file")
+  const credentials = await resolveGitHubToken(undefined)
+  if (credentials && isGitHubCopilotEnabled()) {
+    await setupCopilotMode(credentials.token, credentials.source)
     return
   }
 

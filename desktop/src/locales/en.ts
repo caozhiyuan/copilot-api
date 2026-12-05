@@ -334,6 +334,12 @@ const en = {
   auth: {
     subtitle: 'Choose a provider to authorize or configure',
     githubAuth: 'Sign in with GitHub',
+    copilotAccounts: 'GitHub Copilot accounts',
+    copilotNoAccounts: 'No GitHub Copilot accounts added yet',
+    copilotLoginInProgress: 'GitHub sign-in is already in progress.',
+    copilotAccountSaved: 'Account saved. Choose Use to switch to it.',
+    copilotAccountSelected:
+      'Account selected. The gateway will use it on startup.',
     codexAuth: 'Sign in with OpenAI Codex',
     xaiAuth: 'Sign in with xAI (SuperGrok)',
     xaiAccounts: 'xAI accounts',

@@ -41,7 +41,7 @@
 | --show-token | 在获取和刷新时显示 GitHub 与 Copilot token | false | 无 |
 | --proxy-env | 从环境变量初始化代理 | false | 无 |
 
-不建议把 GitHub token 放在命令行上：本机任意用户都能从进程列表里读到它，请优先使用 `COPILOT_API_GITHUB_TOKEN` 环境变量。token 的解析顺序为：`--github-token` → `COPILOT_API_GITHUB_TOKEN` → `auth login` 写入的 token 文件。
+命令行参数会出现在本机进程列表中，建议通过 `COPILOT_API_GITHUB_TOKEN` 环境变量传入 GitHub token。网关依次检查 `--github-token`、`COPILOT_API_GITHUB_TOKEN` 和本地选中的 Copilot 账号。
 
 #### GitHub Copilot 上游地址
 
@@ -58,11 +58,26 @@ GITHUB_COPILOT_PROVIDER_BASE_URL=https://api.githubcopilot.com npx @jeffreycao/c
 | 选项 | 说明 | 默认值 | 别名 |
 | --- | --- | --- | --- |
 | --provider | 要登录或配置的 provider（`copilot`、`codex`、`xai`、`opencode-go`、`kimi`、`deepseek`、`dashscope`、`openrouter` 或 `custom`） | 交互选择 | 无 |
-| --alias | Codex 或 xAI 账号的可选别名，与 `--provider codex` 或 `--provider xai` 一起使用 | 无 | 无 |
+| --alias | `copilot`、`codex` 或 `xai` 账号的可选别名 | 无 | 无 |
 | --verbose | 启用详细日志 | false | -v |
 | --show-token | 登录时显示令牌，仅适用于 GitHub Copilot 和 Codex；xAI 和 API Key 登录不回显凭据 | false | 无 |
 
 只有在需要启用 GitHub Copilot provider 时，才需要执行 `copilot-api auth login --provider copilot`。使用 `codex` 或第三方 provider-only 模式不要求配置 Copilot。
+
+#### GitHub Copilot 账号
+
+最多保存 3 个账号，每个网关同时使用 1 个。第一个账号默认启用。重新登录同一个 GitHub 用户会更新凭据，其他账号需手动选中后才启用。
+
+```sh
+copilot-api auth login --provider copilot --alias work
+copilot-api auth copilot --list
+copilot-api auth copilot --use work
+copilot-api auth copilot --remove other-account
+```
+
+切换和移除时可使用别名、`@用户名` 或 GitHub 用户 ID。要移除当前账号，请先切换到其他账号。首次管理账号时，已有的 `github_token` 会导入为当前账号。GitHub Enterprise 用户需要在当前企业域重新登录一次，再管理该域的账号。已有企业 token 仍可用于启动网关。
+
+CLI 会先验证 Copilot 授权，再保存所选账号。重启网关或用管理员密钥调用 `POST /admin/config/reload` 即可应用。在桌面端打开授权页的 GitHub Copilot 账号列表，点击 **使用** 即可切换运行中的本地网关。
 
 #### Codex 账号
 

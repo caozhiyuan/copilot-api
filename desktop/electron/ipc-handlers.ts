@@ -16,36 +16,54 @@ import { registerWindowAndShellIpcHandlers } from './ipc/window-shell'
 import { readServerKeysConfig } from './server-auth-config'
 import { getServerBaseUrl, isRunning } from './server-manager'
 
-const { saveAndRefresh: saveAndRefreshConfig, setActiveAdminApiKey } =
-  createConfigRefresher({
-    isRunning,
-    readAdminApiKey: async () => (await readServerKeysConfig()).adminApiKey,
-    invalidateConfigCache,
-    reloadConfig: async (adminApiKeys) => {
-      try {
-        let response: Response | undefined
-        for (const adminApiKey of adminApiKeys) {
-          response = await fetch(`${getServerBaseUrl()}/admin/config/reload`, {
-            method: 'POST',
-            headers: { 'x-api-key': adminApiKey },
-            signal: AbortSignal.timeout(60_000),
-          })
-          if (response.status !== 401) break
-        }
-        if (!response?.ok) {
-          throw new Error(
-            response ?
-              await readConfigApiError(response)
-            : 'Admin API key is missing',
-          )
-        }
-      } catch (error) {
+const {
+  saveAndRefresh: saveAndRefreshConfig,
+  setActiveAdminApiKey,
+  switchCopilotAccount,
+} = createConfigRefresher({
+  isRunning,
+  readAdminApiKey: async () => (await readServerKeysConfig()).adminApiKey,
+  invalidateConfigCache,
+  reloadConfig: async (adminApiKeys, copilotAccountId) => {
+    try {
+      let response: Response | undefined
+      for (const adminApiKey of adminApiKeys) {
+        const headers: Record<string, string> = { 'x-api-key': adminApiKey }
+        const accountSwitch =
+          copilotAccountId === undefined ?
+            {}
+          : { body: JSON.stringify({ copilotAccountId }) }
+        if (copilotAccountId !== undefined)
+          headers['content-type'] = 'application/json'
+        response = await fetch(`${getServerBaseUrl()}/admin/config/reload`, {
+          method: 'POST',
+          headers,
+          ...accountSwitch,
+          signal: AbortSignal.timeout(60_000),
+        })
+        // Upstream authorization errors don't carry the gateway's challenge.
+        if (
+          response.status !== 401
+          || (copilotAccountId !== undefined
+            && !response.headers.has('www-authenticate'))
+        )
+          break
+      }
+      if (!response?.ok) {
         throw new Error(
-          `Configuration saved, but refresh failed: ${(error as Error).message}`,
+          response ?
+            await readConfigApiError(response)
+          : 'Admin API key is missing',
         )
       }
-    },
-  })
+    } catch (error) {
+      if (copilotAccountId !== undefined) throw error
+      throw new Error(
+        `Configuration saved, but refresh failed: ${(error as Error).message}`,
+      )
+    }
+  },
+})
 
 // A failed refresh leaves the running service on the previous configuration,
 // but the credentials are already persisted. Sign-in must still finish, so the
@@ -87,6 +105,7 @@ export function registerIpcHandlers(
     options,
     saveAndRefreshConfig,
     setActiveAdminApiKey,
+    switchCopilotAccount,
     saveCredentialsAndRefresh,
     appConfigEditor,
   }
