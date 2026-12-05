@@ -149,7 +149,7 @@ function resolveCodexServiceTierMultiplier(
   switch (input.serviceTier?.trim().toLowerCase()) {
     case "priority":
     case "fast":
-      return 2
+      return input.codexPlanType === "ent26" ? 1 : 2
     case "ultrafast": {
       const model = input.model.trim().toLowerCase()
       const hasPromotionalRate =

@@ -39,6 +39,7 @@ export interface CalculatedTokenUsageCost {
 }
 
 export interface TokenUsageCostInput extends UsageTokens {
+  codexPlanType?: string
   endpoint?: TokenUsageEndpoint
   serviceTier?: string | null
   // Timestamp used to pick peak or off-peak prices; defaults to the current

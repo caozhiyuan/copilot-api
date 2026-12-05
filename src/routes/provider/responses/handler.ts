@@ -21,8 +21,10 @@ import { writeSSEIfConnected } from "~/lib/http/sse"
 import {
   createProviderTokenUsageRecorder,
   normalizeResponsesUsage,
+  recordTokenUsageEvent,
   type UsageTokens,
 } from "~/lib/token-usage"
+import { hasAnyToken } from "~/lib/token-usage/normalize"
 import { isResponsesStream } from "~/lib/utils"
 import { isCodexUserAgent } from "~/routes/models/codex-models"
 import {
@@ -55,6 +57,7 @@ import {
 import { getModels as getCodexModels } from "~/services/codex/get-models"
 import { createResponsesSafeStream } from "~/services/responses-websocket-helpers"
 import { createResponsesHttpEventStream } from "~/services/responses-http"
+import { getCodexSubscriptionPlanType } from "~/services/subscription-usage"
 import {
   createProviderProxyResponse,
   forwardProviderResponses,
@@ -179,6 +182,11 @@ export async function handleProviderResponsesForProvider(
       payload.stream && transport === "websocket" ?
         new AbortController()
       : undefined
+    const tier = payload.service_tier?.trim().toLowerCase()
+    const planType =
+      tier === "fast" || tier === "priority" ?
+        getCodexSubscriptionPlanType()
+      : undefined
     const upstreamResponse = await forwardCodexResponses(
       payload,
       c.req.raw.headers,
@@ -197,6 +205,7 @@ export async function handleProviderResponsesForProvider(
       provider,
       modelConfig,
       providerConfig.pricingCurrency,
+      planType,
     )
 
     if (payload.stream && isResponsesStream(upstreamResponse)) {
@@ -210,7 +219,7 @@ export async function handleProviderResponsesForProvider(
     }
 
     const responseBody = upstreamResponse as ResponsesResult
-    recordUsage(normalizeResponsesUsage(responseBody.usage))
+    await recordUsage(normalizeResponsesUsage(responseBody.usage))
     return c.json(responseBody)
   }
 
@@ -247,7 +256,7 @@ export async function handleProviderResponsesForProvider(
   const responseBody = (await upstreamResponse
     .clone()
     .json()) as ResponsesResult
-  recordUsage(normalizeResponsesUsage(responseBody.usage))
+  await recordUsage(normalizeResponsesUsage(responseBody.usage))
 
   return createProviderProxyResponse(upstreamResponse)
 }
@@ -277,19 +286,35 @@ const createProviderResponsesUsageRecorder = (
   provider: string,
   modelConfig: ModelConfig | undefined,
   pricingCurrency: string | undefined,
-): ((usage: UsageTokens) => void) => {
+  codexPlanType?: Promise<string | undefined>,
+): ((usage: UsageTokens) => void | Promise<void>) => {
   const sessionAffinity =
     requestContext.getStore()?.sessionAffinity?.trim() || null
 
-  return createProviderTokenUsageRecorder({
-    endpoint: "responses",
+  const options = {
+    endpoint: "responses" as const,
     model: payload.model,
     pricing: modelConfig?.pricing,
     pricingCurrency,
     providerName: provider,
     serviceTier: payload.service_tier,
     sessionId: sessionAffinity ?? "",
-  })
+  }
+  const recordUsage = createProviderTokenUsageRecorder(options)
+  if (!codexPlanType) return recordUsage
+
+  return async (usage) => {
+    if (!hasAnyToken(usage) || usage.cost != null) {
+      recordUsage(usage)
+      return
+    }
+    recordTokenUsageEvent({
+      ...usage,
+      ...options,
+      codexPlanType: await codexPlanType,
+      source: "provider",
+    })
+  }
 }
 
 const streamProviderResponses = async (
@@ -299,7 +324,7 @@ const streamProviderResponses = async (
     normalizeCodex: boolean
     provider: string
     publicModel: string
-    recordUsage: (usage: UsageTokens) => void
+    recordUsage: (usage: UsageTokens) => void | Promise<void>
     streamAbort?: AbortController
   },
 ): Promise<Response> => {
@@ -395,7 +420,6 @@ const streamProviderResponses = async (
       }
     } finally {
       await iterator.return?.()
-      options.recordUsage(usage)
 
       const failure = terminalTracker.finalize(responseId)
       if (failure && (await writeSSEIfConnected(stream, failure.sse))) {
@@ -403,6 +427,7 @@ const streamProviderResponses = async (
           `Responses stream ended without a terminal event; sent response.failed (${failure.code}: ${failure.message})`,
         )
       }
+      await options.recordUsage(usage)
     }
   })
 }
