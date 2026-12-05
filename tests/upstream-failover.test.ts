@@ -211,6 +211,10 @@ describe("provider apiKeys and env: secret resolution", () => {
           ],
           single: "deepseek/deepseek-chat",
         },
+        modelMappingStrategies: {
+          "claude-sonnet": "session-balanced",
+          single: "failover",
+        },
       }),
     )
     expect(valid.modelMappings).toEqual({
@@ -219,6 +223,10 @@ describe("provider apiKeys and env: secret resolution", () => {
     })
     expect(valid.providers).toMatchObject({
       deepseek: { apiKeyStrategy: "session-balanced" },
+    })
+    expect(valid.modelMappingStrategies).toEqual({
+      "claude-sonnet": "session-balanced",
+      single: "failover",
     })
 
     expect(() =>
@@ -233,6 +241,14 @@ describe("provider apiKeys and env: secret resolution", () => {
       validateConfigContent(
         JSON.stringify({
           providers: { deepseek: { apiKeyStrategy: "unknown" } },
+        }),
+      ),
+    ).toThrow()
+
+    expect(() =>
+      validateConfigContent(
+        JSON.stringify({
+          modelMappingStrategies: { "claude-sonnet": "unknown" },
         }),
       ),
     ).toThrow()
@@ -755,6 +771,63 @@ describe("provider forwarding multi-key failover integration", () => {
 })
 
 describe("modelMappings cross-provider failover across HTTP routes", () => {
+  test("balances model targets by root session only for configured aliases", async () => {
+    const targets = ["primary/gpt-test", "backup/gpt-test"]
+    writeTempConfig({
+      providers: {
+        primary: {
+          type: "openai-responses",
+          baseUrl: "https://primary.example/v1",
+          apiKey: "sk-primary",
+        },
+        backup: {
+          type: "openai-responses",
+          baseUrl: "https://backup.example/v1",
+          apiKey: "sk-backup",
+        },
+      },
+      modelMappings: { smart: targets, ordered: targets },
+      modelMappingStrategies: { smart: "session-balanced" },
+    })
+    globalThis.fetch = mock(() =>
+      Promise.resolve(Response.json(createResponsesResult("gpt-test"))),
+    ) as unknown as typeof fetch
+
+    const app = createServer()
+    const selectProvider = async (
+      model: string,
+      sessionId?: string,
+      childId?: string,
+    ) => {
+      const response = await app.request("/v1/responses", {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          ...(sessionId ? { "session-id": sessionId } : {}),
+          ...(childId ? { "x-session-affinity": childId } : {}),
+        },
+        body: JSON.stringify({ model, input: "hello" }),
+      })
+      expect(response.status).toBe(200)
+      await response.json()
+      return response.headers.get(UPSTREAM_PROVIDER_HEADER)
+    }
+
+    const selected = new Set<string | null>()
+    for (let index = 0; index < 12; index++) {
+      const sessionId = `session-${index}`
+      const [main, child] = await Promise.all([
+        selectProvider("smart", sessionId, "main"),
+        selectProvider("smart", sessionId, "subagent"),
+      ])
+      expect(child).toBe(main)
+      selected.add(main)
+      expect(await selectProvider("ordered", sessionId)).toBe("primary")
+    }
+    expect(selected).toEqual(new Set(["primary", "backup"]))
+    expect(await selectProvider("smart")).toBe("primary")
+  })
+
   test.each([
     {
       name: "Messages SSE with backup",
@@ -972,41 +1045,52 @@ describe("modelMappings cross-provider failover across HTTP routes", () => {
     expect(fetchMock).toHaveBeenCalledTimes(2)
   })
 
-  test("executeWithModelTargetFailover cools down failing targets and promotes session winner", async () => {
-    const tracker = new UpstreamCooldownTracker({ now: () => 1_000_000 })
-    const tried: Array<string> = []
+  test.each(["failover", "session-balanced"] as const)(
+    "model target %s cools down failing targets and promotes the session winner",
+    async (strategy) => {
+      writeTempConfig({ modelMappingStrategies: { "smart-model": strategy } })
+      let now = 1_000_000
+      const tracker = new UpstreamCooldownTracker({ now: () => now })
+      const tried: Array<string> = []
 
-    const first = await executeWithModelTargetFailover({
-      requestedModel: "smart-model",
-      targets: ["p1/m1", "p2/m2"],
-      sessionId: "sess-route",
-      tracker,
-      execute: (target) => {
-        tried.push(target)
-        if (target === "p1/m1") {
-          return Promise.resolve(new Response("upstream down", { status: 503 }))
-        }
-        return Promise.resolve(Response.json({ target }))
-      },
-    })
+      const first = await executeWithModelTargetFailover({
+        requestedModel: "smart-model",
+        targets: ["p1/m1", "p2/m2"],
+        sessionId: "sess-route",
+        tracker,
+        execute: (target) => {
+          tried.push(target)
+          if (target === "p1/m1") {
+            return Promise.resolve(
+              new Response("upstream down", { status: 503 }),
+            )
+          }
+          return Promise.resolve(Response.json({ target }))
+        },
+      })
 
-    expect(first.targetModel).toBe("p2/m2")
-    expect(first.response.status).toBe(200)
-    expect(tried).toEqual(["p1/m1", "p2/m2"])
+      expect(first.targetModel).toBe("p2/m2")
+      expect(first.response.status).toBe(200)
+      expect(tried).toEqual(["p1/m1", "p2/m2"])
 
-    const second = await executeWithModelTargetFailover({
-      requestedModel: "smart-model",
-      targets: ["p1/m1", "p2/m2"],
-      sessionId: "sess-route",
-      tracker,
-      execute: (target) => {
-        tried.push(target)
-        return Promise.resolve(Response.json({ target }))
-      },
-    })
-    expect(second.targetModel).toBe("p2/m2")
-    expect(tried).toEqual(["p1/m1", "p2/m2", "p2/m2"])
-  })
+      now += 31_000
+      expect(tracker.getCooldownRemainingMs("route:smart-model", "p1/m1")).toBe(
+        0,
+      )
+      const second = await executeWithModelTargetFailover({
+        requestedModel: "smart-model",
+        targets: ["p1/m1", "p2/m2"],
+        sessionId: "sess-route",
+        tracker,
+        execute: (target) => {
+          tried.push(target)
+          return Promise.resolve(Response.json({ target }))
+        },
+      })
+      expect(second.targetModel).toBe("p2/m2")
+      expect(tried).toEqual(["p1/m1", "p2/m2", "p2/m2"])
+    },
+  )
 
   test("falls back across configured providers on /v1/chat/completions, /v1/messages, /v1/responses, and /v1beta/models with upstream headers", async () => {
     writeTempConfig({

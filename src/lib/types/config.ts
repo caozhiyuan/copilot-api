@@ -69,7 +69,8 @@ export interface ModelConfig {
 }
 
 export type ModelMappingTarget = string | Array<string>
-export type ProviderApiKeyStrategy = "failover" | "session-balanced"
+export type UpstreamRoutingStrategy = "failover" | "session-balanced"
+export type ProviderApiKeyStrategy = UpstreamRoutingStrategy
 
 export interface ProviderConfig {
   type?: string
@@ -128,6 +129,7 @@ export interface AppConfig {
   }
   providers?: Record<string, ProviderConfig>
   modelMappings?: Record<string, ModelMappingTarget>
+  modelMappingStrategies?: Record<string, UpstreamRoutingStrategy>
   extraPrompts?: Record<string, string>
   smallModels?: SmallModelsConfig
   contextManagement?: ContextManagementConfig

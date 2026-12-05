@@ -92,17 +92,22 @@ Most settings can keep their defaults. Change only the fields you need. A provid
 
 - **modelMappings:** Exact `sourceModel -> target` rewrites shared by top-level `POST /v1/messages`, `POST /v1/messages/count_tokens`, `POST /v1/responses`, `POST /v1/chat/completions`, `POST /v1beta/models/{model}:generateContent`, `POST /v1beta/models/{model}:streamGenerateContent`, `POST /v1/images/generations`, `POST /v1/images/edits`, `POST /v1/videos/generations`, and `POST /v1/alpha/search` requests. Defaults are `codex-auto-review -> codex/codex-auto-review` and `gpt-reserve -> codex/gpt-reserve`. Missing defaults are merged even when the field is omitted, empty, or contains other models. User entries take priority for the same source model, and startup and mapping saves persist the merged result to `config.json`. To disable a default rewrite, map its source to itself, for example `"gpt-reserve": "gpt-reserve"`. Each source must be a non-empty string, and each target can be either a single non-empty string or a non-empty ordered array of target strings (duplicates are removed, and a 1-element array collapses to a string). Targets can be regular model IDs or `provider/model` aliases such as `dashscope/qwen3.6-plus`, and the rewrite happens before provider alias parsing. These mappings are not split per interface. The admin endpoints `GET/POST /admin/config/model-mappings` read and update only this field.
 
-  When mapped to an array of targets, top-level generation routes (`POST /v1/messages`, `POST /v1/responses`, `POST /v1/chat/completions`, and `POST /v1beta/models/{model}:generateContent` / `:streamGenerateContent`) try targets in configured order (filtering by the client API key's `allowedModels` and quota first, placing cooling-down targets behind healthy ones, up to 3 attempts per request):
+  When mapped to an array of targets, top-level generation routes (`POST /v1/messages`, `POST /v1/responses`, `POST /v1/chat/completions`, and `POST /v1beta/models/{model}:generateContent` / `:streamGenerateContent`) use the alias's optional `modelMappingStrategies` entry. The default `"failover"` follows the configured order. `"session-balanced"` uses a stable session hash to distribute sessions among healthy targets, preferring the root session ID when present. Requests without a session ID use the configured order.
+
+  Set the strategy in the Desktop or Web Console advanced configuration JSON, or edit `config.json` directly. Use the same alias in both fields.
 
   ```json
   {
     "modelMappings": {
       "gpt-5.4": ["codex/gpt-5.4", "dashscope/qwen3.6-plus"]
+    },
+    "modelMappingStrategies": {
+      "gpt-5.4": "session-balanced"
     }
   }
   ```
 
-  If a target fails before response streaming begins with a retryable error (`429`/`402`, `401`/`403`, `5xx`, headers timeout, network error, or early WebSocket error), the gateway puts that target in cooldown, tries the next healthy target, and pins active sessions to the last healthy target for 5 minutes. Single-target endpoints (`POST /v1/messages/count_tokens`, `POST /v1/images/*`, `POST /v1/videos/generations`, and `POST /v1/alpha/search`) use the first configured target without cross-model fallback.
+  Both strategies filter targets by the client API key's `allowedModels` and quota first, place healthy targets ahead of cooling targets, and allow up to 3 attempts per request. If a target fails before response streaming begins with a retryable error (`429`/`402`, `401`/`403`, `5xx`, headers timeout, network error, or early WebSocket error), the gateway puts that target in cooldown, tries the next healthy target, and pins active sessions to the last healthy target for 5 minutes. Single-target endpoints (`POST /v1/messages/count_tokens`, `POST /v1/images/*`, `POST /v1/videos/generations`, and `POST /v1/alpha/search`) use the first configured target without cross-model fallback.
 
   **Response headers (`X-Upstream-Provider`, `X-Upstream-Model`):** Top-level `POST /v1/messages`, `POST /v1/responses`, `POST /v1/chat/completions`, and `POST /v1beta/models/{model}:generateContent` / `:streamGenerateContent` responses include `X-Upstream-Provider` and `X-Upstream-Model` to report the actual upstream provider and model that served the request (exposed via CORS; non-ASCII values are URL-encoded). These headers are not added on provider-prefixed routes (such as `/:provider/v1/*`), `/v1/messages/count_tokens`, `/v1/images/*`, `/v1/videos/*`, or `/v1/alpha/search`.
 

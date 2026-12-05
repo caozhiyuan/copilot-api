@@ -4,6 +4,7 @@ import { createHash } from "node:crypto"
 import { findEndpointModel } from "~/lib/catalog/models"
 import { parseProviderModelAlias } from "~/lib/catalog/provider-model"
 import {
+  getConfig,
   getProviderConfig,
   isReservedProviderName,
   resolveProviderConfigForModel,
@@ -29,6 +30,7 @@ import {
   type FailoverCandidate,
   type UpstreamCooldownTracker,
 } from "~/lib/providers/upstream-cooldown"
+import type { UpstreamRoutingStrategy } from "~/lib/types/config"
 import type {
   ResponseErrorEvent,
   ResponseStreamEvent,
@@ -297,19 +299,19 @@ function getProviderApiKeyCandidates(
   }))
 }
 
-function orderProviderApiKeys(
-  providerConfig: ResolvedProviderConfig,
+function orderUpstreamCandidates(
+  scope: string,
   candidates: Array<FailoverCandidate<string>>,
+  strategy: UpstreamRoutingStrategy | undefined,
   options: Pick<FailoverOptions, "sessionId" | "tracker">,
 ) {
   const tracker = options.tracker ?? upstreamCooldownTracker
-  const scope = `provider:${providerConfig.name}`
-  const balanceBySession = providerConfig.apiKeyStrategy === "session-balanced"
+  const balanceBySession = strategy === "session-balanced"
   const sessionId =
     balanceBySession ?
       (resolveActiveSessionId() ?? options.sessionId)
     : (options.sessionId ?? resolveActiveSessionId())
-  // Rendezvous hashing gives each session a stable rank for every key.
+  // Rendezvous hashing ranks each candidate consistently for a session.
   const ranked =
     balanceBySession && sessionId ?
       candidates
@@ -327,7 +329,6 @@ function orderProviderApiKeys(
 
   return {
     tracker,
-    scope,
     sessionId,
     ordered: tracker.orderCandidates(scope, ranked, sessionId),
   }
@@ -344,7 +345,12 @@ export function selectPreferredProviderConfig(
 
   const {
     ordered: [selected],
-  } = orderProviderApiKeys(providerConfig, candidates, options)
+  } = orderUpstreamCandidates(
+    `provider:${providerConfig.name}`,
+    candidates,
+    providerConfig.apiKeyStrategy,
+    options,
+  )
   return selected.value === providerConfig.apiKey ?
       providerConfig
     : { ...providerConfig, apiKey: selected.value }
@@ -360,9 +366,11 @@ export async function executeWithProviderKeyFailover(
     return await execute(providerConfig)
   }
 
-  const { tracker, sessionId, scope, ordered } = orderProviderApiKeys(
-    providerConfig,
+  const scope = `provider:${providerConfig.name}`
+  const { tracker, sessionId, ordered } = orderUpstreamCandidates(
+    scope,
     candidates,
+    providerConfig.apiKeyStrategy,
     options,
   )
   const maxAttempts = Math.min(
@@ -474,6 +482,7 @@ function filterModelTargetsForApiKey(targets: Array<string>): Array<string> {
 export async function executeWithModelTargetFailover(
   options: {
     requestedModel: string
+    mappingSource?: string
     targets: Array<string>
     execute: (targetModel: string) => Promise<Response>
   } & FailoverOptions,
@@ -485,14 +494,21 @@ export async function executeWithModelTargetFailover(
   }
 
   const eligibleTargets = filterModelTargetsForApiKey(targets)
-  const tracker = options.tracker ?? upstreamCooldownTracker
-  const sessionId = options.sessionId ?? resolveActiveSessionId()
   const scope = `route:${requestedModel}`
   const candidates = eligibleTargets.map((target) => ({
     id: target,
     value: target,
   }))
-  const ordered = tracker.orderCandidates(scope, candidates, sessionId)
+  const strategy =
+    getConfig().modelMappingStrategies?.[
+      options.mappingSource ?? requestedModel
+    ]
+  const { tracker, sessionId, ordered } = orderUpstreamCandidates(
+    scope,
+    candidates,
+    strategy,
+    options,
+  )
   const maxAttempts = Math.min(
     ordered.length,
     Math.max(1, options.maxAttempts ?? DEFAULT_MAX_FAILOVER_ATTEMPTS),

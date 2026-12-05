@@ -1054,9 +1054,13 @@ describe("Google Gemini /v1beta/models integration via Messages API", () => {
     })
   })
 
-  test("discovers a mapped model in /v1beta/models and routes its media and effort variant to the mapped target", async () => {
-    const { getModelMappings, setModelMappings } = await import("~/lib/config")
-    const previousMappings = getModelMappings()
+  test("discovers a mapped model in /v1beta/models and balances its media and effort variant by session", async () => {
+    const {
+      invalidateConfigCache,
+      readEditableConfigFromDisk,
+      writeConfigToDisk,
+    } = await import("~/lib/config")
+    const previousConfig = readEditableConfigFromDisk()
     state.models = {
       object: "list",
       data: [
@@ -1089,24 +1093,39 @@ describe("Google Gemini /v1beta/models integration via Messages API", () => {
         },
       ],
     }
-    const handleCompletion = mock<typeof originalHandleCompletionPayload>(() =>
-      Promise.resolve(
-        Response.json({
-          id: "msg_mapped",
-          type: "message",
-          role: "assistant",
-          model: "claude-sonnet-4.6",
-          content: [{ type: "text", text: "ok" }],
-          stop_reason: "end_turn",
-          usage: { input_tokens: 1, output_tokens: 1 },
-        }),
-      ),
+    const models = state.models.data
+    models.push({
+      ...models[0],
+      id: "claude-sonnet-4.5",
+      name: "Claude Sonnet 4.5",
+    })
+    const handleCompletion = mock<typeof originalHandleCompletionPayload>(
+      (_context, payload) =>
+        Promise.resolve(
+          Response.json({
+            id: "msg_mapped",
+            type: "message",
+            role: "assistant",
+            model: payload.model,
+            content: [{ type: "text", text: "ok" }],
+            stop_reason: "end_turn",
+            usage: { input_tokens: 1, output_tokens: 1 },
+          }),
+        ),
     )
     googleHandlerDependencies.handleCompletionPayload = handleCompletion
-    setModelMappings({
-      ...previousMappings,
-      "team-sonnet": "claude-sonnet-4.6",
+    writeConfigToDisk({
+      ...previousConfig,
+      modelMappings: {
+        ...previousConfig.modelMappings,
+        "team-sonnet": ["claude-sonnet-4.6", "claude-sonnet-4.5"],
+      },
+      modelMappingStrategies: {
+        ...previousConfig.modelMappingStrategies,
+        "team-sonnet": "session-balanced",
+      },
     })
+    invalidateConfigCache()
     try {
       const app = createServer()
       const listResponse = await app.request("/v1beta/models", {
@@ -1118,26 +1137,33 @@ describe("Google Gemini /v1beta/models integration via Messages API", () => {
         "models/my-gemini-team-sonnet-high",
       )
 
-      const generateResponse = await app.request(
-        "/v1beta/models/my-gemini-team-sonnet-high:generateContent",
-        {
-          method: "POST",
-          headers: {
-            ...antigravityHeaders,
-            "content-type": "application/json",
+      for (const sessionId of ["session-0", "session-2"]) {
+        const generateResponse = await app.request(
+          "/v1beta/models/my-gemini-team-sonnet-high:generateContent",
+          {
+            method: "POST",
+            headers: {
+              ...antigravityHeaders,
+              "content-type": "application/json",
+              "x-root-session-id": sessionId,
+            },
+            body: JSON.stringify({
+              contents: [{ role: "user", parts: [{ text: "hi" }] }],
+            }),
           },
-          body: JSON.stringify({
-            contents: [{ role: "user", parts: [{ text: "hi" }] }],
-          }),
-        },
-      )
-      expect(generateResponse.status).toBe(200)
-      expect(handleCompletion.mock.calls[0]?.[1]).toMatchObject({
-        model: "claude-sonnet-4.6",
-        output_config: { effort: "high" },
-      })
+        )
+        expect(generateResponse.status).toBe(200)
+        await generateResponse.json()
+      }
+      expect(
+        handleCompletion.mock.calls.map(([, payload]) => payload),
+      ).toMatchObject([
+        { model: "claude-sonnet-4.5", output_config: { effort: "high" } },
+        { model: "claude-sonnet-4.6", output_config: { effort: "high" } },
+      ])
     } finally {
-      setModelMappings(previousMappings)
+      writeConfigToDisk(previousConfig)
+      invalidateConfigCache()
     }
   })
 

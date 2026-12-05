@@ -285,7 +285,8 @@ export async function handleGoogleGenerateContent(
     applyAntigravitySessionLabels(requestBody?.labels)
     setPluginRequestModel(parsedPath.model)
 
-    let mappedTargets = resolveMappedModelTargets(parsedPath.model)
+    let mappingSource = parsedPath.model
+    let mappedTargets = resolveMappedModelTargets(mappingSource)
     if (
       mappedTargets.length === 1
       && mappedTargets[0] === parsedPath.model
@@ -294,14 +295,16 @@ export async function handleGoogleGenerateContent(
       const { mediaAliases, variants } = await getModelAliases(c)
       const model = mediaAliases.get(parsedPath.model) ?? parsedPath.model
       if (model !== parsedPath.model) {
-        mappedTargets = resolveMappedModelTargets(model)
+        mappingSource = model
+        mappedTargets = resolveMappedModelTargets(mappingSource)
       }
       const variant =
         mappedTargets.length === 1 && mappedTargets[0] === model ?
           variants.get(model)
         : undefined
       if (variant) {
-        mappedTargets = resolveMappedModelTargets(variant.model)
+        mappingSource = variant.model
+        mappedTargets = resolveMappedModelTargets(mappingSource)
         applyAntigravityModelEffort(requestBody, variant.effort)
       }
     }
@@ -309,6 +312,7 @@ export async function handleGoogleGenerateContent(
     const hasFallbackTargets = mappedTargets.length > 1
     const { response } = await executeWithModelTargetFailover({
       requestedModel: parsedPath.model,
+      mappingSource,
       targets: mappedTargets,
       clientSignal: c.req.raw.signal,
       execute: (mappedModel) => {
