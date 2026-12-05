@@ -7,12 +7,16 @@ import path from "node:path"
 // override this env var to "0" to exercise the real worker_threads transport.
 process.env.COPILOT_API_SQLITE_INLINE ??= "1"
 
-// Use a throwaway directory even when the test process inherits a log path.
-const logDir = fs.mkdtempSync(path.join(os.tmpdir(), "copilot-api-test-logs-"))
+// Keep logs and SQLite usage in the test application's temporary directory.
+const testDir = fs.mkdtempSync(path.join(os.tmpdir(), "copilot-api-tests-"))
+const logDir = path.join(testDir, "logs")
+fs.mkdirSync(logDir)
+process.env.COPILOT_API_HOME = testDir
+delete process.env.COPILOT_API_SQLITE_DB_PATH
 process.env.COPILOT_API_LOG_DIR = logDir
 process.once("exit", () => {
   try {
-    fs.rmSync(logDir, { recursive: true, force: true })
+    fs.rmSync(testDir, { recursive: true, force: true })
   } catch {
     // Ignore best-effort temp cleanup failures on exit.
   }
