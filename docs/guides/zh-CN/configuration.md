@@ -72,7 +72,8 @@
     旧 `codexModels` 名单会在启动或保存配置时迁移为 `agentsModels`。若同时存在两个字段，以 `agentsModels` 为准（包括空数组），旧字段会从磁盘配置中移除。
   - `baseUrl`：模型服务的基础地址，不要带具体接口路径。Anthropic provider 不要带 `/v1/messages`；OpenAI 兼容 provider 不要带 `/v1/chat/completions`；OpenAI Responses provider 不要带 `/v1/responses`。Google provider 可使用 `https://generativelanguage.googleapis.com`，或以 `/v1beta`、`/v1`、`/v1alpha` 结尾的基础地址；未指定版本时默认追加 `/v1beta`。
   - `modelsDevProviderId`：可选，通过自定义授权选择 models.dev provider 时写入。此时 `baseUrl` 为 models.dev 提供的 API URL（也可编辑），网关直接追加 `/messages`、`/chat/completions` 或 `/responses`。缓存目录中的模型级协议和 USD 价格元数据在可用时生效；仅当 `baseUrl` 与目录中的 provider API URL 一致时，才应用模型级 API URL 覆盖。显式配置的 `models.<id>.pricing` 优先。对于手动填写的非 Google provider，网关会复用地址末尾已有的 `/v1`，或在接口名之前补上 `/v1`。Google provider 使用原生 `/models/{model}:generateContent` 或 `:streamGenerateContent` 端点。
-  - `apiKey`：模型服务的 API Key。普通 provider 需要填写；使用 `azure-entra`，或通过 OAuth 登录的内置 `codex`、`xai` provider 不需要填写。
+  - `apiKey`：模型服务的 API Key。普通 provider 需要填写（除非 `apiKeys` 已提供至少一个有效 Key）；使用 `azure-entra`，或通过 OAuth 登录的内置 `codex`、`xai` provider 不需要填写。支持明文 Key 或 `env:VAR_NAME` 引用进程环境变量（格式无效或环境变量未设置/为空时会记录警告并跳过）。
+  - `apiKeys`：可选，普通 API Key provider 的有序上游 Key 数组（同样支持 `env:VAR_NAME`），用于多 Key 故障转移；不适用于 `azure-entra` 和 OAuth provider。同时配置 `apiKey` 和 `apiKeys` 时，按 `apiKey` 在前、`apiKeys` 依次在后的顺序合并，自动跳过空值并对解析后的重复 Key 去重。遇到可重试上游错误（`429`/`402`、`401`/`403`、`5xx`、响应头超时或网络故障）时，网关会将失效 Key 放入冷却、切换到下一把健康 Key（单次请求最多尝试 3 次），并将活跃会话固定到最近成功的 Key（有效期 5 分钟）。
   - `authType`：可选，控制上游认证方式。普通 provider 支持 `x-api-key`、`x-goog-api-key`、`authorization` 和 `azure-entra`。Google provider 默认 `x-goog-api-key`；Anthropic provider 默认 `x-api-key`；OpenAI 兼容和 OpenAI Responses provider 默认 `authorization`。`authorization` 会发送 `Authorization: Bearer <apiKey>`。`azure-entra` 使用 Azure Identity 的 `DefaultAzureCredential` 和 `https://cognitiveservices.azure.com/.default` scope 获取并发送 Bearer token，不需要配置 `apiKey`。Azure OpenAI v1 endpoint 可配置为 `{ "type": "openai-compatible", "baseUrl": "https://<resource-name>.openai.azure.com/openai", "authType": "azure-entra" }`。本地可先执行 `az login`，在 Azure 中可使用托管身份，也可设置标准的 `AZURE_TENANT_ID`、`AZURE_CLIENT_ID` 和 `AZURE_CLIENT_SECRET` 环境变量。`oauth2` 仅用于内置 `codex` 和 `xai` provider，分别由 `auth login --provider codex` 和 `auth login --provider xai` 自动配置。
   - `accountId`：用于内置 `codex` 和 `xai` provider，记录当前选中的账号。CLI 或桌面端切换账号时自动更新。
   - `pricingCurrency`：可选，显式配置 token 单价的币种，例如 `USD` 或 `CNY`。快捷 provider 默认 DashScope、DeepSeek 为 `CNY`，Codex、xAI、Kimi、OpenCode Go、OpenRouter 为 `USD`。models.dev 目录价格始终按 USD 使用。费用按币种分别汇总，不做汇率换算。
@@ -95,7 +96,21 @@
 
 ### 模型映射与辅助请求
 
-- **modelMappings：** 把客户端发送的模型名替换为另一个模型名。适用于顶层 `POST /v1/messages`、`POST /v1/messages/count_tokens`、`POST /v1/responses`、`POST /v1/chat/completions`、`POST /v1/images/generations` 和 `POST /v1/images/edits` 请求，这些接口共用同一份 `sourceModel -> targetModel` 规则，模型名必须完全匹配。默认映射为 `codex-auto-review -> codex/codex-auto-review` 和 `gpt-reserve -> codex/gpt-reserve`；省略该字段、保留为 `{}` 或配置其他模型时，都会补齐缺少的默认映射。同名项以用户配置为准，启动和保存映射时会将合并结果写回 `config.json`。如需取消某条默认重写，可将其映射到自身，例如 `"gpt-reserve": "gpt-reserve"`。`source` 和 `target` 都必须是非空字符串。`target` 可以是普通模型 ID，也可以是 `provider/model` 形式的别名，例如 `dashscope/qwen3.6-plus`；重写发生在 provider alias 解析之前。这些映射不再按接口区分。`GET/POST /admin/config/model-mappings` 管理接口读写的也只有这个字段。
+- **modelMappings：** 把客户端发送的模型名替换为另一个模型名或有序回退列表。适用于顶层 `POST /v1/messages`、`POST /v1/messages/count_tokens`、`POST /v1/responses`、`POST /v1/chat/completions`、`POST /v1beta/models/{model}:generateContent`、`POST /v1beta/models/{model}:streamGenerateContent`、`POST /v1/images/generations`、`POST /v1/images/edits`、`POST /v1/videos/generations` 和 `POST /v1/alpha/search` 请求，这些接口共用同一份 `sourceModel -> target` 规则，模型名必须完全匹配。默认映射为 `codex-auto-review -> codex/codex-auto-review` 和 `gpt-reserve -> codex/gpt-reserve`；省略该字段、保留为 `{}` 或配置其他模型时，都会补齐缺少的默认映射。同名项以用户配置为准，启动和保存映射时会将合并结果写回 `config.json`。如需取消某条默认重写，可将其映射到自身，例如 `"gpt-reserve": "gpt-reserve"`。`source` 必须是非空字符串，`target` 可以是单个非空字符串，也可以是非空有序字符串数组（自动去重，仅剩 1 项时会折叠为字符串）。目标可以是普通模型 ID，也可以是 `provider/model` 形式的别名，例如 `dashscope/qwen3.6-plus`；重写发生在 provider alias 解析之前。这些映射不再按接口区分。`GET/POST /admin/config/model-mappings` 管理接口读写的也只有这个字段。
+
+  当目标配置为数组时，顶层生成接口（`POST /v1/messages`、`POST /v1/responses`、`POST /v1/chat/completions` 以及 `POST /v1beta/models/{model}:generateContent` / `:streamGenerateContent`）会按数组顺序依次尝试候选模型（先按客户端 API Key 的 `allowedModels` 和额度过滤，再将冷却中的候选排在健康候选之后，单次请求最多尝试 3 次）：
+
+  ```json
+  {
+    "modelMappings": {
+      "gpt-5.4": ["codex/gpt-5.4", "dashscope/qwen3.6-plus"]
+    }
+  }
+  ```
+
+  若候选在响应开始流式输出前遇到可重试错误（`429`/`402`、`401`/`403`、`5xx`、响应头超时、网络故障或早期 WebSocket 错误），网关会将其放入冷却并切换到下一个健康目标，同时将活跃会话固定到最近成功的目标（有效期 5 分钟）。单目标接口（`POST /v1/messages/count_tokens`、`POST /v1/images/*`、`POST /v1/videos/generations`、`POST /v1/alpha/search`）仅使用数组中的第一个目标，不做跨模型回退。
+
+  **响应头（`X-Upstream-Provider`、`X-Upstream-Model`）：** 顶层 `POST /v1/messages`、`POST /v1/responses`、`POST /v1/chat/completions` 以及 `POST /v1beta/models/{model}:generateContent` / `:streamGenerateContent` 响应会附带 `X-Upstream-Provider` 和 `X-Upstream-Model`，用于标明实际处理本次请求的上游 provider 与模型（已通过 CORS 暴露；非 ASCII 值会做 URL 编码）。provider 前缀路径（如 `/:provider/v1/*`）以及 `/v1/messages/count_tokens`、`/v1/images/*`、`/v1/videos/*`、`/v1/alpha/search` 不会附加这两个响应头。
 
   图片请求可映射客户端实际发送的模型，例如：
 
