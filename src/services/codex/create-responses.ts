@@ -352,13 +352,42 @@ async function forwardCodexResponsesOverHttp(
     throw new HTTPError("Failed to create codex responses", response)
   }
 
-  options.onResponseHeaders?.(response.headers)
-
   if (normalizedPayload.stream) {
-    return createResponsesSafeStream(createResponsesHttpEventStream(response))
+    return createResponsesSafeStream(
+      bufferCodexHttpResponseHeaders(
+        createResponsesHttpEventStream(response),
+        response.headers,
+        options.onResponseHeaders,
+      ),
+      { signal: options.clientSignal },
+    )
   }
 
-  return (await response.json()) as ResponsesResult
+  const result = (await response.json()) as ResponsesResult
+  options.onResponseHeaders?.(response.headers)
+  return result
+}
+
+const bufferCodexHttpResponseHeaders = async function* (
+  source: AsyncIterable<ResponsesStreamChunk>,
+  responseHeaders: Headers,
+  onResponseHeaders?: (headers: Headers) => void,
+): AsyncGenerator<ResponsesStreamChunk, void, unknown> {
+  const bufferedHeaders = [responseHeaders]
+  let firstChunk = true
+
+  for await (const chunk of source) {
+    if (firstChunk) {
+      firstChunk = false
+      if (getCodexStreamChunkEventType(chunk) === "error") {
+        yield attachHeadersToErrorChunk(chunk, bufferedHeaders)
+        return
+      }
+      flushBufferedHeaders(bufferedHeaders, onResponseHeaders)
+    }
+
+    yield chunk
+  }
 }
 
 export async function forwardCodexResponses(

@@ -385,4 +385,37 @@ describe("UpstreamCooldownTracker", () => {
       tracker.orderCandidates("p", candidates, "sess-1").map((c) => c.id),
     ).toEqual(["k1", "k2"])
   })
+
+  test("clearScope removes cooldowns and session pins only for the targeted scope", () => {
+    const tracker = new UpstreamCooldownTracker({ now: () => 2_000_000 })
+    const candidates = [
+      { id: "k1", value: "v1" },
+      { id: "k2", value: "v2" },
+    ]
+
+    tracker.recordFailure("route:m1", "k1", { kind: "rate_limit" })
+    tracker.recordSuccess("route:m1", "k2", "sess-1")
+    tracker.recordFailure("route:m2", "k1", { kind: "rate_limit" })
+    tracker.recordSuccess("route:m2", "k2", "sess-1")
+    tracker.recordFailure("provider:p1", "k1", { kind: "rate_limit" })
+
+    tracker.clearScope("route:m1")
+
+    expect(tracker.getCooldownRemainingMs("route:m1", "k1")).toBe(0)
+    expect(
+      tracker
+        .orderCandidates("route:m1", candidates, "sess-1")
+        .map((c) => c.id),
+    ).toEqual(["k1", "k2"])
+
+    expect(tracker.getCooldownRemainingMs("route:m2", "k1")).toBeGreaterThan(0)
+    expect(
+      tracker
+        .orderCandidates("route:m2", candidates, "sess-1")
+        .map((c) => c.id),
+    ).toEqual(["k2", "k1"])
+    expect(tracker.getCooldownRemainingMs("provider:p1", "k1")).toBeGreaterThan(
+      0,
+    )
+  })
 })

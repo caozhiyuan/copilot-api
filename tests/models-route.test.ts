@@ -2641,6 +2641,21 @@ describe("model routes", () => {
       target: "codex/gpt-native",
       expectedSlugs: ["gpt-native", "codex/gpt-native", "other-name"],
     },
+    {
+      source: "gpt-native",
+      target: ["custom/gpt-native", "codex/gpt-native"],
+      expectedSlugs: ["gpt-native", "codex/gpt-native"],
+    },
+    {
+      source: "gpt-native",
+      target: ["codex/gpt-native", "custom/gpt-native"],
+      expectedSlugs: ["gpt-native", "codex/gpt-native"],
+    },
+    {
+      source: "gpt-native",
+      target: ["codex/gpt-native"],
+      expectedSlugs: ["gpt-native"],
+    },
   ])(
     "omits a Codex alias only when its bare name maps to that same model: %j",
     async ({ source, target, expectedSlugs }) => {

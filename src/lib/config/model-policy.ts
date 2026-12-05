@@ -7,6 +7,7 @@ import {
   writeConfigToDisk,
 } from "./config-store"
 import { isGitHubCopilotAvailable } from "../providers/github-copilot-provider"
+import { upstreamCooldownTracker } from "../providers/upstream-cooldown"
 import type { ModelMappingTarget } from "../types/config"
 
 export type { ModelMappingTarget } from "../types/config"
@@ -183,9 +184,24 @@ function validateModelMappings(
   return validatedMappings
 }
 
+function areModelMappingTargetsEqual(
+  left: ModelMappingTarget | undefined,
+  right: ModelMappingTarget | undefined,
+): boolean {
+  if (left === right) return true
+  if (!left || !right) return false
+  const leftList = Array.isArray(left) ? left : [left]
+  const rightList = Array.isArray(right) ? right : [right]
+  return (
+    leftList.length === rightList.length
+    && leftList.every((target, index) => target === rightList[index])
+  )
+}
+
 export function setModelMappings(
   modelMappings: Record<string, ModelMappingTarget>,
 ): Record<string, ModelMappingTarget> {
+  const previousMappings = getModelMappings()
   const nextConfig = {
     ...readEditableConfigFromDisk(),
     modelMappings: validateModelMappings(modelMappings),
@@ -193,7 +209,22 @@ export function setModelMappings(
 
   writeConfigToDisk(nextConfig)
   reloadConfig()
-  return getModelMappings()
+  const updatedMappings = getModelMappings()
+  const allSources = new Set([
+    ...Object.keys(previousMappings),
+    ...Object.keys(updatedMappings),
+  ])
+  for (const source of allSources) {
+    if (
+      !areModelMappingTargetsEqual(
+        previousMappings[source],
+        updatedMappings[source],
+      )
+    ) {
+      upstreamCooldownTracker.clearScope(`route:${source}`)
+    }
+  }
+  return updatedMappings
 }
 
 export function resolveMappedModelTargets(model: string): Array<string> {

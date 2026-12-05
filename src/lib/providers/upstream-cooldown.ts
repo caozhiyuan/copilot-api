@@ -455,6 +455,20 @@ export class UpstreamCooldownTracker {
     })
   }
 
+  clearScope(scope: string): void {
+    const prefix = `${scope}\0`
+    for (const key of this.cooldowns.keys()) {
+      if (key.startsWith(prefix)) {
+        this.cooldowns.delete(key)
+      }
+    }
+    for (const pinKey of this.sessionPins.keys()) {
+      if (pinKey.startsWith(prefix)) {
+        this.sessionPins.delete(pinKey)
+      }
+    }
+  }
+
   clear(): void {
     this.cooldowns.clear()
     this.sessionPins.clear()

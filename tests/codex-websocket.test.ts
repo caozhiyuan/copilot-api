@@ -1435,6 +1435,189 @@ test("Codex WebSocket open error returns 500 on provider Responses route and fai
   }
 })
 
+test("Codex HTTP stream defers response headers until first non-error chunk and does not leak headers on failover", async () => {
+  const { UPSTREAM_MODEL_HEADER, UPSTREAM_PROVIDER_HEADER } = await import(
+    "~/services/upstream-failover"
+  )
+  const { upstreamCooldownTracker } = await import(
+    "~/lib/providers/upstream-cooldown"
+  )
+  const { handleResponses } = await import("~/routes/responses/handler")
+
+  const originalResponsesResolver =
+    providerResponsesHandlerDependencies.resolveProviderConfig
+  const originalResolveMappedTargets =
+    responsesHandlerDependencies.resolveMappedModelTargets
+  codexResponsesDependencies.isResponsesApiWebSocketEnabled = () => false
+
+  const resolveTestProvider = (providerName: string) => {
+    if (providerName === "codex") {
+      return Promise.resolve({
+        apiKey: "codex-token",
+        authType: "oauth2" as const,
+        baseUrl: "https://chatgpt.example/backend-api",
+        models: { "gpt-5.4": {} },
+        name: "codex",
+        type: "openai-responses" as const,
+      })
+    }
+    if (providerName === "backup") {
+      return Promise.resolve({
+        apiKey: "sk-backup",
+        authType: "authorization" as const,
+        baseUrl: "https://backup.example",
+        models: { "m-resp": { type: "openai-responses" as const } },
+        name: "backup",
+        type: "openai-responses" as const,
+      })
+    }
+    return Promise.resolve(null)
+  }
+  providerResponsesHandlerDependencies.resolveProviderConfig =
+    resolveTestProvider
+  responsesHandlerDependencies.resolveMappedModelTargets = () => [
+    "codex/gpt-5.4",
+    "backup/m-resp",
+  ]
+
+  try {
+    const respApp = new Hono()
+    respApp.use(traceIdMiddleware)
+    respApp.post("/v1/responses", (c) => handleResponses(c))
+
+    const backupSse =
+      'event: response.created\ndata: {"type":"response.created"}\n\n'
+      + 'event: response.completed\ndata: {"type":"response.completed","response":{"id":"resp-backup-http","object":"response","model":"m-resp","output":[],"status":"completed"}}\n\n'
+
+    // 1. Empty 200 stream from Codex HTTP triggers backup failover without leaking Codex headers.
+    upstreamCooldownTracker.clear()
+    fetchMock
+      .mockImplementationOnce(() =>
+        Promise.resolve(
+          new Response("", {
+            status: 200,
+            headers: {
+              "content-type": "text/event-stream",
+              "x-codex-turn-state": "leaked-empty-turn",
+            },
+          }),
+        ),
+      )
+      .mockImplementationOnce(() =>
+        Promise.resolve(
+          new Response(backupSse, {
+            status: 200,
+            headers: { "content-type": "text/event-stream" },
+          }),
+        ),
+      )
+
+    const emptyFailoverRes = await respApp.request("/v1/responses", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        model: "smart-http-empty",
+        input: "hello",
+        stream: true,
+      }),
+    })
+    expect(emptyFailoverRes.status).toBe(200)
+    expect(emptyFailoverRes.headers.get(UPSTREAM_PROVIDER_HEADER)).toBe(
+      "backup",
+    )
+    expect(emptyFailoverRes.headers.get(UPSTREAM_MODEL_HEADER)).toBe("m-resp")
+    expect(emptyFailoverRes.headers.get("x-codex-turn-state")).toBeNull()
+    expect(await emptyFailoverRes.text()).toContain("resp-backup-http")
+
+    // 2. Early 429 error chunk from Codex HTTP does not leak headers on failover, and preserves Retry-After on cooldown.
+    upstreamCooldownTracker.clear()
+    fetchMock
+      .mockImplementationOnce(() =>
+        Promise.resolve(
+          new Response(
+            'event: error\ndata: {"type":"error","status_code":429,"code":"rate_limit_exceeded","message":"Too many requests"}\n\n',
+            {
+              status: 200,
+              headers: {
+                "content-type": "text/event-stream",
+                "retry-after": "45",
+                "x-codex-turn-state": "leaked-error-turn",
+              },
+            },
+          ),
+        ),
+      )
+      .mockImplementationOnce(() =>
+        Promise.resolve(
+          new Response(backupSse, {
+            status: 200,
+            headers: { "content-type": "text/event-stream" },
+          }),
+        ),
+      )
+
+    const errFailoverRes = await respApp.request("/v1/responses", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        model: "smart-http-err",
+        input: "hello",
+        stream: true,
+      }),
+    })
+    expect(errFailoverRes.status).toBe(200)
+    expect(errFailoverRes.headers.get(UPSTREAM_PROVIDER_HEADER)).toBe("backup")
+    expect(errFailoverRes.headers.get("x-codex-turn-state")).toBeNull()
+    expect(errFailoverRes.headers.get("retry-after")).toBeNull()
+    expect(
+      upstreamCooldownTracker.getCooldownRemainingMs(
+        "route:smart-http-err",
+        "codex/gpt-5.4",
+      ),
+    ).toBeGreaterThan(35_000)
+
+    // 3. Normal 200 stream from Codex HTTP forwards x-codex-turn-state once first non-error chunk arrives.
+    const directApp = new Hono()
+    directApp.use(traceIdMiddleware)
+    directApp.route("/:provider/v1/responses", providerResponsesRoutes)
+
+    fetchMock.mockImplementationOnce(() =>
+      Promise.resolve(
+        new Response(
+          'event: response.created\ndata: {"type":"response.created"}\n\n'
+            + 'event: response.completed\ndata: {"type":"response.completed","response":{"id":"resp-codex-http-ok","object":"response","model":"gpt-5.4","output":[],"status":"completed"}}\n\n',
+          {
+            status: 200,
+            headers: {
+              "content-type": "text/event-stream",
+              "x-codex-turn-state": "good-http-turn",
+            },
+          },
+        ),
+      ),
+    )
+
+    const okRes = await directApp.request("/codex/v1/responses", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        model: "gpt-5.4",
+        input: "hello",
+        stream: true,
+      }),
+    })
+    expect(okRes.status).toBe(200)
+    expect(okRes.headers.get("x-codex-turn-state")).toBe("good-http-turn")
+    expect(await okRes.text()).toContain("resp-codex-http-ok")
+  } finally {
+    providerResponsesHandlerDependencies.resolveProviderConfig =
+      originalResponsesResolver
+    responsesHandlerDependencies.resolveMappedModelTargets =
+      originalResolveMappedTargets
+    upstreamCooldownTracker.clear()
+  }
+})
+
 test("provider Responses returns Retry-After from Codex WS metadata on an early error", async () => {
   const originalResolveProviderConfig =
     providerResponsesHandlerDependencies.resolveProviderConfig

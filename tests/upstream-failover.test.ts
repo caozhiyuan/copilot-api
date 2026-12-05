@@ -262,6 +262,85 @@ describe("modelMappings fallback target helpers", () => {
     expect(() => setModelMappings({ bad: [] })).toThrow()
     expect(() => setModelMappings({ bad: ["valid", "  "] })).toThrow()
   })
+
+  test("setModelMappings clears cooldowns and session pins only for changed mappings", () => {
+    setModelMappings({
+      reordered: ["providerA/m1", "providerB/m2"],
+      unchanged: ["providerC/m3", "providerD/m4"],
+    })
+
+    upstreamCooldownTracker.clear()
+    upstreamCooldownTracker.recordFailure("route:reordered", "providerA/m1", {
+      kind: "rate_limit",
+    })
+    upstreamCooldownTracker.recordSuccess(
+      "route:reordered",
+      "providerB/m2",
+      "sess-sticky",
+    )
+    upstreamCooldownTracker.recordFailure("route:unchanged", "providerC/m3", {
+      kind: "rate_limit",
+    })
+    upstreamCooldownTracker.recordSuccess(
+      "route:unchanged",
+      "providerD/m4",
+      "sess-sticky",
+    )
+    upstreamCooldownTracker.recordFailure("provider:providerA", "key:abc", {
+      kind: "rate_limit",
+    })
+
+    // Reorder `reordered` while keeping `unchanged` identical
+    setModelMappings({
+      reordered: ["providerB/m2", "providerA/m1"],
+      unchanged: ["providerC/m3", "providerD/m4"],
+    })
+
+    expect(
+      upstreamCooldownTracker.getCooldownRemainingMs(
+        "route:reordered",
+        "providerA/m1",
+      ),
+    ).toBe(0)
+    expect(
+      upstreamCooldownTracker
+        .orderCandidates(
+          "route:reordered",
+          [
+            { id: "providerA/m1", value: "providerA/m1" },
+            { id: "providerB/m2", value: "providerB/m2" },
+          ],
+          "sess-sticky",
+        )
+        .map((candidate) => candidate.id),
+    ).toEqual(["providerA/m1", "providerB/m2"])
+
+    // Unchanged mapping and provider key cooldown remain intact
+    expect(
+      upstreamCooldownTracker.getCooldownRemainingMs(
+        "route:unchanged",
+        "providerC/m3",
+      ),
+    ).toBeGreaterThan(0)
+    expect(
+      upstreamCooldownTracker
+        .orderCandidates(
+          "route:unchanged",
+          [
+            { id: "providerC/m3", value: "providerC/m3" },
+            { id: "providerD/m4", value: "providerD/m4" },
+          ],
+          "sess-sticky",
+        )
+        .map((candidate) => candidate.id),
+    ).toEqual(["providerD/m4", "providerC/m3"])
+    expect(
+      upstreamCooldownTracker.getCooldownRemainingMs(
+        "provider:providerA",
+        "key:abc",
+      ),
+    ).toBeGreaterThan(0)
+  })
 })
 
 describe("executeWithProviderKeyFailover and selectPreferredProviderConfig", () => {

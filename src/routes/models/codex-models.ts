@@ -235,7 +235,9 @@ export async function handleMergedCodexModels(
         const slug = `codex/${model.slug}`
         const mapped = modelMappings[model.slug]
         const matchesMapped =
-          Array.isArray(mapped) ? mapped.includes(slug) : mapped === slug
+          Array.isArray(mapped) ?
+            mapped.length === 1 && mapped[0] === slug
+          : mapped === slug
         if (seenSlugs.has(slug) || matchesMapped) {
           return []
         }
