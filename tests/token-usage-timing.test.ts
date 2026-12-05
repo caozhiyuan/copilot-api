@@ -692,9 +692,9 @@ describe("persisted request timing", () => {
 })
 
 describe("Codex Fast usage recording", () => {
-  test.each([false, true])(
-    "uses the selected subscription for Responses with stream=%s",
-    async (stream) => {
+  test.each(["json", "stream", "interrupted", "first-error"] as const)(
+    "records usage and session for a %s Fast response",
+    async (mode) => {
       const {
         handleProviderResponsesForProvider,
         providerResponsesHandlerDependencies,
@@ -704,8 +704,9 @@ describe("Codex Fast usage recording", () => {
       )
       const originalState = { ...state }
       const plan = Promise.withResolvers<Response>()
+      const stream = mode !== "json"
       const tier = stream ? "priority" : "fast"
-      const accountId = `codex-fast-${tier}`
+      const accountId = `codex-fast-${mode}`
       state.codexAccountId = accountId
       state.codexAccessToken = "fast-test-token"
       const resolver = spyOn(
@@ -729,19 +730,37 @@ describe("Codex Fast usage recording", () => {
         status: "completed",
         usage: { input_tokens: 100, output_tokens: 20 },
       }
+      const event =
+        mode === "first-error" ?
+          { type: "error", status_code: 429, message: "Codex quota exceeded" }
+        : mode === "interrupted" ?
+          { type: "response.created", response: { id: result.id } }
+        : { type: "response.completed", response: result }
       const fetcher = spyOn(globalThis, "fetch")
         .mockReturnValueOnce(plan.promise)
         .mockResolvedValueOnce(
           stream ?
-            new Response(
-              `data: ${JSON.stringify({ type: "response.completed", response: result })}\n\n`,
-              { headers: { "content-type": "text/event-stream" } },
-            )
+            new Response(`data: ${JSON.stringify(event)}\n\n`, {
+              headers: { "content-type": "text/event-stream" },
+            })
           : Response.json(result),
         )
 
       try {
-        const server = app()
+        const rootSessionId = "codex-fast-root-session"
+        const sessions: Array<string | null> = []
+        const ends: Array<GatewayPluginEvents["request.end"]> = []
+        const plugin = new GatewayPlugins(5000)
+        plugins.push(plugin)
+        await plugin.register("codex-fast", ({ on }) => {
+          on("request.session", (event) => {
+            sessions.push(event.sessionId)
+          })
+          on("request.end", (event) => {
+            ends.push(event)
+          })
+        })
+        const server = app(plugin)
         server.post("/codex/v1/responses", (c) =>
           handleProviderResponsesForProvider(c, {
             provider: "codex",
@@ -751,13 +770,32 @@ describe("Codex Fast usage recording", () => {
         if (!stream) plan.resolve(Response.json({ plan_type: "ent26" }))
         const response = await server.request("/codex/v1/responses", {
           method: "POST",
+          headers: { "session-id": rootSessionId },
         })
-        if (stream) {
+        if (mode === "stream") {
+          await plugin.flush()
+          expect(sessions).toEqual([rootSessionId])
           state.codexAccountId = "switched-account"
           plan.resolve(Response.json({ plan_type: "ent26" }))
         }
-        expect(response.status).toBe(200)
-        expect(await response.text()).toContain("resp-fast")
+        expect(response.status).toBe(mode === "first-error" ? 429 : 200)
+        const responseText = response.text()
+        const body =
+          mode === "interrupted" ?
+            await Promise.race([responseText, Bun.sleep(500).then(() => "")])
+          : await responseText
+        if (mode === "interrupted") expect(body).toContain("response.failed")
+        else if (mode === "first-error")
+          expect(body).toContain("Codex quota exceeded")
+        else expect(body).toContain("resp-fast")
+
+        await plugin.flush()
+        expect(sessions).toEqual([rootSessionId])
+        const failed = mode === "first-error" || mode === "interrupted"
+        expect(ends[0]).toMatchObject({
+          sessionId: rootSessionId,
+          outcome: failed ? "error" : "completed",
+        })
         expect(fetcher).toHaveBeenCalledTimes(2)
         const [url, init] = fetcher.mock.calls[1]
         expect(url).toBe("https://codex.example/backend-api/codex/responses")
@@ -765,12 +803,16 @@ describe("Codex Fast usage recording", () => {
           accountId,
         )
         expect(init?.body).toContain(`"service_tier":"${tier}"`)
-        expect((await events()).items[0]).toMatchObject({
-          provider_name: "codex",
-          request_outcome: "completed",
-          cost: { total_cost_nanos: 140_000 },
-        })
+        const { items } = await events()
+        if (failed) expect(items).toHaveLength(0)
+        else
+          expect(items[0]).toMatchObject({
+            provider_name: "codex",
+            request_outcome: "completed",
+            cost: { total_cost_nanos: 140_000 },
+          })
       } finally {
+        plan.resolve(Response.json({ plan_type: "ent26" }))
         resolver.mockRestore()
         transport.mockRestore()
         fetcher.mockRestore()
