@@ -1,8 +1,10 @@
 import consola from "consola"
+import { createHash } from "node:crypto"
 
 import { findEndpointModel } from "~/lib/catalog/models"
 import { parseProviderModelAlias } from "~/lib/catalog/provider-model"
 import {
+  getConfig,
   getProviderConfig,
   isReservedProviderName,
   resolveProviderConfigForModel,
@@ -28,6 +30,7 @@ import {
   type FailoverCandidate,
   type UpstreamCooldownTracker,
 } from "~/lib/providers/upstream-cooldown"
+import type { UpstreamRoutingStrategy } from "~/lib/types/config"
 import type {
   ResponseErrorEvent,
   ResponseStreamEvent,
@@ -278,7 +281,10 @@ export function withUpstreamResponseHeaders(
 function getProviderApiKeyCandidates(
   providerConfig: ResolvedProviderConfig,
 ): Array<FailoverCandidate<string>> {
-  if (providerConfig.authType === "azure-entra") {
+  if (
+    providerConfig.authType === "azure-entra"
+    || providerConfig.authType === "oauth2"
+  ) {
     return []
   }
 
@@ -293,6 +299,45 @@ function getProviderApiKeyCandidates(
   }))
 }
 
+function orderUpstreamCandidates(
+  scope: string,
+  candidates: Array<FailoverCandidate<string>>,
+  strategy: UpstreamRoutingStrategy | undefined,
+  options: Pick<FailoverOptions, "sessionId" | "tracker">,
+) {
+  const tracker = options.tracker ?? upstreamCooldownTracker
+  const balanceBySession = strategy === "session-balanced"
+  // Balanced routing prefers the request's gateway session ID (root session or
+  // session affinity, where x-client-request-id is Codex CLI's thread ID) over
+  // caller-supplied fallbacks like prompt_cache_key, so sibling subagents hash
+  // together even when prompt_cache_key is shared.
+  const sessionId =
+    balanceBySession ?
+      (resolveActiveSessionId() ?? options.sessionId)
+    : (options.sessionId ?? resolveActiveSessionId())
+  // Rendezvous hashing ranks each candidate consistently for a session.
+  const ranked =
+    balanceBySession && sessionId ?
+      candidates
+        .map((candidate) => ({
+          candidate,
+          score: createHash("sha256")
+            .update(sessionId)
+            .update("\0")
+            .update(candidate.id)
+            .digest(),
+        }))
+        .sort((left, right) => right.score.compare(left.score))
+        .map(({ candidate }) => candidate)
+    : candidates
+
+  return {
+    tracker,
+    sessionId,
+    ordered: tracker.orderCandidates(scope, ranked, sessionId),
+  }
+}
+
 export function selectPreferredProviderConfig(
   providerConfig: ResolvedProviderConfig,
   options: Pick<FailoverOptions, "sessionId" | "tracker"> = {},
@@ -302,12 +347,13 @@ export function selectPreferredProviderConfig(
     return providerConfig
   }
 
-  const tracker = options.tracker ?? upstreamCooldownTracker
-  const sessionId = options.sessionId ?? resolveActiveSessionId()
-  const [selected] = tracker.orderCandidates(
+  const {
+    ordered: [selected],
+  } = orderUpstreamCandidates(
     `provider:${providerConfig.name}`,
     candidates,
-    sessionId,
+    providerConfig.apiKeyStrategy,
+    options,
   )
   return selected.value === providerConfig.apiKey ?
       providerConfig
@@ -324,10 +370,13 @@ export async function executeWithProviderKeyFailover(
     return await execute(providerConfig)
   }
 
-  const tracker = options.tracker ?? upstreamCooldownTracker
-  const sessionId = options.sessionId ?? resolveActiveSessionId()
   const scope = `provider:${providerConfig.name}`
-  const ordered = tracker.orderCandidates(scope, candidates, sessionId)
+  const { tracker, sessionId, ordered } = orderUpstreamCandidates(
+    scope,
+    candidates,
+    providerConfig.apiKeyStrategy,
+    options,
+  )
   const maxAttempts = Math.min(
     ordered.length,
     Math.max(1, options.maxAttempts ?? DEFAULT_MAX_FAILOVER_ATTEMPTS),
@@ -437,6 +486,7 @@ function filterModelTargetsForApiKey(targets: Array<string>): Array<string> {
 export async function executeWithModelTargetFailover(
   options: {
     requestedModel: string
+    mappingSource?: string
     targets: Array<string>
     execute: (targetModel: string) => Promise<Response>
   } & FailoverOptions,
@@ -448,14 +498,21 @@ export async function executeWithModelTargetFailover(
   }
 
   const eligibleTargets = filterModelTargetsForApiKey(targets)
-  const tracker = options.tracker ?? upstreamCooldownTracker
-  const sessionId = options.sessionId ?? resolveActiveSessionId()
   const scope = `route:${requestedModel}`
   const candidates = eligibleTargets.map((target) => ({
     id: target,
     value: target,
   }))
-  const ordered = tracker.orderCandidates(scope, candidates, sessionId)
+  const strategy =
+    getConfig().modelMappingStrategies?.[
+      options.mappingSource ?? requestedModel
+    ]
+  const { tracker, sessionId, ordered } = orderUpstreamCandidates(
+    scope,
+    candidates,
+    strategy,
+    options,
+  )
   const maxAttempts = Math.min(
     ordered.length,
     Math.max(1, options.maxAttempts ?? DEFAULT_MAX_FAILOVER_ATTEMPTS),

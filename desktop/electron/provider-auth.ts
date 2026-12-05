@@ -160,6 +160,9 @@ function buildProviderConfig(
     : {}),
     apiKey: options.apiKeys[0],
     ...(options.apiKeys.length > 1 ? { apiKeys: options.apiKeys } : {}),
+    ...(existingProviderConfig.apiKeyStrategy ?
+      { apiKeyStrategy: existingProviderConfig.apiKeyStrategy }
+    : {}),
     ...(options.authType ? { authType: options.authType } : {}),
     pricingCurrency:
       options.pricingCurrency ?? existingProviderConfig.pricingCurrency,

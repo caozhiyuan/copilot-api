@@ -21,6 +21,7 @@ import {
 } from "~/lib/auth/token"
 import { getRawProviderConfig, invalidateConfigCache } from "~/lib/config"
 import { PATHS, reconfigurePaths } from "~/lib/storage/paths"
+import type { ProviderApiKeyStrategy } from "~/lib/types/config"
 
 import { modelsDevCatalogFixture } from "./fixtures/models-dev-catalog"
 
@@ -30,6 +31,7 @@ interface ConfigFileShape {
     {
       accountId?: string
       apiKey?: string
+      apiKeyStrategy?: ProviderApiKeyStrategy
       authType?: string
       baseUrl?: string
       agentsModels?: Array<string>
@@ -443,12 +445,13 @@ describe("auth login validation", () => {
     })
   })
 
-  test("preserves quick provider model settings and hidden Codex selection when reconfiguring credentials", async () => {
+  test("preserves quick provider routing and model settings when reconfiguring credentials", async () => {
     const tempDir = createTempDir()
     writeConfigFile(tempDir, {
       providers: {
         dashscope: {
           apiKey: "old-key",
+          apiKeyStrategy: "session-balanced",
           baseUrl: "https://old.example",
           agentsModels: [],
           enabled: true,
@@ -471,6 +474,7 @@ describe("auth login validation", () => {
 
     expect(readConfigFile(tempDir).providers?.dashscope).toEqual({
       apiKey: "new-key",
+      apiKeyStrategy: "session-balanced",
       baseUrl: "https://dashscope.aliyuncs.com/compatible-mode",
       agentsModels: [],
       enabled: true,

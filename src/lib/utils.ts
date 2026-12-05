@@ -86,8 +86,8 @@ export const getRootSessionIdFromHeaders = (c: Context): string | undefined =>
   || c.req.header("x-session-id")?.trim()
   || undefined
 
-// Shared by the request context and the Responses route. The codex thread id
-// counts as a client request id, so it is accepted as the last resort.
+// Shared by the request context and the Responses route. Codex CLI carries its
+// thread ID in x-client-request-id, and thread-id is accepted as the last resort.
 export const getSessionAffinityFromHeaders = (
   c: Context,
 ): string | undefined => {
