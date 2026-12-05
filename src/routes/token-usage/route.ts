@@ -1,5 +1,6 @@
 import { getIsolatedApiKeyId } from "~/lib/auth/request-auth"
 import { Hono, type Context } from "hono"
+import type { TokenUsageQuery } from "~/lib/types/token-usage"
 
 import {
   getTokenUsageDailySummary,
@@ -42,19 +43,19 @@ function parsePositiveInt(value: string | undefined, fallback: number): number {
 
 tokenUsageRoute.get("/", async (c) => {
   const period = parsePeriod(c.req.query("period"))
-  const summary = await getTokenUsageSummary(period, apiKeyScope(c))
+  const summary = await getTokenUsageSummary(period, usageQuery(c))
   return c.json(summary)
 })
 
 tokenUsageRoute.get("/daily", async (c) => {
   const period = parsePeriod(c.req.query("period"))
-  const summary = await getTokenUsageDailySummary(period, apiKeyScope(c))
+  const summary = await getTokenUsageDailySummary(period, usageQuery(c))
   return c.json(summary)
 })
 
 function parsePageQuery(c: Context) {
   return {
-    apiKeyId: apiKeyScope(c),
+    ...usageQuery(c),
     period: parsePeriod(c.req.query("period")),
     page: parsePositiveInt(c.req.query("page"), 1),
     pageSize: parsePositiveInt(
@@ -72,10 +73,25 @@ tokenUsageRoute.get("/sessions", async (c) =>
   c.json(await getTokenUsageSessionsPage(parsePageQuery(c))),
 )
 
-function apiKeyScope(c: Context): string | null | undefined {
+function usageQuery(c: Context): TokenUsageQuery {
   const isolatedKeyId = getIsolatedApiKeyId()
-  if (isolatedKeyId !== undefined) return isolatedKeyId
-  const id =
-    c.req.path.startsWith("/admin/") ? c.req.query("api_key_id") : undefined
-  return id === "__unattributed__" ? null : id
+  if (!c.req.path.startsWith("/admin/")) {
+    return { apiKeyId: isolatedKeyId, includeUpstreamCredentials: false }
+  }
+
+  const id = c.req.query("api_key_id")
+  const provider = c.req.query("upstream_provider")
+  const credential = c.req.query("upstream_credential")
+  return {
+    apiKeyId: isolatedKeyId ?? (id === "__unattributed__" ? null : id),
+    includeUpstreamCredentials: true,
+    ...((
+      provider
+      && credential
+      && !provider.includes("\0")
+      && !credential.includes("\0")
+    ) ?
+      { upstreamCredential: { provider, credential } }
+    : {}),
+  }
 }

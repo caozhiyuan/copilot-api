@@ -299,7 +299,7 @@ test("settles text, search, image, Copilot and deduplicated video costs into one
       usedAmount: 3.29,
       remainingAmount: 0.71,
     })
-    const summary = await getTokenUsageSummary("lifetime", key.id)
+    const summary = await getTokenUsageSummary("lifetime", { apiKeyId: key.id })
     expect(summary.totals.costs).toEqual([
       { amount: 13.4, currency: "CNY", total_cost_nanos: 13_400_000_000 },
       { amount: 1.29, currency: "USD", total_cost_nanos: 1_290_000_000 },

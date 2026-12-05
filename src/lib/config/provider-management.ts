@@ -2,6 +2,7 @@ import { z } from "zod"
 
 import { GITHUB_COPILOT_PROVIDER } from "../providers/github-copilot-provider"
 
+import { upstreamRoutingStrategySchema } from "./config-editor"
 import {
   invalidateConfigCache,
   readEditableConfigFromDisk,
@@ -9,6 +10,7 @@ import {
   type AppConfig,
   type ProviderConfig,
 } from "./config-store"
+import { isProviderApiKeyRequired } from "./provider-config"
 import { PATHS } from "../storage/paths"
 import type { ProviderManagementConfig } from "../types/provider-management"
 export type {
@@ -24,6 +26,7 @@ const updateSchema = z
         z
           .object({
             enabled: z.boolean().optional(),
+            apiKeyStrategy: upstreamRoutingStrategySchema.optional(),
             agentsModels: z
               .array(z.string().trim().min(1))
               .nullable()
@@ -34,6 +37,16 @@ const updateSchema = z
       .optional(),
   })
   .strict()
+
+function supportsApiKeyStrategy(
+  name: string,
+  provider: ProviderConfig,
+): boolean {
+  return (
+    name !== GITHUB_COPILOT_PROVIDER
+    && isProviderApiKeyRequired(name, provider.authType)
+  )
+}
 
 export function getProviderAgentModels(
   provider: ProviderConfig | null | undefined,
@@ -65,15 +78,25 @@ export function getProviderManagementConfig(
     configPath: PATHS.CONFIG_PATH,
     providers: Object.entries(providers)
       .filter(([name]) => name !== "copilot")
-      .map(([name, provider]) => ({
-        name,
-        type:
-          name === GITHUB_COPILOT_PROVIDER ? "github-copilot" : (
-            (provider.type ?? "anthropic")
-          ),
-        enabled: provider.enabled !== false,
-        agentsModels: getProviderAgentModels(provider),
-      })),
+      .map(
+        ([name, provider]): ProviderManagementConfig["providers"][number] => ({
+          name,
+          type:
+            name === GITHUB_COPILOT_PROVIDER ? "github-copilot" : (
+              (provider.type ?? "anthropic")
+            ),
+          enabled: provider.enabled !== false,
+          agentsModels: getProviderAgentModels(provider),
+          ...(supportsApiKeyStrategy(name, provider) ?
+            {
+              apiKeyStrategy:
+                provider.apiKeyStrategy === "session-balanced" ?
+                  "session-balanced"
+                : "failover",
+            }
+          : {}),
+        }),
+      ),
   }
 }
 
@@ -98,6 +121,12 @@ export function applyProviderManagementUpdate(
     }
     const provider = { ...providers[name] }
     if (update.enabled !== undefined) provider.enabled = update.enabled
+    if (update.apiKeyStrategy !== undefined) {
+      if (!supportsApiKeyStrategy(name, provider)) {
+        throw new Error(`Provider '${name}' does not use upstream API keys`)
+      }
+      provider.apiKeyStrategy = update.apiKeyStrategy
+    }
     if (update.agentsModels === null) {
       delete provider.agentsModels
     } else if (update.agentsModels !== undefined) {

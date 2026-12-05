@@ -9,6 +9,7 @@ import {
   getCopilotBaseUrlOverride,
 } from "~/lib/providers/api-config"
 import { logCopilotRateLimits } from "~/lib/providers/copilot-rate-limit"
+import { rememberCopilotCredential } from "~/lib/providers/upstream-credential"
 import { HTTPError } from "~/lib/http/error"
 import { assertGitHubCopilotEnabled } from "~/lib/providers/github-copilot-provider"
 import { DEFAULT_IMAGE_MODELS } from "~/lib/catalog/image-models"
@@ -61,6 +62,7 @@ export async function forwardCopilotImages(
     )
   }
 
+  rememberCopilotCredential(state.userName)
   const init: RequestInit & { duplex: "half" } = {
     method: "POST",
     headers: {

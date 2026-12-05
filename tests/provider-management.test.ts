@@ -7,6 +7,7 @@ import {
   getConfig,
   invalidateConfigCache,
   type AppConfig,
+  type ProviderConfig,
 } from "~/lib/config/config-store"
 import { PATHS } from "~/lib/storage/paths"
 import {
@@ -36,6 +37,7 @@ function fixture(): AppConfig {
       dashscope: {
         type: "openai-compatible",
         apiKey: "provider-secret",
+        apiKeys: ["backup-secret", "env:PROVIDER_FALLBACK"],
         baseUrl: "https://example.test",
         models: { model: { temperature: 0.2 } },
       },
@@ -59,6 +61,8 @@ describe("provider management", () => {
       ["codex", false],
     ])
     expect(JSON.stringify(summary)).not.toContain("secret")
+    expect(summary.providers[1]?.apiKeyStrategy).toBe("failover")
+    expect(summary.providers[2]).not.toHaveProperty("apiKeyStrategy")
     expect(
       getProviderManagementConfig({ providers: { copilot: {} } }).providers,
     ).toEqual([
@@ -125,18 +129,27 @@ describe("provider management", () => {
     const original = fixture()
     const updated = applyProviderManagementUpdate(original, {
       providers: {
-        dashscope: { enabled: false, agentsModels: [" model ", "model"] },
+        dashscope: {
+          enabled: false,
+          agentsModels: [" model ", "model"],
+          apiKeyStrategy: "session-balanced",
+        },
       },
     })
     expect(updated.providers?.dashscope).toEqual({
       ...original.providers?.dashscope,
       enabled: false,
       agentsModels: ["model"],
+      apiKeyStrategy: "session-balanced",
     })
     expect(updated.providers?.codex).toEqual(original.providers?.codex)
     expect(updated.auth).toEqual(original.auth)
     expect(updated.modelMappings).toEqual(original.modelMappings)
     expect(original.providers?.dashscope.enabled).toBeUndefined()
+    expect(original.providers?.dashscope.apiKeyStrategy).toBeUndefined()
+    expect(
+      getProviderManagementConfig(updated).providers[1]?.apiKeyStrategy,
+    ).toBe("session-balanced")
     expect(
       applyProviderManagementUpdate(updated, {
         providers: { dashscope: { agentsModels: null } },
@@ -145,12 +158,34 @@ describe("provider management", () => {
     expect(applyProviderManagementUpdate(original, {})).toEqual(original)
   })
   test.each([
+    { name: "github-copilot", provider: {} },
+    { name: "codex", provider: { authType: "oauth2" } },
+    { name: "xai", provider: { authType: "oauth2" } },
+    { name: "azure", provider: { authType: "azure-entra" } },
+  ] satisfies Array<{ name: string; provider: ProviderConfig }>)(
+    "omits and rejects a key strategy for $name",
+    ({ name, provider }) => {
+      const config = { providers: { [name]: provider } }
+      expect(
+        getProviderManagementConfig(config).providers.find(
+          (entry) => entry.name === name,
+        ),
+      ).not.toHaveProperty("apiKeyStrategy")
+      expect(() =>
+        applyProviderManagementUpdate(config, {
+          providers: { [name]: { apiKeyStrategy: "session-balanced" } },
+        }),
+      ).toThrow("does not use upstream API keys")
+    },
+  )
+  test.each([
     { maxModels: 20 },
     { maxModels: 0 },
     { maxModels: "20" },
     { providers: { missing: { enabled: true } } },
     { providers: { copilot: { enabled: false } } },
     { providers: { dashscope: { apiKey: "overwrite" } } },
+    { providers: { dashscope: { apiKeyStrategy: "round-robin" } } },
     { providers: { dashscope: { agentsModels: [""] } } },
     { providers: { dashscope: { enabled: "false" } } },
   ])("rejects invalid updates %j", (input) => {

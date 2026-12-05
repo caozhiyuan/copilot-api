@@ -85,4 +85,36 @@ describe('model mapping presets', () => {
       buildModelMappingsFromRows([createModelMappingRow('broken', ' , , ')]),
     ).toEqual({ ok: false, reason: 'incomplete' })
   })
+
+  test('retains configured strategies by alias when rows are edited or replaced by presets', () => {
+    const rows = modelMappingsToRows(
+      { 'alias.v1': ['one', 'two'], explicit: 'three', legacy: 'four' },
+      {
+        'alias.v1': 'session-balanced',
+        explicit: 'failover',
+        legacy: 'unknown',
+      },
+    )
+    expect(rows.map((row) => row.strategy)).toEqual([
+      'session-balanced',
+      'failover',
+      undefined,
+    ])
+    const next = mergeModelMappingRows(rows, {
+      'alias.v1': 'codex/replacement',
+    })
+    next[0] = { ...next[0], source: ' alias.v2 ' }
+    expect(buildModelMappingsFromRows(next)).toEqual({
+      ok: true,
+      modelMappings: {
+        'alias.v2': 'codex/replacement',
+        explicit: 'three',
+        legacy: 'four',
+      },
+      modelMappingStrategies: {
+        'alias.v2': 'session-balanced',
+        explicit: 'failover',
+      },
+    })
+  })
 })

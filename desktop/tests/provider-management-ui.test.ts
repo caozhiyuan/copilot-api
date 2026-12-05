@@ -22,7 +22,12 @@ import type {
 const fixture: ProviderManagementConfig = {
   configPath: 'config.json',
   providers: [
-    { name: 'dashscope', type: 'openai-compatible', enabled: true },
+    {
+      name: 'dashscope',
+      type: 'openai-compatible',
+      enabled: true,
+      apiKeyStrategy: 'failover',
+    },
     {
       name: 'codex',
       type: 'openai-responses',
@@ -420,6 +425,114 @@ describe('provider management UI', () => {
     expect(panel?.textContent).toContain('today-session-1')
     expect(panel?.textContent).not.toContain('cached-model')
   })
+
+  test('filters token usage by a provider credential alongside the time and API key selectors', async () => {
+    const selected = { provider: 'xai', credential: 'xai-subject' }
+    const summary = {
+      ...createTokenUsageSummary([]),
+      upstreamCredentials: [
+        selected,
+        { provider: 'azure', credential: 'azure-entra:id' },
+      ],
+    }
+    const fetchUsage = mock(() => Promise.resolve(summary))
+    const fetchDaily = mock(() => Promise.resolve({ ...summary, days: [] }))
+    const fetchEvents = mock((period: TokenUsagePeriod, page: number) =>
+      Promise.resolve({
+        period,
+        range: summary.range,
+        page,
+        page_size: 10,
+        total: 11,
+        total_pages: 2,
+        items: [
+          {
+            id: page,
+            created_at_ms: 0,
+            created_at_utc: '1970-01-01T00:00:00.000Z',
+            user_id: 'xai',
+            model: 'filtered-model',
+            session_id: 'session',
+            trace_id: 'trace',
+            input_tokens: 12,
+            output_tokens: 4,
+            cache_read_input_tokens: 0,
+            cache_creation_input_tokens: 0,
+            duration_ms: null,
+            total_tokens: 16,
+            cost: null,
+            upstream_credential: selected.credential,
+          },
+        ],
+      }),
+    )
+    const fetchSessions = mock(() =>
+      Promise.resolve(createTokenUsageSessionsPage(summary)),
+    )
+    await renderTokenUsageDashboard(summary, {
+      fetchTokenUsage: fetchUsage,
+      fetchTokenUsageDaily: fetchDaily,
+      fetchTokenUsageEvents: fetchEvents,
+      fetchTokenUsageSessions: fetchSessions,
+      getManagedApiKeys: () =>
+        Promise.resolve([{ id: 'team', name: 'Team', key: 'fixture-key' }]),
+    })
+
+    const upstream = container.querySelector<HTMLSelectElement>(
+      'select[aria-label="Upstream credential"]',
+    )!
+    const apiKey = container.querySelector<HTMLSelectElement>(
+      'select[aria-label="API key"]',
+    )!
+    expect(upstream.parentElement?.parentElement).toBe(
+      apiKey.parentElement?.parentElement,
+    )
+    expect(
+      [...upstream.querySelectorAll('optgroup')].map((group) => group.label),
+    ).toEqual(['xai', 'azure'])
+    await act(async () => {
+      apiKey.value = 'team'
+      apiKey.dispatchEvent(new Event('change', { bubbles: true }))
+    })
+    await act(async () => {
+      upstream.value = upstream.options[1].value
+      upstream.dispatchEvent(new Event('change', { bubbles: true }))
+    })
+    expect(fetchUsage).toHaveBeenLastCalledWith('today', 'team', selected)
+    expect(fetchDaily).toHaveBeenLastCalledWith('today', 'team', selected)
+    expect(fetchEvents).toHaveBeenLastCalledWith(
+      'today',
+      1,
+      10,
+      'team',
+      selected,
+    )
+    expect(fetchSessions).toHaveBeenLastCalledWith(
+      'today',
+      1,
+      5,
+      'team',
+      selected,
+    )
+    const modelCell = container.querySelector('td[title="filtered-model"]')
+    expect(modelCell?.previousElementSibling?.textContent).toContain(
+      selected.credential,
+    )
+    await act(async () => button('Next').click())
+    expect(fetchEvents).toHaveBeenLastCalledWith(
+      'today',
+      2,
+      10,
+      'team',
+      selected,
+    )
+    await act(async () => {
+      upstream.value = ''
+      upstream.dispatchEvent(new Event('change', { bubbles: true }))
+    })
+    expect(fetchUsage).toHaveBeenLastCalledWith('today', 'team')
+  })
+
   test('falls back to a single cost metric when no costs are recorded', async () => {
     await renderTokenUsageDashboard(createTokenUsageSummary([]))
 
@@ -1264,6 +1377,55 @@ describe('provider management UI', () => {
     ).toEqual(['codex'])
     expect(container.querySelector('h3')?.textContent).toBe('codex')
     expect(container.textContent).not.toContain('github-copilot')
+  })
+
+  test('saves an upstream key strategy and retains it across provider switches', async () => {
+    saveConfig.mockImplementation((input) =>
+      Promise.resolve({
+        ...fixture,
+        providers: fixture.providers.map((provider) => ({
+          ...provider,
+          apiKeyStrategy:
+            input.providers?.[provider.name]?.apiKeyStrategy
+            ?? provider.apiKeyStrategy,
+        })),
+      }),
+    )
+    await render({ serverRunning: true })
+
+    const select = () => container.querySelector<HTMLSelectElement>('select')
+    expect(select()?.value).toBe('failover')
+    expect(select()?.labels?.[0]?.textContent).toBe('Upstream API key strategy')
+    await act(async () => {
+      select()!.value = 'session-balanced'
+      select()!.dispatchEvent(new Event('change', { bubbles: true }))
+    })
+    await act(async () => {
+      container
+        .querySelector<HTMLButtonElement>('nav button[aria-label="codex"]')!
+        .click()
+    })
+    expect(select()).toBeNull()
+    await act(async () => {
+      container
+        .querySelector<HTMLButtonElement>('nav button[aria-label="dashscope"]')!
+        .click()
+    })
+    expect(select()?.value).toBe('session-balanced')
+    await act(async () => button('Save').click())
+    expect(saveConfig).toHaveBeenNthCalledWith(1, {
+      providers: { dashscope: { apiKeyStrategy: 'session-balanced' } },
+    })
+    expect(select()?.value).toBe('session-balanced')
+
+    await act(async () => {
+      select()!.value = 'failover'
+      select()!.dispatchEvent(new Event('change', { bubbles: true }))
+    })
+    await act(async () => button('Save').click())
+    expect(saveConfig).toHaveBeenNthCalledWith(2, {
+      providers: { dashscope: { apiKeyStrategy: 'failover' } },
+    })
   })
 
   test('lists enabled providers before disabled ones', async () => {

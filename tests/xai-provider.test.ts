@@ -142,6 +142,7 @@ describe("xAI provider credentials", () => {
     const provider = await resolveProviderConfig(" xai ")
     expect(provider?.type).toBe("openai-responses")
     expect(provider?.apiKey).toBe(credentials.accessToken)
+    expect(provider?.oauthAccountId).toBe(credentials.accountId)
     expect(resolveProviderEndpointUrl(provider!, "responses")).toBe(
       "https://cli-chat-proxy.grok.com/v1/responses",
     )

@@ -513,11 +513,16 @@ export default function DashboardPage({
                 loading={usage.tokenUsageLoading}
                 onEventsPageChange={usage.handleTokenUsageEventsPageChange}
                 onSessionsPageChange={usage.handleTokenUsageSessionsPageChange}
+                onUpstreamCredentialChange={
+                  usage.handleUpstreamCredentialChange
+                }
                 period={usage.tokenUsagePeriod}
                 sessionsError={usage.tokenUsageSessionsError}
                 sessionsLoading={usage.tokenUsageSessionsLoading}
                 sessionsPage={usage.tokenUsageSessions}
                 tokenUsage={usage.tokenUsage}
+                upstreamCredential={usage.upstreamCredential}
+                upstreamCredentials={usage.upstreamCredentials}
                 onPeriodChange={usage.handleTokenUsagePeriodChange}
                 t={t}
               />

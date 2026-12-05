@@ -309,6 +309,30 @@ describe('runtime-mode and web-api bridge', () => {
     await api.fetchTokenUsageDaily('last_7_days', 'k1')
     await api.fetchTokenUsageEvents('this_month', 2, 10, 'k1')
     await api.fetchTokenUsageSessions('lifetime', 1, 5, 'k1')
+    const upstream = {
+      provider: 'azure/foundry',
+      credential: "azure-entra:foo'bar",
+    }
+    await api.fetchTokenUsage('today', 'k1', upstream)
+    await api.fetchTokenUsageDaily('today', 'k1', upstream)
+    await api.fetchTokenUsageEvents('today', 1, 10, 'k1', upstream)
+    await api.fetchTokenUsageSessions('today', 1, 5, 'k1', upstream)
+    const scopedUsageCalls = calls
+      .map(({ url }) => new URL(url, 'http://localhost'))
+      .filter((url) => url.searchParams.has('upstream_credential'))
+    expect(scopedUsageCalls.map((url) => url.pathname)).toEqual([
+      '/admin/token-usage',
+      '/admin/token-usage/daily',
+      '/admin/token-usage/events',
+      '/admin/token-usage/sessions',
+    ])
+    for (const url of scopedUsageCalls) {
+      expect(url.searchParams.get('upstream_provider')).toBe(upstream.provider)
+      expect(url.searchParams.get('upstream_credential')).toBe(
+        upstream.credential,
+      )
+      expect(url.searchParams.get('api_key_id')).toBe('k1')
+    }
 
     await api.getProviderManagementConfig()
     await api.saveProviderManagementConfig({ providers: {} })

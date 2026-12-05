@@ -14,6 +14,7 @@ import type {
 } from "~/lib/types/responses"
 
 import { isAntigravityUserAgent } from "~/lib/cli/antigravity"
+import { rememberUpstreamCredential } from "~/lib/providers/upstream-credential"
 import {
   getUpstreamTransportConfig,
   isResponsesApiWebSocketEnabled as isConfiguredResponsesApiWebSocketEnabled,
@@ -215,6 +216,7 @@ export function buildCodexRequestHeaders(
   auth: CodexAuthContext = requireCodexAuthContext(),
 ): Headers {
   const { accessToken, accountId } = auth
+  rememberUpstreamCredential("codex", accountId)
   const headers = buildForwardedCodexRequestHeaders(requestHeaders)
 
   headers.set("authorization", `Bearer ${accessToken}`)

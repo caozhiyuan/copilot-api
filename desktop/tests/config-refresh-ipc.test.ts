@@ -1320,6 +1320,39 @@ describe('desktop token usage sessions', () => {
       2,
       5,
     )
+    const upstream = { provider: 'xai', credential: 'oauth2:subject' }
+    await preloadApi.fetchTokenUsage('today', undefined, upstream)
+    await preloadApi.fetchTokenUsageDaily('today', 'client', upstream)
+    await preloadApi.fetchTokenUsageEvents('today', 1, 10, 'client', upstream)
+    await preloadApi.fetchTokenUsageSessions('today', 2, 5, 'client', upstream)
+    expect(rendererInvoke).toHaveBeenCalledWith(
+      'server:fetch-token-usage',
+      'today',
+      undefined,
+      upstream,
+    )
+    expect(rendererInvoke).toHaveBeenCalledWith(
+      'server:fetch-token-usage-daily',
+      'today',
+      'client',
+      upstream,
+    )
+    expect(rendererInvoke).toHaveBeenCalledWith(
+      'server:fetch-token-usage-events',
+      'today',
+      1,
+      10,
+      'client',
+      upstream,
+    )
+    expect(rendererInvoke).toHaveBeenLastCalledWith(
+      'server:fetch-token-usage-sessions',
+      'today',
+      2,
+      5,
+      'client',
+      upstream,
+    )
   })
 })
 
@@ -1724,9 +1757,16 @@ describe('IPC submodules: shared, server-usage and window-shell', () => {
     await invoke('server:fetch-token-usage-daily', 'last_7_days', 'k1')
     await invoke('server:fetch-token-usage-events', 'today', 0, -5, 'k1')
     await invoke('server:fetch-token-usage-sessions', 'this_month', 2, 10, 'k1')
+    await invoke('server:fetch-token-usage', 'today', undefined, {
+      provider: 'custom/foundry',
+      credential: 'azure-entra:tenant/object',
+    })
 
     expect(requestedUrls).toContain(
       'http://127.0.0.1:4141/admin/token-usage?period=today&api_key_id=k%2F1',
+    )
+    expect(requestedUrls).toContain(
+      'http://127.0.0.1:4141/admin/token-usage?period=today&upstream_provider=custom%2Ffoundry&upstream_credential=azure-entra%3Atenant%2Fobject',
     )
     expect(requestedUrls).toContain(
       'http://127.0.0.1:4141/admin/token-usage/daily?period=last_7_days&api_key_id=k1',

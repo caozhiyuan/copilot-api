@@ -11,6 +11,10 @@ import {
   type ResolvedProviderConfig,
 } from "~/lib/config"
 import { getGrokBuildVersion } from "~/lib/providers/grok-build"
+import {
+  getProviderUpstreamCredential,
+  rememberUpstreamCredential,
+} from "~/lib/providers/upstream-credential"
 import { XAI_API_BASE_URL } from "~/lib/auth/oauth/xai"
 import {
   requestContext,
@@ -99,6 +103,10 @@ export function buildProviderUpstreamHeaders(
   providerConfig: ResolvedProviderConfig,
   requestHeaders: Headers,
 ): Record<string, string> {
+  rememberUpstreamCredential(
+    providerConfig.name,
+    getProviderUpstreamCredential(providerConfig),
+  )
   const authHeaders: Record<string, string> = {}
   if (
     providerConfig.authType === "x-api-key"

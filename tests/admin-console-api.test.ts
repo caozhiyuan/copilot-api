@@ -10,6 +10,7 @@ import {
 } from "~/lib/catalog/provider-model-options"
 import { invalidateConfigCache, reloadConfig } from "~/lib/config"
 import * as copilotRuntime from "~/lib/providers/copilot-runtime"
+import type { ProviderManagementConfig } from "~/lib/types/provider-management"
 import {
   ConfigEditorError,
   unwrapConfigEditorReply,
@@ -307,12 +308,12 @@ describe("admin console APIs", () => {
     // Without GitHub token, github-copilot is omitted.
     const getWithoutCopilot = await app.request("/admin/providers", { headers })
     expect(getWithoutCopilot.status).toBe(200)
-    const listWithoutCopilot = (await getWithoutCopilot.json()) as {
-      providers: Array<{ name: string; enabled: boolean }>
-    }
+    const listWithoutCopilot =
+      (await getWithoutCopilot.json()) as ProviderManagementConfig
     expect(listWithoutCopilot.providers.map((p) => p.name)).toEqual([
       "dashscope",
     ])
+    expect(listWithoutCopilot.providers[0]?.apiKeyStrategy).toBe("failover")
 
     // With GitHub token, github-copilot is included.
     state.githubToken = "gho_test"
@@ -344,21 +345,21 @@ describe("admin console APIs", () => {
       headers,
       body: JSON.stringify({
         providers: {
-          dashscope: { enabled: false, agentsModels: ["qwen-plus"] },
+          dashscope: {
+            enabled: false,
+            agentsModels: ["qwen-plus"],
+            apiKeyStrategy: "session-balanced",
+          },
         },
       }),
     })
     expect(updateRes.status).toBe(200)
-    const updated = (await updateRes.json()) as {
-      providers: Array<{
-        name: string
-        enabled: boolean
-        agentsModels?: Array<string>
-      }>
-    }
+    const updated = (await updateRes.json()) as ProviderManagementConfig
     const dash = updated.providers.find((p) => p.name === "dashscope")
     expect(dash?.enabled).toBe(false)
     expect(dash?.agentsModels).toEqual(["qwen-plus"])
+    expect(dash?.apiKeyStrategy).toBe("session-balanced")
+    expect(JSON.stringify(updated)).not.toContain("sk-dash")
 
     const optionsRes = await app.request("/admin/providers/model-options", {
       headers,

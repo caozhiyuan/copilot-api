@@ -8,6 +8,7 @@ import type {
   TokenUsageEventsPage,
   TokenUsagePageInput,
   TokenUsagePeriod,
+  TokenUsageQuery,
   TokenUsageSessionsPage,
   TokenUsageSummary,
   VideoUsageJob,
@@ -24,12 +25,12 @@ export interface UsageDatabaseOperations {
   getTokenUsageSummary: (
     period: TokenUsagePeriod,
     nowMs: number,
-    apiKeyId?: string | null,
+    query?: TokenUsageQuery,
   ) => Promise<TokenUsageSummary>
   getTokenUsageDailySummary: (
     period: TokenUsagePeriod,
     nowMs: number,
-    apiKeyId?: string | null,
+    query?: TokenUsageQuery,
   ) => Promise<TokenUsageDailySummary>
   getTokenUsageEventsPage: (
     input: TokenUsagePageInput,

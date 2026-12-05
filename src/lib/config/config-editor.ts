@@ -61,7 +61,10 @@ const modelSchema = z.looseObject({
     })
     .optional(),
 })
-const upstreamRoutingStrategy = z.enum(["failover", "session-balanced"])
+export const upstreamRoutingStrategySchema = z.enum([
+  "failover",
+  "session-balanced",
+])
 const providerSchema = z.looseObject({
   type: z.string().optional(),
   enabled: z.boolean().optional(),
@@ -69,7 +72,7 @@ const providerSchema = z.looseObject({
   modelsDevProviderId: z.string().optional(),
   apiKey: z.string().optional(),
   apiKeys: z.array(nonEmptyString).optional(),
-  apiKeyStrategy: upstreamRoutingStrategy.optional(),
+  apiKeyStrategy: upstreamRoutingStrategySchema.optional(),
   authType: z
     .enum([
       "authorization",
@@ -138,7 +141,7 @@ export const appConfigSchema = z.looseObject({
     )
     .optional(),
   modelMappingStrategies: z
-    .record(nonEmptyString, upstreamRoutingStrategy)
+    .record(nonEmptyString, upstreamRoutingStrategySchema)
     .optional(),
   extraPrompts: stringMap.optional(),
   smallModels: stringMap.optional(),

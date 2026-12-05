@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useId, useState } from 'react'
 import { useLanguage } from '../contexts/LanguageContext'
 import { primaryButtonClass } from '../lib/button-styles'
 import type {
@@ -17,7 +17,7 @@ import {
 } from '../lib/provider-model-options'
 import { getProviderTypeLabel } from '../lib/provider-type-labels'
 import ProviderModelPicker from './ProviderModelPicker'
-import { CheckboxSwitch } from './ui/FormControls'
+import { CheckboxSwitch, formSelectClass } from './ui/FormControls'
 import { PageLoadingSkeleton } from './ui/LoadingState'
 
 interface Props {
@@ -40,6 +40,7 @@ export default function ProviderManagementPanel({
   onSavingChange,
 }: Props) {
   const { t } = useLanguage()
+  const strategyHelpId = useId()
   const [config, setConfig] = useState<ProviderManagementConfig | null>(null)
   const [drafts, setDrafts] = useState<ProviderDraft[]>([])
   const [activeName, setActiveName] = useState('')
@@ -307,6 +308,45 @@ export default function ProviderManagementPanel({
               </label>
             </div>
             <div className="flex min-h-0 flex-1 flex-col overflow-y-auto p-5">
+              {current.apiKeyStrategy !== undefined && (
+                <div className="mb-5 flex shrink-0 flex-wrap items-center justify-between gap-3 border-b border-line-soft pb-4">
+                  <div className="min-w-0 flex-1 basis-44">
+                    <label
+                      htmlFor={`${strategyHelpId}-select`}
+                      className="text-[13px] font-semibold text-ink"
+                    >
+                      {t('providers.apiKeyStrategy')}
+                    </label>
+                    <p
+                      id={strategyHelpId}
+                      className="mt-1 text-[11px] text-ink-faint"
+                    >
+                      {t('providers.apiKeyStrategyHelp')}
+                    </p>
+                  </div>
+                  <select
+                    id={`${strategyHelpId}-select`}
+                    aria-describedby={strategyHelpId}
+                    className={`${formSelectClass} max-w-52`}
+                    value={current.apiKeyStrategy}
+                    onChange={(event) =>
+                      editProvider(current.name, {
+                        apiKeyStrategy:
+                          event.target.value === 'session-balanced' ?
+                            'session-balanced'
+                          : 'failover',
+                      })
+                    }
+                  >
+                    <option value="failover">
+                      {t('routingStrategy.failover')}
+                    </option>
+                    <option value="session-balanced">
+                      {t('routingStrategy.sessionBalanced')}
+                    </option>
+                  </select>
+                </div>
+              )}
               <div className="mb-3 flex shrink-0 items-center justify-between gap-3">
                 <h4 className="text-[13px] font-semibold text-ink">
                   {t('providers.selection')}

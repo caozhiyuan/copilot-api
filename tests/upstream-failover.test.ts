@@ -35,6 +35,7 @@ import {
 } from "~/lib/providers/upstream-cooldown"
 import { state } from "~/lib/state"
 import { PATHS } from "~/lib/storage/paths"
+import { closeUsageStore, getTokenUsageEventsPage } from "~/lib/token-usage"
 import type { ResponseStreamEvent } from "~/lib/types/responses"
 import { messagesApiFlowDependencies } from "~/routes/messages/api-flows"
 import { createServer } from "~/server"
@@ -572,6 +573,61 @@ describe("executeWithProviderKeyFailover and selectPreferredProviderConfig", () 
 })
 
 describe("provider forwarding multi-key failover integration", () => {
+  test("stores the masked successful API key after a retry", async () => {
+    writeTempConfig({
+      providers: {
+        metered: {
+          type: "openai-responses",
+          baseUrl: "https://metered.example/v1",
+          apiKeys: ["rate-limited-fixture-key", "successful-fixture-key"],
+        },
+      },
+    })
+    const seen: Array<string | null> = []
+    globalThis.fetch = Object.assign(
+      (_url: unknown, init?: RequestInit) => {
+        const auth = new Headers(init?.headers).get("authorization")
+        seen.push(auth)
+        return Promise.resolve(
+          auth === "Bearer rate-limited-fixture-key" ?
+            new Response(null, { status: 429 })
+          : Response.json({
+              ...createResponsesResult("gpt-test"),
+              usage: { input_tokens: 10, output_tokens: 2, total_tokens: 12 },
+            }),
+        )
+      },
+      { preconnect: () => {} },
+    )
+    try {
+      const response = await createServer().request("/v1/responses", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ model: "metered/gpt-test", input: "hello" }),
+      })
+      expect(response.status).toBe(200)
+      expect(seen).toEqual([
+        "Bearer rate-limited-fixture-key",
+        "Bearer successful-fixture-key",
+      ])
+      const events = await getTokenUsageEventsPage({
+        page: 1,
+        pageSize: 10,
+        period: "today",
+      })
+      expect(
+        events.items.filter((event) => event.provider_name === "metered"),
+      ).toMatchObject([
+        {
+          upstream_credential: `****-key (${getCredentialSlotId("successful-fixture-key")})`,
+          api_key_id: null,
+        },
+      ])
+    } finally {
+      await closeUsageStore()
+    }
+  })
+
   test("balances Responses requests by root session across healthy keys", async () => {
     const apiKeys = ["sk-first", "sk-second", "sk-third"]
     writeTempConfig({

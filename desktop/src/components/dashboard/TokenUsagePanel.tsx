@@ -6,6 +6,7 @@ import type {
   TokenUsagePeriod,
   TokenUsageSessionsPage,
   TokenUsageSummary,
+  TokenUsageUpstreamCredential,
 } from '../../types/ipc'
 
 import {
@@ -24,6 +25,63 @@ import { TokenUsageSummaryMetrics } from './TokenUsageSummaryMetrics'
 import { TokenUsageTrendChart } from './TokenUsageTrendChart'
 import { InlineLoading, TableSkeleton } from '../ui/LoadingState'
 
+function credentialOptionValue(option: TokenUsageUpstreamCredential): string {
+  return JSON.stringify([option.provider, option.credential])
+}
+
+function UpstreamCredentialFilter({
+  credentials,
+  selected,
+  onChange,
+  t,
+}: {
+  credentials: TokenUsageUpstreamCredential[]
+  selected?: TokenUsageUpstreamCredential
+  onChange: (value?: TokenUsageUpstreamCredential) => void
+  t: DashboardTranslateFn
+}) {
+  const value = selected ? credentialOptionValue(selected) : ''
+  const available = new Map(
+    credentials.map((credential) => [
+      credentialOptionValue(credential),
+      credential,
+    ]),
+  )
+  if (selected) available.set(value, selected)
+  const groups = new Map<string, TokenUsageUpstreamCredential[]>()
+  for (const credential of available.values()) {
+    const group = groups.get(credential.provider) ?? []
+    group.push(credential)
+    groups.set(credential.provider, group)
+  }
+
+  return (
+    <label className="flex min-w-0 items-center gap-2 text-[13px] text-ink-soft">
+      <span className="shrink-0">{t('dashboard.upstreamCredential')}</span>
+      <select
+        aria-label={t('dashboard.upstreamCredential')}
+        className="min-w-0 max-w-56 rounded-md border border-line bg-surface px-2 py-1 text-ink"
+        value={value}
+        onChange={(event) => onChange(available.get(event.target.value))}
+      >
+        <option value="">{t('dashboard.allUpstreamCredentials')}</option>
+        {[...groups].map(([provider, options]) => (
+          <optgroup key={provider} label={provider}>
+            {options.map((option) => (
+              <option
+                key={option.credential}
+                value={credentialOptionValue(option)}
+              >
+                {option.credential}
+              </option>
+            ))}
+          </optgroup>
+        ))}
+      </select>
+    </label>
+  )
+}
+
 export function TokenUsagePanel({
   keyFilterControl,
   dailyUsage,
@@ -33,12 +91,15 @@ export function TokenUsagePanel({
   onEventsPageChange,
   onSessionsPageChange,
   onPeriodChange,
+  onUpstreamCredentialChange,
   period,
   sessionsError,
   sessionsLoading,
   sessionsPage,
   t,
   tokenUsage,
+  upstreamCredential,
+  upstreamCredentials,
 }: {
   keyFilterControl?: ReactNode
   dailyUsage: TokenUsageDailySummary | null
@@ -48,12 +109,15 @@ export function TokenUsagePanel({
   onEventsPageChange: (page: number) => void
   onSessionsPageChange: (page: number) => void
   onPeriodChange: (period: TokenUsagePeriod) => void
+  onUpstreamCredentialChange: (value?: TokenUsageUpstreamCredential) => void
   period: TokenUsagePeriod
   sessionsError: boolean
   sessionsLoading: boolean
   sessionsPage: TokenUsageSessionsPage | null
   t: DashboardTranslateFn
   tokenUsage: TokenUsageSummary | null
+  upstreamCredential?: TokenUsageUpstreamCredential
+  upstreamCredentials: TokenUsageUpstreamCredential[]
 }) {
   const [trendModel, setTrendModel] = useState(ALL_MODELS_VALUE)
   const [breakdownTab, setBreakdownTab] = useState<'models' | 'sessions'>(
@@ -94,6 +158,12 @@ export function TokenUsagePanel({
             ))}
           </select>
           {keyFilterControl}
+          <UpstreamCredentialFilter
+            credentials={upstreamCredentials}
+            selected={upstreamCredential}
+            onChange={onUpstreamCredentialChange}
+            t={t}
+          />
         </div>
       </div>
 

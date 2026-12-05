@@ -36,6 +36,8 @@ import type {
   OAuthAccountSummary,
 } from '../../../src/lib/types/oauth'
 export type { XaiAuthInfo }
+import type { TokenUsageUpstreamCredential } from '../../../src/lib/types/token-usage'
+export type { TokenUsageUpstreamCredential }
 import type {
   ProviderManagementConfig,
   ProviderManagementUpdate,
@@ -217,6 +219,7 @@ export interface TokenUsageSummary {
   }
   totals: TokenUsageTotals
   byModel: TokenUsageModelSummary[]
+  upstreamCredentials?: TokenUsageUpstreamCredential[]
 }
 
 export interface TokenUsageDailyBucket {
@@ -253,6 +256,7 @@ export interface TokenUsageEventRecord {
   user_agent: string
   session_id: string
   user_id: string
+  upstream_credential?: string | null
   source: 'copilot' | 'provider'
   endpoint: string
   provider_name: string | null
@@ -450,22 +454,26 @@ declare global {
       fetchTokenUsage: (
         period: TokenUsagePeriod,
         apiKeyId?: string,
+        upstreamCredential?: TokenUsageUpstreamCredential,
       ) => Promise<unknown>
       fetchTokenUsageDaily: (
         period: TokenUsagePeriod,
         apiKeyId?: string,
+        upstreamCredential?: TokenUsageUpstreamCredential,
       ) => Promise<unknown>
       fetchTokenUsageEvents: (
         period: TokenUsagePeriod,
         page: number,
         pageSize: number,
         apiKeyId?: string,
+        upstreamCredential?: TokenUsageUpstreamCredential,
       ) => Promise<unknown>
       fetchTokenUsageSessions: (
         period: TokenUsagePeriod,
         page: number,
         pageSize: number,
         apiKeyId?: string,
+        upstreamCredential?: TokenUsageUpstreamCredential,
       ) => Promise<unknown>
       getServerAuthInfo: () => Promise<ServerAuthInfo>
       getManagedApiKeys: () => Promise<GatewayApiKeyConfig[]>

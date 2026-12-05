@@ -1,8 +1,10 @@
 import { contextBridge, ipcRenderer } from 'electron'
+import { tokenUsageFilterArgs } from '../shared/token-usage-filters'
 import type {
   AppUpdateStatus,
   ServerLogRecord,
   ThemePreference,
+  TokenUsageUpstreamCredential,
   XaiAuthInfo,
 } from '../src/types/ipc'
 import type {
@@ -127,43 +129,53 @@ contextBridge.exposeInMainWorld('electronAPI', {
     ipcRenderer.invoke('media:get-video', id, requestId),
   cancelMediaRequest: (id: string) => ipcRenderer.invoke('media:cancel', id),
   saveMedia: (input: SaveMediaInput) => ipcRenderer.invoke('media:save', input),
-  fetchTokenUsage: (period: string, apiKeyId?: string) =>
+  fetchTokenUsage: (
+    period: string,
+    apiKeyId?: string,
+    upstreamCredential?: TokenUsageUpstreamCredential,
+  ) =>
     ipcRenderer.invoke(
       'server:fetch-token-usage',
       period,
-      ...(apiKeyId === undefined ? [] : [apiKeyId]),
+      ...tokenUsageFilterArgs(apiKeyId, upstreamCredential),
     ),
-  fetchTokenUsageDaily: (period: string, apiKeyId?: string) =>
+  fetchTokenUsageDaily: (
+    period: string,
+    apiKeyId?: string,
+    upstreamCredential?: TokenUsageUpstreamCredential,
+  ) =>
     ipcRenderer.invoke(
       'server:fetch-token-usage-daily',
       period,
-      ...(apiKeyId === undefined ? [] : [apiKeyId]),
+      ...tokenUsageFilterArgs(apiKeyId, upstreamCredential),
     ),
   fetchTokenUsageEvents: (
     period: string,
     page: number,
     pageSize: number,
     apiKeyId?: string,
+    upstreamCredential?: TokenUsageUpstreamCredential,
   ) =>
     ipcRenderer.invoke(
       'server:fetch-token-usage-events',
       period,
       page,
       pageSize,
-      ...(apiKeyId === undefined ? [] : [apiKeyId]),
+      ...tokenUsageFilterArgs(apiKeyId, upstreamCredential),
     ),
   fetchTokenUsageSessions: (
     period: string,
     page: number,
     pageSize: number,
     apiKeyId?: string,
+    upstreamCredential?: TokenUsageUpstreamCredential,
   ) =>
     ipcRenderer.invoke(
       'server:fetch-token-usage-sessions',
       period,
       page,
       pageSize,
-      ...(apiKeyId === undefined ? [] : [apiKeyId]),
+      ...tokenUsageFilterArgs(apiKeyId, upstreamCredential),
     ),
   getServerAuthInfo: () => ipcRenderer.invoke('server:get-auth-info'),
   getManagedApiKeys: () => ipcRenderer.invoke('auth:get-managed-api-keys'),

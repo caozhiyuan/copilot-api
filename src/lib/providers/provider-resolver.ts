@@ -10,7 +10,7 @@ import {
 import { HTTPError } from "~/lib/http/http-error"
 import { state } from "~/lib/state"
 import { setupCodexToken } from "~/lib/auth/token"
-import { getXaiAccessToken } from "~/lib/auth/xai-token"
+import { getXaiAuthContext } from "~/lib/auth/xai-token"
 import { XAI_API_BASE_URL } from "~/lib/auth/oauth/xai"
 
 const AZURE_OPENAI_SCOPE = "https://cognitiveservices.azure.com/.default"
@@ -119,15 +119,16 @@ export async function resolveProviderConfig(
 
   const providerConfig = getProviderConfig(normalizedProviderName)
   if (providerConfig?.name === "xai" && providerConfig.authType === "oauth2") {
-    const accessToken = await getXaiAccessToken()
-    return accessToken ?
+    const auth = await getXaiAuthContext()
+    return auth ?
         {
           ...providerConfig,
           baseUrl:
             providerConfig.baseUrl === "https://api.x.ai" ?
               XAI_API_BASE_URL
             : providerConfig.baseUrl,
-          apiKey: accessToken,
+          apiKey: auth.accessToken,
+          oauthAccountId: auth.accountId,
         }
       : null
   }

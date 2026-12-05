@@ -1,14 +1,19 @@
-export type ModelMappingValue = string | string[]
+import type {
+  ModelMappingTarget,
+  UpstreamRoutingStrategy,
+} from '../../../src/lib/types/config'
 
 export interface ModelMappingRow {
   id: string
   source: string
   target: string
+  strategy?: UpstreamRoutingStrategy
 }
 
 export type ModelMappingsValidationResult =
   | {
-      modelMappings: Record<string, ModelMappingValue>
+      modelMappings: Record<string, ModelMappingTarget>
+      modelMappingStrategies?: Record<string, UpstreamRoutingStrategy>
       ok: true
     }
   | {
@@ -21,11 +26,11 @@ function createModelMappingRowId(): string {
   return `${Date.now()}-${Math.random().toString(36).slice(2, 10)}`
 }
 
-function formatModelMappingTarget(target: ModelMappingValue): string {
+function formatModelMappingTarget(target: ModelMappingTarget): string {
   return Array.isArray(target) ? target.join(', ') : target
 }
 
-function parseModelMappingTargets(target: string): string[] {
+export function parseModelMappingTargets(target: string): string[] {
   const result: string[] = []
   const seen = new Set<string>()
   for (const part of target.split(',')) {
@@ -50,16 +55,27 @@ export function createModelMappingRow(
 }
 
 export function modelMappingsToRows(
-  modelMappings: Record<string, ModelMappingValue>,
+  modelMappings: Record<string, ModelMappingTarget>,
+  modelMappingStrategies?: Record<string, unknown>,
 ): ModelMappingRow[] {
-  return Object.entries(modelMappings).map(([source, target]) =>
-    createModelMappingRow(source, formatModelMappingTarget(target)),
-  )
+  return Object.entries(modelMappings).map(([source, target]) => {
+    const row = createModelMappingRow(source, formatModelMappingTarget(target))
+    const strategy = readModelMappingStrategy(modelMappingStrategies?.[source])
+    return strategy === undefined ? row : { ...row, strategy }
+  })
+}
+
+export function readModelMappingStrategy(
+  value: unknown,
+): UpstreamRoutingStrategy | undefined {
+  return value === 'failover' || value === 'session-balanced' ?
+      value
+    : undefined
 }
 
 export function mergeModelMappingRows(
   rows: ModelMappingRow[],
-  modelMappings: Record<string, ModelMappingValue>,
+  modelMappings: Record<string, ModelMappingTarget>,
 ): ModelMappingRow[] {
   const pending = new Map(Object.entries(modelMappings))
   const next = rows.map((row) => {
@@ -74,7 +90,8 @@ export function mergeModelMappingRows(
 export function buildModelMappingsFromRows(
   rows: ModelMappingRow[],
 ): ModelMappingsValidationResult {
-  const modelMappings: Record<string, ModelMappingValue> = {}
+  const modelMappings = new Map<string, ModelMappingTarget>()
+  const modelMappingStrategies = new Map<string, UpstreamRoutingStrategy>()
 
   for (const row of rows) {
     const source = row.source.trim()
@@ -90,12 +107,20 @@ export function buildModelMappingsFromRows(
       return { ok: false, reason: 'incomplete' }
     }
 
-    if (Object.hasOwn(modelMappings, source)) {
+    if (modelMappings.has(source)) {
       return { ok: false, model: source, reason: 'duplicate' }
     }
 
-    modelMappings[source] = targets.length === 1 ? targets[0] : targets
+    modelMappings.set(source, targets.length === 1 ? targets[0] : targets)
+    if (row.strategy !== undefined)
+      modelMappingStrategies.set(source, row.strategy)
   }
 
-  return { modelMappings, ok: true }
+  return {
+    modelMappings: Object.fromEntries(modelMappings),
+    ...(modelMappingStrategies.size ?
+      { modelMappingStrategies: Object.fromEntries(modelMappingStrategies) }
+    : {}),
+    ok: true,
+  }
 }

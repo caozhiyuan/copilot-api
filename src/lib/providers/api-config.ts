@@ -8,6 +8,7 @@ import type { State } from "../state"
 
 import { getCachedOpencodeVersion } from "./opencode"
 import { requestContext } from "../http/request-context-store"
+import { rememberCopilotCredential } from "./upstream-credential"
 
 export const isOpencodeOauthApp = (): boolean => {
   return process.env.COPILOT_API_OAUTH_APP?.trim() === "opencode"
@@ -277,6 +278,7 @@ export const copilotHeaders = (
   vision: boolean = false,
 ) => {
   assertGitHubCopilotEnabled()
+  rememberCopilotCredential(state.userName)
   if (isOpencodeOauthApp()) {
     const headers: Record<string, string> = {
       Authorization: `Bearer ${state.copilotToken}`,

@@ -3,18 +3,18 @@ import type {
   TokenUsageCost,
   TokenUsageDailySummary,
   TokenUsageEventsPage,
+  TokenUsageFilter,
   TokenUsagePeriod,
   TokenUsageSummary,
   TokenUsageTotals,
 } from "~/lib/types/token-usage"
 
 import { COST_NANOS_PER_UNIT } from "./currency"
-import { apiKeyUsageTable } from "./db"
+import { tokenUsageTable } from "./db"
 
-export interface UsageTimeRange {
+export interface UsageTimeRange extends TokenUsageFilter {
   endMs: number
   startMs: number
-  apiKeyId?: string | null
 }
 
 export interface UsageDailyInterval extends UsageTimeRange {
@@ -69,10 +69,15 @@ export function getPeriodRangeFromDb(
   db: SqliteDatabase,
   period: TokenUsagePeriod,
   now = new Date(),
-  apiKeyId?: string | null,
+  filter: TokenUsageFilter = {},
 ): UsageTimeRange {
+  const { apiKeyId, upstreamCredential } = filter
+  const scope = {
+    apiKeyId,
+    ...(upstreamCredential ? { upstreamCredential } : {}),
+  }
   if (period !== "lifetime") {
-    return { ...getPeriodRange(period, now), apiKeyId }
+    return { ...getPeriodRange(period, now), ...scope }
   }
 
   const nowMs = now.getTime()
@@ -80,7 +85,7 @@ export function getPeriodRangeFromDb(
     .prepare(
       `
     SELECT MIN(created_at_ms) AS start_ms
-    FROM ${apiKeyUsageTable(apiKeyId)}
+    FROM ${tokenUsageTable(scope)}
     WHERE created_at_ms <= ?
   `,
     )
@@ -93,7 +98,7 @@ export function getPeriodRangeFromDb(
   return {
     endMs: nowMs + 1,
     startMs,
-    apiKeyId,
+    ...scope,
   }
 }
 
@@ -118,7 +123,7 @@ export function createDailyIntervals(
     const endMs = Math.min(next.getTime(), range.endMs)
     if (startMs < endMs) {
       intervals.push({
-        apiKeyId: range.apiKeyId,
+        ...range,
         date: formatLocalDate(cursor),
         endMs,
         startMs,

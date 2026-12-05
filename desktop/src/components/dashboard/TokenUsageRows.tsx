@@ -124,9 +124,16 @@ export function TokenUsageEventRow({
       </td>
       <td
         className="max-w-[140px] truncate px-2.5 py-1.5 text-ink"
-        title={formatCellText(event.user_id)}
+        title={[formatCellText(event.user_id), event.upstream_credential]
+          .filter(Boolean)
+          .join('\n')}
       >
         {formatCellText(event.user_id)}
+        {event.upstream_credential && (
+          <div className="truncate text-[11px] text-ink-faint">
+            {event.upstream_credential}
+          </div>
+        )}
       </td>
       <td
         className="max-w-[180px] truncate px-2.5 py-1.5 text-ink"

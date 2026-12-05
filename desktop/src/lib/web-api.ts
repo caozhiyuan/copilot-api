@@ -1,5 +1,6 @@
 import type { ClientModelOption } from '../../shared/client-integrations'
 import { createDefaultSettings } from '../../shared/default-settings'
+import { setTokenUsageQueryFilters } from '../../shared/token-usage-filters'
 import type {
   ApiKeyQuotaUsage,
   AppConfigDocument,
@@ -18,6 +19,7 @@ import type {
   SubscriptionProvider,
   SubscriptionUsage,
   TokenUsagePeriod,
+  TokenUsageUpstreamCredential,
 } from '../types/ipc'
 import type { SaveMediaInput } from '../types/media'
 import type { ConfigEditorReply } from './config-editor-errors'
@@ -581,14 +583,22 @@ export function createWebElectronAPI(): Window['electronAPI'] {
       return Promise.resolve(true)
     },
 
-    fetchTokenUsage: (period: TokenUsagePeriod, apiKeyId?: string) => {
+    fetchTokenUsage: (
+      period: TokenUsagePeriod,
+      apiKeyId?: string,
+      upstreamCredential?: TokenUsageUpstreamCredential,
+    ) => {
       const params = new URLSearchParams({ period: normalizePeriod(period) })
-      if (apiKeyId) params.set('api_key_id', apiKeyId)
+      setTokenUsageQueryFilters(params, apiKeyId, upstreamCredential)
       return adminNullableJson(`/admin/token-usage?${params.toString()}`)
     },
-    fetchTokenUsageDaily: (period: TokenUsagePeriod, apiKeyId?: string) => {
+    fetchTokenUsageDaily: (
+      period: TokenUsagePeriod,
+      apiKeyId?: string,
+      upstreamCredential?: TokenUsageUpstreamCredential,
+    ) => {
       const params = new URLSearchParams({ period: normalizePeriod(period) })
-      if (apiKeyId) params.set('api_key_id', apiKeyId)
+      setTokenUsageQueryFilters(params, apiKeyId, upstreamCredential)
       return adminNullableJson(`/admin/token-usage/daily?${params.toString()}`)
     },
     fetchTokenUsageEvents: (
@@ -596,6 +606,7 @@ export function createWebElectronAPI(): Window['electronAPI'] {
       page: number,
       pageSize: number,
       apiKeyId?: string,
+      upstreamCredential?: TokenUsageUpstreamCredential,
     ) => {
       const params = new URLSearchParams({
         page: String(Number.isFinite(page) && page > 0 ? Math.floor(page) : 1),
@@ -604,7 +615,7 @@ export function createWebElectronAPI(): Window['electronAPI'] {
         ),
         period: normalizePeriod(period),
       })
-      if (apiKeyId) params.set('api_key_id', apiKeyId)
+      setTokenUsageQueryFilters(params, apiKeyId, upstreamCredential)
       return adminNullableJson(`/admin/token-usage/events?${params.toString()}`)
     },
     fetchTokenUsageSessions: (
@@ -612,6 +623,7 @@ export function createWebElectronAPI(): Window['electronAPI'] {
       page: number,
       pageSize: number,
       apiKeyId?: string,
+      upstreamCredential?: TokenUsageUpstreamCredential,
     ) => {
       const params = new URLSearchParams({
         page: String(Number.isFinite(page) && page > 0 ? Math.floor(page) : 1),
@@ -620,7 +632,7 @@ export function createWebElectronAPI(): Window['electronAPI'] {
         ),
         period: normalizePeriod(period),
       })
-      if (apiKeyId) params.set('api_key_id', apiKeyId)
+      setTokenUsageQueryFilters(params, apiKeyId, upstreamCredential)
       return adminNullableJson(
         `/admin/token-usage/sessions?${params.toString()}`,
       )

@@ -46,6 +46,7 @@
     "../src/lib/http/subagent.ts",
     "../src/lib/auth/token.ts",
     "../src/lib/providers/upstream-cooldown.ts",
+    "../src/lib/providers/upstream-credential.ts",
     "../src/lib/auth/xai-token.ts",
     "../src/services/codex/constants.ts",
     "../src/services/github/**/*.ts",

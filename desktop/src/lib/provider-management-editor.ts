@@ -1,3 +1,4 @@
+import type { ProviderApiKeyStrategy } from '../../../src/lib/types/config'
 import type {
   ProviderManagementConfig,
   ProviderManagementUpdate,
@@ -8,6 +9,7 @@ export interface ProviderDraft {
   name: string
   type: string
   enabled: boolean
+  apiKeyStrategy?: ProviderApiKeyStrategy
   mode: ModelSelectionMode
   models: string
 }
@@ -19,6 +21,7 @@ export function createProviderDrafts(
     name: provider.name,
     type: provider.type,
     enabled: provider.enabled,
+    apiKeyStrategy: provider.apiKeyStrategy,
     mode:
       provider.agentsModels === undefined ? 'auto'
       : provider.agentsModels.length ? 'selected'
@@ -55,6 +58,12 @@ export function buildProviderManagementUpdate(
     const update: NonNullable<ProviderManagementUpdate['providers']>[string] =
       {}
     if (draft.enabled !== previous.enabled) update.enabled = draft.enabled
+    if (
+      draft.apiKeyStrategy !== undefined
+      && draft.apiKeyStrategy !== previous.apiKeyStrategy
+    ) {
+      update.apiKeyStrategy = draft.apiKeyStrategy
+    }
     if (
       JSON.stringify(agentsModels)
       !== JSON.stringify(previous.agentsModels ?? null)

@@ -83,9 +83,9 @@ export function resolveProviderAuthType(
   return defaultAuthType
 }
 
-function isProviderApiKeyRequired(
+export function isProviderApiKeyRequired(
   providerName: string,
-  authType: ProviderAuthType,
+  authType: ProviderAuthType | undefined,
 ): boolean {
   return (
     authType !== "azure-entra"

@@ -65,34 +65,48 @@ export function persistXaiCredentials(
 
 const refreshInFlight = new Map<string, Promise<string | null>>()
 const pendingPersistence = new Map<string, XaiCredentials>()
-const requestAccessTokens = new WeakMap<
+type XaiAuthContext = Pick<XaiCredentials, "accessToken" | "accountId">
+const requestAuthContexts = new WeakMap<
   RequestContext,
-  { config: ProviderConfig | null; accessToken: Promise<string | null> }
+  { config: ProviderConfig | null; auth: Promise<XaiAuthContext | null> }
 >()
 
 export async function getXaiAccessToken(): Promise<string | null> {
+  return (await getXaiAuthContext())?.accessToken ?? null
+}
+
+export async function getXaiAuthContext(): Promise<XaiAuthContext | null> {
   const request = requestContext.getStore()
-  if (!request) return loadXaiAccessToken()
+  if (!request) return loadXaiAuthContext()
 
   const config = getRawProviderConfig("xai")
-  const cached = requestAccessTokens.get(request)
-  if (cached?.config === config) return cached.accessToken
+  const cached = requestAuthContexts.get(request)
+  if (cached?.config === config) return cached.auth
 
-  const accessToken = loadXaiAccessToken()
-  requestAccessTokens.set(request, { config, accessToken })
+  const auth = loadXaiAuthContext()
+  requestAuthContexts.set(request, { config, auth })
   try {
-    return await accessToken
+    return await auth
   } catch (error) {
-    if (requestAccessTokens.get(request)?.accessToken === accessToken)
-      requestAccessTokens.delete(request)
+    if (requestAuthContexts.get(request)?.auth === auth)
+      requestAuthContexts.delete(request)
     throw error
   }
 }
 
-async function loadXaiAccessToken(): Promise<string | null> {
+async function loadXaiAuthContext(): Promise<XaiAuthContext | null> {
   const credentials = await readXaiCredentials()
-  if (!credentials || !isXaiCredentialsExpired(credentials))
-    return credentials?.accessToken ?? null
+  if (!credentials) return null
+  const accessToken =
+    isXaiCredentialsExpired(credentials) ?
+      await refreshXaiAccessToken(credentials)
+    : credentials.accessToken
+  return accessToken ? { accessToken, accountId: credentials.accountId } : null
+}
+
+async function refreshXaiAccessToken(
+  credentials: XaiCredentials,
+): Promise<string | null> {
   const key = `${credentials.accountId}:${credentials.refreshToken}`
   const inFlight = refreshInFlight.get(key)
   if (inFlight) return await inFlight

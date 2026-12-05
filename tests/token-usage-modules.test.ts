@@ -8,10 +8,10 @@ import {
 import { readApiKeyQuotaLedger } from "~/lib/auth/api-key-quota-store"
 import { openSqliteDatabase, type SqliteDatabase } from "~/lib/storage/sqlite"
 import {
-  apiKeyUsageTable,
   closeUsageDatabase,
   getUsageDb,
   initializeTokenUsageDb,
+  tokenUsageTable,
 } from "~/lib/token-usage/db"
 import {
   deleteExpiredUsageEvents,
@@ -139,6 +139,24 @@ describe("token usage db module", () => {
         cache_creation_input_tokens INTEGER NOT NULL DEFAULT 0
       )
     `)
+    db.exec(`
+      CREATE TABLE api_key_video_jobs (
+        provider_name TEXT NOT NULL,
+        request_id TEXT NOT NULL,
+        api_key_id TEXT NOT NULL,
+        api_key_name TEXT,
+        model TEXT NOT NULL,
+        trace_id TEXT NOT NULL,
+        session_id TEXT NOT NULL,
+        settled INTEGER NOT NULL DEFAULT 0,
+        next_poll_at_ms INTEGER,
+        PRIMARY KEY (provider_name, request_id)
+      );
+      INSERT INTO api_key_video_jobs (provider_name, request_id, api_key_id, model, trace_id, session_id)
+      VALUES ('xai', 'legacy', 'key', 'video', 'trace', 'session');
+      INSERT INTO token_usage_events (created_at_ms, created_at_utc, trace_id, source, endpoint, model)
+      VALUES (1, '1970-01-01T00:00:00.001Z', 'trace', 'provider', 'responses', 'model');
+    `)
 
     initializeTokenUsageDb(db)
     const columns = db
@@ -150,18 +168,26 @@ describe("token usage db module", () => {
     expect(columns).toContain("api_key_cost_nanos")
     expect(columns).toContain("request_id")
     expect(columns).toContain("upstream_request_id")
+    expect(columns).toContain("upstream_credential")
+    expect(
+      db.prepare("SELECT upstream_credential FROM token_usage_events").get()
+        ?.upstream_credential,
+    ).toBeNull()
+    expect(
+      readVideoUsageJob(db, "xai", "legacy")?.upstream_credential,
+    ).toBeNull()
     expect(columns).toContain("first_token_ms")
     expect(columns).toContain("duration_ms")
     expect(columns).toContain("request_outcome")
     expect(columns).toContain("user_agent")
   })
 
-  test("builds scoped apiKeyUsageTable SQL and guards worker-only getUsageDb", async () => {
-    expect(apiKeyUsageTable(undefined)).toBe("token_usage_events")
-    expect(apiKeyUsageTable(null)).toBe(
+  test("builds scoped usage table SQL and guards worker-only getUsageDb", async () => {
+    expect(tokenUsageTable()).toBe("token_usage_events")
+    expect(tokenUsageTable({ apiKeyId: null })).toBe(
       "(SELECT * FROM token_usage_events WHERE api_key_id IS NULL)",
     )
-    expect(apiKeyUsageTable("key'1")).toBe(
+    expect(tokenUsageTable({ apiKeyId: "key'1" })).toBe(
       "(SELECT * FROM token_usage_events WHERE api_key_id = 'key''1')",
     )
 
@@ -219,14 +245,18 @@ describe("token usage period helpers", () => {
       endMs: nowMs + 1,
       startMs: nowMs + 1,
     })
-    expect(getPeriodRangeFromDb(db, "today", now, "k1").apiKeyId).toBe("k1")
+    expect(
+      getPeriodRangeFromDb(db, "today", now, { apiKeyId: "k1" }).apiKeyId,
+    ).toBe("k1")
 
     const earliestMs = new Date(2026, 5, 15, 8, 0, 0, 0).getTime()
     await writeTokenUsageEvent(
       makeEvent({ api_key_id: "k1", created_at_ms: earliestMs }),
       db,
     )
-    expect(getPeriodRangeFromDb(db, "lifetime", now, "k1")).toEqual({
+    expect(
+      getPeriodRangeFromDb(db, "lifetime", now, { apiKeyId: "k1" }),
+    ).toEqual({
       apiKeyId: "k1",
       endMs: nowMs + 1,
       startMs: earliestMs,
@@ -564,7 +594,7 @@ describe("token usage queries module", () => {
     const scopedSummary = await queryTokenUsageSummary(
       "lifetime",
       nowMs,
-      "key-a",
+      { apiKeyId: "key-a" },
       db,
     )
     expect(scopedSummary.totals.request_count).toBe(3)

@@ -32,6 +32,7 @@ import {
 import {
   buildModelMappingsFromRows,
   modelMappingsToRows,
+  readModelMappingStrategy,
   type ModelMappingRow,
 } from '../lib/model-mappings-editor'
 import type { AppConfigDocument, AppConfigSaveResult } from '../types/ipc'
@@ -83,6 +84,7 @@ function mappingRows(
 ): ModelMappingRow[] {
   const value = config.modelMappings ?? defaults.modelMappings
   if (!isConfigObject(value)) return []
+  const strategies = config.modelMappingStrategies
   return modelMappingsToRows(
     Object.fromEntries(
       Object.entries(value).filter(
@@ -92,6 +94,7 @@ function mappingRows(
             && entry[1].every((item) => typeof item === 'string')),
       ),
     ),
+    isConfigObject(strategies) ? strategies : undefined,
   )
 }
 
@@ -300,8 +303,25 @@ export default function AdvancedConfigPage({
   const updateField = (path: string, value: unknown) => {
     if (draft.config) updateFormConfig(setFormField(draft.config, path, value))
   }
-  const changeMappings = (nextRows: ModelMappingRow[]) => {
+  const changeMappings = (editedRows: ModelMappingRow[]) => {
+    if (!draft.config) return
     requestSeqRef.current += 1
+    const currentStrategies = draft.config.modelMappingStrategies
+    const unmappedStrategies =
+      isConfigObject(currentStrategies) ? { ...currentStrategies } : {}
+    const currentMappings = draft.config.modelMappings ?? defaults.modelMappings
+    // Preserve strategies configured in JSON for aliases outside the form.
+    if (isConfigObject(currentMappings)) {
+      for (const source of Object.keys(currentMappings)) {
+        delete unmappedStrategies[source]
+      }
+    }
+    const nextRows = editedRows.map((row) => {
+      const strategy =
+        row.strategy
+        ?? readModelMappingStrategy(unmappedStrategies[row.source.trim()])
+      return strategy === row.strategy ? row : { ...row, strategy }
+    })
     setRows(nextRows)
     const result = buildModelMappingsFromRows(nextRows)
     if (!result.ok) {
@@ -313,13 +333,34 @@ export default function AdvancedConfigPage({
       return
     }
     setMappingError('')
-    updateField('modelMappings', result.modelMappings)
+    const strategies = {
+      ...unmappedStrategies,
+      ...result.modelMappingStrategies,
+    }
+    const next = setFormField(
+      draft.config,
+      'modelMappings',
+      result.modelMappings,
+    )
+    updateFormConfig(
+      setFormField(
+        next,
+        'modelMappingStrategies',
+        (
+          Object.keys(strategies).length > 0
+            || equalConfigValue(baseline.config?.modelMappingStrategies, {})
+        ) ?
+          strategies
+        : undefined,
+      ),
+    )
   }
   const resetGroup = () => {
     if (!draft.config) return
     let next = draft.config
     if (section === 'mappings') {
       next = setFormField(next, 'modelMappings', undefined)
+      next = setFormField(next, 'modelMappingStrategies', undefined)
       setRows(mappingRows(next, defaults))
       setMappingError('')
     } else {

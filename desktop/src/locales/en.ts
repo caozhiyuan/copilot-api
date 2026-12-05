@@ -285,6 +285,10 @@ const en = {
     progress: 'Update download progress',
     actionFailed: 'Could not complete the update action. Please try again.',
   },
+  routingStrategy: {
+    failover: 'Ordered failover',
+    sessionBalanced: 'Balance by session',
+  },
   providers: {
     title: 'Providers',
     close: 'Close',
@@ -303,6 +307,8 @@ const en = {
     empty: 'No providers configured. Add one from the authorization page.',
     enabled: 'Enabled',
     disabled: 'Disabled',
+    apiKeyStrategy: 'Upstream API key strategy',
+    apiKeyStrategyHelp: 'Applies when this provider has multiple API keys.',
     selection: 'Models shown in Coding Agent',
     auto: 'Automatic',
     selected: 'Selected models',
@@ -465,6 +471,8 @@ const en = {
     refreshing: 'Refreshing…',
     refresh: 'Refresh',
     tokenUsage: 'Token usage',
+    upstreamCredential: 'Upstream credential',
+    allUpstreamCredentials: 'All upstream credentials',
     tokenUsageAllModels: 'All models',
     tokenUsageCacheRead: 'Cache read',
     tokenUsageCacheWrite: 'Cache write',
@@ -818,7 +826,8 @@ const en = {
   },
   advancedConfig: {
     modelMappingsDesc:
-      'Map a requested model name to a target model ID or provider/model alias (comma-separated for fallback order). Shared across all interfaces.',
+      'Map a requested model name to a model ID or provider/model alias. Separate multiple targets with commas to choose a routing strategy for chat requests.',
+    targetStrategy: 'Target selection strategy',
     addMapping: 'Add mapping',
     mapCodex: 'Map Codex models',
     mapCopilot: 'Map GitHub Copilot review',

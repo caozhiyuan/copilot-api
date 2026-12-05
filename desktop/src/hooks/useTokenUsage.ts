@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
+import { tokenUsageFilterArgs } from '../../shared/token-usage-filters'
 import type {
   GatewayApiKeyConfig,
   TokenUsageDailySummary,
@@ -6,6 +7,7 @@ import type {
   TokenUsagePeriod,
   TokenUsageSessionsPage,
   TokenUsageSummary,
+  TokenUsageUpstreamCredential,
 } from '../types/ipc'
 
 const TOKEN_USAGE_EVENTS_PAGE_SIZE = 10
@@ -33,6 +35,12 @@ export function useTokenUsage({
     useState<TokenUsagePeriod>('today')
   const [apiKeyFilter, setApiKeyFilter] = useState('')
   const apiKeyFilterRef = useRef('')
+  const [upstreamCredential, setUpstreamCredential] =
+    useState<TokenUsageUpstreamCredential>()
+  const upstreamCredentialRef = useRef<TokenUsageUpstreamCredential>()
+  const [upstreamCredentials, setUpstreamCredentials] = useState<
+    TokenUsageUpstreamCredential[]
+  >([])
   const [managedApiKeys, setManagedApiKeys] = useState<GatewayApiKeyConfig[]>(
     [],
   )
@@ -47,8 +55,11 @@ export function useTokenUsage({
   const tokenUsageEventsRequestId = useRef(0)
   const tokenUsageSessionsRequestId = useRef(0)
 
-  const apiKeyFilterArgs = (): [] | [string] =>
-    apiKeyFilterRef.current ? [apiKeyFilterRef.current] : []
+  const filterArgs = () =>
+    tokenUsageFilterArgs(
+      apiKeyFilterRef.current || undefined,
+      upstreamCredentialRef.current,
+    )
 
   const fetchTokenUsageEvents = async (
     period: TokenUsagePeriod,
@@ -62,7 +73,7 @@ export function useTokenUsage({
           period,
           page,
           TOKEN_USAGE_EVENTS_PAGE_SIZE,
-          ...apiKeyFilterArgs(),
+          ...filterArgs(),
         )
       if (
         requestId === tokenUsageEventsRequestId.current
@@ -92,7 +103,7 @@ export function useTokenUsage({
           period,
           page,
           TOKEN_USAGE_SESSIONS_PAGE_SIZE,
-          ...apiKeyFilterArgs(),
+          ...filterArgs(),
         )
       if (requestId === tokenUsageSessionsRequestId.current) {
         setTokenUsageSessions(
@@ -126,21 +137,20 @@ export function useTokenUsage({
     try {
       const [tokenUsageData, tokenUsageDailyData, tokenUsageEventsData] =
         await Promise.all([
-          window.electronAPI.fetchTokenUsage(period, ...apiKeyFilterArgs()),
-          window.electronAPI.fetchTokenUsageDaily(
-            period,
-            ...apiKeyFilterArgs(),
-          ),
+          window.electronAPI.fetchTokenUsage(period, ...filterArgs()),
+          window.electronAPI.fetchTokenUsageDaily(period, ...filterArgs()),
           window.electronAPI.fetchTokenUsageEvents(
             period,
             page,
             TOKEN_USAGE_EVENTS_PAGE_SIZE,
-            ...apiKeyFilterArgs(),
+            ...filterArgs(),
           ),
           fetchTokenUsageSessions(period, sessionsPage),
         ])
       if (requestId === tokenUsageRequestId.current && tokenUsageData) {
-        setTokenUsage(tokenUsageData as TokenUsageSummary)
+        const summary = tokenUsageData as TokenUsageSummary
+        setTokenUsage(summary)
+        setUpstreamCredentials(summary.upstreamCredentials ?? [])
       }
       if (requestId === tokenUsageRequestId.current && tokenUsageDailyData) {
         setTokenUsageDaily(tokenUsageDailyData as TokenUsageDailySummary)
@@ -182,6 +192,7 @@ export function useTokenUsage({
 
   const resetTokenUsageState = () => {
     setTokenUsage(null)
+    setUpstreamCredentials([])
     setTokenUsageDaily(null)
     setTokenUsageEvents(null)
     setTokenUsageEventsPage(1)
@@ -194,9 +205,7 @@ export function useTokenUsage({
     setTokenUsageSessionsLoading(false)
   }
 
-  const handleApiKeyFilterChange = (value: string) => {
-    apiKeyFilterRef.current = value
-    setApiKeyFilter(value)
+  const refreshFilteredUsage = () => {
     setTokenUsageEventsPage(1)
     setTokenUsageSessionsPage(1)
     setTokenUsage(null)
@@ -204,6 +213,20 @@ export function useTokenUsage({
     setTokenUsageEvents(null)
     setTokenUsageSessions(null)
     if (serverActive) void fetchTokenUsageData(tokenUsagePeriod, 1, 1)
+  }
+
+  const handleApiKeyFilterChange = (value: string) => {
+    apiKeyFilterRef.current = value
+    setApiKeyFilter(value)
+    refreshFilteredUsage()
+  }
+
+  const handleUpstreamCredentialChange = (
+    value?: TokenUsageUpstreamCredential,
+  ) => {
+    upstreamCredentialRef.current = value
+    setUpstreamCredential(value)
+    refreshFilteredUsage()
   }
 
   const handleTokenUsagePeriodChange = (nextPeriod: TokenUsagePeriod) => {
@@ -231,6 +254,7 @@ export function useTokenUsage({
     apiKeyFilter,
     fetchTokenUsageData,
     handleApiKeyFilterChange,
+    handleUpstreamCredentialChange,
     handleTokenUsageEventsPageChange,
     handleTokenUsagePeriodChange,
     handleTokenUsageSessionsPageChange,
@@ -249,5 +273,7 @@ export function useTokenUsage({
     tokenUsageSessionsError,
     tokenUsageSessionsLoading,
     tokenUsageSettled,
+    upstreamCredential,
+    upstreamCredentials,
   }
 }

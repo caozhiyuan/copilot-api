@@ -10,6 +10,8 @@ import { Hono } from "hono"
 
 import { installModelsDevCatalog } from "~/lib/catalog/models-dev-cache"
 import { requestContext } from "~/lib/http/request-context"
+import { copilotHeaders } from "~/lib/providers/api-config"
+import type { ResolvedProviderConfig } from "~/lib/types/config"
 import { state } from "~/lib/state"
 import {
   closeUsageStore,
@@ -30,6 +32,8 @@ import {
 import { traceIdMiddleware } from "~/lib/http/trace"
 import { tokenUsageRoute } from "~/routes/token-usage/route"
 import { translateToOpenAI } from "~/routes/messages/completions-translation"
+import { buildCodexRequestHeaders } from "~/services/codex/create-responses"
+import { buildProviderUpstreamHeaders } from "~/services/providers/provider-proxy"
 
 import {
   modelsDevCatalogFixture,
@@ -56,7 +60,12 @@ function createTokenUsageApp(): Hono {
   const app = new Hono()
   app.use(traceIdMiddleware)
   app.route("/token-usage", tokenUsageRoute)
+  app.route("/admin/token-usage", tokenUsageRoute)
   return app
+}
+
+function jwt(claims: unknown): string {
+  return `fixture.${Buffer.from(JSON.stringify(claims)).toString("base64url")}.signature`
 }
 
 async function fetchEventsPage(pageSize = 20): Promise<TokenUsageEventsPage> {
@@ -256,6 +265,239 @@ describe("token usage storage", () => {
     expect(row.session_id).toBe("claude-session")
     expect(row.user_id).toBe("anthropic")
     expect(row.total_tokens).toBe(16)
+  })
+
+  test("includes the dispatched Copilot account only in admin events", async () => {
+    const app = createTokenUsageApp().get("/fixture", (c) => {
+      const record = createCopilotTokenUsageRecorder({
+        endpoint: "responses",
+        model: "gpt-test",
+      })
+      copilotHeaders(state)
+      state.userName = "signed-in-later"
+      record({ input_tokens: 1 })
+      return c.text("ok")
+    })
+    await app.request("/fixture")
+    const admin = (await (
+      await app.request("/admin/token-usage/events")
+    ).json()) as TokenUsageEventsPage
+    expect(admin.items[0]?.upstream_credential).toBe("github:copilot-login")
+    expect((await fetchEventsPage()).items[0]).not.toHaveProperty(
+      "upstream_credential",
+    )
+  })
+
+  test("records and filters Codex account IDs across users", async () => {
+    const namespace = "https://api.openai.com/auth"
+    const userToken = (userId: string) =>
+      jwt({ [namespace]: { chatgpt_user_id: userId } })
+    const app = createTokenUsageApp().get("/fixture", (c) => {
+      for (const [model, accessToken, accountId] of [
+        ["first-user", userToken("one"), "workspace-id"],
+        ["second-user", userToken("two"), "workspace-id"],
+        ["other-workspace", userToken("one"), "other-workspace-id"],
+      ]) {
+        buildCodexRequestHeaders(new Headers(), { accessToken, accountId })
+        recordTokenUsageEvent({
+          endpoint: "responses",
+          source: "provider",
+          providerName: "codex",
+          model,
+          input_tokens: 1,
+        })
+      }
+      return c.text("ok")
+    })
+    await app.request("/fixture")
+    const admin = (await (
+      await app.request("/admin/token-usage/events")
+    ).json()) as TokenUsageEventsPage
+    expect(
+      Object.fromEntries(
+        admin.items.map((item) => [item.model, item.upstream_credential]),
+      ),
+    ).toEqual({
+      "first-user": "workspace-id",
+      "second-user": "workspace-id",
+      "other-workspace": "other-workspace-id",
+    })
+    const filter = new URLSearchParams({
+      upstream_provider: "codex",
+      upstream_credential: "workspace-id",
+    })
+    const filtered = (await (
+      await app.request(`/admin/token-usage/events?${filter.toString()}`)
+    ).json()) as TokenUsageEventsPage
+    expect(filtered.items.map((item) => item.model).sort()).toEqual([
+      "first-user",
+      "second-user",
+    ])
+  })
+
+  test("records an xAI subject and readable Entra IDs with a fallback for opaque tokens", async () => {
+    const tenantId = "a4dbcaae-4154-4e44-9329-6226f21bbb10"
+    const objectId = "a48226ae-810b-4211-83db-b4b8a25c4e54"
+    const azure: ResolvedProviderConfig = {
+      name: "foundry",
+      type: "openai-responses",
+      baseUrl: "https://foundry.example/openai",
+      apiKey: "opaque-entra-token",
+      authType: "azure-entra",
+    }
+    const app = createTokenUsageApp().get("/fixture", (c) => {
+      const examples: Array<[string, ResolvedProviderConfig]> = [
+        [
+          "both-claims",
+          {
+            ...azure,
+            apiKey: jwt({ oid: objectId.toUpperCase(), tid: tenantId }),
+          },
+        ],
+        ["object-only", { ...azure, apiKey: jwt({ oid: objectId }) }],
+        ["opaque", azure],
+        ["invalid-payload", { ...azure, apiKey: "fixture.eA.fixture" }],
+        ["wrong-shape", { ...azure, apiKey: jwt([]) }],
+        [
+          "unexpected-claim",
+          { ...azure, apiKey: jwt({ oid: "not-an-object-id" }) },
+        ],
+        [
+          "xai",
+          {
+            ...azure,
+            name: "xai",
+            authType: "oauth2",
+            oauthAccountId: "xai-subject",
+          },
+        ],
+        ["xai-unknown", { ...azure, name: "xai", authType: "oauth2" }],
+        ["key-missing", { ...azure, authType: "authorization", apiKey: "" }],
+      ]
+      for (const [model, provider] of examples) {
+        buildProviderUpstreamHeaders(provider, new Headers())
+        recordTokenUsageEvent({
+          endpoint: "responses",
+          source: "provider",
+          providerName: provider.name,
+          model,
+          input_tokens: 1,
+        })
+      }
+      return c.text("ok")
+    })
+    await app.request("/fixture")
+    const admin = (await (
+      await app.request("/admin/token-usage/events")
+    ).json()) as TokenUsageEventsPage
+    expect(
+      Object.fromEntries(
+        admin.items.map((item) => [item.model, item.upstream_credential]),
+      ),
+    ).toEqual({
+      "both-claims": `azure-entra:${tenantId}/${objectId}`,
+      "object-only": `azure-entra:${objectId}`,
+      opaque: "azure-entra",
+      "invalid-payload": "azure-entra",
+      "wrong-shape": "azure-entra",
+      "unexpected-claim": "azure-entra",
+      xai: "xai-subject",
+      "xai-unknown": null,
+      "key-missing": null,
+    })
+  })
+
+  test("combines the upstream credential, period and client key filters in every admin usage view", async () => {
+    const provider = "provider'one"
+    const credential = "oauth2:subject'one"
+    const record = (
+      providerName: string,
+      key: string,
+      upstreamCredential: string | null,
+      input_tokens = 1,
+    ) =>
+      recordTokenUsageEvent({
+        source: "provider",
+        endpoint: "responses",
+        model: "gpt-test",
+        sessionId: `session-${key}`,
+        providerName,
+        apiKey: { id: key },
+        upstreamCredential,
+        input_tokens,
+      })
+    setSystemTime(localDate(2026, 5, 1))
+    record(provider, "team", credential)
+    setSystemTime(localDate(2026, 5, 12))
+    record(provider, "team", credential, 12)
+    record(provider, "other-team", credential)
+    record("another-provider", "team", credential)
+    record(provider, "team", "oauth2:other-subject")
+    record(provider, "team", null)
+    record(provider, "team", "")
+    record(provider, "team", "   ")
+
+    const app = createTokenUsageApp()
+    const query = new URLSearchParams({
+      period: "last_7_days",
+      api_key_id: "team",
+      upstream_provider: provider,
+      upstream_credential: credential,
+    })
+    const [summary, daily, events, sessions] = await Promise.all(
+      ["", "/daily", "/events", "/sessions"].map(async (route) => {
+        const response = await app.request(
+          `/admin/token-usage${route}?${query.toString()}`,
+        )
+        expect(response.status).toBe(200)
+        return await response.json()
+      }),
+    )
+    expect(summary).toMatchObject({
+      totals: { request_count: 1, input_tokens: 12 },
+      upstreamCredentials: [
+        { provider: "another-provider", credential },
+        { provider, credential: "oauth2:other-subject" },
+        { provider, credential },
+      ],
+    })
+    expect(daily).toMatchObject({
+      totals: { request_count: 1, input_tokens: 12 },
+    })
+    const dailyUsage = daily as TokenUsageDailySummary
+    expect(
+      dailyUsage.days.reduce(
+        (tokens, day) => tokens + day.totals.input_tokens,
+        0,
+      ),
+    ).toBe(12)
+    expect(events).toMatchObject({
+      total: 1,
+      items: [
+        {
+          provider_name: provider,
+          upstream_credential: credential,
+          api_key_id: "team",
+        },
+      ],
+    })
+    expect(sessions).toMatchObject({
+      total: 1,
+      items: [{ session_id: "session-team", input_tokens: 12 }],
+    })
+
+    query.set("period", "lifetime")
+    const lifetime = await (
+      await app.request(`/admin/token-usage?${query.toString()}`)
+    ).json()
+    expect(lifetime).toMatchObject({
+      totals: { request_count: 2, input_tokens: 13 },
+    })
+    const publicSummary = await (
+      await app.request(`/token-usage?${query.toString()}`)
+    ).json()
+    expect(publicSummary).toMatchObject({ totals: { request_count: 8 } })
+    expect(publicSummary).not.toHaveProperty("upstreamCredentials")
   })
 
   test("does not write zero-token usage events", async () => {

@@ -99,7 +99,7 @@ async function handleVideos(
         await getVideoUsageJob(providerConfig.name, videoRequest.requestId)
       : undefined
     if (key && videoRequest.operation === "result") {
-      if (job ? job.api_key_id !== key.id : key.quota)
+      if (job?.api_key_id ? job.api_key_id !== key.id : key.quota)
         return c.json(
           {
             error: {

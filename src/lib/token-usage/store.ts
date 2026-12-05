@@ -6,6 +6,7 @@ import type {
   RequestTiming,
   TokenUsagePageInput,
   TokenUsagePeriod,
+  TokenUsageQuery,
 } from "~/lib/types/token-usage"
 
 import {
@@ -92,27 +93,27 @@ export function enqueueTokenUsageTiming(timing: RequestTiming): void {
 
 export async function getTokenUsageSummary(
   period: TokenUsagePeriod,
-  apiKeyId?: string | null,
+  query?: TokenUsageQuery,
 ) {
   if (!isTokenUsageStorageEnabled()) return createEmptySummary(period)
   return getUsageWorker().execute(
     "getTokenUsageSummary",
     period,
     Date.now(),
-    apiKeyId,
+    query,
   )
 }
 
 export async function getTokenUsageDailySummary(
   period: TokenUsagePeriod,
-  apiKeyId?: string | null,
+  query?: TokenUsageQuery,
 ) {
   if (!isTokenUsageStorageEnabled()) return createEmptyDailySummary(period)
   return getUsageWorker().execute(
     "getTokenUsageDailySummary",
     period,
     Date.now(),
-    apiKeyId,
+    query,
   )
 }
 

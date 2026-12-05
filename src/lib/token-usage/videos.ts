@@ -1,5 +1,6 @@
 import type { ResolvedProviderConfig } from "~/lib/config"
 import { requestContext } from "~/lib/http/request-context"
+import { getProviderUpstreamCredential } from "~/lib/providers/upstream-credential"
 
 import { recordTokenUsageEvent, resolveTokenUsageSessionId } from "./index"
 import { xaiUsdTicksToCost } from "./pricing"
@@ -57,13 +58,16 @@ export async function recordVideoResultUsage(
     if (
       typeof result.request_id === "string"
       && result.request_id.trim()
-      && context?.apiKey
+      && context
     ) {
       await saveVideoUsageJob({
         provider_name: options.providerConfig.name,
         request_id: result.request_id,
-        api_key_id: context.apiKey.id,
-        api_key_name: context.apiKey.name ?? null,
+        api_key_id: context.apiKey?.id ?? "",
+        api_key_name: context.apiKey?.name ?? null,
+        upstream_credential: getProviderUpstreamCredential(
+          options.providerConfig,
+        ),
         model: options.defaultModel,
         trace_id: context.traceId,
         session_id: resolveTokenUsageSessionId(undefined),
@@ -88,10 +92,11 @@ export async function recordVideoResultUsage(
 
   recordTokenUsageEvent({
     apiKey:
-      job ?
+      job?.api_key_id ?
         { id: job.api_key_id, name: job.api_key_name ?? undefined }
       : undefined,
     source: "provider",
+    upstreamCredential: job?.upstream_credential ?? null,
     providerName: options.providerConfig.name,
     endpoint: "videos_generations",
     model:

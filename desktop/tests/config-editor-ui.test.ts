@@ -366,6 +366,76 @@ describe('Desktop config editor', () => {
     ).toBeUndefined()
   })
 
+  test('saves the strategy for distinct model targets through the shared configuration draft', async () => {
+    documentFixture.content = JSON.stringify({
+      modelMappings: { 'alias.model': 'custom/one' },
+    })
+    await render(true)
+    const panel = container.querySelector('#config-panel-form section')!
+    const target = panel.querySelectorAll('input')[1]
+    const select = () => panel.querySelector<HTMLSelectElement>('select')
+    expect(select()).toBeNull()
+    await change(target, 'custom/one, custom/one')
+    expect(select()).toBeNull()
+    await change(target, 'custom/one, custom/two')
+    expect(select()?.value).toBe('failover')
+    await act(async () => {
+      select()!.value = 'session-balanced'
+      select()!.dispatchEvent(new Event('change', { bubbles: true }))
+    })
+    await click('JSON')
+    await reveal()
+    const expected = {
+      modelMappings: { 'alias.model': ['custom/one', 'custom/two'] },
+      modelMappingStrategies: { 'alias.model': 'session-balanced' },
+    }
+    expect(JSON.parse(jsonEditor().value)).toEqual(expected)
+    await click('Visual')
+    await click('Save and apply')
+    expect(JSON.parse(save.mock.calls[0][0].content)).toEqual(expected)
+    expect(select()?.value).toBe('session-balanced')
+
+    await act(async () => {
+      select()!.value = 'failover'
+      select()!.dispatchEvent(new Event('change', { bubbles: true }))
+    })
+    await click('Save and apply')
+    expect(JSON.parse(save.mock.calls[1][0].content)).toEqual({
+      modelMappings: expected.modelMappings,
+    })
+  })
+
+  test('moves and removes mapped strategies with their rows and resets the mapping group', async () => {
+    documentFixture.content = JSON.stringify({
+      modelMappings: { 'alias.v1': ['custom/one', 'custom/two'] },
+      modelMappingStrategies: {
+        'alias.v1': 'session-balanced',
+        future: 'failover',
+      },
+    })
+    await render()
+    const panel = container.querySelector('#config-panel-form section')!
+    expect(panel.querySelector('select')?.value).toBe('session-balanced')
+    await change(panel.querySelector('input')!, 'alias.v2')
+    await click('Save configuration')
+    expect(JSON.parse(save.mock.calls[0][0].content)).toEqual({
+      modelMappings: { 'alias.v2': ['custom/one', 'custom/two'] },
+      modelMappingStrategies: {
+        'alias.v2': 'session-balanced',
+        future: 'failover',
+      },
+    })
+    await click('Remove')
+    await click('Save configuration')
+    expect(JSON.parse(save.mock.calls[1][0].content)).toEqual({
+      modelMappings: {},
+      modelMappingStrategies: { future: 'failover' },
+    })
+    await click('Reset group to defaults')
+    await click('Save configuration')
+    expect(JSON.parse(save.mock.calls[2][0].content)).toEqual({})
+  })
+
   test('maps all Codex models into the shared draft and preserves unrelated mappings', async () => {
     documentFixture.content = JSON.stringify({
       future: { keep: true },

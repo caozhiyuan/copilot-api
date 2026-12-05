@@ -5,6 +5,7 @@ import {
   persistApiKeyQuotaLedger,
 } from "~/lib/auth/api-key-quota-store"
 import { SqliteDbStore, type SqliteDatabase } from "~/lib/storage/sqlite"
+import type { TokenUsageFilter } from "~/lib/types/token-usage"
 import { initializeVideoUsageJobs } from "~/lib/video-settlement/db"
 
 let inlineUsageDbPath: string | null = null
@@ -26,11 +27,32 @@ export function getUsageDb(): Promise<SqliteDatabase> {
   return tokenUsageDbStore.getDb()
 }
 
-export function apiKeyUsageTable(apiKeyId?: string | null): string {
-  if (apiKeyId === undefined) return "token_usage_events"
-  const filter =
-    apiKeyId === null ? "IS NULL" : "= '" + apiKeyId.replaceAll("'", "''") + "'"
-  return "(SELECT * FROM token_usage_events WHERE api_key_id " + filter + ")"
+export const tokenUsageProviderColumn =
+  "CASE WHEN source = 'copilot' THEN 'github-copilot' ELSE provider_name END"
+
+function sqlText(value: string): string {
+  return `'${value.replaceAll("'", "''")}'`
+}
+
+export function tokenUsageTable(filter: TokenUsageFilter = {}): string {
+  const { apiKeyId, upstreamCredential } = filter
+  const where: Array<string> = []
+  if (apiKeyId !== undefined) {
+    where.push(
+      apiKeyId === null ? "api_key_id IS NULL" : (
+        `api_key_id = ${sqlText(apiKeyId)}`
+      ),
+    )
+  }
+  if (upstreamCredential) {
+    where.push(
+      `(${tokenUsageProviderColumn}) = ${sqlText(upstreamCredential.provider)}`,
+      `upstream_credential = ${sqlText(upstreamCredential.credential)}`,
+    )
+  }
+  return where.length ?
+      `(SELECT * FROM token_usage_events WHERE ${where.join(" AND ")})`
+    : "token_usage_events"
 }
 
 export function initializeTokenUsageDb(db: SqliteDatabase): void {
@@ -76,6 +98,7 @@ export function initializeTokenUsageDb(db: SqliteDatabase): void {
   ensureColumn(db, "cost_source", "TEXT")
   ensureColumn(db, "request_id", "TEXT")
   ensureColumn(db, "upstream_request_id", "TEXT")
+  ensureColumn(db, "upstream_credential", "TEXT")
   ensureColumn(db, "first_token_ms", "REAL")
   ensureColumn(db, "duration_ms", "REAL")
   ensureColumn(db, "request_outcome", "TEXT")

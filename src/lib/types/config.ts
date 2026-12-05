@@ -96,6 +96,7 @@ export interface ResolvedProviderConfig {
   apiKeys?: Array<string>
   apiKeyStrategy?: ProviderApiKeyStrategy
   authType: ProviderAuthType
+  oauthAccountId?: string
   authTypeExplicit?: boolean
   pricingCurrency?: string
   models?: Record<string, ModelConfig>

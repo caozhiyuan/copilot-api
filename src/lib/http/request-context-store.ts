@@ -11,6 +11,7 @@ import type { RequestTiming } from "../types/token-usage"
 export interface RequestContext {
   apiKey?: GatewayApiKeyConfig
   apiKeyUsageIds?: Set<string>
+  upstreamCredentials?: Map<string, string>
   rateLimitLease?: ApiKeyRateLimitLease
   traceId: string
   startTime: number
