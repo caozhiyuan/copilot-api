@@ -260,6 +260,10 @@ export function withUpstreamResponseHeaders(
 function getProviderApiKeyCandidates(
   providerConfig: ResolvedProviderConfig,
 ): Array<FailoverCandidate<string>> {
+  if (providerConfig.authType === "azure-entra") {
+    return []
+  }
+
   const keys =
     providerConfig.apiKeys && providerConfig.apiKeys.length > 0 ?
       providerConfig.apiKeys

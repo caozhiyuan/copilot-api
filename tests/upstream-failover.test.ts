@@ -26,6 +26,7 @@ import {
 } from "~/lib/config"
 import { validateConfigContent } from "~/lib/config/config-editor"
 import { HTTPError, UpstreamHeadersTimeoutError } from "~/lib/http/http-error"
+import { resolveProviderConfig } from "~/lib/providers/provider-resolver"
 import {
   getCredentialSlotId,
   upstreamCooldownTracker,
@@ -348,6 +349,38 @@ describe("executeWithProviderKeyFailover and selectPreferredProviderConfig", () 
 })
 
 describe("provider forwarding multi-key failover integration", () => {
+  test("uses only the Entra token when static keys remain configured", async () => {
+    writeTempConfig({
+      providers: {
+        foundry: {
+          type: "openai-compatible",
+          authType: "azure-entra",
+          baseUrl: "https://example.openai.azure.com/openai",
+          apiKey: "stale-primary",
+          apiKeys: ["stale-backup"],
+        },
+      },
+    })
+    const provider = await resolveProviderConfig("foundry", () =>
+      Promise.resolve("entra-access-token"),
+    )
+    if (!provider) throw new Error("Expected Entra provider to resolve")
+
+    const seenAuthHeaders: Array<string | null> = []
+    const fetchMock = mock((_input: unknown, init?: RequestInit) => {
+      seenAuthHeaders.push(new Headers(init?.headers).get("authorization"))
+      return Promise.resolve(new Response(null, { status: 401 }))
+    })
+    ;(globalThis as unknown as { fetch: typeof fetch }).fetch =
+      fetchMock as unknown as typeof fetch
+
+    const response = await forwardProviderModels(provider, new Headers())
+
+    expect(response.status).toBe(401)
+    expect(seenAuthHeaders).toEqual(["Bearer entra-access-token"])
+    expect(selectPreferredProviderConfig(provider)).toBe(provider)
+  })
+
   test("provider-proxy and google services fail over across multiple API keys", async () => {
     const seenAuthHeaders: Array<string> = []
     const fetchMock = mock((_input: unknown, init?: RequestInit) => {
