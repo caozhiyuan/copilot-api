@@ -525,21 +525,43 @@ describe("provider forwarding multi-key failover integration", () => {
 })
 
 describe("modelMappings cross-provider failover across HTTP routes", () => {
-  test.each(["Messages SSE", "Gemini SSE"])(
-    "%s falls back on an early Copilot WebSocket error",
-    async (endpoint) => {
+  test.each([
+    {
+      name: "Messages SSE with backup",
+      isMessages: true,
+      backupEnabled: true,
+    },
+    {
+      name: "Messages SSE with one target",
+      isMessages: true,
+      backupEnabled: false,
+    },
+    {
+      name: "Gemini SSE with backup",
+      isMessages: false,
+      backupEnabled: true,
+    },
+    {
+      name: "Gemini SSE with one target",
+      isMessages: false,
+      backupEnabled: false,
+    },
+  ])(
+    "$name handles an early Copilot WebSocket error",
+    async ({ isMessages, backupEnabled }) => {
       const alias = "copilot-ws-alias"
       const primary = "gpt-primary"
       const backup = "gpt-backup"
+      const targets = backupEnabled ? [primary, backup] : [primary]
       writeTempConfig({
         useResponsesApiWebSocket: true,
-        modelMappings: { [alias]: [primary, backup] },
+        modelMappings: { [alias]: backupEnabled ? targets : primary },
       })
 
       const originalModels = state.models
       state.models = {
         object: "list",
-        data: [primary, backup].map((model) => ({
+        data: targets.map((model) => ({
           ...createFallbackModel(model),
           supported_endpoints: ["ws:/responses"],
         })),
@@ -593,7 +615,6 @@ describe("modelMappings cross-provider failover across HTTP routes", () => {
       )
 
       try {
-        const isMessages = endpoint === "Messages SSE"
         const url =
           isMessages ? "/v1/messages" : (
             `/v1beta/models/${alias}:streamGenerateContent?alt=sse`
@@ -614,21 +635,28 @@ describe("modelMappings cross-provider failover across HTTP routes", () => {
         })
         const body = await response.text()
 
+        expect(
+          createResponses.mock.calls.map(([payload, options]) => [
+            payload.model,
+            options.transport,
+          ]),
+        ).toEqual(targets.map((model) => [model, "websocket"]))
+        if (!backupEnabled) {
+          expect(response.status).toBe(429)
+          expect(response.headers.get("retry-after")).toBe("120")
+          expect(JSON.parse(body)).toMatchObject({
+            type: "error",
+            error: { message: "Primary model rate limited" },
+          })
+          return
+        }
+
         expect(response.status).toBe(200)
         expect(response.headers.get(UPSTREAM_MODEL_HEADER)).toBe(backup)
         expect(body).toContain("answer from backup")
         if (isMessages) {
           expect(body).toContain("event: message_start")
         }
-        expect(
-          createResponses.mock.calls.map(([payload, options]) => [
-            payload.model,
-            options.transport,
-          ]),
-        ).toEqual([
-          [primary, "websocket"],
-          [backup, "websocket"],
-        ])
         expect(
           upstreamCooldownTracker.getCooldownRemainingMs(
             `route:${alias}`,

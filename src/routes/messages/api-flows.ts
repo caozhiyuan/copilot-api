@@ -101,7 +101,6 @@ export interface FlowBaseOptions {
 }
 
 interface ResponsesFlowOptions extends FlowBaseOptions {
-  hasFallbackTargets?: boolean
   selectedModel?: Model
 }
 
@@ -306,13 +305,8 @@ export const handleWithResponsesApi = async (
   anthropicPayload: AnthropicMessagesPayload,
   options: ResponsesFlowOptions,
 ) => {
-  const {
-    logger,
-    selectedModel,
-    forwardStructuredOutput,
-    hasFallbackTargets,
-    ...requestOptions
-  } = options
+  const { logger, selectedModel, forwardStructuredOutput, ...requestOptions } =
+    options
   assertStructuredOutputSupport(
     anthropicPayload,
     selectedModel,
@@ -362,7 +356,7 @@ export const handleWithResponsesApi = async (
   if (responsesPayload.stream && isResponsesStream(response)) {
     logger.debug("Streaming response from Copilot (Responses API)")
     const prepared =
-      hasFallbackTargets && transport === "websocket" ?
+      transport === "websocket" ?
         await peekResponsesStreamForFailover(response)
       : { stream: response }
     if ("error" in prepared) {
