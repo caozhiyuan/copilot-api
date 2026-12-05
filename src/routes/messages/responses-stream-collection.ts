@@ -8,6 +8,7 @@ import type {
 } from "~/lib/types/responses"
 
 import { debugJson } from "~/lib/logger"
+import { toEarlyStreamHttpError } from "~/services/upstream-failover"
 
 interface ResponsesStreamCollection {
   outputItemsByIndex: Map<number, ResponsesResult["output"][number]>
@@ -66,6 +67,13 @@ const collectResponsesStreamChunk = ({
   }
 
   if (parsed.type === "error") {
+    const httpError = toEarlyStreamHttpError(
+      parsed,
+      `${errorMessagePrefix} failed`,
+    )
+    if (httpError) {
+      throw httpError
+    }
     throw new Error(
       getStreamErrorMessage(parsed) ?? `${errorMessagePrefix} failed`,
     )

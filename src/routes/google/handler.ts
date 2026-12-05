@@ -10,11 +10,17 @@ import {
   getMessageApiWebSearchModel,
   getProviderConfig,
   isResponsesApiWebSearchEnabled,
-  resolveMappedModel,
+  resolveMappedModelTargets,
   resolveProviderConfigForModel,
   type ModelConfig,
   type ResolvedProviderConfig,
 } from "~/lib/config"
+import {
+  executeWithModelTargetFailover,
+  UPSTREAM_MODEL_HEADER,
+  UPSTREAM_PROVIDER_HEADER,
+  withUpstreamResponseHeaders,
+} from "~/services/upstream-failover"
 import { HTTPError } from "~/lib/http/error"
 import { recordGoogleFirstToken } from "~/lib/http/first-token"
 import { stripInternalRequestHeaders } from "~/lib/http/internal-headers"
@@ -279,181 +285,50 @@ export async function handleGoogleGenerateContent(
     applyAntigravitySessionLabels(requestBody?.labels)
     setPluginRequestModel(parsedPath.model)
 
-    let mappedModel = resolveMappedModel(parsedPath.model)
+    let mappedTargets = resolveMappedModelTargets(parsedPath.model)
     if (
-      mappedModel === parsedPath.model
+      mappedTargets.length === 1
+      && mappedTargets[0] === parsedPath.model
       && mayUseAntigravityModelAlias(parsedPath.model)
     ) {
       const { mediaAliases, variants } = await getModelAliases(c)
       const model = mediaAliases.get(parsedPath.model) ?? parsedPath.model
-      mappedModel = resolveMappedModel(model)
-      const variant = mappedModel === model ? variants.get(model) : undefined
+      if (model !== parsedPath.model) {
+        mappedTargets = resolveMappedModelTargets(model)
+      }
+      const variant =
+        mappedTargets.length === 1 && mappedTargets[0] === model ?
+          variants.get(model)
+        : undefined
       if (variant) {
-        mappedModel = resolveMappedModel(variant.model)
+        mappedTargets = resolveMappedModelTargets(variant.model)
         applyAntigravityModelEffort(requestBody, variant.effort)
       }
     }
-    debugJson(logger, "Google generateContent request:", {
-      action: parsedPath.action,
-      mappedModel,
-      model: parsedPath.model,
-      useSSE,
-      requestBody,
-    })
 
-    const providerAlias =
-      await googleHandlerDependencies.resolveConfiguredProviderModelAlias(
-        mappedModel,
-        googleHandlerDependencies.resolveProviderConfig,
-      )
-    if (providerAlias) {
-      const configuredProvider =
-        await googleHandlerDependencies.resolveProviderConfig(
-          providerAlias.provider,
-        )
-      const providerConfig =
-        configuredProvider
-        && resolveProviderConfigForModel(
-          configuredProvider,
-          providerAlias.model,
-        )
-      if (providerConfig?.type === "google") {
-        return await handleNativeGoogleProviderPassthrough(c, {
-          model: providerAlias.model,
-          payload: requestBody,
-          providerConfig,
+    const hasFallbackTargets = mappedTargets.length > 1
+    const { response } = await executeWithModelTargetFailover({
+      requestedModel: parsedPath.model,
+      targets: mappedTargets,
+      clientSignal: c.req.raw.signal,
+      execute: (mappedModel) => {
+        const timing = requestContext.getStore()?.requestTiming
+        if (timing) {
+          timing.protocolFailed = false
+        }
+        return handleGoogleGenerateContentForTarget(c, {
+          action: parsedPath.action,
+          hasFallbackTargets,
+          mappedModel,
+          publicModel: parsedPath.model,
+          requestBody:
+            hasFallbackTargets ? structuredClone(requestBody) : requestBody,
           stream,
           useSSE,
         })
-      }
-    }
-
-    const messagesPayload = translateGoogleToMessages(requestBody, {
-      model: mappedModel,
-      stream,
-    })
-    debugJson(logger, "Translated Messages payload:", messagesPayload)
-
-    if (isWebSearchOnlyRequest(messagesPayload)) {
-      const webSearchModel =
-        googleHandlerDependencies.getMessageApiWebSearchModel()
-      const responsesWebSearchEnabled =
-        googleHandlerDependencies.isResponsesApiWebSearchEnabled()
-      const webSearchRoute = await resolveWebSearchRoute(messagesPayload, {
-        webSearchModel,
-        responsesWebSearchEnabled,
-        resolveProviderConfig: googleHandlerDependencies.resolveProviderConfig,
-      })
-
-      if (webSearchRoute.kind === "strip") {
-        return c.json(
-          createGoogleErrorPayload(
-            400,
-            buildGoogleWebSearchUnavailableMessage(webSearchModel),
-          ),
-          400,
-        )
-      }
-
-      if (webSearchRoute.kind === "provider") {
-        const configuredWebSearchProvider =
-          await googleHandlerDependencies.resolveProviderConfig(
-            webSearchRoute.alias.provider,
-          )
-        const webSearchProviderConfig =
-          configuredWebSearchProvider
-          && resolveProviderConfigForModel(
-            configuredWebSearchProvider,
-            webSearchRoute.alias.model,
-          )
-        if (webSearchProviderConfig?.type === "google") {
-          return await handleNativeGoogleProviderPassthrough(c, {
-            model: webSearchRoute.alias.model,
-            payload: requestBody,
-            providerConfig: webSearchProviderConfig,
-            stream,
-            useSSE,
-          })
-        }
-        if (webSearchProviderConfig?.type === "openai-compatible") {
-          return c.json(
-            createGoogleErrorPayload(
-              400,
-              `Google Search is not supported by 'messageApiWebSearchModel' ('${webSearchModel}') because provider '${webSearchRoute.alias.provider}' uses type 'openai-compatible'.`,
-            ),
-            400,
-          )
-        }
-      }
-    }
-
-    const messagesResponse =
-      await googleHandlerDependencies.handleCompletionPayload(
-        c,
-        messagesPayload,
-        {
-          forwardStructuredOutput: true,
-          skipClaudeAutoModel: true,
-          skipModelMapping: true,
-          usageEndpoint: "generate_content",
-        },
-      )
-
-    if (!messagesResponse.ok) {
-      return messagesResponse
-    }
-
-    const contentType = messagesResponse.headers.get("content-type") ?? ""
-    if (contentType.includes("text/event-stream")) {
-      if (!stream) {
-        clearStreamSSEHeaders(c)
-        await messagesResponse.body?.cancel()
-        throw new GoogleMessagesTranslationError(
-          "Messages API returned a stream for a non-streaming generateContent request",
-          502,
-        )
-      }
-      if (useSSE) {
-        return streamTranslatedGoogleSSE(c, messagesResponse, parsedPath.model)
-      }
-      clearStreamSSEHeaders(c)
-      return await collectTranslatedGoogleJsonArray(
-        c,
-        messagesResponse,
-        parsedPath.model,
-      )
-    }
-
-    const body: unknown = await messagesResponse.json()
-    if (!isAnthropicResponse(body)) {
-      throw new GoogleMessagesTranslationError(
-        "Messages API returned an invalid response body",
-        502,
-      )
-    }
-
-    const googleResponse = translateAnthropicResponseToGoogle(
-      body,
-      parsedPath.model,
-      {
-        preserveAntigravityReasoning: isAntigravityUserAgent(
-          c.req.header("user-agent"),
-        ),
       },
-    )
-    debugJson(logger, "Translated Google response:", googleResponse)
-
-    if (!stream) {
-      return c.json(googleResponse)
-    }
-    if (useSSE) {
-      return streamSSE(c, async (sseStream) => {
-        await writeSSEIfConnected(sseStream, {
-          data: JSON.stringify(googleResponse),
-        })
-      })
-    }
-    return c.json([googleResponse])
+    })
+    return response
   } catch (error) {
     if (error instanceof GoogleMessagesTranslationError) {
       return c.json(
@@ -463,6 +338,198 @@ export async function handleGoogleGenerateContent(
     }
     throw error
   }
+}
+
+async function handleGoogleGenerateContentForTarget(
+  c: Context,
+  options: {
+    action: string
+    hasFallbackTargets: boolean
+    mappedModel: string
+    publicModel: string
+    requestBody: GoogleGenerateContentRequest
+    stream: boolean
+    useSSE: boolean
+  },
+): Promise<Response> {
+  const { action, mappedModel, publicModel, requestBody, stream, useSSE } =
+    options
+  debugJson(logger, "Google generateContent request:", {
+    action,
+    mappedModel,
+    model: publicModel,
+    useSSE,
+    requestBody,
+  })
+
+  const providerAlias =
+    await googleHandlerDependencies.resolveConfiguredProviderModelAlias(
+      mappedModel,
+      googleHandlerDependencies.resolveProviderConfig,
+    )
+  if (providerAlias) {
+    const configuredProvider =
+      await googleHandlerDependencies.resolveProviderConfig(
+        providerAlias.provider,
+      )
+    const providerConfig =
+      configuredProvider
+      && resolveProviderConfigForModel(configuredProvider, providerAlias.model)
+    if (providerConfig?.type === "google") {
+      const response = await handleNativeGoogleProviderPassthrough(c, {
+        model: providerAlias.model,
+        payload: requestBody,
+        providerConfig,
+        stream,
+        useSSE,
+      })
+      return withUpstreamResponseHeaders(
+        response,
+        providerAlias.provider,
+        providerAlias.model,
+      )
+    }
+  }
+
+  const messagesPayload = translateGoogleToMessages(requestBody, {
+    model: mappedModel,
+    stream,
+  })
+  debugJson(logger, "Translated Messages payload:", messagesPayload)
+
+  if (isWebSearchOnlyRequest(messagesPayload)) {
+    const webSearchModel =
+      googleHandlerDependencies.getMessageApiWebSearchModel()
+    const responsesWebSearchEnabled =
+      googleHandlerDependencies.isResponsesApiWebSearchEnabled()
+    const webSearchRoute = await resolveWebSearchRoute(messagesPayload, {
+      webSearchModel,
+      responsesWebSearchEnabled,
+      resolveProviderConfig: googleHandlerDependencies.resolveProviderConfig,
+    })
+
+    if (webSearchRoute.kind === "strip") {
+      return c.json(
+        createGoogleErrorPayload(
+          400,
+          buildGoogleWebSearchUnavailableMessage(webSearchModel),
+        ),
+        400,
+      )
+    }
+
+    if (webSearchRoute.kind === "provider") {
+      const configuredWebSearchProvider =
+        await googleHandlerDependencies.resolveProviderConfig(
+          webSearchRoute.alias.provider,
+        )
+      const webSearchProviderConfig =
+        configuredWebSearchProvider
+        && resolveProviderConfigForModel(
+          configuredWebSearchProvider,
+          webSearchRoute.alias.model,
+        )
+      if (webSearchProviderConfig?.type === "google") {
+        const response = await handleNativeGoogleProviderPassthrough(c, {
+          model: webSearchRoute.alias.model,
+          payload: requestBody,
+          providerConfig: webSearchProviderConfig,
+          stream,
+          useSSE,
+        })
+        return withUpstreamResponseHeaders(
+          response,
+          webSearchRoute.alias.provider,
+          webSearchRoute.alias.model,
+        )
+      }
+      if (webSearchProviderConfig?.type === "openai-compatible") {
+        return c.json(
+          createGoogleErrorPayload(
+            400,
+            `Google Search is not supported by 'messageApiWebSearchModel' ('${webSearchModel}') because provider '${webSearchRoute.alias.provider}' uses type 'openai-compatible'.`,
+          ),
+          400,
+        )
+      }
+    }
+  }
+
+  const messagesResponse =
+    await googleHandlerDependencies.handleCompletionPayload(
+      c,
+      messagesPayload,
+      {
+        forwardStructuredOutput: true,
+        hasFallbackTargets: options.hasFallbackTargets,
+        skipClaudeAutoModel: true,
+        skipModelMapping: true,
+        usageEndpoint: "generate_content",
+      },
+    )
+
+  if (!messagesResponse.ok) {
+    return messagesResponse
+  }
+
+  const upstreamProvider =
+    messagesResponse.headers.get(UPSTREAM_PROVIDER_HEADER) ?? undefined
+  const upstreamModel =
+    messagesResponse.headers.get(UPSTREAM_MODEL_HEADER) ?? undefined
+  const attachHeaders = (response: Response): Response =>
+    upstreamProvider && upstreamModel ?
+      withUpstreamResponseHeaders(response, upstreamProvider, upstreamModel)
+    : response
+
+  const contentType = messagesResponse.headers.get("content-type") ?? ""
+  if (contentType.includes("text/event-stream")) {
+    if (!stream) {
+      clearStreamSSEHeaders(c)
+      await messagesResponse.body?.cancel()
+      throw new GoogleMessagesTranslationError(
+        "Messages API returned a stream for a non-streaming generateContent request",
+        502,
+      )
+    }
+    if (useSSE) {
+      return attachHeaders(
+        streamTranslatedGoogleSSE(c, messagesResponse, publicModel),
+      )
+    }
+    clearStreamSSEHeaders(c)
+    return attachHeaders(
+      await collectTranslatedGoogleJsonArray(c, messagesResponse, publicModel),
+    )
+  }
+
+  const body: unknown = await messagesResponse.json()
+  if (!isAnthropicResponse(body)) {
+    throw new GoogleMessagesTranslationError(
+      "Messages API returned an invalid response body",
+      502,
+    )
+  }
+
+  const googleResponse = translateAnthropicResponseToGoogle(body, publicModel, {
+    preserveAntigravityReasoning: isAntigravityUserAgent(
+      c.req.header("user-agent"),
+    ),
+  })
+  debugJson(logger, "Translated Google response:", googleResponse)
+
+  if (!stream) {
+    return attachHeaders(c.json(googleResponse))
+  }
+  if (useSSE) {
+    return attachHeaders(
+      streamSSE(c, async (sseStream) => {
+        await writeSSEIfConnected(sseStream, {
+          data: JSON.stringify(googleResponse),
+        })
+      }),
+    )
+  }
+  return attachHeaders(c.json([googleResponse]))
 }
 
 function buildGoogleWebSearchUnavailableMessage(

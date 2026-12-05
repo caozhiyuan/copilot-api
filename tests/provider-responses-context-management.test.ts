@@ -102,7 +102,7 @@ beforeEach(async () => {
     resolveProviderConfig
   providerResponsesHandlerDependencies.resolveProviderConfig =
     resolveProviderConfig
-  responsesHandlerDependencies.resolveMappedModel = (model) => model
+  responsesHandlerDependencies.resolveMappedModelTargets = (model) => [model]
   responsesUtilsDependencies.getModelResponsesApiCompactThreshold = () =>
     undefined
   responsesUtilsDependencies.isContextManagementEnabledForMessages = () => true

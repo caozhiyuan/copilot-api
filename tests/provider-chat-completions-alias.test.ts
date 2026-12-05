@@ -35,7 +35,7 @@ let restoreTokenUsageRecorder = () => {}
 await mock.module("~/lib/config", () => ({
   ...actualConfigModule,
   getProviderConfig: () => providerConfig,
-  resolveMappedModel: (model: string) => modelMappings[model] ?? model,
+  resolveMappedModelTargets: (model: string) => [modelMappings[model] ?? model],
 }))
 
 const { completionRoutes } = await import("~/routes/chat-completions/route")

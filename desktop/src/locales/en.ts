@@ -818,7 +818,7 @@ const en = {
   },
   advancedConfig: {
     modelMappingsDesc:
-      'Map a requested model name to a target model ID or provider/model alias. Shared across all interfaces.',
+      'Map a requested model name to a target model ID or provider/model alias (comma-separated for fallback order). Shared across all interfaces.',
     addMapping: 'Add mapping',
     mapCodex: 'Map Codex models',
     mapCopilot: 'Map GitHub Copilot review',

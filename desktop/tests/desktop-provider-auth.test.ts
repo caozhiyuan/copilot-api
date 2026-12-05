@@ -99,6 +99,32 @@ describe('desktop provider auth', () => {
     })
   })
 
+  test('splits multi-line API key input into apiKey and deduplicated apiKeys pool', () => {
+    let writtenProviderConfig: ProviderConfig | undefined
+
+    configureDesktopProvider(
+      {
+        apiKey: '  sk-primary \n\n sk-backup \r\n sk-primary \n env:DS_KEY ',
+        provider: 'deepseek',
+      },
+      {
+        getEnabledProviders: () => ['deepseek'],
+        getRawProviderConfig: () => null,
+        setProviderConfig(_name, provider) {
+          writtenProviderConfig = provider
+          return provider
+        },
+      },
+    )
+
+    expect(writtenProviderConfig?.apiKey).toBe('sk-primary')
+    expect(writtenProviderConfig?.apiKeys).toEqual([
+      'sk-primary',
+      'sk-backup',
+      'env:DS_KEY',
+    ])
+  })
+
   test('configures a custom provider with normalized fields and preserved model settings', () => {
     let writtenProviderName = ''
     let writtenProviderConfig: ProviderConfig | undefined

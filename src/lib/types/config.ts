@@ -68,12 +68,15 @@ export interface ModelConfig {
   reasoningField?: ModelReasoningField
 }
 
+export type ModelMappingTarget = string | Array<string>
+
 export interface ProviderConfig {
   type?: string
   enabled?: boolean
   baseUrl?: string
   modelsDevProviderId?: string
   apiKey?: string
+  apiKeys?: Array<string>
   authType?: ProviderAuthType
   accountId?: string
   pricingCurrency?: string
@@ -87,6 +90,7 @@ export interface ResolvedProviderConfig {
   baseUrl: string
   modelsDevProviderId?: string
   apiKey: string
+  apiKeys?: Array<string>
   authType: ProviderAuthType
   authTypeExplicit?: boolean
   pricingCurrency?: string
@@ -120,7 +124,7 @@ export interface AppConfig {
     adminApiKey?: string
   }
   providers?: Record<string, ProviderConfig>
-  modelMappings?: Record<string, string>
+  modelMappings?: Record<string, ModelMappingTarget>
   extraPrompts?: Record<string, string>
   smallModels?: SmallModelsConfig
   contextManagement?: ContextManagementConfig

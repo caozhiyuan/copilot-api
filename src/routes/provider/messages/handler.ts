@@ -83,6 +83,7 @@ export async function handleProviderMessagesForProvider(
     payload: AnthropicMessagesPayload
     provider: string
     forwardStructuredOutput?: boolean
+    hasFallbackTargets?: boolean
     omitTrailingThinkingSignature?: boolean
     usageEndpoint?: TokenUsageEndpoint
   },
@@ -91,6 +92,7 @@ export async function handleProviderMessagesForProvider(
     payload,
     provider,
     forwardStructuredOutput,
+    hasFallbackTargets,
     omitTrailingThinkingSignature,
     usageEndpoint,
   } = options
@@ -149,6 +151,7 @@ export async function handleProviderMessagesForProvider(
 
       return await handleOpenAIResponsesProviderMessages(c, {
         forwardStructuredOutput,
+        hasFallbackTargets,
         modelConfig,
         payload,
         provider,

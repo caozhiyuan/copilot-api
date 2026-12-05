@@ -22,6 +22,10 @@ import type { ChatCompletionsPayload } from "~/lib/types/chat-completions"
 import type { ResponsesPayload } from "~/lib/types/responses"
 import type { GoogleModelsResponse } from "~/lib/types/google"
 import { fetchUpstreamWithLifecycle } from "~/services/upstream-http"
+import {
+  executeWithProviderKeyFailover,
+  selectPreferredProviderConfig,
+} from "~/services/upstream-failover"
 import { recordNativeAlphaSearchUsage } from "~/lib/token-usage/alpha-search"
 
 const OPENCODE_GO_PROVIDER_NAME = "opencode-go"
@@ -228,26 +232,34 @@ export async function forwardProviderMessages(
   options: { clientSignal?: AbortSignal } = {},
 ): Promise<Response> {
   consola.log(`<-- model: ${payload.model}`)
-  const headers = buildProviderUpstreamHeaders(providerConfig, requestHeaders)
-  applyOpencodeSessionHeader(
-    providerConfig,
-    headers,
-    resolveOpencodeMessagesSession(),
-  )
+  const session = resolveOpencodeMessagesSession()
   const transportConfig = getUpstreamTransportConfig()
+  const url = resolveProviderEndpointUrl(providerConfig, "messages")
+  const body = JSON.stringify(payload)
   setPluginRequestActualModel(payload.model, providerConfig)
-  return await fetchUpstreamWithLifecycle(
-    resolveProviderEndpointUrl(providerConfig, "messages"),
-    {
-      method: "POST",
-      headers,
-      body: JSON.stringify(payload),
+  return await executeWithProviderKeyFailover(
+    providerConfig,
+    async (attemptConfig) => {
+      const headers = buildProviderUpstreamHeaders(
+        attemptConfig,
+        requestHeaders,
+      )
+      applyOpencodeSessionHeader(attemptConfig, headers, session)
+      return await fetchUpstreamWithLifecycle(
+        url,
+        {
+          method: "POST",
+          headers,
+          body,
+        },
+        {
+          clientSignal: options.clientSignal,
+          headersTimeoutMs: transportConfig.headersTimeoutMs,
+          streamInactivityTimeoutMs: transportConfig.streamInactivityTimeoutMs,
+        },
+      )
     },
-    {
-      clientSignal: options.clientSignal,
-      headersTimeoutMs: transportConfig.headersTimeoutMs,
-      streamInactivityTimeoutMs: transportConfig.streamInactivityTimeoutMs,
-    },
+    { clientSignal: options.clientSignal, sessionId: session },
   )
 }
 
@@ -258,26 +270,34 @@ export async function forwardProviderChatCompletions(
   options: { clientSignal?: AbortSignal } = {},
 ): Promise<Response> {
   consola.log(`<-- model: ${payload.model}`)
-  const headers = buildProviderUpstreamHeaders(providerConfig, requestHeaders)
-  applyOpencodeSessionHeader(
-    providerConfig,
-    headers,
-    payload.prompt_cache_key?.trim() || undefined,
-  )
+  const session = payload.prompt_cache_key?.trim() || undefined
   const transportConfig = getUpstreamTransportConfig()
+  const url = resolveProviderEndpointUrl(providerConfig, "chat/completions")
+  const body = JSON.stringify(payload)
   setPluginRequestActualModel(payload.model, providerConfig)
-  return await fetchUpstreamWithLifecycle(
-    resolveProviderEndpointUrl(providerConfig, "chat/completions"),
-    {
-      method: "POST",
-      headers,
-      body: JSON.stringify(payload),
+  return await executeWithProviderKeyFailover(
+    providerConfig,
+    async (attemptConfig) => {
+      const headers = buildProviderUpstreamHeaders(
+        attemptConfig,
+        requestHeaders,
+      )
+      applyOpencodeSessionHeader(attemptConfig, headers, session)
+      return await fetchUpstreamWithLifecycle(
+        url,
+        {
+          method: "POST",
+          headers,
+          body,
+        },
+        {
+          clientSignal: options.clientSignal,
+          headersTimeoutMs: transportConfig.headersTimeoutMs,
+          streamInactivityTimeoutMs: transportConfig.streamInactivityTimeoutMs,
+        },
+      )
     },
-    {
-      clientSignal: options.clientSignal,
-      headersTimeoutMs: transportConfig.headersTimeoutMs,
-      streamInactivityTimeoutMs: transportConfig.streamInactivityTimeoutMs,
-    },
+    { clientSignal: options.clientSignal, sessionId: session },
   )
 }
 
@@ -289,26 +309,34 @@ export async function forwardProviderResponses(
 ): Promise<Response> {
   consola.log(`<-- model: ${payload.model}`)
   const transportConfig = getUpstreamTransportConfig()
-  const headers = buildProviderUpstreamHeaders(providerConfig, requestHeaders)
-  applyOpencodeSessionHeader(
-    providerConfig,
-    headers,
-    payload.prompt_cache_key?.trim() || undefined,
-  )
-  await applyXaiGrokBuildHeaders(providerConfig, headers, payload)
+  const session = payload.prompt_cache_key?.trim() || undefined
+  const url = resolveProviderEndpointUrl(providerConfig, "responses")
+  const body = JSON.stringify(payload)
   setPluginRequestActualModel(payload.model, providerConfig)
-  return await fetchUpstreamWithLifecycle(
-    resolveProviderEndpointUrl(providerConfig, "responses"),
-    {
-      method: "POST",
-      headers,
-      body: JSON.stringify(payload),
+  return await executeWithProviderKeyFailover(
+    providerConfig,
+    async (attemptConfig) => {
+      const headers = buildProviderUpstreamHeaders(
+        attemptConfig,
+        requestHeaders,
+      )
+      applyOpencodeSessionHeader(attemptConfig, headers, session)
+      await applyXaiGrokBuildHeaders(attemptConfig, headers, payload)
+      return await fetchUpstreamWithLifecycle(
+        url,
+        {
+          method: "POST",
+          headers,
+          body,
+        },
+        {
+          headersTimeoutMs: transportConfig.headersTimeoutMs,
+          clientSignal: options.clientSignal,
+          streamInactivityTimeoutMs: transportConfig.streamInactivityTimeoutMs,
+        },
+      )
     },
-    {
-      headersTimeoutMs: transportConfig.headersTimeoutMs,
-      clientSignal: options.clientSignal,
-      streamInactivityTimeoutMs: transportConfig.streamInactivityTimeoutMs,
-    },
+    { clientSignal: options.clientSignal, sessionId: session },
   )
 }
 
@@ -318,14 +346,19 @@ export async function forwardProviderModels(
   providerConfig: ResolvedProviderConfig,
   requestHeaders: Headers,
 ): Promise<Response> {
-  if (providerConfig.type === "google") {
-    return await forwardGoogleModels(providerConfig, requestHeaders)
-  }
-  return await fetch(resolveProviderEndpointUrl(providerConfig, "models"), {
-    method: "GET",
-    headers: buildProviderUpstreamHeaders(providerConfig, requestHeaders),
-    signal: AbortSignal.timeout(PROVIDER_MODELS_TIMEOUT_MS),
-  })
+  return await executeWithProviderKeyFailover(
+    providerConfig,
+    async (attemptConfig) => {
+      if (attemptConfig.type === "google") {
+        return await forwardGoogleModels(attemptConfig, requestHeaders)
+      }
+      return await fetch(resolveProviderEndpointUrl(attemptConfig, "models"), {
+        method: "GET",
+        headers: buildProviderUpstreamHeaders(attemptConfig, requestHeaders),
+        signal: AbortSignal.timeout(PROVIDER_MODELS_TIMEOUT_MS),
+      })
+    },
+  )
 }
 
 async function forwardGoogleModels(
@@ -392,12 +425,6 @@ export async function forwardProviderAlphaSearch(
   request: Request,
   options: { clientSignal?: AbortSignal } = {},
 ): Promise<Response> {
-  const headers = buildProviderUpstreamHeaders(
-    supportsNativeDeepSeekAlphaSearch(providerConfig) ?
-      { ...providerConfig, authType: "authorization", type: "openai-responses" }
-    : providerConfig,
-    request.headers,
-  )
   const body = await request.arrayBuffer()
   const transportConfig = getUpstreamTransportConfig()
   const searchPayload: unknown = JSON.parse(new TextDecoder().decode(body))
@@ -412,18 +439,39 @@ export async function forwardProviderAlphaSearch(
     : "alpha-search"
   setPluginRequestActualModel(searchModel, providerConfig, "alpha_search")
 
-  const response = await fetchUpstreamWithLifecycle(
-    resolveProviderRequestUrl(providerConfig, request.url, "/v1/alpha/search"),
-    {
-      method: "POST",
-      headers,
-      body,
+  const upstreamUrl = resolveProviderRequestUrl(
+    providerConfig,
+    request.url,
+    "/v1/alpha/search",
+  )
+  const response = await executeWithProviderKeyFailover(
+    providerConfig,
+    async (attemptConfig) => {
+      const headers = buildProviderUpstreamHeaders(
+        supportsNativeDeepSeekAlphaSearch(attemptConfig) ?
+          {
+            ...attemptConfig,
+            authType: "authorization",
+            type: "openai-responses",
+          }
+        : attemptConfig,
+        request.headers,
+      )
+      return await fetchUpstreamWithLifecycle(
+        upstreamUrl,
+        {
+          method: "POST",
+          headers,
+          body,
+        },
+        {
+          clientSignal: options.clientSignal,
+          headersTimeoutMs: transportConfig.headersTimeoutMs,
+          streamInactivityTimeoutMs: transportConfig.streamInactivityTimeoutMs,
+        },
+      )
     },
-    {
-      clientSignal: options.clientSignal,
-      headersTimeoutMs: transportConfig.headersTimeoutMs,
-      streamInactivityTimeoutMs: transportConfig.streamInactivityTimeoutMs,
-    },
+    { clientSignal: options.clientSignal },
   )
   await recordNativeAlphaSearchUsage(response, {
     providerName: providerConfig.name,
@@ -440,7 +488,11 @@ export async function forwardProviderImages(
   request: Request,
   operation: "generations" | "edits",
 ): Promise<Response> {
-  const headers = buildProviderUpstreamHeaders(providerConfig, request.headers)
+  const selectedProvider = selectPreferredProviderConfig(providerConfig)
+  const headers = buildProviderUpstreamHeaders(
+    selectedProvider,
+    request.headers,
+  )
   const contentType = request.headers.get("content-type")
   if (contentType) {
     headers["content-type"] = contentType

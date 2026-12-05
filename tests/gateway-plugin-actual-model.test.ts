@@ -289,7 +289,9 @@ test("publishes the actual model before the upstream responds, including failed 
 
 test("the real Responses handler records the mapped and normalized target, preserving the request alias", async () => {
   const { app, plugins, actuals, ends } = await createApp()
-  responsesHandlerDependencies.resolveMappedModel = () => "mapped-model"
+  responsesHandlerDependencies.resolveMappedModelTargets = () => [
+    "mapped-model",
+  ]
   responsesHandlerDependencies.findEndpointModel = () => ({
     id: target,
     name: target,

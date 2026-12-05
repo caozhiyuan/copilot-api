@@ -178,7 +178,7 @@ beforeEach(async () => {
   responsesHandlerDependencies.findEndpointModel = (model) =>
     state.models?.data.find((candidate) => candidate.id === model)
   responsesHandlerDependencies.isResponsesApiWebSearchEnabled = () => true
-  responsesHandlerDependencies.resolveMappedModel = (model) => model
+  responsesHandlerDependencies.resolveMappedModelTargets = (model) => [model]
   responsesUtilsDependencies.getModelResponsesApiCompactThreshold = () =>
     undefined
   responsesUtilsDependencies.isContextManagementEnabledForMessages = () => true
@@ -522,8 +522,9 @@ describe("Responses reasoning context normalization", () => {
         object: "list",
         data: [endpointModel],
       } as typeof state.models
-      responsesHandlerDependencies.resolveMappedModel = (model) =>
-        model === scenario.requestedModel ? scenario.mappedModel : model
+      responsesHandlerDependencies.resolveMappedModelTargets = (model) => [
+        model === scenario.requestedModel ? scenario.mappedModel : model,
+      ]
       responsesHandlerDependencies.findEndpointModel = (model) =>
         model === scenario.mappedModel ?
           (endpointModel as NonNullable<typeof state.models>["data"][number])
@@ -648,8 +649,9 @@ describe("Codex task title model routing on Responses", () => {
 
   test("keeps request tools without remapping the configured small model", async () => {
     taskTitleDependencies.getSmallModelForProvider = () => "gpt-small"
-    responsesHandlerDependencies.resolveMappedModel = (model) =>
-      model === "gpt-small" ? "gpt-test" : model
+    responsesHandlerDependencies.resolveMappedModelTargets = (model) => [
+      model === "gpt-small" ? "gpt-test" : model,
+    ]
     const tools = [
       {
         type: "function",

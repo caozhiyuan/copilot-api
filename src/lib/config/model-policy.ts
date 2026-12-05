@@ -7,6 +7,9 @@ import {
   writeConfigToDisk,
 } from "./config-store"
 import { isGitHubCopilotAvailable } from "../providers/github-copilot-provider"
+import type { ModelMappingTarget } from "../types/config"
+
+export type { ModelMappingTarget } from "../types/config"
 
 const GPT_MODEL_PATTERN = /^gpt-(\d+)(?:\.(\d+))?/
 
@@ -82,47 +85,107 @@ export function getExtraPromptForModel(model: string): string {
   return isGpt53OrAbove(model) ? gpt5CommentaryPrompt : ""
 }
 
-export function getModelMappings(): Record<string, string> {
+function normalizeModelMappingTargets(value: unknown): Array<string> {
+  if (typeof value === "string") {
+    const trimmed = value.trim()
+    return trimmed ? [trimmed] : []
+  }
+  if (!Array.isArray(value)) {
+    return []
+  }
+
+  const targets: Array<string> = []
+  const seen = new Set<string>()
+  for (const item of value) {
+    if (typeof item !== "string") continue
+    const trimmed = item.trim()
+    if (!trimmed || seen.has(trimmed)) continue
+    seen.add(trimmed)
+    targets.push(trimmed)
+  }
+  return targets
+}
+
+function collapseModelMappingTargets(
+  targets: Array<string>,
+): ModelMappingTarget {
+  return targets.length === 1 ? targets[0] : targets
+}
+
+export function getModelMappings(): Record<string, ModelMappingTarget> {
   const config = getConfig()
   const modelMappings = config.modelMappings
   if (!modelMappings) {
     return { ...defaultConfig.modelMappings }
   }
 
-  const validMappings: Record<string, string> = {}
-  for (const [sourceModel, targetModel] of Object.entries(modelMappings)) {
-    if (
-      !sourceModel
-      || typeof targetModel !== "string"
-      || targetModel.length === 0
-    ) {
+  const validMappings: Record<string, ModelMappingTarget> = {}
+  for (const [sourceModel, targetValue] of Object.entries(modelMappings)) {
+    if (!sourceModel) {
       continue
     }
-    validMappings[sourceModel] = targetModel
+    const targets = normalizeModelMappingTargets(targetValue)
+    if (targets.length === 0) {
+      continue
+    }
+    validMappings[sourceModel] = collapseModelMappingTargets(targets)
   }
 
   return validMappings
 }
 
 function validateModelMappings(
-  modelMappings: Record<string, string>,
-): Record<string, string> {
-  const validatedMappings: Record<string, string> = {}
-  for (const [sourceModel, targetModel] of Object.entries(modelMappings)) {
-    if (!sourceModel || !targetModel) {
+  modelMappings: Record<string, ModelMappingTarget>,
+): Record<string, ModelMappingTarget> {
+  const validatedMappings: Record<string, ModelMappingTarget> = {}
+  for (const [sourceModel, targetValue] of Object.entries(modelMappings)) {
+    const source = sourceModel.trim()
+    if (!source) {
       throw new Error(
         "Each model mapping must use non-empty source and target values.",
       )
     }
-    validatedMappings[sourceModel] = targetModel
+
+    if (typeof targetValue === "string") {
+      const target = targetValue.trim()
+      if (!target) {
+        throw new Error(
+          "Each model mapping must use non-empty source and target values.",
+        )
+      }
+      validatedMappings[source] = target
+      continue
+    }
+
+    if (!Array.isArray(targetValue) || targetValue.length === 0) {
+      throw new Error(
+        "Each model mapping must use non-empty source and target values.",
+      )
+    }
+
+    const targets: Array<string> = []
+    const seen = new Set<string>()
+    for (const item of targetValue) {
+      const trimmed = typeof item === "string" ? item.trim() : ""
+      if (!trimmed) {
+        throw new Error(
+          "Each model mapping must use non-empty source and target values.",
+        )
+      }
+      if (!seen.has(trimmed)) {
+        seen.add(trimmed)
+        targets.push(trimmed)
+      }
+    }
+    validatedMappings[source] = collapseModelMappingTargets(targets)
   }
 
   return validatedMappings
 }
 
 export function setModelMappings(
-  modelMappings: Record<string, string>,
-): Record<string, string> {
+  modelMappings: Record<string, ModelMappingTarget>,
+): Record<string, ModelMappingTarget> {
   const nextConfig = {
     ...readEditableConfigFromDisk(),
     modelMappings: validateModelMappings(modelMappings),
@@ -133,8 +196,16 @@ export function setModelMappings(
   return getModelMappings()
 }
 
+export function resolveMappedModelTargets(model: string): Array<string> {
+  const mapped = getModelMappings()[model]
+  if (!mapped) {
+    return [model]
+  }
+  return Array.isArray(mapped) ? [...mapped] : [mapped]
+}
+
 export function resolveMappedModel(model: string): string {
-  return getModelMappings()[model] ?? model
+  return resolveMappedModelTargets(model)[0] ?? model
 }
 
 export function getSmallModel(): string {

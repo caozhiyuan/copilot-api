@@ -159,6 +159,8 @@ describe("network-exposed server policy", () => {
       [
         "X-API-Key-Usage-Isolated",
         "X-Gateway-Instance-Id",
+        "X-Upstream-Provider",
+        "X-Upstream-Model",
         "Retry-After",
         "X-RateLimit-Source",
         "X-RateLimit-Limit-Requests",

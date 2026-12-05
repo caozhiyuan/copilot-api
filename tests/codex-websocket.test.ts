@@ -25,8 +25,16 @@ class MockWebSocket {
   static readonly CLOSING = 2
   static readonly CLOSED = 3
   static autoComplete = true
+  static failOpen = false
   static instances: Array<MockWebSocket> = []
-  static responseError: { message: string; statusCode: number } | null = null
+  static responseError: {
+    code?: string
+    headers?: Record<string, string>
+    message: string
+    metadataHeaders?: Record<string, string>
+    preFrames?: Array<object>
+    statusCode: number
+  } | null = null
   static responseMetadataHeaders: Record<string, unknown> | null = null
   static responseFrames: Array<string> | null = null
 
@@ -46,6 +54,12 @@ class MockWebSocket {
     MockWebSocket.instances.push(this)
 
     originalSetTimeout(() => {
+      if (MockWebSocket.failOpen) {
+        this.readyState = MockWebSocket.CLOSED
+        this.emit("error", { message: "connect failed" })
+        this.emit("close", {})
+        return
+      }
       this.readyState = MockWebSocket.OPEN
       this.emit("open", {})
     }, 0)
@@ -91,17 +105,36 @@ class MockWebSocket {
     }
 
     const parsed = JSON.parse(latestSent) as { model: string }
-    if (MockWebSocket.responseError) {
+    const responseError = MockWebSocket.responseError
+    if (responseError) {
+      if (responseError.metadataHeaders) {
+        this.emit("message", {
+          data: JSON.stringify({
+            type: "codex.response.metadata",
+            headers: responseError.metadataHeaders,
+          }),
+        })
+      }
+      if (responseError.preFrames) {
+        for (const frame of responseError.preFrames) {
+          this.emit("message", {
+            data: JSON.stringify(frame),
+          })
+        }
+      }
       this.emit("message", {
         data: JSON.stringify({
-          error: { message: MockWebSocket.responseError.message },
-          status_code: MockWebSocket.responseError.statusCode,
+          error: {
+            code: responseError.code,
+            message: responseError.message,
+          },
+          ...(responseError.headers ? { headers: responseError.headers } : {}),
+          status_code: responseError.statusCode,
           type: "error",
         }),
       })
       return
     }
-
     if (MockWebSocket.responseMetadataHeaders) {
       this.emit("message", {
         data: JSON.stringify({
@@ -268,9 +301,14 @@ const mockFetchJsonResponse = (body: unknown): void => {
   )
 }
 
+const { UpstreamCooldownTracker } = await import(
+  "~/lib/providers/upstream-cooldown"
+)
+
 beforeEach(() => {
   globalThis.WebSocket = MockWebSocket as unknown as typeof globalThis.WebSocket
   MockWebSocket.autoComplete = true
+  MockWebSocket.failOpen = false
   MockWebSocket.instances = []
   MockWebSocket.responseError = null
   MockWebSocket.responseMetadataHeaders = null
@@ -722,6 +760,83 @@ test("Antigravity Gemini turns reuse Codex websockets by cascade ID", async () =
   }
 })
 
+test("Gemini SSE falls back when the primary Codex websocket returns an early 429", async () => {
+  const { getConfig } = await import("~/lib/config")
+  const config = getConfig()
+  const originalModelMappings = config.modelMappings
+  const originalGoogleResolver = googleHandlerDependencies.resolveProviderConfig
+  const originalMessagesResolver =
+    providerMessagesHandlerDependencies.resolveProviderConfig
+  const providers: Record<string, ResolvedProviderConfig> = {
+    codex: {
+      name: "codex",
+      type: "openai-responses",
+      baseUrl: "https://chatgpt.example/backend-api",
+      apiKey: "",
+      authType: "oauth2",
+    },
+    backup: {
+      name: "backup",
+      type: "anthropic",
+      baseUrl: "https://backup.example",
+      apiKey: "backup-key",
+      authType: "x-api-key",
+    },
+  }
+  const resolveProviderConfig = (name: string) =>
+    Promise.resolve(providers[name] ?? null)
+
+  try {
+    config.modelMappings = {
+      ...originalModelMappings,
+      "gemini-failover": ["codex/gpt-5.4", "backup/backup-model"],
+    }
+    googleHandlerDependencies.resolveProviderConfig = resolveProviderConfig
+    providerMessagesHandlerDependencies.resolveProviderConfig =
+      resolveProviderConfig
+    MockWebSocket.responseError = {
+      code: "rate_limit_exceeded",
+      message: "Codex rate limited",
+      statusCode: 429,
+    }
+    mockFetchJsonResponse({
+      id: "msg-backup",
+      type: "message",
+      role: "assistant",
+      model: "backup-model",
+      content: [{ type: "text", text: "answer from backup" }],
+      stop_reason: "end_turn",
+      stop_sequence: null,
+      usage: { input_tokens: 1, output_tokens: 1 },
+    })
+
+    const app = new Hono()
+    app.use(traceIdMiddleware)
+    app.route("/v1beta/models", googleRoutes)
+    const response = await app.request(
+      "/v1beta/models/gemini-failover:streamGenerateContent?alt=sse",
+      {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          contents: [{ role: "user", parts: [{ text: "hello" }] }],
+        }),
+      },
+    )
+
+    expect(response.status).toBe(200)
+    expect(await response.text()).toContain("answer from backup")
+    expect(response.headers.get("x-upstream-provider")).toBe("backup")
+    expect(MockWebSocket.instances).toHaveLength(1)
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+  } finally {
+    config.modelMappings = originalModelMappings
+    googleHandlerDependencies.resolveProviderConfig = originalGoogleResolver
+    providerMessagesHandlerDependencies.resolveProviderConfig =
+      originalMessagesResolver
+  }
+})
+
 test("provider Responses forwards Codex websocket metadata as HTTP headers", async () => {
   const originalResolveProviderConfig =
     providerResponsesHandlerDependencies.resolveProviderConfig
@@ -861,8 +976,8 @@ test("provider Responses handles a first Codex websocket error without metadata"
 test("Codex auto-review replays a Messages-backed model's compaction as text over websocket", async () => {
   const originalResolveProviderConfig =
     providerResponsesHandlerDependencies.resolveProviderConfig
-  const originalResolveMappedModel =
-    responsesHandlerDependencies.resolveMappedModel
+  const originalResolveMappedModelTargets =
+    responsesHandlerDependencies.resolveMappedModelTargets
   providerResponsesHandlerDependencies.resolveProviderConfig = () =>
     Promise.resolve({
       apiKey: "",
@@ -872,8 +987,9 @@ test("Codex auto-review replays a Messages-backed model's compaction as text ove
       name: "codex",
       type: "openai-responses",
     })
-  responsesHandlerDependencies.resolveMappedModel = (model) =>
-    model === "codex-auto-review" ? "codex/codex-auto-review" : model
+  responsesHandlerDependencies.resolveMappedModelTargets = (model) => [
+    model === "codex-auto-review" ? "codex/codex-auto-review" : model,
+  ]
   const summary =
     "The user approved reading src/main.ts. DeepSeek is inspecting the gateway."
   const review = { role: "developer", content: "Review the pending file read" }
@@ -929,7 +1045,8 @@ test("Codex auto-review replays a Messages-backed model's compaction as text ove
   } finally {
     providerResponsesHandlerDependencies.resolveProviderConfig =
       originalResolveProviderConfig
-    responsesHandlerDependencies.resolveMappedModel = originalResolveMappedModel
+    responsesHandlerDependencies.resolveMappedModelTargets =
+      originalResolveMappedModelTargets
   }
 })
 
@@ -1171,6 +1288,1190 @@ test("Codex websocket automatically continues a stable non-Codex user agent", as
     previous_response_id: "resp-1",
     input: [{ type: "message", role: "user", content: "hello" }],
   })
+})
+
+test("Codex auto WebSocket fallback uses the same selected credentials for HTTP", async () => {
+  MockWebSocket.failOpen = true
+  fetchMock.mockImplementationOnce((_input, init) => {
+    const headers = new Headers(init?.headers)
+    expect(headers.get("authorization")).toBe("Bearer codex-token")
+    expect(headers.get("chatgpt-account-id")).toBe("codex-account")
+    return Promise.resolve(
+      new Response(
+        'event: response.completed\ndata: {"type":"response.completed","response":{"id":"resp-http-fallback","object":"response","model":"gpt-5.4","output":[],"status":"completed"}}\n\n',
+        { headers: { "content-type": "text/event-stream" } },
+      ),
+    )
+  })
+
+  const stream = await forwardCodexResponses(
+    { input: "hello", model: "gpt-5.4", stream: true },
+    new Headers(),
+  )
+  state.codexAccessToken = "other-token"
+  state.codexAccountId = "other-account"
+
+  const chunks = await collectStreamChunks(stream as AsyncIterable<unknown>)
+  expect(chunks.some((chunk) => chunk.event === "response.completed")).toBe(
+    true,
+  )
+  expect(fetchMock).toHaveBeenCalledTimes(1)
+  expect(MockWebSocket.instances).toHaveLength(1)
+  expect(MockWebSocket.instances[0].init.headers?.["chatgpt-account-id"]).toBe(
+    "codex-account",
+  )
+})
+
+test("provider Responses route falls back from auto Codex WS to HTTP and preserves HTTP 400 status on fallback failure", async () => {
+  const originalResolveProviderConfig =
+    providerResponsesHandlerDependencies.resolveProviderConfig
+  providerResponsesHandlerDependencies.resolveProviderConfig = () =>
+    Promise.resolve({
+      apiKey: "codex-token",
+      authType: "oauth2",
+      baseUrl: "https://chatgpt.example/backend-api",
+      models: { "gpt-5.4": {} },
+      name: "codex",
+      type: "openai-responses",
+    })
+  MockWebSocket.failOpen = true
+
+  try {
+    const app = new Hono()
+    app.use(traceIdMiddleware)
+    app.route("/:provider/v1/responses", providerResponsesRoutes)
+
+    // 1. Single-account auto-WS open error falls back to HTTP SSE and succeeds
+    const sseBody =
+      'event: response.created\ndata: {"type":"response.created"}\n\n'
+      + 'event: response.completed\ndata: {"type":"response.completed","response":{"id":"resp-route-http","object":"response","model":"gpt-5.4","output":[],"status":"completed"}}\n\n'
+    fetchMock.mockImplementationOnce(() =>
+      Promise.resolve(
+        new Response(sseBody, {
+          status: 200,
+          headers: { "content-type": "text/event-stream" },
+        }),
+      ),
+    )
+
+    const okRes = await app.request("/codex/v1/responses", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ input: "hello", model: "gpt-5.4", stream: true }),
+    })
+    expect(okRes.status).toBe(200)
+    expect(await okRes.text()).toContain("resp-route-http")
+
+    // 2. When HTTP fallback returns 400, route preserves HTTP 400 and body (not 500 from WS open error)
+    fetchMock.mockImplementationOnce(() =>
+      Promise.resolve(
+        Response.json(
+          {
+            error: {
+              code: "invalid_prompt",
+              message: "Input is malformed",
+              type: "invalid_request_error",
+            },
+          },
+          { status: 400, headers: { "x-request-id": "req-400" } },
+        ),
+      ),
+    )
+
+    const errRes = await app.request("/codex/v1/responses", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ input: "bad", model: "gpt-5.4", stream: true }),
+    })
+    expect(errRes.status).toBe(400)
+    expect(errRes.headers.get("x-request-id")).toBe("req-400")
+    expect(await errRes.json()).toMatchObject({
+      error: { code: "invalid_prompt", message: "Input is malformed" },
+    })
+  } finally {
+    providerResponsesHandlerDependencies.resolveProviderConfig =
+      originalResolveProviderConfig
+  }
+})
+
+test("provider Responses returns Retry-After from Codex WS metadata on an early error", async () => {
+  const originalResolveProviderConfig =
+    providerResponsesHandlerDependencies.resolveProviderConfig
+  MockWebSocket.responseError = {
+    code: "rate_limit_exceeded",
+    message: "Too many requests",
+    metadataHeaders: { "retry-after": "90" },
+    statusCode: 429,
+  }
+  providerResponsesHandlerDependencies.resolveProviderConfig = () =>
+    Promise.resolve({
+      apiKey: "codex-token",
+      authType: "oauth2",
+      baseUrl: "https://chatgpt.example/backend-api",
+      models: { "gpt-5.4": {} },
+      name: "codex",
+      type: "openai-responses",
+    })
+
+  try {
+    const app = new Hono()
+    app.use(traceIdMiddleware)
+    app.route("/:provider/v1/responses", providerResponsesRoutes)
+
+    const response = await app.request("/codex/v1/responses", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ input: "hello", model: "gpt-5.4", stream: true }),
+    })
+
+    expect(response.status).toBe(429)
+    expect(response.headers.get("retry-after")).toBe("90")
+    expect(await response.json()).toMatchObject({
+      error: { code: "rate_limit_exceeded", message: "Too many requests" },
+    })
+  } finally {
+    providerResponsesHandlerDependencies.resolveProviderConfig =
+      originalResolveProviderConfig
+  }
+})
+
+test("early WebSocket 429 triggers modelMappings fallback on streaming and non-streaming Codex Messages and native Copilot streaming Responses", async () => {
+  const { messageRoutes } = await import("~/routes/messages/route")
+  const {
+    UPSTREAM_MODEL_HEADER,
+    UPSTREAM_PROVIDER_HEADER,
+    executeWithModelTargetFailover,
+  } = await import("~/services/upstream-failover")
+  const { handleCompletionPayload } = await import("~/routes/messages/handler")
+  const { handleResponses } = await import("~/routes/responses/handler")
+
+  const originalMessagesResolver =
+    providerMessagesHandlerDependencies.resolveProviderConfig
+  const originalResponsesResolver =
+    providerResponsesHandlerDependencies.resolveProviderConfig
+  const originalCreateCopilotResponses =
+    responsesHandlerDependencies.createResponses
+  const originalFindEndpointModel =
+    responsesHandlerDependencies.findEndpointModel
+
+  MockWebSocket.responseError = {
+    code: "rate_limit_exceeded",
+    headers: { "retry-after": "30" },
+    message: "Too many requests",
+    statusCode: 429,
+  }
+
+  const resolveTestProvider = (providerName: string) => {
+    if (providerName === "codex") {
+      return Promise.resolve({
+        apiKey: "codex-token",
+        authType: "oauth2" as const,
+        baseUrl: "https://chatgpt.example/backend-api",
+        models: { "gpt-5.4": {} },
+        name: "codex",
+        type: "openai-responses" as const,
+      })
+    }
+    if (providerName === "backup") {
+      return Promise.resolve({
+        apiKey: "sk-backup",
+        authType: "x-api-key" as const,
+        baseUrl: "https://backup.example",
+        models: {
+          "m-msg": { type: "anthropic" as const },
+          "m-resp": { type: "openai-responses" as const },
+        },
+        name: "backup",
+        type: "anthropic" as const,
+      })
+    }
+    return Promise.resolve(null)
+  }
+
+  providerMessagesHandlerDependencies.resolveProviderConfig =
+    resolveTestProvider
+  providerResponsesHandlerDependencies.resolveProviderConfig =
+    resolveTestProvider
+
+  fetchMock.mockImplementation((input: string | URL | Request) => {
+    const url =
+      typeof input === "string" ? input
+      : input instanceof URL ? input.toString()
+      : input.url
+    if (url.includes("/v1/messages")) {
+      return Promise.resolve(
+        Response.json({
+          id: "msg_backup",
+          type: "message",
+          role: "assistant",
+          model: "m-msg",
+          content: [{ type: "text", text: "from backup" }],
+          stop_reason: "end_turn",
+          stop_sequence: null,
+          usage: { input_tokens: 1, output_tokens: 1 },
+        }),
+      )
+    }
+    if (url.includes("/responses")) {
+      const sseBody =
+        'event: response.created\ndata: {"type":"response.created","response":{"id":"resp-backup","object":"response","model":"m-resp","output":[],"status":"in_progress"}}\n\n'
+        + 'event: response.completed\ndata: {"type":"response.completed","response":{"id":"resp-backup","object":"response","model":"m-resp","output":[],"status":"completed"}}\n\n'
+      return Promise.resolve(
+        new Response(sseBody, {
+          status: 200,
+          headers: { "content-type": "text/event-stream" },
+        }),
+      )
+    }
+    return Promise.resolve(new Response("unexpected", { status: 500 }))
+  })
+
+  try {
+    // 1. Streaming Codex-backed /v1/messages falls back to backup on early WS 429
+    const msgStreamTracker = new UpstreamCooldownTracker({
+      now: () => 6_000_000,
+    })
+    const msgApp = new Hono()
+    msgApp.use(traceIdMiddleware)
+    msgApp.post("/v1/messages", async (c) => {
+      const payload =
+        await c.req.json<Parameters<typeof handleCompletionPayload>[1]>()
+      const { response } = await executeWithModelTargetFailover({
+        requestedModel: payload.model,
+        targets: ["codex/gpt-5.4", "backup/m-msg"],
+        tracker: msgStreamTracker,
+        execute: (targetModel) =>
+          handleCompletionPayload(
+            c,
+            { ...structuredClone(payload), model: targetModel },
+            { hasFallbackTargets: true, skipModelMapping: true },
+          ),
+      })
+      return response
+    })
+    msgApp.route("/unused", messageRoutes)
+
+    const streamMsgRes = await msgApp.request("/v1/messages", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        model: "smart-msg",
+        max_tokens: 16,
+        stream: true,
+        messages: [{ role: "user", content: "hi" }],
+      }),
+    })
+    expect(streamMsgRes.status).toBe(200)
+    expect(streamMsgRes.headers.get(UPSTREAM_PROVIDER_HEADER)).toBe("backup")
+    expect(streamMsgRes.headers.get(UPSTREAM_MODEL_HEADER)).toBe("m-msg")
+    expect(
+      msgStreamTracker.getCooldownRemainingMs(
+        "route:smart-msg",
+        "codex/gpt-5.4",
+      ),
+    ).toBe(30_000)
+
+    // 2. Non-streaming Codex-backed /v1/messages falls back to backup on early WS 429
+    const msgJsonTracker = new UpstreamCooldownTracker({
+      now: () => 6_100_000,
+    })
+    const msgJsonApp = new Hono()
+    msgJsonApp.use(traceIdMiddleware)
+    msgJsonApp.post("/v1/messages", async (c) => {
+      const payload =
+        await c.req.json<Parameters<typeof handleCompletionPayload>[1]>()
+      const { response } = await executeWithModelTargetFailover({
+        requestedModel: payload.model,
+        targets: ["codex/gpt-5.4", "backup/m-msg"],
+        tracker: msgJsonTracker,
+        execute: (targetModel) =>
+          handleCompletionPayload(
+            c,
+            { ...structuredClone(payload), model: targetModel },
+            { hasFallbackTargets: true, skipModelMapping: true },
+          ),
+      })
+      return response
+    })
+
+    const jsonMsgRes = await msgJsonApp.request("/v1/messages", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        model: "smart-msg-json",
+        max_tokens: 16,
+        stream: false,
+        messages: [{ role: "user", content: "hi" }],
+      }),
+    })
+    expect(jsonMsgRes.status).toBe(200)
+    expect(jsonMsgRes.headers.get(UPSTREAM_PROVIDER_HEADER)).toBe("backup")
+    expect(jsonMsgRes.headers.get(UPSTREAM_MODEL_HEADER)).toBe("m-msg")
+    expect(
+      msgJsonTracker.getCooldownRemainingMs(
+        "route:smart-msg-json",
+        "codex/gpt-5.4",
+      ),
+    ).toBe(30_000)
+
+    // 3. Native Copilot streaming /v1/responses falls back to backup on early WS 429
+    responsesHandlerDependencies.findEndpointModel = () => ({
+      capabilities: {
+        family: "gpt",
+        limits: {},
+        object: "model_capabilities",
+        supports: {},
+        tokenizer: "o200k_base",
+        type: "chat",
+      },
+      id: "gpt-5.4",
+      model_picker_enabled: true,
+      name: "GPT-5.4",
+      object: "model",
+      preview: false,
+      supported_endpoints: ["/responses", "ws:/responses"],
+      vendor: "openai",
+      version: "1",
+    })
+    responsesHandlerDependencies.createResponses = () =>
+      Promise.resolve(
+        (async function* () {
+          await Promise.resolve()
+          yield {
+            event: "error",
+            data: JSON.stringify({
+              type: "error",
+              code: "rate_limit_exceeded",
+              message: "Copilot rate limited",
+              param: null,
+              sequence_number: 0,
+              status_code: 429,
+              headers: { "retry-after": "45" },
+              error: {
+                code: "rate_limit_exceeded",
+                message: "Copilot rate limited",
+              },
+            }),
+          }
+        })(),
+      )
+
+    const { upstreamCooldownTracker: globalTracker } = await import(
+      "~/lib/providers/upstream-cooldown"
+    )
+    globalTracker.clear()
+    const respApp = new Hono()
+    respApp.use(traceIdMiddleware)
+    respApp.post("/v1/responses", async (c) => {
+      const originalResolveTargets =
+        responsesHandlerDependencies.resolveMappedModelTargets
+      responsesHandlerDependencies.resolveMappedModelTargets = () => [
+        "gpt-5.4",
+        "backup/m-resp",
+      ]
+      try {
+        return await handleResponses(c)
+      } finally {
+        responsesHandlerDependencies.resolveMappedModelTargets =
+          originalResolveTargets
+      }
+    })
+
+    const copilotFallbackRes = await respApp.request("/v1/responses", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        model: "smart-resp",
+        input: "hi",
+        stream: true,
+      }),
+    })
+    expect(copilotFallbackRes.status).toBe(200)
+    expect(copilotFallbackRes.headers.get(UPSTREAM_PROVIDER_HEADER)).toBe(
+      "backup",
+    )
+    expect(copilotFallbackRes.headers.get(UPSTREAM_MODEL_HEADER)).toBe("m-resp")
+    expect(await copilotFallbackRes.text()).toContain("resp-backup")
+    expect(
+      globalTracker.getCooldownRemainingMs("route:smart-resp", "gpt-5.4"),
+    ).toBeGreaterThan(30_000)
+    globalTracker.clear()
+  } finally {
+    providerMessagesHandlerDependencies.resolveProviderConfig =
+      originalMessagesResolver
+    providerResponsesHandlerDependencies.resolveProviderConfig =
+      originalResponsesResolver
+    responsesHandlerDependencies.createResponses =
+      originalCreateCopilotResponses
+    responsesHandlerDependencies.findEndpointModel = originalFindEndpointModel
+  }
+})
+
+test("codex.rate_limits before WebSocket 429 still triggers model fallback on Responses and Messages", async () => {
+  const {
+    UPSTREAM_MODEL_HEADER,
+    UPSTREAM_PROVIDER_HEADER,
+    executeWithModelTargetFailover,
+  } = await import("~/services/upstream-failover")
+  const { handleCompletionPayload } = await import("~/routes/messages/handler")
+  const { handleResponses } = await import("~/routes/responses/handler")
+  const { upstreamCooldownTracker: globalTracker } = await import(
+    "~/lib/providers/upstream-cooldown"
+  )
+
+  const originalMessagesResolver =
+    providerMessagesHandlerDependencies.resolveProviderConfig
+  const originalResponsesResolver =
+    providerResponsesHandlerDependencies.resolveProviderConfig
+  const originalResolveTargets =
+    responsesHandlerDependencies.resolveMappedModelTargets
+
+  const resolveTestProvider = (providerName: string) => {
+    if (providerName === "codex") {
+      return Promise.resolve({
+        apiKey: "codex-token",
+        authType: "oauth2" as const,
+        baseUrl: "https://chatgpt.example/backend-api",
+        models: { "gpt-5.4": {} },
+        name: "codex",
+        type: "openai-responses" as const,
+      })
+    }
+    if (providerName === "backup") {
+      return Promise.resolve({
+        apiKey: "sk-backup",
+        authType: "x-api-key" as const,
+        baseUrl: "https://backup.example",
+        models: {
+          "m-msg": { type: "anthropic" as const },
+          "m-resp": { type: "openai-responses" as const },
+        },
+        name: "backup",
+        type: "anthropic" as const,
+      })
+    }
+    return Promise.resolve(null)
+  }
+
+  providerMessagesHandlerDependencies.resolveProviderConfig =
+    resolveTestProvider
+  providerResponsesHandlerDependencies.resolveProviderConfig =
+    resolveTestProvider
+
+  fetchMock.mockImplementation((input: string | URL | Request) => {
+    const url =
+      typeof input === "string" ? input
+      : input instanceof URL ? input.toString()
+      : input.url
+    if (url.includes("/v1/messages")) {
+      return Promise.resolve(
+        Response.json({
+          id: "msg_backup_rate_limits",
+          type: "message",
+          role: "assistant",
+          model: "m-msg",
+          content: [{ type: "text", text: "from backup after rate_limits" }],
+          stop_reason: "end_turn",
+          stop_sequence: null,
+          usage: { input_tokens: 1, output_tokens: 1 },
+        }),
+      )
+    }
+    if (url.includes("/responses")) {
+      const sseBody =
+        'event: response.created\ndata: {"type":"response.created","response":{"id":"resp-backup-rate-limits","object":"response","model":"m-resp","output":[],"status":"in_progress"}}\n\n'
+        + 'event: response.completed\ndata: {"type":"response.completed","response":{"id":"resp-backup-rate-limits","object":"response","model":"m-resp","output":[],"status":"completed"}}\n\n'
+      return Promise.resolve(
+        new Response(sseBody, {
+          status: 200,
+          headers: { "content-type": "text/event-stream" },
+        }),
+      )
+    }
+    return Promise.resolve(new Response("unexpected", { status: 500 }))
+  })
+
+  const rateLimitsFrame = {
+    type: "codex.rate_limits",
+    plan_type: "plus",
+    rate_limits: {
+      allowed: false,
+      limit_reached: true,
+      primary: {
+        used_percent: 100,
+        window_minutes: 300,
+        reset_after_seconds: 120,
+        reset_at: 1_900_000_000,
+      },
+    },
+  }
+
+  try {
+    // 1. The Responses route tries the backup model after the early 429.
+    globalTracker.clear()
+    MockWebSocket.responseError = {
+      code: "rate_limit_exceeded",
+      message: "Usage limit reached",
+      metadataHeaders: {
+        "retry-after": "40",
+        "x-codex-turn-state": "failed-turn",
+      },
+      preFrames: [rateLimitsFrame],
+      statusCode: 429,
+    }
+
+    responsesHandlerDependencies.resolveMappedModelTargets = () => [
+      "codex/gpt-5.4",
+      "backup/m-resp",
+    ]
+    const respApp = new Hono()
+    respApp.use(traceIdMiddleware)
+    respApp.post("/v1/responses", (c) => handleResponses(c))
+
+    const respFallbackRes = await respApp.request("/v1/responses", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        model: "smart-codex-resp",
+        input: "hello",
+        stream: true,
+      }),
+    })
+    expect(respFallbackRes.status).toBe(200)
+    expect(respFallbackRes.headers.get(UPSTREAM_PROVIDER_HEADER)).toBe("backup")
+    expect(respFallbackRes.headers.get(UPSTREAM_MODEL_HEADER)).toBe("m-resp")
+    expect(respFallbackRes.headers.get("retry-after")).toBeNull()
+    expect(respFallbackRes.headers.get("x-codex-turn-state")).toBeNull()
+    expect(await respFallbackRes.text()).toContain("resp-backup-rate-limits")
+    expect(
+      globalTracker.getCooldownRemainingMs(
+        "route:smart-codex-resp",
+        "codex/gpt-5.4",
+      ),
+    ).toBeGreaterThan(30_000)
+
+    // 2. Streaming Messages tries the backup model after the early 429.
+    const msgTracker = new UpstreamCooldownTracker({ now: () => 7_100_000 })
+    const msgApp = new Hono()
+    msgApp.use(traceIdMiddleware)
+    msgApp.post("/v1/messages", async (c) => {
+      const payload =
+        await c.req.json<Parameters<typeof handleCompletionPayload>[1]>()
+      const { response } = await executeWithModelTargetFailover({
+        requestedModel: payload.model,
+        targets: ["codex/gpt-5.4", "backup/m-msg"],
+        tracker: msgTracker,
+        execute: (targetModel) =>
+          handleCompletionPayload(
+            c,
+            { ...structuredClone(payload), model: targetModel },
+            { hasFallbackTargets: true, skipModelMapping: true },
+          ),
+      })
+      return response
+    })
+
+    const msgFallbackRes = await msgApp.request("/v1/messages", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        model: "smart-codex-msg",
+        max_tokens: 16,
+        stream: true,
+        messages: [{ role: "user", content: "hello" }],
+      }),
+    })
+    expect(msgFallbackRes.status).toBe(200)
+    expect(msgFallbackRes.headers.get(UPSTREAM_PROVIDER_HEADER)).toBe("backup")
+    expect(msgFallbackRes.headers.get(UPSTREAM_MODEL_HEADER)).toBe("m-msg")
+    expect(await msgFallbackRes.text()).toContain(
+      "from backup after rate_limits",
+    )
+    expect(
+      msgTracker.getCooldownRemainingMs(
+        "route:smart-codex-msg",
+        "codex/gpt-5.4",
+      ),
+    ).toBe(40_000)
+
+    // 3. A rate limit frame can precede a successful Codex Messages stream.
+    MockWebSocket.instances = []
+    MockWebSocket.responseError = null
+    MockWebSocket.responseFrames = [
+      JSON.stringify(rateLimitsFrame),
+      JSON.stringify({
+        type: "response.created",
+        sequence_number: 0,
+        response: {
+          ...createResponsesResult("gpt-5.4", "resp-codex-msg-ok"),
+          status: "in_progress",
+        },
+      }),
+      JSON.stringify({
+        type: "response.completed",
+        sequence_number: 1,
+        response: createResponsesResult("gpt-5.4", "resp-codex-msg-ok"),
+      }),
+    ]
+    const msgOkTracker = new UpstreamCooldownTracker({ now: () => 7_200_000 })
+    const msgOkApp = new Hono()
+    msgOkApp.use(traceIdMiddleware)
+    msgOkApp.post("/v1/messages", async (c) => {
+      const payload =
+        await c.req.json<Parameters<typeof handleCompletionPayload>[1]>()
+      const { response } = await executeWithModelTargetFailover({
+        requestedModel: payload.model,
+        targets: ["codex/gpt-5.4", "backup/m-msg"],
+        tracker: msgOkTracker,
+        execute: (targetModel) =>
+          handleCompletionPayload(
+            c,
+            { ...structuredClone(payload), model: targetModel },
+            { hasFallbackTargets: true, skipModelMapping: true },
+          ),
+      })
+      return response
+    })
+
+    const msgOkRes = await msgOkApp.request("/v1/messages", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        model: "smart-codex-msg-ok",
+        max_tokens: 16,
+        stream: true,
+        messages: [{ role: "user", content: "hello" }],
+      }),
+    })
+    expect(msgOkRes.status).toBe(200)
+    expect(msgOkRes.headers.get(UPSTREAM_PROVIDER_HEADER)).toBe("codex")
+    expect(msgOkRes.headers.get(UPSTREAM_MODEL_HEADER)).toBe("gpt-5.4")
+    const msgOkBody = await msgOkRes.text()
+    expect(msgOkBody).toContain("message_start")
+    expect(msgOkBody).toContain("message_stop")
+
+    // 4. A successful Copilot stream replays its ping and informational frames.
+    const originalCreateCopilotResponses =
+      responsesHandlerDependencies.createResponses
+    const originalFindEndpointModel =
+      responsesHandlerDependencies.findEndpointModel
+    try {
+      responsesHandlerDependencies.findEndpointModel = () => ({
+        capabilities: {
+          family: "gpt",
+          limits: {},
+          object: "model_capabilities",
+          supports: {},
+          tokenizer: "o200k_base",
+          type: "chat",
+        },
+        id: "gpt-5.4",
+        model_picker_enabled: true,
+        name: "GPT-5.4",
+        object: "model",
+        preview: false,
+        supported_endpoints: ["/responses", "ws:/responses"],
+        vendor: "openai",
+        version: "1",
+      })
+      responsesHandlerDependencies.createResponses = () =>
+        Promise.resolve(
+          (async function* () {
+            await Promise.resolve()
+            yield { event: "ping", data: "" }
+            yield {
+              event: "codex.rate_limits",
+              data: JSON.stringify(rateLimitsFrame),
+            }
+            yield {
+              event: "response.created",
+              data: JSON.stringify({
+                type: "response.created",
+                response: {
+                  id: "resp-copilot-ws-ok",
+                  object: "response",
+                  model: "gpt-5.4",
+                  output: [],
+                  status: "in_progress",
+                },
+              }),
+            }
+            yield {
+              event: "response.completed",
+              data: JSON.stringify({
+                type: "response.completed",
+                response: {
+                  id: "resp-copilot-ws-ok",
+                  object: "response",
+                  model: "gpt-5.4",
+                  output: [],
+                  status: "completed",
+                },
+              }),
+            }
+          })(),
+        )
+      responsesHandlerDependencies.resolveMappedModelTargets = () => [
+        "gpt-5.4",
+        "backup/m-resp",
+      ]
+
+      const copilotOkRes = await respApp.request("/v1/responses", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          model: "smart-copilot-ws-ok",
+          input: "hello",
+          stream: true,
+        }),
+      })
+      expect(copilotOkRes.status).toBe(200)
+      expect(copilotOkRes.headers.get(UPSTREAM_PROVIDER_HEADER)).toBe(
+        "github-copilot",
+      )
+      const copilotOkBody = await copilotOkRes.text()
+      expect(copilotOkBody).toContain("event: ping")
+      expect(copilotOkBody).toContain("resp-copilot-ws-ok")
+    } finally {
+      responsesHandlerDependencies.createResponses =
+        originalCreateCopilotResponses
+      responsesHandlerDependencies.findEndpointModel = originalFindEndpointModel
+    }
+    globalTracker.clear()
+  } finally {
+    MockWebSocket.responseFrames = null
+    providerMessagesHandlerDependencies.resolveProviderConfig =
+      originalMessagesResolver
+    providerResponsesHandlerDependencies.resolveProviderConfig =
+      originalResponsesResolver
+    responsesHandlerDependencies.resolveMappedModelTargets =
+      originalResolveTargets
+  }
+})
+
+test("plain HTTP streams and single-target streams flush HTTP 200 headers and ping heartbeats immediately without waiting for content events", async () => {
+  const { handleCompletionPayload } = await import("~/routes/messages/handler")
+  const { handleResponses } = await import("~/routes/responses/handler")
+  const { executeWithModelTargetFailover } = await import(
+    "~/services/upstream-failover"
+  )
+
+  const originalMessagesResolver =
+    providerMessagesHandlerDependencies.resolveProviderConfig
+  const originalCreateCopilotResponses =
+    responsesHandlerDependencies.createResponses
+  const originalFindEndpointModel =
+    responsesHandlerDependencies.findEndpointModel
+  const originalResolveTargets =
+    responsesHandlerDependencies.resolveMappedModelTargets
+
+  const readUntilContains = async (
+    reader: { read(): Promise<{ done: boolean; value?: Uint8Array }> },
+    needle: string,
+  ): Promise<string> => {
+    const decoder = new TextDecoder()
+    let text = ""
+    while (!text.includes(needle)) {
+      const next = await Promise.race([
+        reader.read(),
+        new Promise<never>((_, reject) => {
+          originalSetTimeout(() => {
+            reject(
+              new Error(`Timed out waiting for "${needle}" (got: ${text})`),
+            )
+          }, 500)
+        }),
+      ])
+      if (next.done) {
+        break
+      }
+      text += decoder.decode(next.value, { stream: true })
+    }
+    return text
+  }
+
+  try {
+    // 1. Plain HTTP /v1/responses (even with fallback targets) responds immediately and forwards ping before content
+    let releaseCopilotContent: (() => void) | undefined
+    const copilotContentGate = new Promise<void>((resolve) => {
+      releaseCopilotContent = resolve
+    })
+    responsesHandlerDependencies.findEndpointModel = () => ({
+      capabilities: {
+        family: "gpt",
+        limits: {},
+        object: "model_capabilities",
+        supports: {},
+        tokenizer: "o200k_base",
+        type: "chat",
+      },
+      id: "gpt-5.4",
+      model_picker_enabled: true,
+      name: "GPT-5.4",
+      object: "model",
+      preview: false,
+      supported_endpoints: ["/responses"],
+      vendor: "openai",
+      version: "1",
+    })
+    responsesHandlerDependencies.createResponses = () =>
+      Promise.resolve(
+        (async function* () {
+          yield { event: "ping", data: "" }
+          await copilotContentGate
+          yield {
+            event: "response.created",
+            data: JSON.stringify({
+              type: "response.created",
+              response: {
+                id: "resp-http-immediate",
+                object: "response",
+                model: "gpt-5.4",
+                output: [],
+                status: "in_progress",
+              },
+            }),
+          }
+          yield {
+            event: "response.completed",
+            data: JSON.stringify({
+              type: "response.completed",
+              response: {
+                id: "resp-http-immediate",
+                object: "response",
+                model: "gpt-5.4",
+                output: [],
+                status: "completed",
+              },
+            }),
+          }
+        })(),
+      )
+    responsesHandlerDependencies.resolveMappedModelTargets = () => [
+      "gpt-5.4",
+      "backup/m-resp",
+    ]
+
+    const respApp = new Hono()
+    respApp.use(traceIdMiddleware)
+    respApp.post("/v1/responses", (c) => handleResponses(c))
+
+    const httpResp = await Promise.race([
+      respApp.request("/v1/responses", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          model: "smart-http-resp",
+          input: "hello",
+          stream: true,
+        }),
+      }),
+      new Promise<never>((_, reject) => {
+        originalSetTimeout(() => {
+          reject(
+            new Error("HTTP /v1/responses headers blocked waiting for content"),
+          )
+        }, 500)
+      }),
+    ])
+    expect(httpResp.status).toBe(200)
+    expect(httpResp.headers.get("content-type")).toContain("text/event-stream")
+    const httpRespReader = httpResp.body!.getReader()
+    const pingBeforeContent = await readUntilContains(
+      httpRespReader,
+      "event: ping",
+    )
+    expect(pingBeforeContent).toContain("event: ping")
+    expect(pingBeforeContent).not.toContain("response.created")
+    releaseCopilotContent?.()
+    const restCopilot = await readUntilContains(
+      httpRespReader,
+      "response.completed",
+    )
+    expect(restCopilot).toContain("resp-http-immediate")
+    httpRespReader.releaseLock()
+
+    // 2. Single-target Copilot WebSocket /v1/responses (no fallback targets) responds immediately before content
+    let releaseSingleWsContent: (() => void) | undefined
+    const singleWsContentGate = new Promise<void>((resolve) => {
+      releaseSingleWsContent = resolve
+    })
+    responsesHandlerDependencies.findEndpointModel = () => ({
+      capabilities: {
+        family: "gpt",
+        limits: {},
+        object: "model_capabilities",
+        supports: {},
+        tokenizer: "o200k_base",
+        type: "chat",
+      },
+      id: "gpt-5.4",
+      model_picker_enabled: true,
+      name: "GPT-5.4",
+      object: "model",
+      preview: false,
+      supported_endpoints: ["/responses", "ws:/responses"],
+      vendor: "openai",
+      version: "1",
+    })
+    responsesHandlerDependencies.resolveMappedModelTargets = () => ["gpt-5.4"]
+    responsesHandlerDependencies.createResponses = () =>
+      Promise.resolve(
+        (async function* () {
+          yield { event: "ping", data: "" }
+          await singleWsContentGate
+          yield {
+            event: "response.created",
+            data: JSON.stringify({
+              type: "response.created",
+              response: {
+                id: "resp-single-ws-immediate",
+                object: "response",
+                model: "gpt-5.4",
+                output: [],
+                status: "in_progress",
+              },
+            }),
+          }
+          yield {
+            event: "response.completed",
+            data: JSON.stringify({
+              type: "response.completed",
+              response: {
+                id: "resp-single-ws-immediate",
+                object: "response",
+                model: "gpt-5.4",
+                output: [],
+                status: "completed",
+              },
+            }),
+          }
+        })(),
+      )
+
+    const singleWsResp = await Promise.race([
+      respApp.request("/v1/responses", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          model: "gpt-5.4",
+          input: "hello",
+          stream: true,
+        }),
+      }),
+      new Promise<never>((_, reject) => {
+        originalSetTimeout(() => {
+          reject(
+            new Error(
+              "Single-target WS /v1/responses headers blocked waiting for content",
+            ),
+          )
+        }, 500)
+      }),
+    ])
+    expect(singleWsResp.status).toBe(200)
+    const singleWsRespReader = singleWsResp.body!.getReader()
+    const singleWsPing = await readUntilContains(
+      singleWsRespReader,
+      "event: ping",
+    )
+    expect(singleWsPing).toContain("event: ping")
+    expect(singleWsPing).not.toContain("response.created")
+    releaseSingleWsContent?.()
+    const restSingleWs = await readUntilContains(
+      singleWsRespReader,
+      "response.completed",
+    )
+    expect(restSingleWs).toContain("resp-single-ws-immediate")
+    singleWsRespReader.releaseLock()
+
+    // 3. Plain HTTP openai-responses provider on /v1/messages (even with fallback targets) responds immediately and forwards ping before content
+    const encoder = new TextEncoder()
+    let providerController: ReadableStreamDefaultController<Uint8Array> | null =
+      null
+    const providerSseStream = new ReadableStream<Uint8Array>({
+      start(controller) {
+        providerController = controller
+        controller.enqueue(
+          encoder.encode('event: ping\ndata: {"type":"ping"}\n\n'),
+        )
+      },
+    })
+    providerMessagesHandlerDependencies.resolveProviderConfig = (
+      providerName: string,
+    ) => {
+      if (providerName === "custom-resp") {
+        return Promise.resolve({
+          apiKey: "sk-custom",
+          authType: "x-api-key" as const,
+          baseUrl: "https://custom-resp.example/v1",
+          models: { "gpt-5.4": {} },
+          name: "custom-resp",
+          type: "openai-responses" as const,
+        })
+      }
+      return Promise.resolve(null)
+    }
+    fetchMock.mockImplementation(() =>
+      Promise.resolve(
+        new Response(providerSseStream, {
+          status: 200,
+          headers: { "content-type": "text/event-stream" },
+        }),
+      ),
+    )
+
+    const msgApp = new Hono()
+    msgApp.use(traceIdMiddleware)
+    msgApp.post("/v1/messages", async (c) => {
+      const payload =
+        await c.req.json<Parameters<typeof handleCompletionPayload>[1]>()
+      const { response } = await executeWithModelTargetFailover({
+        requestedModel: payload.model,
+        targets: ["custom-resp/gpt-5.4", "backup/m-msg"],
+        execute: (targetModel) =>
+          handleCompletionPayload(
+            c,
+            { ...structuredClone(payload), model: targetModel },
+            { hasFallbackTargets: true, skipModelMapping: true },
+          ),
+      })
+      return response
+    })
+
+    const httpMsgRes = await Promise.race([
+      msgApp.request("/v1/messages", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          model: "smart-http-msg",
+          max_tokens: 16,
+          stream: true,
+          messages: [{ role: "user", content: "hello" }],
+        }),
+      }),
+      new Promise<never>((_, reject) => {
+        originalSetTimeout(() => {
+          reject(
+            new Error("HTTP /v1/messages headers blocked waiting for content"),
+          )
+        }, 500)
+      }),
+    ])
+    expect(httpMsgRes.status).toBe(200)
+    expect(httpMsgRes.headers.get("content-type")).toContain(
+      "text/event-stream",
+    )
+    const httpMsgReader = httpMsgRes.body!.getReader()
+    const msgPingBeforeContent = await readUntilContains(
+      httpMsgReader,
+      "event: ping",
+    )
+    expect(msgPingBeforeContent).toContain("event: ping")
+    expect(msgPingBeforeContent).not.toContain("message_start")
+    providerController!.enqueue(
+      encoder.encode(
+        'event: response.created\ndata: {"type":"response.created","response":{"id":"resp-custom-http","object":"response","model":"gpt-5.4","output":[],"status":"in_progress"}}\n\n'
+          + 'event: response.completed\ndata: {"type":"response.completed","response":{"id":"resp-custom-http","object":"response","model":"gpt-5.4","output":[],"status":"completed"}}\n\n',
+      ),
+    )
+    providerController!.close()
+    const restMsg = await readUntilContains(httpMsgReader, "message_stop")
+    expect(restMsg).toContain("message_stop")
+    httpMsgReader.releaseLock()
+
+    // 4. Single-target Codex WebSocket /v1/messages (no fallback targets) responds with HTTP 200 headers immediately before WS emits content
+    MockWebSocket.autoComplete = false
+    MockWebSocket.instances = []
+    providerMessagesHandlerDependencies.resolveProviderConfig = (
+      providerName: string,
+    ) => {
+      if (providerName === "codex") {
+        return Promise.resolve({
+          apiKey: "codex-token",
+          authType: "oauth2" as const,
+          baseUrl: "https://chatgpt.example/backend-api",
+          models: { "gpt-5.4": {} },
+          name: "codex",
+          type: "openai-responses" as const,
+        })
+      }
+      return Promise.resolve(null)
+    }
+
+    const singleMsgApp = new Hono()
+    singleMsgApp.use(traceIdMiddleware)
+    singleMsgApp.post("/v1/messages", async (c) => {
+      const payload =
+        await c.req.json<Parameters<typeof handleCompletionPayload>[1]>()
+      return await handleCompletionPayload(c, payload, {
+        skipModelMapping: true,
+      })
+    })
+
+    const singleWsMsgRes = await Promise.race([
+      singleMsgApp.request("/v1/messages", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          model: "codex/gpt-5.4",
+          max_tokens: 16,
+          stream: true,
+          messages: [{ role: "user", content: "hello" }],
+        }),
+      }),
+      new Promise<never>((_, reject) => {
+        originalSetTimeout(() => {
+          reject(
+            new Error(
+              "Single-target Codex WS /v1/messages headers blocked waiting for content",
+            ),
+          )
+        }, 500)
+      }),
+    ])
+    expect(singleWsMsgRes.status).toBe(200)
+    expect(singleWsMsgRes.headers.get("content-type")).toContain(
+      "text/event-stream",
+    )
+    // Wait until WS sends the request frame, then emit response events.
+    const singleReader = singleWsMsgRes.body!.getReader()
+    const waitForWsSent = async () => {
+      for (let i = 0; i < 50; i++) {
+        if ((MockWebSocket.instances[0]?.sent.length ?? 0) > 0) {
+          return
+        }
+        await new Promise((resolve) => originalSetTimeout(resolve, 10))
+      }
+      throw new Error("Timed out waiting for Codex WebSocket send")
+    }
+    await waitForWsSent()
+    MockWebSocket.instances[0].emitMessage({
+      type: "response.created",
+      sequence_number: 0,
+      response: {
+        ...createResponsesResult("gpt-5.4", "resp-single-ws-msg"),
+        status: "in_progress",
+      },
+    })
+    MockWebSocket.instances[0].emitMessage({
+      type: "response.completed",
+      sequence_number: 1,
+      response: createResponsesResult("gpt-5.4", "resp-single-ws-msg"),
+    })
+    const singleBody = await readUntilContains(singleReader, "message_stop")
+    expect(singleBody).toContain("message_stop")
+    singleReader.releaseLock()
+  } finally {
+    MockWebSocket.autoComplete = true
+    providerMessagesHandlerDependencies.resolveProviderConfig =
+      originalMessagesResolver
+    responsesHandlerDependencies.createResponses =
+      originalCreateCopilotResponses
+    responsesHandlerDependencies.findEndpointModel = originalFindEndpointModel
+    responsesHandlerDependencies.resolveMappedModelTargets =
+      originalResolveTargets
+  }
 })
 
 const continuationOutput = [

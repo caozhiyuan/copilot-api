@@ -9,6 +9,7 @@ import {
   readGitHubTokenFromEnv,
 } from "~/lib/auth/credential-store"
 import { isGitHubCopilotEnabled } from "~/lib/providers/github-copilot-provider"
+import { upstreamCooldownTracker } from "~/lib/providers/upstream-cooldown"
 import { state } from "~/lib/state"
 import {
   invalidateCodexRuntime,
@@ -22,6 +23,7 @@ async function applyConfigReload(): Promise<void> {
   const previousConfig = getConfig()
   const wasCopilotEnabled = isGitHubCopilotEnabled(previousConfig)
   const config = reloadConfig()
+  upstreamCooldownTracker.clear()
   try {
     syncApiKeyRateLimitKeys(
       normalizeApiKeyRecords(config.auth?.apiKeyConfigs).map((key) => key.id),

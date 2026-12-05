@@ -7,6 +7,7 @@ import {
   parseProviderModelAlias,
   type ProviderModelAlias,
 } from "~/lib/catalog/provider-model"
+import { HTTPError } from "~/lib/http/http-error"
 import { state } from "~/lib/state"
 import { setupCodexToken } from "~/lib/auth/token"
 import { getXaiAccessToken } from "~/lib/auth/xai-token"
@@ -55,6 +56,32 @@ function isMissingCodexCredentialsError(error: unknown): boolean {
   )
 }
 
+function toCodexRefreshHttpError(error: unknown): HTTPError | null {
+  if (!(error instanceof Error)) return null
+
+  const match = /^Codex token refresh failed \((\d{3})\)/u.exec(error.message)
+  if (!match && !error.message.startsWith("Codex token refresh timed out")) {
+    return null
+  }
+  const upstreamStatus = match ? Number(match[1]) : 503
+  const status =
+    upstreamStatus === 400 ? 401
+    : upstreamStatus >= 400 && upstreamStatus <= 599 ? upstreamStatus
+    : 503
+  return new HTTPError(
+    error.message,
+    Response.json(
+      {
+        error: {
+          message: error.message,
+          type: status >= 500 ? "upstream_error" : "authentication_error",
+        },
+      },
+      { status },
+    ),
+  )
+}
+
 export async function resolveProviderConfig(
   providerName: string,
   getAzureAccessToken: () => Promise<string> = getDefaultAzureAccessToken,
@@ -76,7 +103,7 @@ export async function resolveProviderConfig(
       if (isMissingCodexCredentialsError(error)) {
         return null
       }
-      throw error
+      throw toCodexRefreshHttpError(error) ?? error
     }
 
     const providerConfig = getProviderConfig(normalizedProviderName)
