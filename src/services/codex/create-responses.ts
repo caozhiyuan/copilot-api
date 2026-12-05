@@ -34,11 +34,9 @@ import {
 import { CODEX_API_BASE_URL } from "~/services/codex/constants"
 import { createContinuableResponsesWebSocketStream } from "~/services/responses-websocket-continuation"
 import {
-  createResponsesErrorServerSentEventChunk,
   createResponsesSafeStream,
   decodeResponsesWebSocketChunk,
   encodePoolKeyPart,
-  getErrorMessage,
   getResponsesStreamTerminalDisposition,
 } from "~/services/responses-websocket-helpers"
 import { createResponsesHttpEventStream } from "~/services/responses-http"
@@ -363,20 +361,6 @@ async function forwardCodexResponsesOverHttp(
   return (await response.json()) as ResponsesResult
 }
 
-function isCodexWebSocketOpenError(chunk: ResponsesStreamChunk): boolean {
-  const event = readResponsesStreamEvent(chunk)
-  if (event?.type !== "error") return false
-
-  const message =
-    (typeof event.error?.message === "string" && event.error.message)
-    || (typeof event.message === "string" && event.message)
-    || ""
-  return (
-    message.startsWith(CODEX_WS_OPEN_ERROR_MESSAGE)
-    || message.startsWith("Responses websocket did not open within ")
-  )
-}
-
 export async function forwardCodexResponses(
   payload: ResponsesPayload,
   requestHeaders: Headers,
@@ -394,23 +378,11 @@ export async function forwardCodexResponses(
   const transport = resolveCodexResponsesTransport(options.transport)
 
   if (payload.stream && transport === "websocket") {
-    if (options.transport === "websocket") {
-      return forwardCodexResponsesOverWebSocket(
-        payload,
-        requestHeaders,
-        baseUrl,
-        forwarding,
-      )
-    }
-
-    return createResponsesSafeStream(
-      createCodexResponsesWebSocketWithHttpFallback(
-        payload,
-        requestHeaders,
-        baseUrl,
-        forwarding,
-      ),
-      { signal: options.clientSignal },
+    return forwardCodexResponsesOverWebSocket(
+      payload,
+      requestHeaders,
+      baseUrl,
+      forwarding,
     )
   }
 
@@ -634,10 +606,7 @@ function attachHeadersToErrorChunk(
   chunk: ResponsesStreamChunk,
   bufferedHeaders: Array<Headers>,
 ): ResponsesStreamChunk {
-  if (
-    bufferedHeaders.length === 0
-    || getCodexStreamChunkEventType(chunk) !== "error"
-  ) {
+  if (bufferedHeaders.length === 0) {
     return chunk
   }
   const parsed = readResponsesStreamEvent(chunk)
@@ -661,149 +630,6 @@ function attachHeadersToErrorChunk(
     ...chunk,
     data: JSON.stringify(updatedEvent),
     [decodedResponsesEvent]: updatedEvent,
-  }
-}
-
-interface ParsedHttpErrorBody {
-  error?: {
-    code?: unknown
-    message?: unknown
-    param?: unknown
-    type?: unknown
-  }
-  message?: unknown
-}
-
-async function createCodexHttpFallbackErrorChunk(
-  error: unknown,
-): Promise<ResponsesStreamChunk> {
-  const httpError =
-    error instanceof HTTPError ? error
-    : error instanceof TypeError && error.cause instanceof HTTPError ?
-      error.cause
-    : undefined
-  if (!httpError) {
-    return createResponsesErrorServerSentEventChunk(getErrorMessage(error))
-  }
-
-  const bodyText = await httpError.response.text().catch(() => "")
-  let parsedBody: ParsedHttpErrorBody | null = null
-  if (bodyText) {
-    try {
-      const raw: unknown = JSON.parse(bodyText)
-      if (typeof raw === "object" && raw !== null) {
-        parsedBody = raw as ParsedHttpErrorBody
-      }
-    } catch {
-      parsedBody = null
-    }
-  }
-  const nestedError = parsedBody?.error
-  const message =
-    (typeof nestedError?.message === "string" && nestedError.message)
-    || (typeof parsedBody?.message === "string" && parsedBody.message)
-    || bodyText
-    || httpError.message
-  const code = typeof nestedError?.code === "string" ? nestedError.code : null
-  const param =
-    typeof nestedError?.param === "string" ? nestedError.param : null
-  const type = typeof nestedError?.type === "string" ? nestedError.type : null
-  const headers = Object.fromEntries(httpError.response.headers)
-
-  const errorEvent: ResponseErrorEvent = {
-    code,
-    message,
-    param,
-    sequence_number: 0,
-    type: "error",
-    status_code: httpError.response.status,
-    ...(Object.keys(headers).length > 0 ? { headers } : {}),
-    ...(nestedError ?
-      {
-        error: {
-          code,
-          message,
-          ...(param !== null ? { param } : {}),
-          ...(type !== null ? { type } : {}),
-        },
-      }
-    : {}),
-  }
-  return {
-    event: "error",
-    data: JSON.stringify(errorEvent),
-    [decodedResponsesEvent]: errorEvent,
-  }
-}
-
-async function* createCodexResponsesWebSocketWithHttpFallback(
-  payload: ResponsesPayload,
-  requestHeaders: Headers,
-  baseUrl: string,
-  options: CodexForwardOptions,
-): ResponsesStream {
-  const bufferedHeaders: Array<Headers> = []
-  const wsStream = forwardCodexResponsesOverWebSocket(
-    payload,
-    requestHeaders,
-    baseUrl,
-    {
-      ...options,
-      onResponseHeaders: (headers) => {
-        bufferedHeaders.push(headers)
-      },
-    },
-  )
-
-  // The WebSocket stream drops buffered informational events on early errors.
-  let firstChunk = true
-  for await (const chunk of wsStream) {
-    if (firstChunk) {
-      firstChunk = false
-      if (getCodexStreamChunkEventType(chunk) === "error") {
-        if (
-          options.clientSignal?.aborted
-          || !isCodexWebSocketOpenError(chunk)
-        ) {
-          yield attachHeadersToErrorChunk(chunk, bufferedHeaders)
-          return
-        }
-
-        consola.warn(
-          "Codex websocket open failed, falling back to HTTP transport",
-        )
-        try {
-          const httpStream = await forwardCodexResponsesOverHttp(
-            normalizeCodexResponsesPayload(payload),
-            requestHeaders,
-            baseUrl,
-            options,
-          )
-          if (Symbol.asyncIterator in httpStream) {
-            yield* httpStream
-          }
-        } catch (error) {
-          if (
-            options.clientSignal?.aborted
-            || (error instanceof Error && error.name === "AbortError")
-          ) {
-            if (error instanceof HTTPError) {
-              void error.response.body?.cancel().catch(() => undefined)
-            }
-            return
-          }
-          yield await createCodexHttpFallbackErrorChunk(error)
-        }
-        return
-      }
-
-      for (const headers of bufferedHeaders) {
-        options.onResponseHeaders?.(headers)
-      }
-      bufferedHeaders.length = 0
-    }
-
-    yield chunk
   }
 }
 
@@ -859,13 +685,25 @@ const createCodexResponsesWebSocketStream = (
       ),
       clientSignal,
     ),
+    { signal: clientSignal },
   )
+}
+
+function flushBufferedHeaders(
+  bufferedHeaders: Array<Headers>,
+  onResponseHeaders?: (headers: Headers) => void,
+): void {
+  for (const headers of bufferedHeaders) {
+    onResponseHeaders?.(headers)
+  }
+  bufferedHeaders.length = 0
 }
 
 const filterCodexResponsesWebSocketMetadata = async function* (
   source: AsyncIterable<ResponsesStreamChunk>,
   onResponseHeaders?: (headers: Headers) => void,
 ): AsyncGenerator<ResponsesStreamChunk, void, unknown> {
+  const bufferedHeaders: Array<Headers> = []
   const pendingChunks: Array<ResponsesStreamChunk> = []
   let responseStarted = false
 
@@ -873,7 +711,7 @@ const filterCodexResponsesWebSocketMetadata = async function* (
     const metadataHeaders = getCodexResponseMetadataHeaders(chunk)
     if (metadataHeaders !== undefined) {
       if (!responseStarted) {
-        onResponseHeaders?.(metadataHeaders)
+        bufferedHeaders.push(metadataHeaders)
       }
       continue
     }
@@ -882,7 +720,7 @@ const filterCodexResponsesWebSocketMetadata = async function* (
       const eventType = getCodexStreamChunkEventType(chunk)
       if (eventType === "error") {
         pendingChunks.length = 0
-        yield chunk
+        yield attachHeadersToErrorChunk(chunk, bufferedHeaders)
         return
       }
       if (!eventType?.startsWith(RESPONSE_EVENT_PREFIX)) {
@@ -891,6 +729,7 @@ const filterCodexResponsesWebSocketMetadata = async function* (
       }
 
       responseStarted = true
+      flushBufferedHeaders(bufferedHeaders, onResponseHeaders)
       for (const pendingChunk of pendingChunks) {
         yield pendingChunk
       }
@@ -900,6 +739,9 @@ const filterCodexResponsesWebSocketMetadata = async function* (
     yield chunk
   }
 
+  if (pendingChunks.length > 0) {
+    flushBufferedHeaders(bufferedHeaders, onResponseHeaders)
+  }
   for (const pendingChunk of pendingChunks) {
     yield pendingChunk
   }

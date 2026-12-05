@@ -1290,107 +1290,148 @@ test("Codex websocket automatically continues a stable non-Codex user agent", as
   })
 })
 
-test("Codex auto WebSocket fallback uses the same selected credentials for HTTP", async () => {
+test("Codex WebSocket open error stays on WebSocket without falling back to HTTP", async () => {
   MockWebSocket.failOpen = true
-  fetchMock.mockImplementationOnce((_input, init) => {
-    const headers = new Headers(init?.headers)
-    expect(headers.get("authorization")).toBe("Bearer codex-token")
-    expect(headers.get("chatgpt-account-id")).toBe("codex-account")
-    return Promise.resolve(
-      new Response(
-        'event: response.completed\ndata: {"type":"response.completed","response":{"id":"resp-http-fallback","object":"response","model":"gpt-5.4","output":[],"status":"completed"}}\n\n',
-        { headers: { "content-type": "text/event-stream" } },
-      ),
-    )
-  })
 
   const stream = await forwardCodexResponses(
     { input: "hello", model: "gpt-5.4", stream: true },
     new Headers(),
   )
-  state.codexAccessToken = "other-token"
-  state.codexAccountId = "other-account"
 
   const chunks = await collectStreamChunks(stream as AsyncIterable<unknown>)
-  expect(chunks.some((chunk) => chunk.event === "response.completed")).toBe(
-    true,
+  expect(chunks).toHaveLength(1)
+  expect(chunks[0]?.event).toBe("error")
+  expect(chunks[0]?.data).toContain(
+    "Failed to create codex responses websocket",
   )
-  expect(fetchMock).toHaveBeenCalledTimes(1)
+  expect(fetchMock).toHaveBeenCalledTimes(0)
   expect(MockWebSocket.instances).toHaveLength(1)
   expect(MockWebSocket.instances[0].init.headers?.["chatgpt-account-id"]).toBe(
     "codex-account",
   )
 })
 
-test("provider Responses route falls back from auto Codex WS to HTTP and preserves HTTP 400 status on fallback failure", async () => {
-  const originalResolveProviderConfig =
+test("Codex WebSocket open error returns 500 on provider Responses route and fails over to backup on streaming Messages", async () => {
+  const {
+    UPSTREAM_MODEL_HEADER,
+    UPSTREAM_PROVIDER_HEADER,
+    executeWithModelTargetFailover,
+  } = await import("~/services/upstream-failover")
+  const { handleCompletionPayload } = await import("~/routes/messages/handler")
+
+  const originalResponsesResolver =
     providerResponsesHandlerDependencies.resolveProviderConfig
-  providerResponsesHandlerDependencies.resolveProviderConfig = () =>
-    Promise.resolve({
-      apiKey: "codex-token",
-      authType: "oauth2",
-      baseUrl: "https://chatgpt.example/backend-api",
-      models: { "gpt-5.4": {} },
-      name: "codex",
-      type: "openai-responses",
-    })
+  const originalMessagesResolver =
+    providerMessagesHandlerDependencies.resolveProviderConfig
+  const resolveTestProvider = (providerName: string) => {
+    if (providerName === "codex") {
+      return Promise.resolve({
+        apiKey: "codex-token",
+        authType: "oauth2" as const,
+        baseUrl: "https://chatgpt.example/backend-api",
+        models: { "gpt-5.4": {} },
+        name: "codex",
+        type: "openai-responses" as const,
+      })
+    }
+    if (providerName === "backup") {
+      return Promise.resolve({
+        apiKey: "sk-backup",
+        authType: "x-api-key" as const,
+        baseUrl: "https://backup.example",
+        models: { "m-msg": { type: "anthropic" as const } },
+        name: "backup",
+        type: "anthropic" as const,
+      })
+    }
+    return Promise.resolve(null)
+  }
+  providerResponsesHandlerDependencies.resolveProviderConfig =
+    resolveTestProvider
+  providerMessagesHandlerDependencies.resolveProviderConfig =
+    resolveTestProvider
   MockWebSocket.failOpen = true
 
   try {
-    const app = new Hono()
-    app.use(traceIdMiddleware)
-    app.route("/:provider/v1/responses", providerResponsesRoutes)
+    const respApp = new Hono()
+    respApp.use(traceIdMiddleware)
+    respApp.route("/:provider/v1/responses", providerResponsesRoutes)
 
-    // 1. Single-account auto-WS open error falls back to HTTP SSE and succeeds
-    const sseBody =
-      'event: response.created\ndata: {"type":"response.created"}\n\n'
-      + 'event: response.completed\ndata: {"type":"response.completed","response":{"id":"resp-route-http","object":"response","model":"gpt-5.4","output":[],"status":"completed"}}\n\n'
-    fetchMock.mockImplementationOnce(() =>
-      Promise.resolve(
-        new Response(sseBody, {
-          status: 200,
-          headers: { "content-type": "text/event-stream" },
-        }),
-      ),
-    )
-
-    const okRes = await app.request("/codex/v1/responses", {
+    const errRes = await respApp.request("/codex/v1/responses", {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ input: "hello", model: "gpt-5.4", stream: true }),
     })
-    expect(okRes.status).toBe(200)
-    expect(await okRes.text()).toContain("resp-route-http")
-
-    // 2. When HTTP fallback returns 400, route preserves HTTP 400 and body (not 500 from WS open error)
-    fetchMock.mockImplementationOnce(() =>
-      Promise.resolve(
-        Response.json(
-          {
-            error: {
-              code: "invalid_prompt",
-              message: "Input is malformed",
-              type: "invalid_request_error",
-            },
-          },
-          { status: 400, headers: { "x-request-id": "req-400" } },
-        ),
-      ),
+    expect(errRes.status).toBe(500)
+    const errBody = (await errRes.json()) as { error?: { message?: string } }
+    expect(errBody.error?.message).toContain(
+      "Failed to create codex responses websocket",
     )
+    expect(fetchMock).toHaveBeenCalledTimes(0)
 
-    const errRes = await app.request("/codex/v1/responses", {
+    const backupSse =
+      'event: message_start\ndata: {"type":"message_start","message":{"id":"msg_ws_failover","type":"message","role":"assistant","model":"m-msg","content":[],"stop_reason":null,"stop_sequence":null,"usage":{"input_tokens":1,"output_tokens":0}}}\n\n'
+      + 'event: message_stop\ndata: {"type":"message_stop"}\n\n'
+    fetchMock.mockImplementationOnce((input: string | URL | Request) => {
+      const url =
+        typeof input === "string" ? input
+        : input instanceof URL ? input.toString()
+        : input.url
+      expect(url).toContain("https://backup.example")
+      return Promise.resolve(
+        new Response(backupSse, {
+          status: 200,
+          headers: { "content-type": "text/event-stream" },
+        }),
+      )
+    })
+
+    const tracker = new UpstreamCooldownTracker({ now: () => 8_000_000 })
+    const msgApp = new Hono()
+    msgApp.use(traceIdMiddleware)
+    msgApp.post("/v1/messages", async (c) => {
+      const payload =
+        await c.req.json<Parameters<typeof handleCompletionPayload>[1]>()
+      const { response } = await executeWithModelTargetFailover({
+        requestedModel: payload.model,
+        targets: ["codex/gpt-5.4", "backup/m-msg"],
+        tracker,
+        execute: (targetModel) =>
+          handleCompletionPayload(
+            c,
+            { ...structuredClone(payload), model: targetModel },
+            { hasFallbackTargets: true, skipModelMapping: true },
+          ),
+      })
+      return response
+    })
+
+    const failoverRes = await msgApp.request("/v1/messages", {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ input: "bad", model: "gpt-5.4", stream: true }),
+      body: JSON.stringify({
+        model: "smart-ws-failover",
+        max_tokens: 16,
+        stream: true,
+        messages: [{ role: "user", content: "hello" }],
+      }),
     })
-    expect(errRes.status).toBe(400)
-    expect(errRes.headers.get("x-request-id")).toBe("req-400")
-    expect(await errRes.json()).toMatchObject({
-      error: { code: "invalid_prompt", message: "Input is malformed" },
-    })
+    expect(failoverRes.status).toBe(200)
+    expect(failoverRes.headers.get(UPSTREAM_PROVIDER_HEADER)).toBe("backup")
+    expect(failoverRes.headers.get(UPSTREAM_MODEL_HEADER)).toBe("m-msg")
+    expect(await failoverRes.text()).toContain("msg_ws_failover")
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+    expect(
+      tracker.getCooldownRemainingMs(
+        "route:smart-ws-failover",
+        "codex/gpt-5.4",
+      ),
+    ).toBeGreaterThan(0)
   } finally {
     providerResponsesHandlerDependencies.resolveProviderConfig =
-      originalResolveProviderConfig
+      originalResponsesResolver
+    providerMessagesHandlerDependencies.resolveProviderConfig =
+      originalMessagesResolver
   }
 })
 
