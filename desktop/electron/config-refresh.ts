@@ -2,7 +2,10 @@ interface ConfigRefreshDependencies {
   isRunning: () => boolean
   readAdminApiKey: () => Promise<string>
   invalidateConfigCache: () => void
-  reloadConfig: (adminApiKeys: string[]) => Promise<void>
+  reloadConfig: (
+    adminApiKeys: string[],
+    copilotAccountId?: string,
+  ) => Promise<void>
 }
 
 export interface SaveAndRefreshOptions {
@@ -19,11 +22,22 @@ export function createConfigRefresher(dependencies: ConfigRefreshDependencies) {
   let pendingUpdate: Promise<unknown> = Promise.resolve()
   let activeAdminApiKey: string | undefined
 
+  const enqueue = <Result>(
+    operation: () => Promise<Result>,
+  ): Promise<Result> => {
+    const update = pendingUpdate.then(operation)
+    pendingUpdate = update.catch(() => {})
+    return update
+  }
+
+  const adminKeyCandidates = (...keys: string[]): string[] =>
+    [...new Set(keys)].filter(Boolean)
+
   const saveAndRefresh = <Result>(
     save: () => Result | Promise<Result>,
     options: SaveAndRefreshOptions = {},
-  ): Promise<Result> => {
-    const update = pendingUpdate.then(async () => {
+  ): Promise<Result> =>
+    enqueue(async () => {
       const running = dependencies.isRunning()
       const adminApiKey = running ? await dependencies.readAdminApiKey() : ''
       if (!running) activeAdminApiKey = undefined
@@ -32,13 +46,11 @@ export function createConfigRefresher(dependencies: ConfigRefreshDependencies) {
       dependencies.invalidateConfigCache()
       if (running && dependencies.isRunning()) {
         const savedAdminApiKey = await dependencies.readAdminApiKey()
-        const adminApiKeys = [
-          ...new Set([
-            activeAdminApiKey ?? adminApiKey,
-            adminApiKey,
-            savedAdminApiKey,
-          ]),
-        ].filter(Boolean)
+        const adminApiKeys = adminKeyCandidates(
+          activeAdminApiKey ?? adminApiKey,
+          adminApiKey,
+          savedAdminApiKey,
+        )
         try {
           await dependencies.reloadConfig(adminApiKeys)
         } catch (error) {
@@ -55,12 +67,28 @@ export function createConfigRefresher(dependencies: ConfigRefreshDependencies) {
       }
       return result
     })
-    pendingUpdate = update.catch(() => {})
-    return update
-  }
+
+  const switchCopilotAccount = (
+    accountId: string,
+    saveWhenStopped: () => Promise<unknown>,
+  ): Promise<void> =>
+    enqueue(async () => {
+      if (!dependencies.isRunning()) {
+        activeAdminApiKey = undefined
+        await saveWhenStopped()
+        return
+      }
+      const savedKey = await dependencies.readAdminApiKey()
+      // Account selection only applies the Copilot runtime. The old key can still be active.
+      await dependencies.reloadConfig(
+        adminKeyCandidates(activeAdminApiKey ?? savedKey, savedKey),
+        accountId,
+      )
+    })
 
   return {
     saveAndRefresh,
+    switchCopilotAccount,
     setActiveAdminApiKey: (adminApiKey: string | undefined) => {
       activeAdminApiKey = adminApiKey
     },

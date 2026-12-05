@@ -18,9 +18,12 @@ import { writeGitHubToken } from "~/lib/auth/credential-store"
 import { HTTPError } from "~/lib/http/http-error"
 import { PATHS } from "~/lib/storage/paths"
 import * as github from "~/services/github/get-user"
+import * as copilotToken from "~/services/github/get-copilot-token"
+import * as copilotUsage from "~/services/github/get-copilot-usage"
 
 const originalPaths = { ...PATHS }
 const originalEnterpriseUrl = process.env.COPILOT_API_ENTERPRISE_URL
+const originalOAuthApp = process.env.COPILOT_API_OAUTH_APP
 let directory: string
 
 beforeEach(async () => {
@@ -29,9 +32,18 @@ beforeEach(async () => {
   PATHS.GITHUB_TOKEN_PATH = path.join(directory, "github_token")
   PATHS.CONFIG_PATH = path.join(directory, "config.json")
   delete process.env.COPILOT_API_ENTERPRISE_URL
+  delete process.env.COPILOT_API_OAUTH_APP
   spyOn(github, "getGitHubUser").mockImplementation((token) => {
     const id = Number(token?.split("-")[1])
     return Promise.resolve({ id, login: `user-${id}` })
+  })
+  spyOn(copilotUsage, "getCopilotUsage").mockResolvedValue({
+    copilot_plan: "individual",
+  } as Awaited<ReturnType<typeof copilotUsage.getCopilotUsage>>)
+  spyOn(copilotToken, "getCopilotToken").mockResolvedValue({
+    token: "copilot-token",
+    expires_at: 0,
+    refresh_in: 1800,
   })
 })
 
@@ -41,6 +53,8 @@ afterEach(async () => {
   if (originalEnterpriseUrl === undefined)
     delete process.env.COPILOT_API_ENTERPRISE_URL
   else process.env.COPILOT_API_ENTERPRISE_URL = originalEnterpriseUrl
+  if (originalOAuthApp === undefined) delete process.env.COPILOT_API_OAUTH_APP
+  else process.env.COPILOT_API_OAUTH_APP = originalOAuthApp
   await fs.rm(directory, { recursive: true, force: true })
 })
 
@@ -170,6 +184,69 @@ test("CLI commands select by alias and list account names without credentials", 
   expect(await readSelectedGitHubToken()).toBe("token-2")
 })
 
+test("keeps the saved account selected when CLI --use targets a revoked account", async () => {
+  await saveCopilotAccount("token-1")
+  await saveCopilotAccount("token-2", { alias: "Work" })
+  spyOn(copilotToken, "getCopilotToken").mockRejectedValueOnce(
+    new HTTPError(
+      "Copilot access expired",
+      new Response(null, { status: 401 }),
+    ),
+  )
+
+  const failure = await runAuthAccounts("copilot", { use: "work" }).catch(
+    (error: unknown) => error,
+  )
+  expect(failure).toHaveProperty("message", "Copilot access expired")
+  expect(await readSelectedGitHubToken()).toBe("token-1")
+})
+
+test("preserves credentials when signing in without Copilot access", async () => {
+  const tokenExchange = spyOn(copilotToken, "getCopilotToken")
+  const denied = new HTTPError(
+    "Copilot access denied",
+    new Response(null, { status: 403 }),
+  )
+  tokenExchange.mockRejectedValueOnce(denied)
+  expect(
+    await saveCopilotAccount("token-1").catch((error: unknown) => error),
+  ).toBe(denied)
+  expect(await readSelectedGitHubToken()).toBeNull()
+
+  await saveCopilotAccount("token-1")
+  tokenExchange.mockRejectedValueOnce(denied)
+  expect(
+    await saveCopilotAccount("token-1-new").catch((error: unknown) => error),
+  ).toBe(denied)
+  expect(await readSelectedGitHubToken()).toBe("token-1")
+})
+
+test("validates OpenCode OAuth access without exchanging the GitHub token", async () => {
+  process.env.COPILOT_API_OAUTH_APP = "opencode"
+  await saveCopilotAccount("token-1")
+  await selectCopilotAccount("1")
+  expect(copilotUsage.getCopilotUsage).toHaveBeenCalledTimes(2)
+  expect(copilotToken.getCopilotToken).not.toHaveBeenCalled()
+})
+
+test("requires an unambiguous selector when a saved GitHub username has been reassigned", async () => {
+  spyOn(github, "getGitHubUser")
+    .mockResolvedValueOnce({ id: 1, login: "reused" })
+    .mockResolvedValueOnce({ id: 2, login: "reused" })
+  await saveCopilotAccount("token-1")
+  await saveCopilotAccount("token-2", { alias: "Work" })
+  const failure = await selectCopilotAccount("@reused").catch(
+    (error: unknown) => error,
+  )
+  expect(failure).toHaveProperty(
+    "message",
+    "GitHub Copilot account '@reused' matches multiple saved accounts. Use an alias or GitHub user ID.",
+  )
+  expect(await readSelectedGitHubToken()).toBe("token-1")
+  await selectCopilotAccount("work")
+  expect(await readSelectedGitHubToken()).toBe("token-2")
+})
+
 test("keeps credential data for separate enterprise domains apart", async () => {
   process.env.COPILOT_API_ENTERPRISE_URL = "https://first.ghe.example"
   await saveCopilotAccount("token-1")
@@ -178,6 +255,35 @@ test("keeps credential data for separate enterprise domains apart", async () => 
   await saveCopilotAccount("token-2")
   process.env.COPILOT_API_ENTERPRISE_URL = "first.ghe.example"
   expect(await readSelectedGitHubToken()).toBe("token-1")
+})
+
+test("requires a sign-in to populate enterprise accounts without probing an unscoped legacy token", async () => {
+  PATHS.GITHUB_TOKEN_PATH = path.join(directory, "ent_github_token")
+  process.env.COPILOT_API_ENTERPRISE_URL = "https://first.ghe.example"
+  await writeGitHubToken("token-1")
+
+  process.env.COPILOT_API_ENTERPRISE_URL = "https://second.ghe.example"
+  expect(await getCopilotAccounts()).toEqual([])
+  expect(github.getGitHubUser).not.toHaveBeenCalled()
+  expect(copilotUsage.getCopilotUsage).not.toHaveBeenCalled()
+  expect(await saveCopilotAccount("token-2")).toMatchObject({
+    accountId: "2",
+    active: true,
+  })
+  expect(github.getGitHubUser).toHaveBeenCalledTimes(1)
+  expect(await readSelectedGitHubToken()).toBe("token-2")
+
+  process.env.COPILOT_API_ENTERPRISE_URL = "https://first.ghe.example"
+  expect(await readSelectedGitHubToken()).toBe("token-1")
+})
+
+test("keeps a legacy enterprise token out of account lookup when the domain is incomplete", async () => {
+  process.env.COPILOT_API_ENTERPRISE_URL = "https://"
+  PATHS.GITHUB_TOKEN_PATH = path.join(directory, "ent_github_token")
+  await writeGitHubToken("token-1")
+  expect(await getCopilotAccounts()).toEqual([])
+  expect(github.getGitHubUser).not.toHaveBeenCalled()
+  expect(await fs.readFile(PATHS.GITHUB_TOKEN_PATH, "utf8")).toBe("token-1")
 })
 
 test("reports a corrupt account store without falling back to the legacy token", async () => {

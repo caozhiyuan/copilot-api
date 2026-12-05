@@ -71,9 +71,9 @@ copilot-api auth copilot --use work
 copilot-api auth copilot --remove other-account
 ```
 
-Use an alias, `@username`, or GitHub user ID to select or remove an account. Switch away from an active account before removing it. On first use of account management, the existing `github_token` is imported as the active account.
+Use an alias, `@username`, or GitHub user ID to select or remove an account. Switch away from an active account before removing it. On first use of account management, the existing `github_token` is imported as the active account. For GitHub Enterprise, sign in again on the current enterprise domain to add its first managed account. An existing enterprise token can still start the gateway.
 
-Restart the gateway or call `POST /admin/config/reload` with your admin key after switching in the CLI. In the desktop app, open GitHub Copilot from the authorization page and choose **Use** to switch a running local gateway.
+The CLI validates Copilot access before saving the selected account. Restart the gateway or call `POST /admin/config/reload` with your admin key to apply the selection. In the desktop app, open GitHub Copilot from the authorization page and choose **Use** to switch a running local gateway.
 
 #### Codex accounts
 

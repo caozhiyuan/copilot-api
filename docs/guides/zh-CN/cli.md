@@ -75,9 +75,9 @@ copilot-api auth copilot --use work
 copilot-api auth copilot --remove other-account
 ```
 
-切换和移除时可使用别名、`@用户名` 或 GitHub 用户 ID。要移除当前账号，请先切换到其他账号。首次管理账号时，已有的 `github_token` 会导入为当前账号。
+切换和移除时可使用别名、`@用户名` 或 GitHub 用户 ID。要移除当前账号，请先切换到其他账号。首次管理账号时，已有的 `github_token` 会导入为当前账号。GitHub Enterprise 用户需要在当前企业域重新登录一次，再管理该域的账号。已有企业 token 仍可用于启动网关。
 
-通过 CLI 切换后，重启网关或用管理员密钥调用 `POST /admin/config/reload` 即可生效。在桌面端打开授权页的 GitHub Copilot 账号列表，点击 **使用** 即可切换运行中的本地网关。
+CLI 会先验证 Copilot 授权，再保存所选账号。重启网关或用管理员密钥调用 `POST /admin/config/reload` 即可应用。在桌面端打开授权页的 GitHub Copilot 账号列表，点击 **使用** 即可切换运行中的本地网关。
 
 #### Codex 账号
 

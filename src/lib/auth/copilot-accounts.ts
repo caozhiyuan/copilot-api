@@ -1,14 +1,24 @@
 import consola from "consola"
 import { createHash } from "node:crypto"
 import fs from "node:fs/promises"
+import path from "node:path"
 import { z } from "zod"
 
 import { HTTPError } from "~/lib/http/http-error"
-import { getEnterpriseDomain } from "~/lib/providers/api-config"
+import {
+  getEnterpriseDomain,
+  isOpencodeOauthApp,
+} from "~/lib/providers/api-config"
 import { writeFileAtomically } from "~/lib/storage/atomic-file"
 import { PATHS } from "~/lib/storage/paths"
 import type { OAuthAccountSummary } from "~/lib/types/oauth"
 import { getGitHubUser } from "~/services/github/get-user"
+import { getCopilotToken } from "~/services/github/get-copilot-token"
+import {
+  getCopilotUsage,
+  parseCopilotAccountType,
+  type CopilotAccountType,
+} from "~/services/github/get-copilot-usage"
 
 import {
   readGitHubToken,
@@ -32,11 +42,21 @@ const storeSchema = z.object({
 type CopilotAccount = z.infer<typeof accountSchema>
 type CopilotAccountStore = z.infer<typeof storeSchema>
 
+function verificationSignal(signal?: AbortSignal): AbortSignal {
+  const timeout = AbortSignal.timeout(15_000)
+  return signal ? AbortSignal.any([signal, timeout]) : timeout
+}
+
 function credentialPath(): string {
   const domain = getEnterpriseDomain()?.toLowerCase()
   const scope =
     domain ? `.${createHash("sha256").update(domain).digest("hex")}` : ""
   return `${PATHS.GITHUB_TOKEN_PATH}${scope}.accounts.json`
+}
+
+function assertCredentialScope(filePath: string): void {
+  if (filePath !== credentialPath())
+    throw new Error("GitHub Copilot login settings changed. Try again.")
 }
 
 async function readStore(
@@ -72,15 +92,28 @@ async function identifyAccount(
   token: string,
   signal?: AbortSignal,
 ): Promise<CopilotAccount> {
-  const timeout = AbortSignal.timeout(15_000)
-  const user = await getGitHubUser(
-    token,
-    signal ? AbortSignal.any([signal, timeout]) : timeout,
-  )
+  const user = await getGitHubUser(token, verificationSignal(signal))
   if (!Number.isSafeInteger(user.id) || user.id <= 0 || !user.login?.trim()) {
     throw new Error("GitHub did not return a valid account ID and login")
   }
   return { accountId: String(user.id), login: user.login.trim(), token }
+}
+
+async function verifyCopilotAccess(
+  githubToken: string,
+  signal?: AbortSignal,
+): Promise<CopilotAccountType> {
+  const verification = verificationSignal(signal)
+  const exchange = !isOpencodeOauthApp()
+  const [usage, copilot] = await Promise.all([
+    getCopilotUsage(githubToken, verification),
+    exchange ?
+      getCopilotToken({ githubToken, signal: verification })
+    : undefined,
+  ])
+  if (!usage || (exchange && !copilot?.token))
+    throw new Error("GitHub Copilot did not return usable credentials")
+  return parseCopilotAccountType(usage.copilot_plan)
 }
 
 // Called under the credential lock. Preserve the old token until migration succeeds.
@@ -97,8 +130,15 @@ async function loadAccounts(
     activeAccountId: null,
     accounts: [],
   }
+  // The old enterprise file is shared by all enterprise domains and does not
+  // identify its origin. Reauthorize on the current domain to populate its store.
+  if (
+    path.basename(PATHS.GITHUB_TOKEN_PATH) === "ent_github_token"
+    || filePath !== `${PATHS.GITHUB_TOKEN_PATH}.accounts.json`
+  )
+    return empty
   const token = await readGitHubToken()
-  if (!token) return empty
+  if (!token || filePath !== credentialPath()) return empty
 
   let legacy: CopilotAccount
   try {
@@ -118,6 +158,7 @@ async function loadAccounts(
     accounts: [legacy],
   }
   signal?.throwIfAborted()
+  assertCredentialScope(filePath)
   writeStore(filePath, store)
   try {
     await writeGitHubToken("")
@@ -147,14 +188,15 @@ function findAccount(
   selector: string,
 ): CopilotAccount {
   const key = selector.trim().toLowerCase()
-  const account =
-    store.accounts.find(
-      (candidate) =>
-        candidate.accountId === key
-        || `@${candidate.login.toLowerCase()}` === key,
-    )
-    ?? store.accounts.find(
-      (candidate) => candidate.alias?.toLowerCase() === key,
+  const [account, duplicate] = store.accounts.filter(
+    (candidate) =>
+      candidate.accountId === key
+      || `@${candidate.login.toLowerCase()}` === key
+      || candidate.alias?.toLowerCase() === key,
+  )
+  if (duplicate)
+    throw new Error(
+      `GitHub Copilot account '${selector}' matches multiple saved accounts. Use an alias or GitHub user ID.`,
     )
   if (!account)
     throw new Error(`GitHub Copilot account '${selector}' was not found`)
@@ -197,14 +239,17 @@ export async function getCopilotAccounts(): Promise<
 export async function saveCopilotAccount(
   token: string,
   { alias, signal }: { alias?: string; signal?: AbortSignal } = {},
-): Promise<OAuthAccountSummary> {
+): Promise<OAuthAccountSummary & { accountType: CopilotAccountType }> {
   const normalizedToken = token.trim()
   if (!normalizedToken)
     throw new Error("GitHub token must be a non-empty string")
   const filePath = credentialPath()
   const account = await identifyAccount(normalizedToken, signal)
+  assertCredentialScope(filePath)
+  const accountType = await verifyCopilotAccess(account.token, signal)
   return withCredentialFileLock(filePath, async () => {
     signal?.throwIfAborted()
+    assertCredentialScope(filePath)
     const store = await loadAccounts(filePath, account, signal)
     const index = store.accounts.findIndex(
       (candidate) => candidate.accountId === account.accountId,
@@ -235,7 +280,10 @@ export async function saveCopilotAccount(
     else store.accounts[index] = account
     signal?.throwIfAborted()
     writeStore(filePath, store)
-    return summarize(account, account.accountId === store.activeAccountId)
+    return {
+      ...summarize(account, account.accountId === store.activeAccountId),
+      accountType,
+    }
   })
 }
 
@@ -250,10 +298,18 @@ export async function selectCopilotAccount(
   expectedToken?: string,
 ): Promise<OAuthAccountSummary> {
   const filePath = credentialPath()
+  if (expectedToken === undefined) {
+    const account = await readCopilotAccount(selector)
+    assertCredentialScope(filePath)
+    await verifyCopilotAccess(account.token)
+    expectedToken = account.token
+    selector = account.accountId
+  }
   return withCredentialFileLock(filePath, async () => {
+    assertCredentialScope(filePath)
     const store = await loadAccounts(filePath)
     const account = findAccount(store, selector)
-    if (expectedToken !== undefined && account.token !== expectedToken) {
+    if (account.token !== expectedToken) {
       throw new Error(
         "GitHub Copilot credentials changed during the switch. Try again.",
       )

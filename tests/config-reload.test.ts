@@ -36,7 +36,9 @@ import * as copilotModels from "~/services/copilot/get-models"
 import * as githubUser from "~/services/github/get-user"
 import * as vscode from "~/services/vscode-env"
 import { createServer } from "~/server"
-import type { GetCopilotTokenResponse } from "~/services/github/get-copilot-token"
+import { type GetCopilotTokenResponse } from "~/services/github/get-copilot-token"
+import * as copilotToken from "~/services/github/get-copilot-token"
+import * as copilotUsage from "~/services/github/get-copilot-usage"
 
 const originalPaths = { ...PATHS }
 const setupCopilotToken = tokens.setupCopilotToken
@@ -256,6 +258,14 @@ describe("running server config reload", () => {
 
   test("validates the selected account before persisting or publishing an admin switch", async () => {
     saveConfig({ providers: { "github-copilot": { enabled: true } } })
+    spyOn(copilotUsage, "getCopilotUsage").mockResolvedValue({
+      copilot_plan: "individual",
+    } as Awaited<ReturnType<typeof copilotUsage.getCopilotUsage>>)
+    spyOn(copilotToken, "getCopilotToken").mockResolvedValue({
+      token: "copilot-credential",
+      expires_at: 0,
+      refresh_in: 1800,
+    })
     spyOn(githubUser, "getGitHubUser")
       .mockResolvedValueOnce({ id: 11, login: "personal" })
       .mockResolvedValueOnce({ id: 22, login: "work" })

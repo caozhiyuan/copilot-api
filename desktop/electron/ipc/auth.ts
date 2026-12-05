@@ -64,17 +64,14 @@ import type {
   XaiLoginInput,
 } from '../../src/types/ipc'
 
-import {
-  getServerRequestHeaders,
-  readConfigApiError,
-  type IpcHandlerContext,
-} from './shared'
+import { getServerRequestHeaders, type IpcHandlerContext } from './shared'
 
 export function registerAuthIpcHandlers({
   getMainWindow,
   onMainWindowClosed,
   saveAndRefreshConfig,
   saveCredentialsAndRefresh,
+  switchCopilotAccount,
 }: IpcHandlerContext): void {
   const sendToMainWindow = (channel: string, ...args: unknown[]): void => {
     const win = getMainWindow()
@@ -123,23 +120,11 @@ export function registerAuthIpcHandlers({
     'auth:switch-copilot-account',
     async (_event, accountId: string): Promise<AuthResult> => {
       try {
-        if (isRunning()) {
-          const response = await fetch(
-            `${getServerBaseUrl()}/admin/config/reload`,
-            {
-              method: 'POST',
-              headers: {
-                ...(await getServerRequestHeaders('admin')),
-                'content-type': 'application/json',
-              },
-              body: JSON.stringify({ copilotAccountId: accountId }),
-              signal: AbortSignal.timeout(60_000),
-            },
-          )
-          if (!response.ok) throw new Error(await readConfigApiError(response))
-        } else {
-          await selectCopilotAccount(accountId)
-        }
+        if (typeof accountId !== 'string' || !accountId.trim())
+          throw new Error('Select a GitHub Copilot account')
+        await switchCopilotAccount(accountId, () =>
+          selectCopilotAccount(accountId),
+        )
         return { success: true, mode: 'copilot' }
       } catch (error) {
         return { success: false, error: (error as Error).message }
@@ -164,10 +149,9 @@ export function registerAuthIpcHandlers({
   ): Promise<AuthResult> => {
     const account = await saveCopilotAccount(token, input)
     if (account.active) {
-      const accountType = await getCopilotAccountType(token)
       await saveCredentialsAndRefresh(() => Promise.resolve())
       const settings = await readSettings()
-      await writeSettings({ ...settings, accountType })
+      await writeSettings({ ...settings, accountType: account.accountType })
     }
     return { success: true, mode: account.active ? 'copilot' : 'none' }
   }

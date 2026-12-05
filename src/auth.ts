@@ -735,6 +735,10 @@ export async function runAuthAccounts(
       remove: removeXaiAccount,
     },
   }[provider]
+  if (provider === "copilot") {
+    const { enableSystemCACompat } = await import("./lib/http/tls")
+    enableSystemCACompat()
+  }
   await ensurePaths()
 
   const operationCount = [
