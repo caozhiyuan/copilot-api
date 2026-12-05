@@ -5,6 +5,7 @@ import { getGrokBuildVersion } from "~/lib/providers/grok-build"
 import { XAI_API_BASE_URL } from "~/lib/auth/oauth/xai"
 import { resolveProviderConfig } from "~/lib/providers/provider-resolver"
 import { readXaiCredentials } from "~/lib/auth/xai-token"
+import { state } from "~/lib/state"
 import { isGitHubCopilotEnabled } from "~/lib/providers/github-copilot-provider"
 import { getCopilotUsage } from "~/services/github/get-copilot-usage"
 import { resolveProviderEndpointUrl } from "~/services/providers/provider-proxy"
@@ -18,6 +19,18 @@ import { buildCodexRequestHeaders } from "~/services/codex/create-responses"
 
 // Published @openai/codex stable version, checked on 2026-10-25.
 const CODEX_CLI_VERSION = "0.166.0"
+const CODEX_USAGE_URL = `${CODEX_API_BASE_URL}/wham/usage`
+const CODEX_PLAN_CACHE_TTL_MS = 5 * 60_000
+const CODEX_PLAN_RETRY_MS = 30_000
+
+interface CodexPlanCacheEntry {
+  accountId: string
+  accessToken: string
+  expiresAt: number
+  planType: Promise<string | undefined>
+}
+
+let cachedCodexPlan: CodexPlanCacheEntry | undefined
 
 const amount = z
   .union([
@@ -373,6 +386,58 @@ export function normalizeXaiUsage(value: unknown): SubscriptionUsage {
   }
 }
 
+function buildCodexUsageHeaders(): Headers {
+  // Match codex-login's default_client UA format and backend account scoping.
+  const platform =
+    process.platform === "win32" ? "Windows"
+    : process.platform === "darwin" ? "Mac OS"
+    : os.type()
+  const arch =
+    process.arch === "x64" ? "x86_64"
+    : process.arch === "arm64" ? "aarch64"
+    : process.arch
+  return buildCodexRequestHeaders(
+    new Headers({
+      "user-agent": `codex_cli_rs/${CODEX_CLI_VERSION} (${platform} ${os.release()}; ${arch}) unknown`,
+      originator: "codex_cli_rs",
+      accept: "application/json",
+    }),
+  )
+}
+
+export function getCodexSubscriptionPlanType(): Promise<string | undefined> {
+  const { codexAccountId: accountId, codexAccessToken: accessToken } = state
+  if (!accountId || !accessToken) return Promise.resolve(undefined)
+
+  if (
+    cachedCodexPlan?.accountId === accountId
+    && cachedCodexPlan.accessToken === accessToken
+    && cachedCodexPlan.expiresAt > Date.now()
+  ) {
+    return cachedCodexPlan.planType
+  }
+
+  const entry: CodexPlanCacheEntry = {
+    accountId,
+    accessToken,
+    expiresAt: Date.now() + CODEX_PLAN_CACHE_TTL_MS,
+    planType: fetchSubscriptionUsage(
+      "codex",
+      CODEX_USAGE_URL,
+      buildCodexUsageHeaders(),
+      AbortSignal.timeout(3_000),
+    ).then(
+      (usage) => usage?.planType,
+      () => {
+        entry.expiresAt = Date.now() + CODEX_PLAN_RETRY_MS
+        return undefined
+      },
+    ),
+  }
+  cachedCodexPlan = entry
+  return entry.planType
+}
+
 export async function getSubscriptionUsage(
   provider: SubscriptionProvider,
   signal?: AbortSignal,
@@ -399,23 +464,8 @@ export async function getSubscriptionUsage(
       Accept: "application/json",
     })
   } else if (provider === "codex") {
-    // Match codex-login's default_client UA format and backend account scoping.
-    const platform =
-      process.platform === "win32" ? "Windows"
-      : process.platform === "darwin" ? "Mac OS"
-      : os.type()
-    const arch =
-      process.arch === "x64" ? "x86_64"
-      : process.arch === "arm64" ? "aarch64"
-      : process.arch
-    headers = buildCodexRequestHeaders(
-      new Headers({
-        "user-agent": `codex_cli_rs/${CODEX_CLI_VERSION} (${platform} ${os.release()}; ${arch}) unknown`,
-        originator: "codex_cli_rs",
-        accept: "application/json",
-      }),
-    )
-    url = `${CODEX_API_BASE_URL}/wham/usage`
+    headers = buildCodexUsageHeaders()
+    url = CODEX_USAGE_URL
   } else {
     const credentials = await readXaiCredentials()
     if (!credentials) return null
@@ -443,9 +493,23 @@ export async function getSubscriptionUsage(
     url = `${XAI_API_BASE_URL}/v1/billing?format=credits`
   }
   const timeout = AbortSignal.timeout(15_000)
+  return await fetchSubscriptionUsage(
+    provider,
+    url,
+    headers,
+    signal ? AbortSignal.any([signal, timeout]) : timeout,
+  )
+}
+
+async function fetchSubscriptionUsage(
+  provider: SubscriptionProvider,
+  url: string,
+  headers: Headers,
+  signal: AbortSignal,
+): Promise<SubscriptionUsage | null> {
   const response = await fetch(url, {
     headers,
-    signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
+    signal,
     redirect: "error",
   })
   // OpenCode's usage client treats 403 as a workspace without a Go allowance.

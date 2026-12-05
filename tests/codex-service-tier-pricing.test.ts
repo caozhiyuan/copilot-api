@@ -106,6 +106,26 @@ describe("Codex service tier price estimates", () => {
     ).toBe(4_330_000)
   })
 
+  test.each([
+    { plan: "ent26", tier: "fast", multiplier: 1 },
+    { plan: "ent26", tier: "priority", multiplier: 1 },
+    { plan: "ent26", tier: "ultrafast", multiplier: 6 },
+    { plan: "enterprise", tier: "fast", multiplier: 2 },
+    { plan: "plus", tier: "priority", multiplier: 2 },
+    { plan: undefined, tier: "fast", multiplier: 2 },
+  ])(
+    "uses the subscription plan in Fast estimates: %j",
+    ({ plan, tier, multiplier }) => {
+      expect(
+        resolveTokenUsageCost({
+          ...usage,
+          codexPlanType: plan,
+          serviceTier: tier,
+        })?.total_cost_nanos,
+      ).toBe(2_165_000 * multiplier)
+    },
+  )
+
   for (const tier of [undefined, null, "auto", "flex", "unknown", ""]) {
     test(`uses standard pricing for an unresolved tier ${String(tier)}`, () => {
       expect(
