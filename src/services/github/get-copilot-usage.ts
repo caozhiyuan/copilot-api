@@ -41,7 +41,11 @@ export const getCopilotAccountType = async (
     throw new Error("GitHub token not found")
   }
 
-  const plan = (usage.copilot_plan ?? "").toLowerCase()
+  return parseCopilotAccountType(usage.copilot_plan)
+}
+
+export function parseCopilotAccountType(planName?: string): CopilotAccountType {
+  const plan = (planName ?? "").toLowerCase()
 
   if (plan.includes("enterprise")) return "enterprise"
   if (plan.includes("business")) return "business"

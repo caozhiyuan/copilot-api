@@ -17,6 +17,15 @@ import {
 import { loginCodex } from "./lib/auth/oauth/codex"
 import { loginXai } from "./lib/auth/oauth/xai"
 import {
+  getCopilotAccounts,
+  removeCopilotAccount,
+  selectCopilotAccount,
+} from "./lib/auth/copilot-accounts"
+import {
+  GITHUB_TOKEN_ENV,
+  readGitHubTokenFromEnv,
+} from "./lib/auth/credential-store"
+import {
   persistXaiCredentials,
   getXaiAccounts,
   selectXaiAccount,
@@ -36,10 +45,10 @@ import { prompt } from "./lib/cli/interactive-prompt"
 import { state } from "./lib/state"
 import {
   getCodexAccounts,
+  loginCopilotAccount,
   persistCodexCredentials,
   removeCodexAccount,
   selectCodexAccount,
-  setupGitHubToken,
   type CodexAccountSummary,
 } from "./lib/auth/token"
 
@@ -58,7 +67,7 @@ const authArgs = {
   },
   alias: {
     type: "string",
-    description: "Optional alias for a Codex or xAI account",
+    description: "Optional alias for a GitHub Copilot, Codex, or xAI account",
   },
   verbose: {
     alias: "v",
@@ -580,13 +589,24 @@ async function loginWithProvider(
   provider: AuthProviderName,
   alias?: string,
 ): Promise<void> {
-  if (alias !== undefined && provider !== "codex" && provider !== "xai") {
-    throw new Error("--alias is only supported with the codex or xai provider")
+  if (
+    alias !== undefined
+    && !BUILTIN_PROVIDER_NAMES.some((name) => name === provider)
+  ) {
+    throw new Error(
+      "--alias is only supported with the copilot, codex, or xai provider",
+    )
   }
 
   if (provider === "copilot") {
-    await setupGitHubToken({ force: true })
-    consola.success("GitHub token written to", PATHS.GITHUB_TOKEN_PATH)
+    const account = await loginCopilotAccount(alias)
+    consola.success(
+      `Saved GitHub Copilot account ${formatOAuthAccountName(account)}`,
+    )
+    if (!account.active)
+      consola.info(
+        "Use `copilot-api auth copilot --use <account>` to switch to it.",
+      )
     return
   }
 
@@ -671,11 +691,13 @@ interface RunAuthAccountsOptions {
 }
 
 function formatOAuthAccountName(
-  account: Pick<CodexAccountSummary, "accountId" | "alias">,
+  account: Pick<CodexAccountSummary, "accountId" | "alias" | "login">,
 ): string {
-  return account.alias ?
-      `${account.alias} (${account.accountId})`
+  const identity =
+    account.login ?
+      `@${account.login} [${account.accountId}]`
     : account.accountId
+  return account.alias ? `${account.alias} (${identity})` : identity
 }
 
 function formatOAuthAccount(account: CodexAccountSummary): string {
@@ -689,22 +711,30 @@ export async function runAuthCodex(
 }
 
 export async function runAuthAccounts(
-  provider: "codex" | "xai",
+  provider: BuiltinProviderName,
   options: RunAuthAccountsOptions,
 ): Promise<void> {
-  const label = provider === "codex" ? "Codex" : "xAI"
-  const accountsApi =
-    provider === "codex" ?
-      {
-        list: getCodexAccounts,
-        select: selectCodexAccount,
-        remove: removeCodexAccount,
-      }
-    : {
-        list: getXaiAccounts,
-        select: selectXaiAccount,
-        remove: removeXaiAccount,
-      }
+  const label =
+    provider === "codex" ? "Codex"
+    : provider === "xai" ? "xAI"
+    : "GitHub Copilot"
+  const accountsApi = {
+    copilot: {
+      list: getCopilotAccounts,
+      select: selectCopilotAccount,
+      remove: removeCopilotAccount,
+    },
+    codex: {
+      list: getCodexAccounts,
+      select: selectCodexAccount,
+      remove: removeCodexAccount,
+    },
+    xai: {
+      list: getXaiAccounts,
+      select: selectXaiAccount,
+      remove: removeXaiAccount,
+    },
+  }[provider]
   await ensurePaths()
 
   const operationCount = [
@@ -721,7 +751,17 @@ export async function runAuthAccounts(
     consola.success(
       `Selected ${label} account ${formatOAuthAccountName(account)}`,
     )
-    consola.info(`Restart the server to use the selected ${label} account.`)
+    if (provider === "copilot") {
+      consola.info(
+        "Restart the server or reload its configuration to apply the selection. Startup token overrides take precedence.",
+      )
+      if (readGitHubTokenFromEnv())
+        consola.info(
+          `The ${GITHUB_TOKEN_ENV} environment variable overrides the saved account.`,
+        )
+    } else {
+      consola.info(`Restart the server to use the selected ${label} account.`)
+    }
     return
   }
 
@@ -914,6 +954,20 @@ export const auth = defineCommand({
   },
   args: authArgs,
   subCommands: {
+    copilot: defineCommand({
+      meta: {
+        name: "copilot",
+        description: "Manage stored GitHub Copilot accounts",
+      },
+      args: authAccountArgs,
+      run({ args }) {
+        return runAuthAccounts("copilot", {
+          list: args.list,
+          remove: args.remove,
+          use: args.use,
+        })
+      },
+    }),
     codex: authCodex,
     xai: defineCommand({
       meta: { name: "xai", description: "Manage stored xAI accounts" },

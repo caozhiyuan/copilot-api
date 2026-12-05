@@ -23,12 +23,11 @@ import { refreshProviderAuthStatus } from '../lib/provider-management-auth'
 import type {
   AuthResult,
   CodexAccountSummary,
-  DeviceCodeInfo,
+  CopilotDeviceCodeInfo,
   ModelsDevProviderOption,
   ProviderAuthInput,
   ProviderAuthTypeInput,
   ProviderType,
-  XaiAuthInfo,
 } from '../types/ipc'
 
 interface AuthPageProps {
@@ -39,17 +38,46 @@ interface AuthPageProps {
 
 type AuthView =
   | 'default'
-  | 'oauth-pending'
+  | 'copilot-pending'
   | 'token-input'
   | 'provider-input'
   | 'oauth-accounts'
   | 'codex-pending'
   | 'xai-pending'
 
-const cancelOAuthLogin = (provider: OAuthProvider) =>
-  provider === 'codex' ?
-    window.electronAPI.cancelCodexLogin()
-  : window.electronAPI.cancelXaiLogin()
+function accountActions(provider: OAuthProvider) {
+  const api = window.electronAPI
+  const actions = {
+    copilot: {
+      view: 'copilot-pending',
+      list: api.getCopilotAccounts,
+      select: api.switchCopilotAccount,
+      remove: api.removeCopilotAccount,
+      start: api.startCopilotLogin,
+      cancel: api.cancelCopilotLogin,
+      onSaving: api.onCopilotLoginSaving,
+    },
+    codex: {
+      view: 'codex-pending',
+      list: api.getCodexAccounts,
+      select: api.switchCodexAccount,
+      remove: api.removeCodexAccount,
+      start: api.startCodexLogin,
+      cancel: api.cancelCodexLogin,
+      onSaving: api.onCodexLoginSaving,
+    },
+    xai: {
+      view: 'xai-pending',
+      list: api.getXaiAccounts,
+      select: api.switchXaiAccount,
+      remove: api.removeXaiAccount,
+      start: api.startXaiLogin,
+      cancel: api.cancelXaiLogin,
+      onSaving: api.onXaiLoginSaving,
+    },
+  } as const
+  return actions[provider]
+}
 
 export default function AuthPage({
   backTarget = 'home',
@@ -58,7 +86,9 @@ export default function AuthPage({
 }: AuthPageProps) {
   const { t } = useLanguage()
   const [view, setView] = useState<AuthView>('default')
-  const [deviceCode, setDeviceCode] = useState<DeviceCodeInfo | null>(null)
+  const [deviceCode, setDeviceCode] = useState<CopilotDeviceCodeInfo | null>(
+    null,
+  )
   const [loading, setLoading] = useState(false)
   const [tokenInput, setTokenInput] = useState('')
   const [providerChoice, setProviderChoice] =
@@ -85,7 +115,6 @@ export default function AuthPage({
   const [oauthAlias, setOAuthAlias] = useState('')
   const [oauthNotice, setOAuthNotice] = useState('')
   const [codexAuthUrl, setCodexAuthUrl] = useState('')
-  const [xaiAuthInfo, setXaiAuthInfo] = useState<XaiAuthInfo | null>(null)
   const [oauthSaving, setOAuthSaving] = useState(false)
   const [oauthCancelling, setOAuthCancelling] = useState(false)
   const oauthLoginRef = useRef<{
@@ -93,7 +122,6 @@ export default function AuthPage({
     unsubscribe: () => void
   } | null>(null)
   const [error, setError] = useState('')
-  const [polling, setPolling] = useState(false)
   const [copied, setCopied] = useState(false)
   const mountedRef = useRef(false)
   const copyFeedbackTimer = useRef<ReturnType<typeof setTimeout>>()
@@ -107,7 +135,9 @@ export default function AuthPage({
       if (attempt) {
         attempt.unsubscribe()
         oauthLoginRef.current = null
-        void cancelOAuthLogin(attempt.provider).catch(() => {})
+        void accountActions(attempt.provider)
+          .cancel()
+          .catch(() => {})
       }
     }
   }, [])
@@ -121,40 +151,10 @@ export default function AuthPage({
     setError(result.error ?? fallbackError)
   }
 
-  const handleOAuth = async () => {
-    setLoading(true)
-    setError('')
-    try {
-      const code = await window.electronAPI.getDeviceCode()
-      setDeviceCode(code)
-      setView('oauth-pending')
-      setPolling(true)
-
-      const unsubscribe = window.electronAPI.onAuthSuccess((result) => {
-        unsubscribe()
-        setPolling(false)
-        completeAuth(result, t('auth.authFailed'))
-        if (!result.success) setView('default')
-      })
-    } catch (err) {
-      setError((err as Error).message)
-    } finally {
-      setLoading(false)
-    }
-  }
-
-  const pendingDeviceCode =
-    view === 'xai-pending' ?
-      xaiAuthInfo && {
-        user_code: xaiAuthInfo.userCode,
-        verification_uri: xaiAuthInfo.url,
-      }
-    : deviceCode
-
   const handleOpenDeviceUrl = () => {
-    if (pendingDeviceCode)
+    if (deviceCode)
       void window.electronAPI
-        .openUrl(pendingDeviceCode.verification_uri)
+        .openUrl(deviceCode.verification_uri)
         .catch((err: unknown) => setError((err as Error).message))
   }
 
@@ -171,7 +171,7 @@ export default function AuthPage({
   }
 
   const handleCopyCode = () => {
-    if (pendingDeviceCode) void copyText(pendingDeviceCode.user_code)
+    if (deviceCode) void copyText(deviceCode.user_code)
   }
 
   const handleSaveToken = async () => {
@@ -180,6 +180,12 @@ export default function AuthPage({
     setError('')
     try {
       const result = await window.electronAPI.saveToken(tokenInput.trim())
+      if (result.success && result.mode === 'none') {
+        await handleOpenOAuthAccounts('copilot')
+        setTokenInput('')
+        setOAuthNotice(t('auth.copilotAccountSaved'))
+        return
+      }
       completeAuth(result, t('auth.tokenInvalid'))
     } catch (err) {
       setError((err as Error).message)
@@ -193,17 +199,17 @@ export default function AuthPage({
     if (attempt) {
       attempt.unsubscribe()
       oauthLoginRef.current = null
-      void cancelOAuthLogin(attempt.provider).catch(() => {})
+      void accountActions(attempt.provider)
+        .cancel()
+        .catch(() => {})
       setLoading(false)
     }
-    setXaiAuthInfo(null)
     setCodexAuthUrl('')
     setOAuthSaving(false)
     setOAuthCancelling(false)
     setView('default')
     setDeviceCode(null)
     setError('')
-    setPolling(false)
     setTokenInput('')
     setProviderApiKey('')
     setProviderAuthType('__default__')
@@ -289,9 +295,7 @@ export default function AuthPage({
   }
 
   const loadOAuthAccounts = async (provider = accountProvider) => {
-    const accounts = await (provider === 'codex' ?
-      window.electronAPI.getCodexAccounts()
-    : window.electronAPI.getXaiAccounts())
+    const accounts = await accountActions(provider).list()
     setOAuthAccounts(accounts)
     return accounts
   }
@@ -314,12 +318,13 @@ export default function AuthPage({
   const handleAccountOAuth = async () => {
     if (oauthLoginRef.current) return
     const provider = accountProvider
-    setView(provider === 'codex' ? 'codex-pending' : 'xai-pending')
+    const actions = accountActions(provider)
+    setView(actions.view)
     setLoading(true)
     setError('')
     setOAuthNotice('')
     setCodexAuthUrl('')
-    setXaiAuthInfo(null)
+    setDeviceCode(null)
     setOAuthSaving(false)
     setOAuthCancelling(false)
     setCopied(false)
@@ -331,8 +336,16 @@ export default function AuthPage({
           window.electronAPI.onCodexAuthUrl((url) => {
             if (oauthLoginRef.current === attempt) setCodexAuthUrl(url)
           })
-        : window.electronAPI.onXaiAuth((info) => {
-            if (oauthLoginRef.current === attempt) setXaiAuthInfo(info)
+        : provider === 'xai' ?
+          window.electronAPI.onXaiAuth((info) => {
+            if (oauthLoginRef.current === attempt)
+              setDeviceCode({
+                user_code: info.userCode,
+                verification_uri: info.url,
+              })
+          })
+        : window.electronAPI.onCopilotAuth((info) => {
+            if (oauthLoginRef.current === attempt) setDeviceCode(info)
           })
       const unsubscribeAuth = attempt.unsubscribe
       const onSaving = () => {
@@ -341,10 +354,7 @@ export default function AuthPage({
           setOAuthCancelling(false)
         }
       }
-      const unsubscribeSaving =
-        provider === 'codex' ?
-          window.electronAPI.onCodexLoginSaving(onSaving)
-        : window.electronAPI.onXaiLoginSaving(onSaving)
+      const unsubscribeSaving = actions.onSaving(onSaving)
       attempt.unsubscribe = () => {
         unsubscribeAuth()
         unsubscribeSaving()
@@ -352,23 +362,27 @@ export default function AuthPage({
       const input = {
         alias: oauthAlias.trim() || undefined,
       }
-      const result = await (provider === 'codex' ?
-        window.electronAPI.startCodexLogin(input)
-      : window.electronAPI.startXaiLogin(input))
+      const result = await actions.start(input)
       if (oauthLoginRef.current !== attempt) return
       if (!result.success) {
         if (!result.cancelled) setError(result.error ?? t('auth.authFailed'))
         setView('oauth-accounts')
         return
       }
-      if (!onBack) {
+      if (!onBack && result.mode !== 'none') {
         onSuccess(result)
         return
       }
       await loadOAuthAccounts(provider)
       if (oauthLoginRef.current !== attempt) return
       setOAuthAlias('')
-      setOAuthNotice(t('auth.codexAccountRefreshed'))
+      setOAuthNotice(
+        t(
+          provider === 'copilot' && result.mode === 'none' ?
+            'auth.copilotAccountSaved'
+          : 'auth.codexAccountRefreshed',
+        ),
+      )
       setView('oauth-accounts')
     } catch (err) {
       if (oauthLoginRef.current === attempt) {
@@ -381,7 +395,7 @@ export default function AuthPage({
         oauthLoginRef.current = null
         setLoading(false)
         setCodexAuthUrl('')
-        setXaiAuthInfo(null)
+        setDeviceCode(null)
         setOAuthSaving(false)
         setOAuthCancelling(false)
       }
@@ -394,7 +408,7 @@ export default function AuthPage({
     setError('')
     setOAuthCancelling(true)
     try {
-      const cancelled = await cancelOAuthLogin(attempt.provider)
+      const cancelled = await accountActions(attempt.provider).cancel()
       if (oauthLoginRef.current !== attempt) return
       if (cancelled) {
         attempt.unsubscribe()
@@ -402,7 +416,7 @@ export default function AuthPage({
         setView('oauth-accounts')
         setLoading(false)
         setCodexAuthUrl('')
-        setXaiAuthInfo(null)
+        setDeviceCode(null)
         setOAuthSaving(false)
         setOAuthCancelling(false)
       } else {
@@ -434,9 +448,7 @@ export default function AuthPage({
     setError('')
     setOAuthNotice('')
     try {
-      const result = await (accountProvider === 'codex' ?
-        window.electronAPI.switchCodexAccount(accountId)
-      : window.electronAPI.switchXaiAccount(accountId))
+      const result = await accountActions(accountProvider).select(accountId)
       if (!result.success) {
         setError(result.error ?? t('auth.authFailed'))
         return
@@ -448,7 +460,13 @@ export default function AuthPage({
       }
 
       await loadOAuthAccounts()
-      setOAuthNotice(t('auth.codexAccountRefreshed'))
+      setOAuthNotice(
+        t(
+          accountProvider === 'copilot' && !(await isServerRunning()) ?
+            'auth.copilotAccountSelected'
+          : 'auth.codexAccountRefreshed',
+        ),
+      )
     } catch (err) {
       setError((err as Error).message)
     } finally {
@@ -469,9 +487,7 @@ export default function AuthPage({
     setError('')
     setOAuthNotice('')
     try {
-      const result = await (accountProvider === 'codex' ?
-        window.electronAPI.removeCodexAccount(accountId)
-      : window.electronAPI.removeXaiAccount(accountId))
+      const result = await accountActions(accountProvider).remove(accountId)
       if (!result.success) {
         setError(result.error ?? t('auth.authFailed'))
         return
@@ -479,7 +495,7 @@ export default function AuthPage({
 
       await loadOAuthAccounts()
       setOAuthNotice(
-        (await isServerRunning()) ?
+        accountProvider !== 'copilot' && (await isServerRunning()) ?
           t('auth.codexAccountRemovedRefreshed')
         : t('auth.codexAccountRemoved'),
       )
@@ -545,7 +561,7 @@ export default function AuthPage({
                 OAuth
               </p>
               <button
-                onClick={handleOAuth}
+                onClick={() => void handleOpenOAuthAccounts('copilot')}
                 disabled={loading}
                 className="w-full py-2.5 bg-accent-strong text-white text-[13px] font-semibold rounded-lg flex items-center justify-center gap-2 hover:bg-accent-strong/90 disabled:opacity-50 transition-all mb-2"
               >
@@ -638,19 +654,17 @@ export default function AuthPage({
           )}
 
           {/* OAuth pending state */}
-          {((view === 'oauth-pending' && pendingDeviceCode)
-            || view === 'xai-pending') && (
+          {(view === 'copilot-pending' || view === 'xai-pending') && (
             <DeviceCodePendingCard
               copied={copied}
-              deviceCode={pendingDeviceCode}
-              mode={view === 'xai-pending' ? 'xai-pending' : 'oauth-pending'}
+              deviceCode={deviceCode}
+              mode={view}
               oauthCancelling={oauthCancelling}
               oauthSaving={oauthSaving}
               onBack={handleBack}
               onCancel={() => void handleCancelAccountOAuth()}
               onCopyCode={handleCopyCode}
               onOpenDeviceUrl={handleOpenDeviceUrl}
-              polling={polling}
               t={t}
             />
           )}

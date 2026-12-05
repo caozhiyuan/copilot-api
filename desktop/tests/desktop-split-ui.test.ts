@@ -284,16 +284,15 @@ describe('AuthPage provider input, manual token and GitHub device flow', () => {
     )
     const openUrl = mock(() => Promise.resolve())
     const writeText = mock(() => Promise.resolve())
-    let authSuccessHandler: ((result: AuthResult) => void) | undefined
-    const getDeviceCode = mock(() =>
-      Promise.resolve({
-        user_code: 'ABCD-1234',
-        verification_uri: 'https://github.com/login/device',
-      }),
-    )
-    const onAuthSuccess = mock((cb: (result: AuthResult) => void) => {
-      authSuccessHandler = cb
-      return () => {}
+    const login = Promise.withResolvers<AuthResult>()
+    const code = {
+      user_code: 'ABCD-1234',
+      verification_uri: 'https://github.com/login/device',
+    }
+    let onCode: ((deviceCode: typeof code) => void) | undefined
+    const startCopilotLogin = mock(() => {
+      onCode?.(code)
+      return login.promise
     })
 
     Object.defineProperty(win.navigator, 'clipboard', {
@@ -307,8 +306,14 @@ describe('AuthPage provider input, manual token and GitHub device flow', () => {
         saveSettings: () => Promise.resolve(),
         getAuthStatus: () =>
           Promise.resolve({ authenticated: false, mode: 'none' }),
-        getDeviceCode,
-        onAuthSuccess,
+        getCopilotAccounts: () => Promise.resolve([]),
+        startCopilotLogin,
+        onCopilotAuth: (callback: (deviceCode: typeof code) => void) => {
+          onCode = callback
+          return () => {}
+        },
+        onCopilotLoginSaving: () => () => {},
+        cancelCopilotLogin: () => Promise.resolve(true),
         openUrl,
         saveToken,
         configureProvider,
@@ -426,7 +431,13 @@ describe('AuthPage provider input, manual token and GitHub device flow', () => {
     await act(async () => {
       findButton('Sign in with GitHub')?.click()
     })
-    expect(getDeviceCode).toHaveBeenCalledTimes(1)
+    expect(container.textContent).toContain(
+      'No GitHub Copilot accounts added yet',
+    )
+    await act(async () => {
+      findButton('Add or sign in again')?.click()
+    })
+    expect(startCopilotLogin).toHaveBeenCalledTimes(1)
     expect(container.textContent).toContain('ABCD-1234')
 
     await act(async () => {
@@ -437,7 +448,7 @@ describe('AuthPage provider input, manual token and GitHub device flow', () => {
     expect(openUrl).toHaveBeenCalledWith('https://github.com/login/device')
 
     await act(async () => {
-      authSuccessHandler?.({ success: true, mode: 'copilot' })
+      login.resolve({ success: true, mode: 'copilot' })
     })
     expect(onSuccess).toHaveBeenLastCalledWith({
       success: true,

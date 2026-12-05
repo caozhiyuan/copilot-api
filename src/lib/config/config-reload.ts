@@ -3,9 +3,18 @@ import consola from "consola"
 import { syncApiKeyRateLimitKeys } from "~/lib/auth/api-key-rate-limit"
 import { normalizeApiKeyRecords } from "~/lib/config/api-key-config"
 import { getConfig, reloadConfig } from "~/lib/config/config-store"
-import { setupCopilotRuntime } from "~/lib/providers/copilot-runtime"
 import {
-  readGitHubToken,
+  applyCopilotRuntime,
+  prepareCopilotRuntime,
+  setupCopilotRuntime,
+} from "~/lib/providers/copilot-runtime"
+import {
+  readCopilotAccount,
+  readSelectedGitHubToken,
+  selectCopilotAccount,
+} from "~/lib/auth/copilot-accounts"
+import {
+  GITHUB_TOKEN_ENV,
   readGitHubTokenFromEnv,
 } from "~/lib/auth/credential-store"
 import { isGitHubCopilotEnabled } from "~/lib/providers/github-copilot-provider"
@@ -48,10 +57,14 @@ async function applyConfigReload(): Promise<void> {
   }
 
   const envToken = readGitHubTokenFromEnv()
+  const source =
+    state.githubTokenSource === "cli" ? "cli"
+    : envToken ? "env"
+    : "file"
   const githubToken =
-    state.githubTokenSource === "cli" ?
+    source === "cli" ?
       state.githubToken
-    : (envToken ?? (await readGitHubToken()))
+    : (envToken ?? (await readSelectedGitHubToken()))
 
   if (!githubToken) {
     consola.debug(
@@ -68,6 +81,7 @@ async function applyConfigReload(): Promise<void> {
     state.userName = undefined
     state.copilotApiUrl = undefined
     state.tokenBasedBilling = undefined
+    state.accountType = "individual"
     return
   }
 
@@ -77,32 +91,46 @@ async function applyConfigReload(): Promise<void> {
     && state.copilotToken
     && state.models
   ) {
+    state.githubTokenSource = source
     consola.debug(
       "Config reload: GitHub token unchanged and Copilot runtime ready; keeping current credentials",
     )
     return
   }
 
-  stopCopilotRefreshLoop()
-  // The old Copilot runtime ends here rather than when its replacement
-  // finishes initializing. setupCopilotRuntime() can fail before it reaches
-  // cacheModels(), and a models loop left running would then repopulate the
-  // credentials this branch is clearing, using the cleared Copilot token.
-  stopModelsRefreshLoop()
-  state.copilotToken = undefined
-  state.models = undefined
-  if (state.githubTokenSource !== "cli") {
-    state.githubTokenSource = envToken ? "env" : "file"
-  }
   consola.debug(
-    `Config reload: initializing Copilot runtime with the ${state.githubTokenSource} GitHub token`,
+    `Config reload: initializing Copilot runtime with the ${source} GitHub token`,
   )
-  await setupCopilotRuntime(githubToken)
+  await setupCopilotRuntime(githubToken, source)
   consola.debug("Config reload: Copilot runtime initialized")
 }
 
-export function reloadServerConfig(): Promise<void> {
-  const reload = pendingReload.then(applyConfigReload)
+async function switchRunningCopilotAccount(accountId: string): Promise<void> {
+  const override =
+    state.githubTokenSource === "cli" ? "--github-token"
+    : readGitHubTokenFromEnv() ? GITHUB_TOKEN_ENV
+    : undefined
+  if (override) {
+    throw new Error(
+      `This server uses a GitHub token from ${override}. Remove the override before switching accounts.`,
+    )
+  }
+  if (!isGitHubCopilotEnabled()) {
+    await selectCopilotAccount(accountId)
+    return
+  }
+  const account = await readCopilotAccount(accountId)
+  const runtime = await prepareCopilotRuntime(account.token, "file")
+  await selectCopilotAccount(account.accountId, account.token)
+  await applyCopilotRuntime(runtime)
+}
+
+export function reloadServerConfig(copilotAccountId?: string): Promise<void> {
+  const reload = pendingReload.then(() =>
+    copilotAccountId ?
+      switchRunningCopilotAccount(copilotAccountId)
+    : applyConfigReload(),
+  )
   pendingReload = reload.catch(() => {})
   return reload
 }

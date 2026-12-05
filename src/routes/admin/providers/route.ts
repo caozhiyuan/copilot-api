@@ -1,9 +1,7 @@
 import { Hono } from "hono"
 
-import {
-  readGitHubToken,
-  readGitHubTokenFromEnv,
-} from "~/lib/auth/credential-store"
+import { readSelectedGitHubToken } from "~/lib/auth/copilot-accounts"
+import { readGitHubTokenFromEnv } from "~/lib/auth/credential-store"
 import { loadProviderModelOptions } from "~/lib/catalog/provider-model-options"
 import {
   readEditableConfigFromDisk,
@@ -24,7 +22,9 @@ async function filterAvailableProviders(
   config: ProviderManagementConfig,
 ): Promise<ProviderManagementConfig> {
   const hasCopilotToken = Boolean(
-    state.githubToken ?? readGitHubTokenFromEnv() ?? (await readGitHubToken()),
+    state.githubToken
+      ?? readGitHubTokenFromEnv()
+      ?? (await readSelectedGitHubToken()),
   )
   if (hasCopilotToken) return config
 

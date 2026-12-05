@@ -58,6 +58,11 @@ export interface DeviceCodeInfo {
   expires_in: number
 }
 
+export type CopilotDeviceCodeInfo = Pick<
+  DeviceCodeInfo,
+  'user_code' | 'verification_uri'
+>
+
 export type DesktopAuthMode = 'copilot' | 'provider' | 'none'
 
 export interface AuthResult {
@@ -80,6 +85,10 @@ export interface CodexLoginInput {
 }
 
 export interface XaiLoginInput {
+  alias?: string
+}
+
+export interface CopilotLoginInput {
   alias?: string
 }
 
@@ -368,6 +377,15 @@ declare global {
       checkSavedToken: () => Promise<AuthResult>
       configureProvider: (input: ProviderAuthInput) => Promise<AuthResult>
       getModelsDevProviders: () => Promise<Array<ModelsDevProviderOption>>
+      getCopilotAccounts: () => Promise<Array<OAuthAccountSummary>>
+      switchCopilotAccount: (accountId: string) => Promise<AuthResult>
+      removeCopilotAccount: (accountId: string) => Promise<AuthResult>
+      startCopilotLogin: (input?: CopilotLoginInput) => Promise<AuthResult>
+      cancelCopilotLogin: () => Promise<boolean>
+      onCopilotAuth: (
+        callback: (info: CopilotDeviceCodeInfo) => void,
+      ) => () => void
+      onCopilotLoginSaving: (callback: () => void) => () => void
       getCodexAccounts: () => Promise<Array<CodexAccountSummary>>
       switchCodexAccount: (accountId: string) => Promise<AuthResult>
       removeCodexAccount: (accountId: string) => Promise<AuthResult>

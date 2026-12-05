@@ -37,7 +37,7 @@ The following command line options are available for the `start` command:
 | --show-token   | Show GitHub and Copilot tokens on fetch and refresh                           | false      | none  |
 | --proxy-env    | Initialize proxy from environment variables                                   | false      | none  |
 
-Passing the GitHub token on the command line exposes it to every local user through the process list, so prefer the `COPILOT_API_GITHUB_TOKEN` environment variable. The gateway resolves the token in this order: `--github-token` → `COPILOT_API_GITHUB_TOKEN` → the token file written by `auth login`.
+Passing the GitHub token on the command line exposes it to every local user through the process list, so prefer the `COPILOT_API_GITHUB_TOKEN` environment variable. The gateway checks `--github-token`, `COPILOT_API_GITHUB_TOKEN`, and then the selected local Copilot account.
 
 #### GitHub Copilot upstream URL
 
@@ -54,11 +54,26 @@ Use a trusted HTTPS URL. Copilot requests to this endpoint carry authentication 
 | Option       | Description               | Default | Alias |
 | ------------ | ------------------------- | ------- | ----- |
 | --provider   | Provider to log in with or configure (`copilot`, `codex`, `xai`, `opencode-go`, `kimi`, `deepseek`, `dashscope`, `openrouter`, or `custom`) | prompt | none |
-| --alias      | Optional Codex or xAI account alias, used with `--provider codex` or `--provider xai` | none | none |
+| --alias      | Optional account alias for `copilot`, `codex`, or `xai` | none | none |
 | --verbose    | Enable verbose logging    | false   | -v    |
 | --show-token | Show tokens during sign-in for GitHub Copilot and Codex only; xAI and API key sign-in do not echo credentials | false   | none  |
 
 Use `copilot-api auth login --provider copilot` only when you want to enable the GitHub Copilot provider. Copilot is not required for `codex` or third-party provider-only usage.
+
+#### GitHub Copilot accounts
+
+Save up to three accounts and select one per gateway. The first account becomes active. Sign in again to update the credentials of an existing GitHub user. Other accounts become active when you select them.
+
+```sh
+copilot-api auth login --provider copilot --alias work
+copilot-api auth copilot --list
+copilot-api auth copilot --use work
+copilot-api auth copilot --remove other-account
+```
+
+Use an alias, `@username`, or GitHub user ID to select or remove an account. Switch away from an active account before removing it. On first use of account management, the existing `github_token` is imported as the active account.
+
+Restart the gateway or call `POST /admin/config/reload` with your admin key after switching in the CLI. In the desktop app, open GitHub Copilot from the authorization page and choose **Use** to switch a running local gateway.
 
 #### Codex accounts
 

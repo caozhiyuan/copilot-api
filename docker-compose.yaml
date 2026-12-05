@@ -68,7 +68,9 @@ services:
           # can live in an OAuth app subdirectory such as
           # `opencode/github_token`. Match the name suffix so neither the
           # enterprise prefix nor the app directory can be missed.
-          for token in /data/*github_token /data/*/*github_token; do
+          for token in /data/*github_token /data/*/*github_token \
+            /data/*github_token.accounts.json /data/*/*github_token.accounts.json \
+            /data/ent_github_token.*.accounts.json /data/*/ent_github_token.*.accounts.json; do
             if [ -f "$$token" ]; then
               chown bun:bun "$$(dirname "$$token")"
               chown bun:bun "$$token"

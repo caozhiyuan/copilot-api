@@ -7,7 +7,7 @@ import type {
 
 export type AuthTranslateFn = ReturnType<typeof useLanguage>['t']
 export type ProviderChoice = QuickProviderName | 'custom'
-export type OAuthProvider = 'codex' | 'xai'
+export type OAuthProvider = 'copilot' | 'codex' | 'xai'
 
 export const PROVIDER_TYPES: ProviderType[] = [
   'anthropic',

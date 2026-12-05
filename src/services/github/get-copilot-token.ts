@@ -7,6 +7,7 @@ import { state } from "~/lib/state"
 const COPILOT_TOKEN_REQUEST_TIMEOUT_MS = 15_000
 
 export interface GetCopilotTokenOptions {
+  githubToken?: string
   signal?: AbortSignal
   timeoutMs?: number
 }
@@ -22,7 +23,10 @@ export const getCopilotToken = async (options: GetCopilotTokenOptions = {}) => {
   const response = await fetch(
     `${getGitHubApiBaseUrl()}/copilot_internal/v2/token`,
     {
-      headers: githubHeaders(state),
+      headers: githubHeaders({
+        ...state,
+        githubToken: options.githubToken ?? state.githubToken,
+      }),
       signal,
     },
   )
