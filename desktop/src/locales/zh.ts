@@ -315,6 +315,11 @@ const zh: Locale = {
   auth: {
     subtitle: '选择 Provider 授权或配置',
     githubAuth: '使用 GitHub 授权',
+    copilotAccounts: 'GitHub Copilot 账号',
+    copilotNoAccounts: '尚未添加 GitHub Copilot 账号',
+    copilotLoginInProgress: 'GitHub 登录正在进行中。',
+    copilotAccountSaved: '账号已保存，点击「使用」即可切换。',
+    copilotAccountSelected: '账号已选中，网关将在下次启动时使用。',
     codexAuth: '使用 OpenAI Codex 授权',
     xaiAuth: '使用 xAI 授权（SuperGrok）',
     xaiAccounts: 'xAI 账号',

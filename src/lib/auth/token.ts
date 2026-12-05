@@ -11,11 +11,10 @@ import {
 } from "~/lib/config"
 import {
   readCodexCredentialStore,
-  readGitHubToken,
   withCodexAccountMutationLock,
   writeCodexCredentials,
-  writeGitHubToken,
 } from "~/lib/auth/credential-store"
+import { saveCopilotAccount } from "~/lib/auth/copilot-accounts"
 import {
   isCodexCredentialsExpired,
   refreshCodexCredentials,
@@ -27,12 +26,15 @@ import {
   type GetCopilotTokenOptions,
   type GetCopilotTokenResponse,
 } from "~/services/github/get-copilot-token"
-import { getCopilotUsage } from "~/services/github/get-copilot-usage"
+import {
+  getCopilotUsage,
+  parseCopilotAccountType,
+} from "~/services/github/get-copilot-usage"
 import { getDeviceCode } from "~/services/github/get-device-code"
 import { pollAccessToken } from "~/services/github/poll-access-token"
 
 import { HTTPError } from "../http/http-error"
-import { state } from "../state"
+import { state, type State } from "../state"
 import { createOAuthAccountManager } from "./oauth-accounts"
 import type { OAuthAccountSummary } from "../types/oauth"
 import { PATHS } from "../storage/paths"
@@ -56,6 +58,7 @@ export interface PersistCodexCredentialsOptions {
 }
 
 interface CopilotUserIdentity {
+  copilot_plan?: string
   endpoints: { api: string }
   login: string
   token_based_billing?: boolean
@@ -65,7 +68,10 @@ export interface CopilotTokenDependencies {
   getCopilotToken: (
     options?: GetCopilotTokenOptions,
   ) => Promise<GetCopilotTokenResponse>
-  getCopilotUsage: () => Promise<CopilotUserIdentity | null>
+  getCopilotUsage: (
+    githubToken?: string,
+    signal?: AbortSignal,
+  ) => Promise<CopilotUserIdentity | null>
 }
 
 const defaultCopilotTokenDependencies: CopilotTokenDependencies = {
@@ -316,51 +322,58 @@ export function refreshCodexCredentialsOnce(
 
 export const applyCopilotTokenResponse = (
   response: GetCopilotTokenResponse,
+  runtime: State = state,
 ): void => {
-  state.copilotToken = response.token
+  runtime.copilotToken = response.token
 
   // The token exchange response is authoritative for routing the token it just
   // issued: `/copilot_internal/user` can disagree (e.g. enterprise seats via an
   // org entitlement advertise the business host, while the issued token is
   // bound to the enterprise host, causing 421 Misdirected Request).
   if (response.endpoints?.api) {
-    state.copilotApiUrl = response.endpoints.api
+    runtime.copilotApiUrl = response.endpoints.api
   }
 }
 
 export const setupCopilotToken = async (
   dependencies: CopilotTokenDependencies = defaultCopilotTokenDependencies,
+  runtime: State = state,
 ) => {
   assertGitHubCopilotEnabled()
+  let refreshIn: number | undefined
   if (isOpencodeOauthApp()) {
-    if (!state.githubToken) throw new Error(`opencode token not found`)
-
-    state.copilotToken = state.githubToken
-
+    if (!runtime.githubToken) throw new Error(`opencode token not found`)
+    runtime.copilotToken = runtime.githubToken
     consola.debug("GitHub Copilot token set from opencode auth token")
-    if (state.showToken) {
-      consola.info("Copilot token:", state.copilotToken)
-    }
-
-    stopCopilotRefreshLoop()
-    return
+  } else {
+    const response = await dependencies.getCopilotToken({
+      githubToken: runtime.githubToken,
+    })
+    applyCopilotTokenResponse(response, runtime)
+    refreshIn = response.refresh_in
+    consola.debug("GitHub Copilot Token fetched successfully!")
   }
-
-  const response = await dependencies.getCopilotToken()
-  applyCopilotTokenResponse(response)
-
-  // Display the Copilot token to the screen
-  consola.debug("GitHub Copilot Token fetched successfully!")
-  if (state.showToken) {
-    consola.info("Copilot token:", state.copilotToken)
+  if (runtime.showToken) {
+    consola.info("Copilot token:", runtime.copilotToken)
   }
+  if (runtime === state) startCopilotRefreshLoop(refreshIn, dependencies)
+  return refreshIn
+}
 
+export function startCopilotRefreshLoop(
+  refreshIn: number | undefined,
+  dependencies: Pick<
+    CopilotTokenDependencies,
+    "getCopilotToken"
+  > = defaultCopilotTokenDependencies,
+): void {
   stopCopilotRefreshLoop()
+  if (refreshIn === undefined) return
 
   const controller = new AbortController()
   copilotRefreshLoopController = controller
 
-  runCopilotRefreshLoop(response.refresh_in, controller.signal, dependencies)
+  runCopilotRefreshLoop(refreshIn, controller.signal, dependencies)
     .catch(() => {
       consola.warn("Copilot token refresh loop stopped")
     })
@@ -614,27 +627,10 @@ const runCodexRefreshLoop = async (signal: AbortSignal) => {
   }
 }
 
-interface SetupGitHubTokenOptions {
-  force?: boolean
-}
-
-export async function setupGitHubToken(
-  options?: SetupGitHubTokenOptions,
-): Promise<void> {
+export async function loginCopilotAccount(
+  alias?: string,
+): Promise<OAuthAccountSummary> {
   try {
-    const githubToken = await readGitHubToken()
-
-    if (githubToken && !options?.force) {
-      state.githubToken = githubToken
-      if (state.showToken) {
-        consola.info("GitHub token:", githubToken)
-      }
-      await logUser()
-
-      return
-    }
-
-    consola.info("Not logged in, getting new access token")
     const response = await getDeviceCode()
     consola.debug("Device code response:", response)
 
@@ -643,13 +639,11 @@ export async function setupGitHubToken(
     )
 
     const token = await pollAccessToken(response)
-    await writeGitHubToken(token)
-    state.githubToken = token
-
+    const account = await saveCopilotAccount(token, { alias })
     if (state.showToken) {
       consola.info("GitHub token:", token)
     }
-    await logUser()
+    return account
   } catch (error) {
     if (error instanceof HTTPError) {
       consola.error("Failed to get GitHub token:", await error.response.json())
@@ -666,15 +660,20 @@ export async function logUser(
     CopilotTokenDependencies,
     "getCopilotUsage"
   > = defaultCopilotTokenDependencies,
+  runtime: State = state,
 ) {
-  const copilotUser = await dependencies.getCopilotUsage()
+  const copilotUser = await dependencies.getCopilotUsage(
+    runtime.githubToken,
+    AbortSignal.timeout(15_000),
+  )
   if (!copilotUser) {
     throw new Error("GitHub token not found")
   }
 
-  state.userName = copilotUser.login
-  consola.info(`Logged in as ${copilotUser.login}`)
+  runtime.userName = copilotUser.login
+  if (runtime === state) consola.info(`Logged in as ${copilotUser.login}`)
 
-  state.copilotApiUrl = copilotUser.endpoints.api
-  state.tokenBasedBilling = copilotUser.token_based_billing
+  runtime.copilotApiUrl = copilotUser.endpoints.api
+  runtime.tokenBasedBilling = copilotUser.token_based_billing
+  runtime.accountType = parseCopilotAccountType(copilotUser.copilot_plan)
 }

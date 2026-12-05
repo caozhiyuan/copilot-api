@@ -23,16 +23,24 @@ import { getClaudeAutoModel } from "~/lib/config/model-policy"
 import { reloadServerConfig } from "~/lib/config/config-reload"
 import * as configModule from "~/lib/config"
 import * as credentials from "~/lib/auth/credential-store"
+import {
+  getCopilotAccounts,
+  saveCopilotAccount,
+} from "~/lib/auth/copilot-accounts"
 import { PATHS } from "~/lib/storage/paths"
 import { state, type State } from "~/lib/state"
 import * as tokens from "~/lib/auth/token"
 import type { CodexCredentials } from "~/lib/auth/oauth/codex"
 import * as models from "~/services/copilot/models-cache"
+import * as copilotModels from "~/services/copilot/get-models"
+import * as githubUser from "~/services/github/get-user"
 import * as vscode from "~/services/vscode-env"
 import { createServer } from "~/server"
-import type { GetCopilotTokenResponse } from "~/services/github/get-copilot-token"
+import { type GetCopilotTokenResponse } from "~/services/github/get-copilot-token"
+import * as copilotToken from "~/services/github/get-copilot-token"
+import * as copilotUsage from "~/services/github/get-copilot-usage"
 
-const originalPaths = { appDir: PATHS.APP_DIR, configPath: PATHS.CONFIG_PATH }
+const originalPaths = { ...PATHS }
 const setupCopilotToken = tokens.setupCopilotToken
 const stopCopilotRefreshLoop = tokens.stopCopilotRefreshLoop
 let tempDir: string
@@ -62,6 +70,7 @@ beforeEach(() => {
   tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "copilot-config-reload-"))
   PATHS.APP_DIR = tempDir
   PATHS.CONFIG_PATH = path.join(tempDir, "config.json")
+  PATHS.GITHUB_TOKEN_PATH = path.join(tempDir, "github_token")
   saveConfig()
   reloadConfig()
   spyOn(configModule, "getRawProviderConfig").mockImplementation(
@@ -75,20 +84,31 @@ beforeEach(() => {
   spyOn(credentials, "readGitHubToken").mockResolvedValue("saved-github-token")
   spyOn(tokens, "stopCopilotRefreshLoop").mockImplementation(() => {})
   spyOn(tokens, "stopCodexRefreshLoop").mockImplementation(() => {})
-  spyOn(tokens, "logUser").mockImplementation(() => {
-    state.userName = "test-user"
+  spyOn(tokens, "logUser").mockImplementation((_deps, runtime = state) => {
+    runtime.userName =
+      runtime.githubToken === "changed-token" ? "work-user" : "test-user"
+    runtime.tokenBasedBilling = runtime.userName === "work-user"
+    runtime.accountType =
+      runtime.userName === "work-user" ? "enterprise" : "individual"
     return Promise.resolve()
   })
   setupCopilotTokenMock = spyOn(tokens, "setupCopilotToken").mockImplementation(
-    () => {
-      state.copilotToken = `copilot-${state.githubToken}`
+    (_deps, runtime = state) => {
+      runtime.copilotToken = `copilot-${runtime.githubToken}`
+      runtime.copilotApiUrl = `https://${runtime.accountType}.example`
+      return Promise.resolve(undefined)
+    },
+  )
+  spyOn(copilotModels, "getModels").mockResolvedValue({
+    object: "list",
+    data: [],
+  })
+  spyOn(models, "cacheModels").mockImplementation(
+    (_fetcher, _interval, prepared) => {
+      state.models = prepared
       return Promise.resolve()
     },
   )
-  spyOn(models, "cacheModels").mockImplementation(() => {
-    state.models = { object: "list", data: [] }
-    return Promise.resolve()
-  })
   stopModelsRefreshLoopMock = spyOn(
     models,
     "stopModelsRefreshLoop",
@@ -103,8 +123,7 @@ afterEach(() => {
   mock.restore()
   for (const key of Object.keys(state)) Reflect.deleteProperty(state, key)
   Object.assign(state, originalState)
-  PATHS.APP_DIR = originalPaths.appDir
-  PATHS.CONFIG_PATH = originalPaths.configPath
+  Object.assign(PATHS, originalPaths)
   invalidateConfigCache()
   fs.rmSync(tempDir, { recursive: true, force: true })
 })
@@ -205,8 +224,7 @@ describe("running server config reload", () => {
     expect(state.models).toBeUndefined()
     expect(state.userName).toBeUndefined()
     expect(getClaudeAutoModel(true)).toBeUndefined()
-    // Once for the reinitialized runtime, once for the removed token.
-    expect(models.stopModelsRefreshLoop).toHaveBeenCalledTimes(2)
+    expect(models.stopModelsRefreshLoop).toHaveBeenCalledTimes(1)
   })
 
   test("allows a retry after Copilot initialization fails", async () => {
@@ -220,27 +238,89 @@ describe("running server config reload", () => {
     expect(state.copilotToken).toBe("copilot-saved-github-token")
   })
 
-  test("stops the models loop before a token switch that fails to initialize", async () => {
+  test("keeps the working account and model cache if a replacement fails to initialize", async () => {
     saveConfig({ providers: { "github-copilot": { enabled: true } } })
     await reloadServerConfig()
     expect(state.models).toBeDefined()
 
-    const calls: Array<string> = []
-    stopModelsRefreshLoopMock.mockImplementation(() => {
-      calls.push("stopModelsRefreshLoop")
-    })
-    setupCopilotTokenMock.mockImplementationOnce(() => {
-      calls.push("setupCopilotToken")
-      return Promise.reject(new Error("upstream offline"))
-    })
+    const originalModels = state.models
+    setupCopilotTokenMock.mockRejectedValueOnce(new Error("upstream offline"))
     spyOn(credentials, "readGitHubToken").mockResolvedValue("changed-token")
 
-    // setupCopilotToken() runs before cacheModels(), so this never reaches the
-    // point where a new models generation would supersede the old one.
     const failure = await reloadServerConfig().catch((error: unknown) => error)
     expect(failure).toHaveProperty("message", "upstream offline")
-    expect(calls).toEqual(["stopModelsRefreshLoop", "setupCopilotToken"])
-    expect(state.models).toBeUndefined()
+    expect(stopModelsRefreshLoopMock).not.toHaveBeenCalled()
+    expect(state.models).toBe(originalModels)
+    expect(state.githubToken).toBe("saved-github-token")
+    expect(state.copilotToken).toBe("copilot-saved-github-token")
+    expect(state.copilotApiUrl).toBe("https://individual.example")
+  })
+
+  test("validates the selected account before persisting or publishing an admin switch", async () => {
+    saveConfig({ providers: { "github-copilot": { enabled: true } } })
+    spyOn(copilotUsage, "getCopilotUsage").mockResolvedValue({
+      copilot_plan: "individual",
+    } as Awaited<ReturnType<typeof copilotUsage.getCopilotUsage>>)
+    spyOn(copilotToken, "getCopilotToken").mockResolvedValue({
+      token: "copilot-credential",
+      expires_at: 0,
+      refresh_in: 1800,
+    })
+    spyOn(githubUser, "getGitHubUser")
+      .mockResolvedValueOnce({ id: 11, login: "personal" })
+      .mockResolvedValueOnce({ id: 22, login: "work" })
+    await saveCopilotAccount("saved-github-token")
+    await saveCopilotAccount("changed-token")
+    await reloadServerConfig()
+
+    const app = createServer()
+    const switchAccount = (key = "old-admin") =>
+      app.request("/admin/config/reload", {
+        method: "POST",
+        headers: { "x-api-key": key, "content-type": "application/json" },
+        body: JSON.stringify({ copilotAccountId: "22" }),
+      })
+    expect((await switchAccount("old-api")).status).toBe(401)
+    const started = Promise.withResolvers<State>()
+    const candidateModels =
+      Promise.withResolvers<
+        Awaited<ReturnType<typeof copilotModels.getModels>>
+      >()
+    spyOn(copilotModels, "getModels").mockImplementationOnce(
+      (runtime = state) => {
+        started.resolve(runtime)
+        return candidateModels.promise
+      },
+    )
+    const pending = switchAccount()
+    expect(await started.promise).toMatchObject({
+      githubToken: "changed-token",
+      copilotToken: "copilot-changed-token",
+      copilotApiUrl: "https://enterprise.example",
+    })
+    expect(state.githubToken).toBe("saved-github-token")
+    expect(
+      (await getCopilotAccounts()).find((account) => account.active)?.accountId,
+    ).toBe("11")
+    candidateModels.reject(new Error("cannot fetch new models"))
+    expect((await pending).status).toBe(500)
+    expect(state.userName).toBe("test-user")
+    expect(
+      (await getCopilotAccounts()).find((account) => account.active)?.accountId,
+    ).toBe("11")
+
+    expect((await switchAccount()).status).toBe(200)
+    expect(state).toMatchObject({
+      userName: "work-user",
+      copilotToken: "copilot-changed-token",
+      copilotApiUrl: "https://enterprise.example",
+      accountType: "enterprise",
+      tokenBasedBilling: true,
+    })
+    expect(
+      (await getCopilotAccounts()).find((account) => account.active)?.accountId,
+    ).toBe("22")
+    expect(tokens.stopCodexRefreshLoop).toHaveBeenCalledTimes(1)
   })
 
   test("serializes reloads instead of losing config changes during initialization", async () => {

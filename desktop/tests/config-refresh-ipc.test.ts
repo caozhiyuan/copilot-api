@@ -20,6 +20,7 @@ import * as providerManagement from '../../src/lib/config/provider-management'
 import { CodexOAuthError } from '../../src/lib/auth/oauth/codex'
 import { XaiOAuthError } from '../../src/lib/auth/oauth/xai'
 import * as xaiToken from '../../src/lib/auth/xai-token'
+import * as copilotAccounts from '../../src/lib/auth/copilot-accounts'
 import type {
   AppConfigDocument,
   AppConfigSaveResult,
@@ -203,6 +204,12 @@ beforeEach(async () => {
   spyOn(auth, 'getGitHubUser').mockResolvedValue('test-user')
   spyOn(auth, 'getCopilotAccountType').mockResolvedValue('individual')
   spyOn(auth, 'saveToken').mockResolvedValue(undefined)
+  spyOn(copilotAccounts, 'saveCopilotAccount').mockResolvedValue({
+    accountId: '1',
+    login: 'test-user',
+    active: true,
+    accountType: 'individual',
+  })
   spyOn(auth, 'clearToken').mockResolvedValue(undefined)
   spyOn(auth, 'readToken').mockResolvedValue(null)
   spyOn(providerAuth, 'getEnabledDesktopProviders').mockReturnValue(['codex'])
@@ -1043,7 +1050,11 @@ describe('desktop saves automatically refresh the running gateway', () => {
   })
 
   test('completes GitHub sign-in when the running service cannot refresh', async () => {
-    spyOn(auth, 'getCopilotAccountType').mockResolvedValue('business')
+    spyOn(copilotAccounts, 'saveCopilotAccount').mockResolvedValue({
+      accountId: '1',
+      active: true,
+      accountType: 'business',
+    })
     spyOn(globalThis, 'fetch').mockRejectedValueOnce(
       new Error('connection failed'),
     )
@@ -1055,6 +1066,90 @@ describe('desktop saves automatically refresh the running gateway', () => {
     // when a failed refresh no longer aborts the sign-in flow.
     expect(settings.accountType).toBe('business')
     expect(activeAdminApiKey).toBe('old-admin')
+  })
+
+  test('lets the running gateway validate a Copilot account before selecting it', async () => {
+    await invoke('server:start', 4141, 'provider')
+    keys.adminApiKey = 'external-admin'
+    const select = spyOn(
+      copilotAccounts,
+      'selectCopilotAccount',
+    ).mockResolvedValue({ accountId: '2', active: true })
+    spyOn(globalThis, 'fetch').mockResolvedValueOnce(
+      Response.json(
+        { error: { message: 'Copilot access expired' } },
+        { status: 401 },
+      ),
+    )
+    expect(await invoke('auth:switch-copilot-account', '2')).toEqual({
+      success: false,
+      error: 'Copilot access expired',
+    })
+    expect(fetch).toHaveBeenCalledWith(
+      'http://127.0.0.1:4141/admin/config/reload',
+      expect.objectContaining({
+        method: 'POST',
+        headers: {
+          'x-api-key': 'old-admin',
+          'content-type': 'application/json',
+        },
+        body: JSON.stringify({ copilotAccountId: '2' }),
+      }),
+    )
+    expect(fetch).toHaveBeenCalledTimes(1)
+    expect(select).not.toHaveBeenCalled()
+    running = false
+    expect(await invoke('auth:switch-copilot-account', '2')).toEqual({
+      success: true,
+      mode: 'copilot',
+    })
+    expect(select).toHaveBeenCalledWith('2')
+  })
+
+  test('keeps the running account when an inactive Copilot credential is saved', async () => {
+    spyOn(copilotAccounts, 'saveCopilotAccount').mockResolvedValue({
+      accountId: '2',
+      active: false,
+      accountType: 'individual',
+    })
+    expect(await invoke('auth:save-token', 'other-github-token')).toEqual({
+      success: true,
+      mode: 'none',
+    })
+    expect(fetch).not.toHaveBeenCalled()
+  })
+
+  test('uses the running admin key for a Copilot switch while a disk key rotation is pending', async () => {
+    await invoke('server:start', 4141, 'provider')
+    keys.adminApiKey = 'external-admin'
+    const reload = Object.assign(
+      (_input: Parameters<typeof fetch>[0], init?: RequestInit) => {
+        const key = new Headers(init?.headers).get('x-api-key')
+        return Promise.resolve(
+          key === 'old-admin' ?
+            Response.json({ reloaded: true })
+          : Response.json(
+              { error: { message: 'Unauthorized' } },
+              {
+                status: 401,
+                headers: { 'www-authenticate': 'Bearer realm="copilot-api"' },
+              },
+            ),
+        )
+      },
+      { preconnect: () => {} },
+    )
+    spyOn(globalThis, 'fetch').mockImplementationOnce(reload)
+
+    expect(await invoke('auth:switch-copilot-account', '2')).toEqual({
+      success: true,
+      mode: 'copilot',
+    })
+    expect(fetch).toHaveBeenCalledTimes(1)
+    expect(activeAdminApiKey).toBe('old-admin')
+    await invoke('config:save-provider-management', {})
+    expect(fetch).toHaveBeenCalledTimes(2)
+    expect(activeAdminApiKey).toBe('external-admin')
   })
 
   test('does not save a cancelled device token waiting behind another credential update', async () => {

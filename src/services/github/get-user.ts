@@ -6,7 +6,10 @@ import {
 import { HTTPError } from "~/lib/http/http-error"
 import { state } from "~/lib/state"
 
-export async function getGitHubUser(githubToken?: string) {
+export async function getGitHubUser(
+  githubToken?: string,
+  signal?: AbortSignal,
+) {
   const resolvedGithubToken = githubToken ?? state.githubToken
   if (!resolvedGithubToken) {
     throw new Error("GitHub token not found")
@@ -15,6 +18,7 @@ export async function getGitHubUser(githubToken?: string) {
   const authState = { ...state, githubToken: resolvedGithubToken }
   const response = await fetch(`${getGitHubApiBaseUrl()}/user`, {
     headers: githubUserHeaders(authState),
+    signal,
   })
 
   if (!response.ok) {
@@ -29,5 +33,6 @@ export async function getGitHubUser(githubToken?: string) {
 
 // Trimmed for the sake of simplicity
 interface GithubUserResponse {
+  id: number
   login: string
 }

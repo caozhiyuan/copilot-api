@@ -3,14 +3,13 @@ import type { AuthTranslateFn } from './auth-constants'
 interface DeviceCodePendingCardProps {
   copied: boolean
   deviceCode: { user_code: string; verification_uri: string } | null
-  mode: 'oauth-pending' | 'xai-pending'
+  mode: 'copilot-pending' | 'xai-pending'
   oauthCancelling: boolean
   oauthSaving: boolean
   onBack: () => void
   onCancel: () => void
   onCopyCode: () => void
   onOpenDeviceUrl: () => void
-  polling: boolean
   t: AuthTranslateFn
 }
 
@@ -24,7 +23,6 @@ export function DeviceCodePendingCard({
   onCancel,
   onCopyCode,
   onOpenDeviceUrl,
-  polling,
   t,
 }: DeviceCodePendingCardProps) {
   return (
@@ -66,22 +64,20 @@ export function DeviceCodePendingCard({
           </button>
         </>
       )}
-      {(polling || mode === 'xai-pending') && (
-        <p className="text-center text-[13px] text-ink-faint animate-pulse">
-          {mode === 'xai-pending' ?
-            t(oauthSaving ? 'auth.verifying' : 'auth.waitingXaiAuth')
-          : t('auth.waitingAuth')}
-        </p>
-      )}
-      {mode === 'xai-pending' && (
-        <button
-          onClick={onCancel}
-          disabled={oauthCancelling || oauthSaving}
-          className="rounded-lg border border-line bg-surface py-2.5 text-[13px] font-semibold text-ink-soft hover:bg-sunken disabled:opacity-50"
-        >
-          {t(oauthCancelling ? 'auth.cancelling' : 'auth.cancelCodexAuth')}
-        </button>
-      )}
+      <p className="text-center text-[13px] text-ink-faint animate-pulse">
+        {t(
+          oauthSaving ? 'auth.verifying'
+          : mode === 'xai-pending' ? 'auth.waitingXaiAuth'
+          : 'auth.waitingAuth',
+        )}
+      </p>
+      <button
+        onClick={onCancel}
+        disabled={oauthCancelling || oauthSaving}
+        className="rounded-lg border border-line bg-surface py-2.5 text-[13px] font-semibold text-ink-soft hover:bg-sunken disabled:opacity-50"
+      >
+        {t(oauthCancelling ? 'auth.cancelling' : 'auth.cancelCodexAuth')}
+      </button>
       <button
         onClick={onBack}
         disabled={oauthSaving || oauthCancelling}

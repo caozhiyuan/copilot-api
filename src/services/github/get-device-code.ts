@@ -1,13 +1,17 @@
 import { getOauthAppConfig, getOauthUrls } from "~/lib/providers/api-config"
 import { HTTPError } from "~/lib/http/http-error"
 
-export async function getDeviceCode(): Promise<DeviceCodeResponse> {
+export async function getDeviceCode(
+  signal?: AbortSignal,
+): Promise<DeviceCodeResponse> {
   const { clientId, headers, scope } = getOauthAppConfig()
   const { deviceCodeUrl } = getOauthUrls()
+  const timeout = AbortSignal.timeout(15_000)
 
   const response = await fetch(deviceCodeUrl, {
     method: "POST",
     headers,
+    signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
     body: JSON.stringify({
       client_id: clientId,
       scope,

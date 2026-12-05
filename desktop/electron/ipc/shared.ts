@@ -49,6 +49,9 @@ export interface IpcHandlerContext {
   setActiveAdminApiKey: ReturnType<
     typeof createConfigRefresher
   >['setActiveAdminApiKey']
+  switchCopilotAccount: ReturnType<
+    typeof createConfigRefresher
+  >['switchCopilotAccount']
   saveCredentialsAndRefresh: (save: () => Promise<void>) => Promise<void>
   appConfigEditor: ReturnType<typeof createAppConfigEditor>
 }
