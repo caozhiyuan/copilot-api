@@ -68,6 +68,7 @@ const providerSchema = z.looseObject({
   modelsDevProviderId: z.string().optional(),
   apiKey: z.string().optional(),
   apiKeys: z.array(nonEmptyString).optional(),
+  apiKeyStrategy: z.enum(["failover", "session-balanced"]).optional(),
   authType: z
     .enum([
       "authorization",

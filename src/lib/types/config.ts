@@ -69,6 +69,7 @@ export interface ModelConfig {
 }
 
 export type ModelMappingTarget = string | Array<string>
+export type ProviderApiKeyStrategy = "failover" | "session-balanced"
 
 export interface ProviderConfig {
   type?: string
@@ -77,6 +78,7 @@ export interface ProviderConfig {
   modelsDevProviderId?: string
   apiKey?: string
   apiKeys?: Array<string>
+  apiKeyStrategy?: ProviderApiKeyStrategy
   authType?: ProviderAuthType
   accountId?: string
   pricingCurrency?: string
@@ -91,6 +93,7 @@ export interface ResolvedProviderConfig {
   modelsDevProviderId?: string
   apiKey: string
   apiKeys?: Array<string>
+  apiKeyStrategy?: ProviderApiKeyStrategy
   authType: ProviderAuthType
   authTypeExplicit?: boolean
   pricingCurrency?: string

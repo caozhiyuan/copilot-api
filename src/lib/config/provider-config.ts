@@ -230,6 +230,7 @@ export function getProviderConfig(name: string): ResolvedProviderConfig | null {
   )
   const apiKeys = resolveProviderApiKeys(provider)
   const apiKey = apiKeys[0] ?? ""
+  const apiKeyStrategy = provider.apiKeyStrategy
   const missingFields = [
     ...(baseUrl ? [] : ["baseUrl"]),
     ...(isProviderApiKeyRequired(providerName, authType) && !apiKey ?
@@ -251,6 +252,9 @@ export function getProviderConfig(name: string): ResolvedProviderConfig | null {
     modelsDevProviderId: provider.modelsDevProviderId,
     apiKey,
     ...(apiKeys.length > 0 ? { apiKeys } : {}),
+    ...(apiKeyStrategy === "failover" || apiKeyStrategy === "session-balanced" ?
+      { apiKeyStrategy }
+    : {}),
     authType,
     authTypeExplicit: provider.authType !== undefined,
     pricingCurrency: normalizePricingCurrency(provider.pricingCurrency),

@@ -193,7 +193,7 @@ describe("provider apiKeys and env: secret resolution", () => {
     }
   })
 
-  test("validates apiKeys and array modelMappings in config-editor schema", () => {
+  test("validates API key pools, routing strategies, and model mappings", () => {
     const valid = validateConfigContent(
       JSON.stringify({
         providers: {
@@ -201,6 +201,7 @@ describe("provider apiKeys and env: secret resolution", () => {
             type: "anthropic",
             baseUrl: "https://api.deepseek.com/anthropic",
             apiKeys: ["sk-1", "env:DEEPSEEK_BACKUP"],
+            apiKeyStrategy: "session-balanced",
           },
         },
         modelMappings: {
@@ -216,11 +217,22 @@ describe("provider apiKeys and env: secret resolution", () => {
       "claude-sonnet": ["copilot/claude-sonnet", "deepseek/deepseek-reasoner"],
       single: "deepseek/deepseek-chat",
     })
+    expect(valid.providers).toMatchObject({
+      deepseek: { apiKeyStrategy: "session-balanced" },
+    })
 
     expect(() =>
       validateConfigContent(
         JSON.stringify({
           modelMappings: { broken: [] },
+        }),
+      ),
+    ).toThrow()
+
+    expect(() =>
+      validateConfigContent(
+        JSON.stringify({
+          providers: { deepseek: { apiKeyStrategy: "unknown" } },
         }),
       ),
     ).toThrow()
@@ -353,6 +365,78 @@ describe("executeWithProviderKeyFailover and selectPreferredProviderConfig", () 
     authType: "x-api-key",
   }
 
+  test("keeps a balanced session pinned to the key that succeeded after a 429", async () => {
+    const provider: ResolvedProviderConfig = {
+      ...multiKeyProvider,
+      apiKeyStrategy: "session-balanced",
+    }
+    let now = 0
+    const tracker = new UpstreamCooldownTracker({ now: () => now })
+    const options = { sessionId: "retrying-session", tracker }
+    const firstKey = selectPreferredProviderConfig(provider, options).apiKey
+    const tried: Array<string> = []
+    const result = await executeWithProviderKeyFailover(
+      provider,
+      (selected) => {
+        tried.push(selected.apiKey)
+        return Promise.resolve(
+          selected.apiKey === firstKey ?
+            new Response(null, {
+              status: 429,
+              headers: { "Retry-After": "5" },
+            })
+          : new Response(null, { status: 200 }),
+        )
+      },
+      options,
+    )
+
+    expect(result.status).toBe(200)
+    expect(tried).toHaveLength(2)
+    expect(tried[0]).toBe(firstKey)
+    const backupKey = tried[1]
+    expect(backupKey).not.toBe(firstKey)
+    expect(selectPreferredProviderConfig(provider, options).apiKey).toBe(
+      backupKey,
+    )
+
+    now = 6_000
+    expect(selectPreferredProviderConfig(provider, options).apiKey).toBe(
+      backupKey,
+    )
+    now = 301_000
+    expect(selectPreferredProviderConfig(provider, options).apiKey).toBe(
+      firstKey,
+    )
+  })
+
+  test.each(["failover", "session-balanced"] as const)(
+    "uses the resolved OAuth token with the %s API key strategy",
+    async (apiKeyStrategy) => {
+      const provider: ResolvedProviderConfig = {
+        ...multiKeyProvider,
+        name: "xai",
+        apiKey: "oauth-token",
+        authType: "oauth2",
+        apiKeyStrategy,
+      }
+      const options = { sessionId: "oauth-session" }
+      const execute = mock((_provider: ResolvedProviderConfig) =>
+        Promise.resolve(new Response(null, { status: 401 })),
+      )
+
+      expect(selectPreferredProviderConfig(provider, options)).toBe(provider)
+      const response = await executeWithProviderKeyFailover(
+        provider,
+        execute,
+        options,
+      )
+
+      expect(response.status).toBe(401)
+      expect(execute.mock.calls).toEqual([[provider]])
+    },
+  )
+
   test("fails over on 429, cools down failed key, and sticks session to succeeding key", async () => {
     const tracker = new UpstreamCooldownTracker()
     const seenKeys: Array<string> = []
@@ -472,6 +556,73 @@ describe("executeWithProviderKeyFailover and selectPreferredProviderConfig", () 
 })
 
 describe("provider forwarding multi-key failover integration", () => {
+  test("balances Responses requests by root session across healthy keys", async () => {
+    const apiKeys = ["sk-first", "sk-second", "sk-third"]
+    writeTempConfig({
+      providers: {
+        balanced: {
+          type: "openai-responses",
+          baseUrl: "https://balanced.example/v1",
+          apiKeys,
+          apiKeyStrategy: "session-balanced",
+        },
+      },
+    })
+    const provider = getProviderConfig("balanced")
+    if (!provider) throw new Error("Expected test provider to resolve")
+    const fetchMock = mock((_url: unknown, init?: RequestInit) =>
+      Promise.resolve(
+        Response.json({
+          ...createResponsesResult("gpt-test"),
+          auth: new Headers(init?.headers).get("authorization"),
+        }),
+      ),
+    )
+    ;(globalThis as unknown as { fetch: typeof fetch }).fetch =
+      fetchMock as unknown as typeof fetch
+
+    const app = createServer()
+    const sendRequest = (sessionId: string, childId: string) =>
+      app.request("/v1/responses", {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          "session-id": sessionId,
+          "user-agent": "codex-cli/0.174.0",
+          "x-session-affinity": childId,
+        },
+        body: JSON.stringify({
+          model: "balanced/gpt-test",
+          input: "hello",
+          prompt_cache_key: "shared-cache-key",
+        }),
+      })
+
+    const selectedKeys = new Set<string>()
+    for (let index = 0; index < 24; index++) {
+      const sessionId = `session-${index}`
+      const responses = await Promise.all([
+        sendRequest(sessionId, "main"),
+        sendRequest(sessionId, "subagent"),
+      ])
+      // A fresh tracker and reordered configuration should pick the same key.
+      const selected = selectPreferredProviderConfig(
+        { ...provider, apiKeys: [...apiKeys].reverse() },
+        { sessionId, tracker: new UpstreamCooldownTracker() },
+      )
+      for (const response of responses) {
+        expect(response.status).toBe(200)
+        expect(await response.json()).toMatchObject({
+          auth: `Bearer ${selected.apiKey}`,
+        })
+      }
+      selectedKeys.add(selected.apiKey)
+    }
+
+    expect(selectedKeys).toEqual(new Set(apiKeys))
+    expect(selectPreferredProviderConfig(provider).apiKey).toBe("sk-first")
+  })
+
   test("uses only the Entra token when static keys remain configured", async () => {
     writeTempConfig({
       providers: {

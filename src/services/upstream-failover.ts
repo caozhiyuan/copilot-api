@@ -1,4 +1,5 @@
 import consola from "consola"
+import { createHash } from "node:crypto"
 
 import { findEndpointModel } from "~/lib/catalog/models"
 import { parseProviderModelAlias } from "~/lib/catalog/provider-model"
@@ -278,7 +279,10 @@ export function withUpstreamResponseHeaders(
 function getProviderApiKeyCandidates(
   providerConfig: ResolvedProviderConfig,
 ): Array<FailoverCandidate<string>> {
-  if (providerConfig.authType === "azure-entra") {
+  if (
+    providerConfig.authType === "azure-entra"
+    || providerConfig.authType === "oauth2"
+  ) {
     return []
   }
 
@@ -293,6 +297,42 @@ function getProviderApiKeyCandidates(
   }))
 }
 
+function orderProviderApiKeys(
+  providerConfig: ResolvedProviderConfig,
+  candidates: Array<FailoverCandidate<string>>,
+  options: Pick<FailoverOptions, "sessionId" | "tracker">,
+) {
+  const tracker = options.tracker ?? upstreamCooldownTracker
+  const scope = `provider:${providerConfig.name}`
+  const balanceBySession = providerConfig.apiKeyStrategy === "session-balanced"
+  const sessionId =
+    balanceBySession ?
+      (resolveActiveSessionId() ?? options.sessionId)
+    : (options.sessionId ?? resolveActiveSessionId())
+  // Rendezvous hashing gives each session a stable rank for every key.
+  const ranked =
+    balanceBySession && sessionId ?
+      candidates
+        .map((candidate) => ({
+          candidate,
+          score: createHash("sha256")
+            .update(sessionId)
+            .update("\0")
+            .update(candidate.id)
+            .digest(),
+        }))
+        .sort((left, right) => right.score.compare(left.score))
+        .map(({ candidate }) => candidate)
+    : candidates
+
+  return {
+    tracker,
+    scope,
+    sessionId,
+    ordered: tracker.orderCandidates(scope, ranked, sessionId),
+  }
+}
+
 export function selectPreferredProviderConfig(
   providerConfig: ResolvedProviderConfig,
   options: Pick<FailoverOptions, "sessionId" | "tracker"> = {},
@@ -302,13 +342,9 @@ export function selectPreferredProviderConfig(
     return providerConfig
   }
 
-  const tracker = options.tracker ?? upstreamCooldownTracker
-  const sessionId = options.sessionId ?? resolveActiveSessionId()
-  const [selected] = tracker.orderCandidates(
-    `provider:${providerConfig.name}`,
-    candidates,
-    sessionId,
-  )
+  const {
+    ordered: [selected],
+  } = orderProviderApiKeys(providerConfig, candidates, options)
   return selected.value === providerConfig.apiKey ?
       providerConfig
     : { ...providerConfig, apiKey: selected.value }
@@ -324,10 +360,11 @@ export async function executeWithProviderKeyFailover(
     return await execute(providerConfig)
   }
 
-  const tracker = options.tracker ?? upstreamCooldownTracker
-  const sessionId = options.sessionId ?? resolveActiveSessionId()
-  const scope = `provider:${providerConfig.name}`
-  const ordered = tracker.orderCandidates(scope, candidates, sessionId)
+  const { tracker, sessionId, scope, ordered } = orderProviderApiKeys(
+    providerConfig,
+    candidates,
+    options,
+  )
   const maxAttempts = Math.min(
     ordered.length,
     Math.max(1, options.maxAttempts ?? DEFAULT_MAX_FAILOVER_ATTEMPTS),

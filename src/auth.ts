@@ -468,6 +468,9 @@ function buildCustomProviderConfig(
       modelsDevProviderId: options.modelsDevProviderId,
     }),
     apiKey: options.apiKey,
+    ...(existingProviderConfig.apiKeyStrategy ?
+      { apiKeyStrategy: existingProviderConfig.apiKeyStrategy }
+    : {}),
     ...(options.authType ? { authType: options.authType } : {}),
     pricingCurrency:
       options.pricingCurrency ?? existingProviderConfig.pricingCurrency,

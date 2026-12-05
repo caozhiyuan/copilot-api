@@ -99,7 +99,7 @@ describe('desktop provider auth', () => {
     })
   })
 
-  test('splits multi-line API key input into apiKey and deduplicated apiKeys pool', () => {
+  test('deduplicates the API key pool and preserves its routing strategy', () => {
     let writtenProviderConfig: ProviderConfig | undefined
 
     configureDesktopProvider(
@@ -109,7 +109,7 @@ describe('desktop provider auth', () => {
       },
       {
         getEnabledProviders: () => ['deepseek'],
-        getRawProviderConfig: () => null,
+        getRawProviderConfig: () => ({ apiKeyStrategy: 'session-balanced' }),
         setProviderConfig(_name, provider) {
           writtenProviderConfig = provider
           return provider
@@ -123,6 +123,7 @@ describe('desktop provider auth', () => {
       'sk-backup',
       'env:DS_KEY',
     ])
+    expect(writtenProviderConfig?.apiKeyStrategy).toBe('session-balanced')
   })
 
   test('configures a custom provider with normalized fields and preserved model settings', () => {
