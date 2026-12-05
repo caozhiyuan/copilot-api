@@ -30,6 +30,7 @@ import {
   type FailoverCandidate,
   type UpstreamCooldownTracker,
 } from "~/lib/providers/upstream-cooldown"
+import { state } from "~/lib/state"
 import type { UpstreamRoutingStrategy } from "~/lib/types/config"
 import type {
   ResponseErrorEvent,
@@ -498,7 +499,20 @@ export async function executeWithModelTargetFailover(
   }
 
   const eligibleTargets = filterModelTargetsForApiKey(targets)
-  const scope = `route:${requestedModel}`
+  const { githubToken } = state
+  const copilotScope =
+    (
+      githubToken
+      && eligibleTargets.some(
+        (target) =>
+          resolveTargetProviderModel(target).provider
+          === GITHUB_COPILOT_PROVIDER,
+      )
+    ) ?
+      `\0${getCredentialSlotId(githubToken)}`
+    : ""
+  // The route prefix also lets mapping edits clear all of its account scopes.
+  const scope = `route:${requestedModel}${copilotScope}`
   const candidates = eligibleTargets.map((target) => ({
     id: target,
     value: target,

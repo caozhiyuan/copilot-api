@@ -66,7 +66,7 @@ GITHUB_COPILOT_PROVIDER_BASE_URL=https://api.githubcopilot.com npx @jeffreycao/c
 
 #### GitHub Copilot 账号
 
-最多保存 3 个账号，每个网关同时使用 1 个。第一个账号默认启用。重新登录同一个 GitHub 用户会更新凭据，其他账号需手动选中后才启用。
+最多保存 3 个账号，每个网关同时使用 1 个。没有当前账号时，登录的账号会自动启用。重新登录同一个 GitHub 用户会更新凭据。已有当前账号时，通过账号列表手动切换。
 
 ```sh
 copilot-api auth login --provider copilot --alias work

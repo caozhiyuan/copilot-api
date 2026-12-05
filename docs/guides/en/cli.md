@@ -62,7 +62,7 @@ Use `copilot-api auth login --provider copilot` only when you want to enable the
 
 #### GitHub Copilot accounts
 
-Save up to three accounts and select one per gateway. The first account becomes active. Sign in again to update the credentials of an existing GitHub user. Other accounts become active when you select them.
+Save up to three accounts and select one per gateway. When no account is active, signing in selects that account. Signing in again updates the credentials for the same GitHub user. Use the account selector to switch from an active account to another.
 
 ```sh
 copilot-api auth login --provider copilot --alias work

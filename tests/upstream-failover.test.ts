@@ -1148,6 +1148,65 @@ describe("modelMappings cross-provider failover across HTTP routes", () => {
     },
   )
 
+  test("isolates Copilot cooldowns and fallback session pins between accounts", async () => {
+    writeTempConfig({
+      providers: {
+        backup: {
+          type: "openai-compatible",
+          baseUrl: "https://backup.example/v1",
+          apiKey: "backup-key",
+        },
+      },
+    })
+    const originalGitHubToken = state.githubToken
+    const copilotTarget = "gpt-copilot"
+    const backupTarget = "backup/model"
+    const routeOptions = {
+      requestedModel: "mixed-model",
+      targets: [copilotTarget, backupTarget],
+      sessionId: "shared-session",
+      tracker: new UpstreamCooldownTracker(),
+    }
+    const succeed = (target: string) =>
+      Promise.resolve(Response.json({ target }))
+    const pendingOldResponse = Promise.withResolvers<Response>()
+    try {
+      state.githubToken = "old-account-token"
+      const pending = executeWithModelTargetFailover({
+        ...routeOptions,
+        execute: (target) =>
+          target === copilotTarget ?
+            pendingOldResponse.promise
+          : succeed(target),
+      })
+      const limited = await executeWithModelTargetFailover({
+        ...routeOptions,
+        execute: (target) =>
+          target === copilotTarget ?
+            Promise.resolve(new Response(null, { status: 429 }))
+          : succeed(target),
+      })
+
+      state.githubToken = "new-account-token"
+      const switched = await executeWithModelTargetFailover({
+        ...routeOptions,
+        execute: succeed,
+      })
+      pendingOldResponse.resolve(new Response(null, { status: 429 }))
+      await pending
+      const afterLateFailure = await executeWithModelTargetFailover({
+        ...routeOptions,
+        execute: succeed,
+      })
+
+      expect(limited.targetModel).toBe(backupTarget)
+      expect(switched.targetModel).toBe(copilotTarget)
+      expect(afterLateFailure.targetModel).toBe(copilotTarget)
+    } finally {
+      state.githubToken = originalGitHubToken
+    }
+  })
+
   test("falls back across configured providers on /v1/chat/completions, /v1/messages, /v1/responses, and /v1beta/models with upstream headers", async () => {
     writeTempConfig({
       providers: {

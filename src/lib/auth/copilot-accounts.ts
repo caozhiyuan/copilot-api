@@ -275,7 +275,7 @@ export async function saveCopilotAccount(
       )
     }
     account.alias = nextAlias
-    if (store.accounts.length === 0) store.activeAccountId = account.accountId
+    store.activeAccountId ??= account.accountId
     if (index < 0) store.accounts.push(account)
     else store.accounts[index] = account
     signal?.throwIfAborted()

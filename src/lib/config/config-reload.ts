@@ -53,6 +53,8 @@ async function applyConfigReload(): Promise<void> {
     )
     stopCopilotRefreshLoop()
     stopModelsRefreshLoop()
+    state.copilotToken = undefined
+    state.models = undefined
     return
   }
 

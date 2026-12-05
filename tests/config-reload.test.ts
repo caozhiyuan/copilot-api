@@ -256,6 +256,26 @@ describe("running server config reload", () => {
     expect(state.copilotApiUrl).toBe("https://individual.example")
   })
 
+  test("reinitializes Copilot after a failed re-enable with the same GitHub token", async () => {
+    const enabled = { providers: { "github-copilot": { enabled: true } } }
+    saveConfig(enabled)
+    await reloadServerConfig()
+
+    saveConfig()
+    await reloadServerConfig()
+    expect(stopModelsRefreshLoopMock).toHaveBeenCalledTimes(1)
+
+    saveConfig(enabled)
+    setupCopilotTokenMock.mockRejectedValueOnce(new Error("upstream offline"))
+    const failure = await reloadServerConfig().catch((error: unknown) => error)
+    expect(failure).toHaveProperty("message", "upstream offline")
+
+    await reloadServerConfig()
+    expect(setupCopilotTokenMock).toHaveBeenCalledTimes(3)
+    expect(models.cacheModels).toHaveBeenCalledTimes(2)
+    expect(state.copilotToken).toBe("copilot-saved-github-token")
+  })
+
   test("validates the selected account before persisting or publishing an admin switch", async () => {
     saveConfig({ providers: { "github-copilot": { enabled: true } } })
     spyOn(copilotUsage, "getCopilotUsage").mockResolvedValue({

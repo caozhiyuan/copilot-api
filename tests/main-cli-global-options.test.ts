@@ -6,6 +6,7 @@ import { fileURLToPath } from "node:url"
 
 interface DebugInfo {
   version: string
+  tokenExists: boolean
   paths: {
     APP_DIR: string
     GITHUB_TOKEN_PATH: string
@@ -82,6 +83,35 @@ describe("root-level global CLI options", () => {
     expect(info.paths.GITHUB_TOKEN_PATH).toBe(
       path.join(apiHome, "github_token"),
     )
+  })
+
+  test("reports the selected managed Copilot credential in debug output", () => {
+    const apiHome = createTempApiHome()
+    const legacyPath = path.join(apiHome, "github_token")
+    const args = [`--api-home=${apiHome}`]
+    fs.writeFileSync(legacyPath, "legacy-fixture-token")
+    expect(runDebugJson(...args).tokenExists).toBe(true)
+
+    fs.writeFileSync(legacyPath, "")
+    const accountsPath = `${legacyPath}.accounts.json`
+    fs.writeFileSync(
+      accountsPath,
+      JSON.stringify({
+        version: 1,
+        activeAccountId: "1",
+        accounts: [
+          {
+            accountId: "1",
+            login: "fixture-user",
+            token: "managed-fixture-token",
+          },
+        ],
+      }),
+    )
+    expect(runDebugJson(...args).tokenExists).toBe(true)
+
+    fs.writeFileSync(accountsPath, "{invalid")
+    expect(runDebugJson(...args).tokenExists).toBe(false)
   })
 
   test("supports --oauth-app=value before the subcommand", () => {

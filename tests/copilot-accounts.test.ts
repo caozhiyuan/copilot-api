@@ -134,6 +134,17 @@ test("keeps other saved accounts after sign-out and requires manual selection", 
   expect(await readSelectedGitHubToken()).toBe("token-2")
 })
 
+test("activates a signed-in account when no account is selected after sign-out", async () => {
+  await saveCopilotAccount("token-1")
+  await saveCopilotAccount("token-2")
+  await clearSelectedGitHubToken()
+  expect(await readSelectedGitHubToken()).toBeNull()
+
+  const signedIn = await saveCopilotAccount("token-2-new")
+  expect(signedIn).toMatchObject({ accountId: "2", active: true })
+  expect(await readSelectedGitHubToken()).toBe("token-2-new")
+})
+
 test("handles an expired legacy credential and enforces unique aliases", async () => {
   await writeGitHubToken("expired")
   spyOn(github, "getGitHubUser").mockRejectedValueOnce(
