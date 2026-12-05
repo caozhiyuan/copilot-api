@@ -13,6 +13,7 @@ import os from "node:os"
 import path from "node:path"
 
 import { invalidateCodexRuntime } from "~/lib/auth/token"
+import { createFallbackModel } from "~/lib/catalog/provider-model"
 import {
   getModelMappings,
   getProviderConfig,
@@ -32,7 +33,10 @@ import {
   upstreamCooldownTracker,
   UpstreamCooldownTracker,
 } from "~/lib/providers/upstream-cooldown"
+import { state } from "~/lib/state"
 import { PATHS } from "~/lib/storage/paths"
+import type { ResponseStreamEvent } from "~/lib/types/responses"
+import { messagesApiFlowDependencies } from "~/routes/messages/api-flows"
 import { createServer } from "~/server"
 import { forwardGoogleGenerateContent } from "~/services/providers/google"
 import {
@@ -49,6 +53,8 @@ import {
   UPSTREAM_PROVIDER_HEADER,
   withUpstreamResponseHeaders,
 } from "~/services/upstream-failover"
+
+import { createResponsesResult } from "./fixtures/responses"
 
 const originalConfigPath = PATHS.CONFIG_PATH
 const originalCodexCredentialPath = PATHS.CODEX_CREDENTIAL_PATH
@@ -519,6 +525,123 @@ describe("provider forwarding multi-key failover integration", () => {
 })
 
 describe("modelMappings cross-provider failover across HTTP routes", () => {
+  test.each(["Messages SSE", "Gemini SSE"])(
+    "%s falls back on an early Copilot WebSocket error",
+    async (endpoint) => {
+      const alias = "copilot-ws-alias"
+      const primary = "gpt-primary"
+      const backup = "gpt-backup"
+      writeTempConfig({
+        useResponsesApiWebSocket: true,
+        modelMappings: { [alias]: [primary, backup] },
+      })
+
+      const originalModels = state.models
+      state.models = {
+        object: "list",
+        data: [primary, backup].map((model) => ({
+          ...createFallbackModel(model),
+          supported_endpoints: ["ws:/responses"],
+        })),
+      }
+      const createResponses = spyOn(
+        messagesApiFlowDependencies,
+        "createResponses",
+      ).mockImplementation((payload) =>
+        Promise.resolve(
+          (async function* () {
+            const result = createResponsesResult(payload.model)
+            const events: Array<ResponseStreamEvent> =
+              payload.model === primary ?
+                [
+                  {
+                    type: "error",
+                    code: "rate_limit_exceeded",
+                    message: "Primary model rate limited",
+                    param: null,
+                    sequence_number: 0,
+                    status_code: 429,
+                    headers: { "retry-after": "120" },
+                  },
+                ]
+              : [
+                  {
+                    type: "response.created",
+                    sequence_number: 0,
+                    response: { ...result, status: "in_progress" },
+                  },
+                  {
+                    type: "response.output_text.delta",
+                    sequence_number: 1,
+                    content_index: 0,
+                    output_index: 0,
+                    item_id: "msg-backup",
+                    delta: "answer from backup",
+                  },
+                  {
+                    type: "response.completed",
+                    sequence_number: 2,
+                    response: result,
+                  },
+                ]
+            for (const event of events) {
+              await Promise.resolve()
+              yield { event: event.type, data: JSON.stringify(event) }
+            }
+          })(),
+        ),
+      )
+
+      try {
+        const isMessages = endpoint === "Messages SSE"
+        const url =
+          isMessages ? "/v1/messages" : (
+            `/v1beta/models/${alias}:streamGenerateContent?alt=sse`
+          )
+        const response = await createServer().request(url, {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify(
+            isMessages ?
+              {
+                model: alias,
+                max_tokens: 16,
+                stream: true,
+                messages: [{ role: "user", content: "hello" }],
+              }
+            : { contents: [{ role: "user", parts: [{ text: "hello" }] }] },
+          ),
+        })
+        const body = await response.text()
+
+        expect(response.status).toBe(200)
+        expect(response.headers.get(UPSTREAM_MODEL_HEADER)).toBe(backup)
+        expect(body).toContain("answer from backup")
+        if (isMessages) {
+          expect(body).toContain("event: message_start")
+        }
+        expect(
+          createResponses.mock.calls.map(([payload, options]) => [
+            payload.model,
+            options.transport,
+          ]),
+        ).toEqual([
+          [primary, "websocket"],
+          [backup, "websocket"],
+        ])
+        expect(
+          upstreamCooldownTracker.getCooldownRemainingMs(
+            `route:${alias}`,
+            primary,
+          ),
+        ).toBeGreaterThan(60_000)
+      } finally {
+        createResponses.mockRestore()
+        state.models = originalModels
+      }
+    },
+  )
+
   test("fails over to the next model when the selected Codex account cannot refresh", async () => {
     writeTempConfig({
       providers: {

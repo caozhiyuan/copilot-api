@@ -28,7 +28,7 @@ import {
   type TokenUsageEndpoint,
   type UsageTokens,
 } from "~/lib/token-usage"
-import { isAsyncIterable } from "~/lib/utils"
+import { isAsyncIterable, isResponsesStream } from "~/lib/utils"
 import {
   buildErrorEvent,
   createResponsesStreamState,
@@ -58,6 +58,7 @@ import { isCodexUserAgent } from "~/routes/models/codex-models"
 import { createChatCompletions as createCopilotChatCompletions } from "~/services/copilot/create-chat-completions"
 import { createMessages as createCopilotMessages } from "~/services/copilot/create-messages"
 import { createResponses as createCopilotResponses } from "~/services/copilot/create-responses"
+import { peekResponsesStreamForFailover } from "~/services/upstream-failover"
 
 import {
   type AnthropicMessagesPayload,
@@ -100,6 +101,7 @@ export interface FlowBaseOptions {
 }
 
 interface ResponsesFlowOptions extends FlowBaseOptions {
+  hasFallbackTargets?: boolean
   selectedModel?: Model
 }
 
@@ -304,8 +306,13 @@ export const handleWithResponsesApi = async (
   anthropicPayload: AnthropicMessagesPayload,
   options: ResponsesFlowOptions,
 ) => {
-  const { logger, selectedModel, forwardStructuredOutput, ...requestOptions } =
-    options
+  const {
+    logger,
+    selectedModel,
+    forwardStructuredOutput,
+    hasFallbackTargets,
+    ...requestOptions
+  } = options
   assertStructuredOutputSupport(
     anthropicPayload,
     selectedModel,
@@ -352,8 +359,22 @@ export const handleWithResponsesApi = async (
     },
   )
 
-  if (responsesPayload.stream && isAsyncIterable(response)) {
+  if (responsesPayload.stream && isResponsesStream(response)) {
     logger.debug("Streaming response from Copilot (Responses API)")
+    const prepared =
+      hasFallbackTargets && transport === "websocket" ?
+        await peekResponsesStreamForFailover(response)
+      : { stream: response }
+    if ("error" in prepared) {
+      const { message, statusCode, headers } = prepared.error
+      throw new HTTPError(
+        message,
+        Response.json(buildErrorEvent(message), {
+          status: statusCode,
+          headers,
+        }),
+      )
+    }
     return streamSSE(c, async (stream) => {
       const streamState = createResponsesStreamState({
         toolSearchName: resolveResponsesToolSearchName({
@@ -364,7 +385,7 @@ export const handleWithResponsesApi = async (
       let usage: UsageTokens = {}
 
       try {
-        for await (const chunk of response) {
+        for await (const chunk of prepared.stream) {
           const eventName = chunk.event
           if (eventName === "ping") {
             await writeSSEIfConnected(stream, {

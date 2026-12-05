@@ -313,6 +313,7 @@ export async function handleCompletionPayload(
         compactType,
         logger,
         forwardStructuredOutput: dispatchOptions.forwardStructuredOutput,
+        hasFallbackTargets: dispatchOptions.hasFallbackTargets,
         usageEndpoint: dispatchOptions.usageEndpoint,
       },
     )
