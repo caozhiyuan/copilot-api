@@ -867,9 +867,15 @@ describe("modelMappings cross-provider failover across HTTP routes", () => {
       auth: {
         apiKeyConfigs: [
           {
-            id: "restricted",
-            key: "restricted-key",
-            name: "restricted",
+            id: "denied",
+            key: "denied-key",
+            name: "denied",
+            allowedModels: ["other/m-chat"],
+          },
+          {
+            id: "backup-only",
+            key: "backup-only-key",
+            name: "backup-only",
             allowedModels: ["backup/m-chat"],
           },
           {
@@ -924,10 +930,10 @@ describe("modelMappings cross-provider failover across HTTP routes", () => {
 
     const app = createServer()
 
-    const restrictedRes = await app.request("/v1/chat/completions", {
+    const deniedRes = await app.request("/v1/chat/completions", {
       method: "POST",
       headers: {
-        authorization: "Bearer restricted-key",
+        authorization: "Bearer denied-key",
         "content-type": "application/json",
       },
       body: JSON.stringify({
@@ -935,7 +941,7 @@ describe("modelMappings cross-provider failover across HTTP routes", () => {
         messages: [{ role: "user", content: "hi" }],
       }),
     })
-    expect(restrictedRes.status).toBe(403)
+    expect(deniedRes.status).toBe(403)
     expect(calledUrls).toHaveLength(0)
     expect(
       upstreamCooldownTracker.getCooldownRemainingMs(
@@ -943,7 +949,35 @@ describe("modelMappings cross-provider failover across HTTP routes", () => {
         "primary/m-chat",
       ),
     ).toBe(0)
+    expect(
+      upstreamCooldownTracker.getCooldownRemainingMs(
+        "route:shared-alias",
+        "backup/m-chat",
+      ),
+    ).toBe(0)
 
+    const backupOnlyRes = await app.request("/v1/chat/completions", {
+      method: "POST",
+      headers: {
+        authorization: "Bearer backup-only-key",
+        "content-type": "application/json",
+      },
+      body: JSON.stringify({
+        model: "shared-alias",
+        messages: [{ role: "user", content: "hi" }],
+      }),
+    })
+    expect(backupOnlyRes.status).toBe(200)
+    expect(backupOnlyRes.headers.get(UPSTREAM_PROVIDER_HEADER)).toBe("backup")
+    expect(calledUrls).toEqual(["https://backup.example/v1/chat/completions"])
+    expect(
+      upstreamCooldownTracker.getCooldownRemainingMs(
+        "route:shared-alias",
+        "primary/m-chat",
+      ),
+    ).toBe(0)
+
+    calledUrls.length = 0
     const fullRes = await app.request("/v1/chat/completions", {
       method: "POST",
       headers: {
@@ -958,6 +992,265 @@ describe("modelMappings cross-provider failover across HTTP routes", () => {
     expect(fullRes.status).toBe(200)
     expect(fullRes.headers.get(UPSTREAM_PROVIDER_HEADER)).toBe("primary")
     expect(calledUrls).toEqual(["https://primary.example/v1/chat/completions"])
+  })
+
+  test("filters modelMappings candidates by API key allowedModels and quota before cooldown ordering", async () => {
+    const { state } = await import("~/lib/state")
+    const originalModels = state.models
+    writeTempConfig({
+      auth: {
+        apiKeyConfigs: [
+          {
+            id: "primary-only",
+            key: "primary-only-key",
+            name: "primary-only",
+            allowedModels: ["primary/m-chat"],
+          },
+          {
+            id: "quota-capped",
+            key: "quota-capped-key",
+            name: "quota-capped",
+            quota: { period: "day", amount: 10 },
+          },
+          {
+            id: "copilot-only",
+            key: "copilot-only-key",
+            name: "copilot-only",
+            allowedModels: ["github-copilot/claude-sonnet-4.6"],
+          },
+          {
+            id: "full",
+            key: "full-key",
+            name: "full",
+          },
+        ],
+      },
+      providers: {
+        primary: {
+          type: "openai-compatible",
+          baseUrl: "https://primary.example/v1",
+          apiKey: "sk-primary",
+          pricingCurrency: "USD",
+          models: {
+            "m-chat": {
+              type: "openai-compatible",
+              pricing: { input: 1, output: 2 },
+            },
+          },
+        },
+        backup: {
+          type: "openai-compatible",
+          baseUrl: "https://backup.example/v1",
+          apiKey: "sk-backup",
+          models: { "m-chat": { type: "openai-compatible" } },
+        },
+      },
+      modelMappings: {
+        "shared-alias": ["primary/m-chat", "backup/m-chat"],
+        "unpriced-alias": ["backup/m-chat", "backup/m-chat-2"],
+        "copilot-alias": ["claude-sonnet-4-6", "backup/m-chat"],
+      },
+    })
+
+    let primaryStatus = 503
+    const calledUrls: Array<string> = []
+    const fetchMock = mock((input: unknown) => {
+      const url = typeof input === "string" ? input : String(input)
+      calledUrls.push(url)
+      if (url.startsWith("https://primary.example") && primaryStatus !== 200) {
+        return Promise.resolve(
+          new Response("primary unavailable", { status: primaryStatus }),
+        )
+      }
+      return Promise.resolve(
+        Response.json({
+          id: "chatcmpl_ok",
+          object: "chat.completion",
+          created: 1,
+          model: "m-chat",
+          choices: [
+            {
+              index: 0,
+              message: { role: "assistant", content: "ok" },
+              finish_reason: "stop",
+            },
+          ],
+          usage: { prompt_tokens: 1, completion_tokens: 1, total_tokens: 2 },
+        }),
+      )
+    })
+    ;(globalThis as unknown as { fetch: typeof fetch }).fetch =
+      fetchMock as unknown as typeof fetch
+
+    try {
+      const app = createServer()
+
+      // Full-access key puts primary/m-chat into global cooldown via 503 -> falls over to backup.
+      const fullFailoverRes = await app.request("/v1/chat/completions", {
+        method: "POST",
+        headers: {
+          authorization: "Bearer full-key",
+          "content-type": "application/json",
+        },
+        body: JSON.stringify({
+          model: "shared-alias",
+          messages: [{ role: "user", content: "hi" }],
+        }),
+      })
+      expect(fullFailoverRes.status).toBe(200)
+      expect(fullFailoverRes.headers.get(UPSTREAM_PROVIDER_HEADER)).toBe(
+        "backup",
+      )
+      expect(
+        upstreamCooldownTracker.getCooldownRemainingMs(
+          "route:shared-alias",
+          "primary/m-chat",
+        ),
+      ).toBeGreaterThan(0)
+
+      // While primary is still cooling and returning 429, primary-only key gets real 429 (not 403 from backup).
+      primaryStatus = 429
+      calledUrls.length = 0
+      const primaryStillLimitedRes = await app.request("/v1/chat/completions", {
+        method: "POST",
+        headers: {
+          authorization: "Bearer primary-only-key",
+          "content-type": "application/json",
+        },
+        body: JSON.stringify({
+          model: "shared-alias",
+          messages: [{ role: "user", content: "hi" }],
+        }),
+      })
+      expect(primaryStillLimitedRes.status).toBe(429)
+      expect(calledUrls).toEqual([
+        "https://primary.example/v1/chat/completions",
+      ])
+
+      // Once primary recovers while still in global cooldown, primary-only key succeeds on primary instead of hitting 403 on backup.
+      primaryStatus = 200
+      calledUrls.length = 0
+      const primaryRecoveredRes = await app.request("/v1/chat/completions", {
+        method: "POST",
+        headers: {
+          authorization: "Bearer primary-only-key",
+          "content-type": "application/json",
+        },
+        body: JSON.stringify({
+          model: "shared-alias",
+          messages: [{ role: "user", content: "hi" }],
+        }),
+      })
+      expect(primaryRecoveredRes.status).toBe(200)
+      expect(primaryRecoveredRes.headers.get(UPSTREAM_PROVIDER_HEADER)).toBe(
+        "primary",
+      )
+      expect(calledUrls).toEqual([
+        "https://primary.example/v1/chat/completions",
+      ])
+
+      // Re-cool primary/m-chat; quota-capped key skips unpriced backup/m-chat and succeeds on priced primary/m-chat.
+      upstreamCooldownTracker.recordFailure(
+        "route:shared-alias",
+        "primary/m-chat",
+        { kind: "transient", status: 503 },
+      )
+      calledUrls.length = 0
+      const quotaRes = await app.request("/v1/chat/completions", {
+        method: "POST",
+        headers: {
+          authorization: "Bearer quota-capped-key",
+          "content-type": "application/json",
+        },
+        body: JSON.stringify({
+          model: "shared-alias",
+          messages: [{ role: "user", content: "hi" }],
+        }),
+      })
+      expect(quotaRes.status).toBe(200)
+      expect(quotaRes.headers.get(UPSTREAM_PROVIDER_HEADER)).toBe("primary")
+      expect(calledUrls).toEqual([
+        "https://primary.example/v1/chat/completions",
+      ])
+
+      // Quota-capped key with no priced candidates gets 403 model_pricing_unavailable without upstream calls.
+      calledUrls.length = 0
+      const unpricedRes = await app.request("/v1/chat/completions", {
+        method: "POST",
+        headers: {
+          authorization: "Bearer quota-capped-key",
+          "content-type": "application/json",
+        },
+        body: JSON.stringify({
+          model: "unpriced-alias",
+          messages: [{ role: "user", content: "hi" }],
+        }),
+      })
+      expect(unpricedRes.status).toBe(403)
+      expect(await unpricedRes.json()).toMatchObject({
+        error: { code: "model_pricing_unavailable" },
+      })
+      expect(calledUrls).toHaveLength(0)
+
+      // Copilot target without provider prefix is normalized via findEndpointModel before permission filtering.
+      state.models = {
+        object: "list",
+        data: [
+          {
+            id: "claude-sonnet-4.6",
+            name: "Claude Sonnet 4.6",
+            object: "model",
+            vendor: "anthropic",
+            version: "test",
+            preview: false,
+            model_picker_enabled: true,
+            capabilities: {
+              family: "claude",
+              limits: {},
+              object: "model_capabilities",
+              supports: {},
+              tokenizer: "o200k_base",
+              type: "chat",
+            },
+          },
+        ],
+      }
+      const { requestContext } = await import("~/lib/http/request-context")
+      const copilotTried: Array<string> = []
+      const copilotTracker = new UpstreamCooldownTracker()
+      copilotTracker.recordFailure("route:copilot-alias", "claude-sonnet-4-6", {
+        kind: "rate_limit",
+        status: 429,
+      })
+      const copilotRes = await requestContext.run(
+        {
+          traceId: "copilot-filter-test",
+          startTime: Date.now(),
+          userAgent: "test",
+          sessionAffinity: undefined,
+          parentSessionId: undefined,
+          apiKey: {
+            id: "copilot-only",
+            key: "copilot-only-key",
+            allowedModels: ["github-copilot/claude-sonnet-4.6"],
+          },
+        },
+        () =>
+          executeWithModelTargetFailover({
+            requestedModel: "copilot-alias",
+            targets: ["claude-sonnet-4-6", "backup/m-chat"],
+            tracker: copilotTracker,
+            execute: (target) => {
+              copilotTried.push(target)
+              return Promise.resolve(Response.json({ target }))
+            },
+          }),
+      )
+      expect(copilotRes.targetModel).toBe("claude-sonnet-4-6")
+      expect(copilotTried).toEqual(["claude-sonnet-4-6"])
+    } finally {
+      state.models = originalModels
+    }
   })
 
   test("/v1/messages preserves claudeAutoModel mapping even when requested model uses array modelMappings", async () => {

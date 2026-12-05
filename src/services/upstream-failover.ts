@@ -1,12 +1,24 @@
 import consola from "consola"
 
-import type { ResolvedProviderConfig } from "~/lib/config"
+import { findEndpointModel } from "~/lib/catalog/models"
+import { parseProviderModelAlias } from "~/lib/catalog/provider-model"
+import {
+  getProviderConfig,
+  isReservedProviderName,
+  resolveProviderConfigForModel,
+  type ResolvedProviderConfig,
+} from "~/lib/config"
 import { HTTPError } from "~/lib/http/http-error"
+import {
+  getApiKeyModelAccessError,
+  requestContext,
+} from "~/lib/http/request-context"
 import {
   decodedResponsesEvent,
   readResponsesStreamEvent,
   type ResponsesStreamChunk,
 } from "~/lib/http/responses-stream-event"
+import { GITHUB_COPILOT_PROVIDER } from "~/lib/providers/github-copilot-provider"
 import {
   classifyUpstreamError,
   classifyUpstreamResponse,
@@ -373,6 +385,55 @@ export async function executeWithProviderKeyFailover(
   )
 }
 
+function resolveTargetProviderModel(target: string): {
+  model: string
+  provider: string | ResolvedProviderConfig
+} {
+  const alias = parseProviderModelAlias(target)
+  if (alias && !isReservedProviderName(alias.provider)) {
+    const configuredProvider = getProviderConfig(alias.provider)
+    if (configuredProvider) {
+      return {
+        model: alias.model,
+        provider: resolveProviderConfigForModel(
+          configuredProvider,
+          alias.model,
+        ),
+      }
+    }
+  }
+  const endpointModel = findEndpointModel(target)
+  return {
+    model: endpointModel?.id ?? target,
+    provider: GITHUB_COPILOT_PROVIDER,
+  }
+}
+
+function filterModelTargetsForApiKey(targets: Array<string>): Array<string> {
+  const apiKey = requestContext.getStore()?.apiKey
+  if (!apiKey || (apiKey.allowedModels === undefined && !apiKey.quota)) {
+    return targets
+  }
+
+  const eligibleTargets: Array<string> = []
+  let firstAccessError: HTTPError | undefined
+  for (const target of targets) {
+    const { model, provider } = resolveTargetProviderModel(target)
+    const accessError = getApiKeyModelAccessError(apiKey, model, provider)
+    if (!accessError) {
+      eligibleTargets.push(target)
+    } else {
+      firstAccessError ??= accessError
+    }
+  }
+
+  if (eligibleTargets.length === 0 && firstAccessError) {
+    throw firstAccessError
+  }
+
+  return eligibleTargets
+}
+
 export async function executeWithModelTargetFailover(
   options: {
     requestedModel: string
@@ -386,10 +447,14 @@ export async function executeWithModelTargetFailover(
     return { response: await execute(targetModel), targetModel }
   }
 
+  const eligibleTargets = filterModelTargetsForApiKey(targets)
   const tracker = options.tracker ?? upstreamCooldownTracker
   const sessionId = options.sessionId ?? resolveActiveSessionId()
   const scope = `route:${requestedModel}`
-  const candidates = targets.map((target) => ({ id: target, value: target }))
+  const candidates = eligibleTargets.map((target) => ({
+    id: target,
+    value: target,
+  }))
   const ordered = tracker.orderCandidates(scope, candidates, sessionId)
   const maxAttempts = Math.min(
     ordered.length,

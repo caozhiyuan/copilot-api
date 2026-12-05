@@ -4,6 +4,7 @@ import { getRawProviderConfig } from "../config/provider-config"
 import { requestContext } from "./request-context-store"
 import { getTokenUsagePricingCurrency } from "../token-usage/pricing"
 import { resolveUsdRate } from "../token-usage/currency"
+import type { GatewayApiKeyConfig } from "../types/api-key"
 import type { ResolvedProviderConfig } from "../types/config"
 import type { TokenUsageEndpoint } from "../types/token-usage"
 
@@ -23,17 +24,18 @@ export function formatPluginActualModel(
     : `${provider}/${model}`
 }
 
-export function setPluginRequestActualModel(
+export function getApiKeyModelAccessError(
+  key: GatewayApiKeyConfig | undefined,
   model: string,
   provider?: string | ResolvedProviderConfig,
   endpoint?: TokenUsageEndpoint,
-): void {
-  const key = requestContext.getStore()?.apiKey
+): HTTPError | null {
+  if (!key) return null
   const name =
     (typeof provider === "string" ? provider : provider?.name)
     ?? "github-copilot"
-  if (key && !isApiKeyModelAllowed(key, model, name)) {
-    throw new HTTPError(
+  if (!isApiKeyModelAllowed(key, model, name)) {
+    return new HTTPError(
       "Model is not allowed for this API key",
       Response.json(
         {
@@ -48,7 +50,7 @@ export function setPluginRequestActualModel(
       { local: true },
     )
   }
-  if (key?.quota) {
+  if (key.quota) {
     const config =
       typeof provider === "object" ? provider : getRawProviderConfig(name)
     const currency = getTokenUsagePricingCurrency({
@@ -60,8 +62,8 @@ export function setPluginRequestActualModel(
       pricingCurrency: config?.pricingCurrency,
       baseUrl: config?.baseUrl,
     })
-    if (resolveUsdRate(currency) === undefined)
-      throw new HTTPError(
+    if (resolveUsdRate(currency) === undefined) {
+      return new HTTPError(
         "Model pricing unavailable for this spending limit",
         Response.json(
           {
@@ -78,10 +80,30 @@ export function setPluginRequestActualModel(
         ),
         { local: true },
       )
+    }
   }
-  requestContext
-    .getStore()
-    ?.pluginRequest?.setActualModel(formatPluginActualModel(model, name))
+  return null
+}
+
+export function setPluginRequestActualModel(
+  model: string,
+  provider?: string | ResolvedProviderConfig,
+  endpoint?: TokenUsageEndpoint,
+): void {
+  const store = requestContext.getStore()
+  const name =
+    (typeof provider === "string" ? provider : provider?.name)
+    ?? "github-copilot"
+  const accessError = getApiKeyModelAccessError(
+    store?.apiKey,
+    model,
+    provider,
+    endpoint,
+  )
+  if (accessError) {
+    throw accessError
+  }
+  store?.pluginRequest?.setActualModel(formatPluginActualModel(model, name))
 }
 
 export function generateTraceId(): string {
