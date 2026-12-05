@@ -21,8 +21,10 @@ import { writeSSEIfConnected } from "~/lib/http/sse"
 import {
   createProviderTokenUsageRecorder,
   normalizeResponsesUsage,
+  recordTokenUsageEvent,
   type UsageTokens,
 } from "~/lib/token-usage"
+import { hasAnyToken } from "~/lib/token-usage/normalize"
 import { isResponsesStream } from "~/lib/utils"
 import { isCodexUserAgent } from "~/routes/models/codex-models"
 import {
@@ -298,13 +300,20 @@ const createProviderResponsesUsageRecorder = (
     serviceTier: payload.service_tier,
     sessionId: sessionAffinity ?? "",
   }
-  if (!codexPlanType) return createProviderTokenUsageRecorder(options)
+  const recordUsage = createProviderTokenUsageRecorder(options)
+  if (!codexPlanType) return recordUsage
 
   return async (usage) => {
-    createProviderTokenUsageRecorder({
+    if (!hasAnyToken(usage) || usage.cost != null) {
+      recordUsage(usage)
+      return
+    }
+    recordTokenUsageEvent({
+      ...usage,
       ...options,
       codexPlanType: await codexPlanType,
-    })(usage)
+      source: "provider",
+    })
   }
 }
 
@@ -411,7 +420,6 @@ const streamProviderResponses = async (
       }
     } finally {
       await iterator.return?.()
-      await options.recordUsage(usage)
 
       const failure = terminalTracker.finalize(responseId)
       if (failure && (await writeSSEIfConnected(stream, failure.sse))) {
@@ -419,6 +427,7 @@ const streamProviderResponses = async (
           `Responses stream ended without a terminal event; sent response.failed (${failure.code}: ${failure.message})`,
         )
       }
+      await options.recordUsage(usage)
     }
   })
 }
