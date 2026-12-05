@@ -47,6 +47,7 @@ import {
   selectPreferredProviderConfig,
   UPSTREAM_MODEL_HEADER,
   UPSTREAM_PROVIDER_HEADER,
+  withUpstreamResponseHeaders,
 } from "~/services/upstream-failover"
 
 const originalConfigPath = PATHS.CONFIG_PATH
@@ -100,6 +101,43 @@ afterEach(() => {
     fs.rmSync(tempDir, { recursive: true, force: true })
     tempDir = undefined
   }
+})
+
+describe("upstream response headers", () => {
+  test("percent-encodes non-ASCII provider and model IDs", () => {
+    const provider = "服务商"
+    const model = "namespace/模型"
+    const response = withUpstreamResponseHeaders(
+      new Response(),
+      provider,
+      model,
+    )
+
+    expect(response.headers.get(UPSTREAM_PROVIDER_HEADER)).toBe(
+      encodeURIComponent(provider),
+    )
+    expect(response.headers.get(UPSTREAM_MODEL_HEADER)).toBe(
+      "namespace%2F%E6%A8%A1%E5%9E%8B",
+    )
+  })
+
+  test("preserves ASCII IDs and already encoded values", () => {
+    const response = withUpstreamResponseHeaders(
+      new Response(),
+      "openrouter",
+      "namespace/model",
+    )
+    expect(response.headers.get(UPSTREAM_PROVIDER_HEADER)).toBe("openrouter")
+    expect(response.headers.get(UPSTREAM_MODEL_HEADER)).toBe("namespace/model")
+
+    const encodedModel = "namespace%2F%E6%A8%A1%E5%9E%8B"
+    const forwarded = withUpstreamResponseHeaders(
+      new Response(),
+      "openrouter",
+      encodedModel,
+    )
+    expect(forwarded.headers.get(UPSTREAM_MODEL_HEADER)).toBe(encodedModel)
+  })
 })
 
 describe("provider apiKeys and env: secret resolution", () => {

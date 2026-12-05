@@ -242,14 +242,20 @@ export interface FailoverOptions {
   tracker?: UpstreamCooldownTracker
 }
 
+function encodeUpstreamHeaderValue(value: string): string {
+  return /^[\x20-\x7E]*$/u.test(value) ? value : (
+      encodeURIComponent(value.toWellFormed())
+    )
+}
+
 export function withUpstreamResponseHeaders(
   response: Response,
   provider: string,
   model: string,
 ): Response {
   const headers = new Headers(response.headers)
-  headers.set(UPSTREAM_PROVIDER_HEADER, provider)
-  headers.set(UPSTREAM_MODEL_HEADER, model)
+  headers.set(UPSTREAM_PROVIDER_HEADER, encodeUpstreamHeaderValue(provider))
+  headers.set(UPSTREAM_MODEL_HEADER, encodeUpstreamHeaderValue(model))
   return new Response(response.body, {
     status: response.status,
     statusText: response.statusText,
