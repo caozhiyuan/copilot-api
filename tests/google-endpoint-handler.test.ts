@@ -1054,6 +1054,93 @@ describe("Google Gemini /v1beta/models integration via Messages API", () => {
     })
   })
 
+  test("discovers a mapped model in /v1beta/models and routes its media and effort variant to the mapped target", async () => {
+    const { getModelMappings, setModelMappings } = await import("~/lib/config")
+    const previousMappings = getModelMappings()
+    state.models = {
+      object: "list",
+      data: [
+        {
+          id: "claude-sonnet-4.6",
+          name: "Claude Sonnet 4.6",
+          object: "model",
+          vendor: "anthropic",
+          version: "test",
+          preview: false,
+          model_picker_enabled: true,
+          capabilities: {
+            family: "claude",
+            object: "model_capabilities",
+            tokenizer: "o200k_base",
+            type: "chat",
+            limits: {
+              max_context_window_tokens: 200_000,
+              max_prompt_tokens: 180_000,
+              max_output_tokens: 32_000,
+              vision: {
+                supported_media_types: ["image/png", "application/pdf"],
+              },
+            },
+            supports: {
+              reasoning_effort: ["low", "high"],
+              vision: true,
+            },
+          },
+        },
+      ],
+    }
+    const handleCompletion = mock<typeof originalHandleCompletionPayload>(() =>
+      Promise.resolve(
+        Response.json({
+          id: "msg_mapped",
+          type: "message",
+          role: "assistant",
+          model: "claude-sonnet-4.6",
+          content: [{ type: "text", text: "ok" }],
+          stop_reason: "end_turn",
+          usage: { input_tokens: 1, output_tokens: 1 },
+        }),
+      ),
+    )
+    googleHandlerDependencies.handleCompletionPayload = handleCompletion
+    setModelMappings({
+      ...previousMappings,
+      "team-sonnet": "claude-sonnet-4.6",
+    })
+    try {
+      const app = createServer()
+      const listResponse = await app.request("/v1beta/models", {
+        headers: antigravityHeaders,
+      })
+      expect(listResponse.status).toBe(200)
+      const catalog = (await listResponse.json()) as GoogleModelsResponse
+      expect(catalog.models?.map(({ name }) => name)).toContain(
+        "models/my-gemini-team-sonnet-high",
+      )
+
+      const generateResponse = await app.request(
+        "/v1beta/models/my-gemini-team-sonnet-high:generateContent",
+        {
+          method: "POST",
+          headers: {
+            ...antigravityHeaders,
+            "content-type": "application/json",
+          },
+          body: JSON.stringify({
+            contents: [{ role: "user", parts: [{ text: "hi" }] }],
+          }),
+        },
+      )
+      expect(generateResponse.status).toBe(200)
+      expect(handleCompletion.mock.calls[0]?.[1]).toMatchObject({
+        model: "claude-sonnet-4.6",
+        output_config: { effort: "high" },
+      })
+    } finally {
+      setModelMappings(previousMappings)
+    }
+  })
+
   test.each([
     { upstreamFormat: "json", clientFormat: "json" },
     { upstreamFormat: "sse", clientFormat: "sse" },

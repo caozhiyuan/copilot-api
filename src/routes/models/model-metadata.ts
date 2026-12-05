@@ -6,8 +6,8 @@ import {
 } from "~/lib/catalog/provider-model-catalog"
 import {
   firstPositiveInteger,
+  getModelSourceId,
   getRecordField,
-  getStringField,
   getStringList,
 } from "~/routes/models/model-discovery"
 
@@ -39,7 +39,7 @@ export function getModelMetadata(
   model: Record<string, unknown>,
   config: ProviderConfig | null,
 ) {
-  const clientId = getStringField(model, "id") ?? modelId
+  const clientId = getModelSourceId(model) ?? modelId
   const modelConfig = config?.models?.[modelId] ?? config?.models?.[clientId]
   const catalogProvider = resolveProviderModelsDevId(provider, config)
   const catalog =

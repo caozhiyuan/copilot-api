@@ -16,6 +16,7 @@ import {
 import {
   createModelListResponse,
   getAgentModels,
+  getModelSourceId,
   getRecordField,
   getStringField,
   getStringList,
@@ -137,13 +138,14 @@ function toOpencodeModel(
   model: ClientModel,
   contextWindow: number,
 ): OpencodeModel {
-  const separator = model.id.indexOf("/")
+  const sourceId = getModelSourceId(model) ?? model.id
+  const separator = sourceId.indexOf("/")
   const provider =
-    separator < 0 ? GITHUB_COPILOT_PROVIDER : model.id.slice(0, separator)
+    separator < 0 ? GITHUB_COPILOT_PROVIDER : sourceId.slice(0, separator)
   const rawId =
     separator < 0 ?
-      (findEndpointModel(model.id)?.id ?? model.id)
-    : model.id.slice(separator + 1)
+      (findEndpointModel(sourceId)?.id ?? sourceId)
+    : sourceId.slice(separator + 1)
   const config = getRawProviderConfig(provider)
   const metadata = getModelMetadata(provider, rawId, model, config)
   const { modelConfig, defaults, catalog, capabilities, supports, limits } =
