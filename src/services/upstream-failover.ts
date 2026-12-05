@@ -307,6 +307,10 @@ function orderUpstreamCandidates(
 ) {
   const tracker = options.tracker ?? upstreamCooldownTracker
   const balanceBySession = strategy === "session-balanced"
+  // Balanced routing prefers the request's gateway session ID (root session or
+  // session affinity, where x-client-request-id is Codex CLI's thread ID) over
+  // caller-supplied fallbacks like prompt_cache_key, so sibling subagents hash
+  // together even when prompt_cache_key is shared.
   const sessionId =
     balanceBySession ?
       (resolveActiveSessionId() ?? options.sessionId)
