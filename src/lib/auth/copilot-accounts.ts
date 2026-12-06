@@ -13,13 +13,13 @@ import {
 import { writeFileAtomically } from "~/lib/storage/atomic-file"
 import { PATHS } from "~/lib/storage/paths"
 import type { OAuthAccountSummary } from "~/lib/types/oauth"
-import { getGitHubUser } from "~/services/github/get-user"
-import { getCopilotToken } from "~/services/github/get-copilot-token"
+import { getGitHubUser } from "~/lib/auth/github/get-user"
+import { getCopilotToken } from "~/lib/auth/github/get-copilot-token"
 import {
   getCopilotUsage,
   parseCopilotAccountType,
   type CopilotAccountType,
-} from "~/services/github/get-copilot-usage"
+} from "~/lib/auth/github/get-copilot-usage"
 
 import {
   readGitHubToken,

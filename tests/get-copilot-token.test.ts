@@ -2,7 +2,7 @@ import { afterEach, expect, mock, test } from "bun:test"
 
 import { HTTPError } from "~/lib/http/error"
 import { state } from "~/lib/state"
-import { getCopilotToken } from "~/services/github/get-copilot-token"
+import { getCopilotToken } from "~/lib/auth/github/get-copilot-token"
 
 const originalFetch = globalThis.fetch
 

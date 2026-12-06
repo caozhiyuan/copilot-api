@@ -64,7 +64,7 @@ export function isQuickProviderAuthName(
   return Object.hasOwn(QUICK_PROVIDER_CONFIGS, value)
 }
 
-function assertCustomProviderName(providerName: string): void {
+export function assertCustomProviderName(providerName: string): void {
   if (!providerName) {
     throw new Error("Provider name must be a non-empty string")
   }

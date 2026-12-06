@@ -1,1 +1,1 @@
-export * from '../../../src/lib/config/config-editor-errors'
+export * from '@copilot-api/shared/config-editor-errors'

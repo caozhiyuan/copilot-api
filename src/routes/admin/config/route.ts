@@ -10,7 +10,7 @@ import {
   type AppConfigSaveResult,
 } from "~/lib/config/config-document"
 import { withConfigMutation } from "~/lib/config/config-mutation"
-import { reloadServerConfig } from "~/lib/config/config-reload"
+import { reloadServerConfig } from "~/services/config-reload"
 import { forwardError } from "~/lib/http/error"
 import { PATHS } from "~/lib/storage/paths"
 

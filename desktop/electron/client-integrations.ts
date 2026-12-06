@@ -4,6 +4,11 @@ import os from 'node:os'
 import path from 'node:path'
 import { z } from 'zod'
 import { parseEnv } from 'node:util'
+import {
+  CLAUDE_ENV_DEFAULTS,
+  CODEX_ENABLED_REASONING_EFFORTS,
+  CODEX_STATIC_DEFAULTS,
+} from '@copilot-api/shared/client-presets'
 import { writeFileAtomically } from '../../src/lib/storage/atomic-file'
 import {
   isObject,
@@ -121,51 +126,74 @@ const samePlugins = (left: ClientPlugin[], right: ClientPlugin[]) => {
     && current.every((plugin, index) => plugin === previous[index])
   )
 }
-const CLAUDE_ENV_DEFAULTS = {
-  CLAUDE_CODE_AUTO_COMPACT_WINDOW: '400000',
-  CLAUDE_CODE_AUTO_MODE_SERVER: '0',
-  DISABLE_NON_ESSENTIAL_MODEL_CALLS: '1',
-  CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: '1',
-  CLAUDE_CODE_ATTRIBUTION_HEADER: '0',
-  CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION: 'false',
-  CLAUDE_CODE_DISABLE_TERMINAL_TITLE: 'true',
-  CLAUDE_CODE_ENABLE_AWAY_SUMMARY: '0',
-  CLAUDE_CODE_TOTAL_TOKENS_REMINDER: 'off',
-  CLAUDE_CODE_EFFORT_LEVEL: 'max',
-  MCP_CONNECT_TIMEOUT_MS: '20000',
-}
 type CodexDefault = string | number | boolean | string[]
 const CODEX_DEFAULTS: Array<[string[], CodexDefault]> = [
   [['model_reasoning_effort'], CODEX_CLIENT_DEFAULTS.reasoningEffort],
-  [['model_reasoning_summary'], 'auto'],
-  [['plan_mode_reasoning_effort'], 'max'],
-  [['model_context_window'], 400000],
+  [['model_reasoning_summary'], CODEX_STATIC_DEFAULTS.modelReasoningSummary],
+  [
+    ['plan_mode_reasoning_effort'],
+    CODEX_STATIC_DEFAULTS.planModeReasoningEffort,
+  ],
+  [['model_context_window'], CODEX_STATIC_DEFAULTS.modelContextWindow],
   [['sandbox_mode'], CODEX_CLIENT_DEFAULTS.sandboxMode],
   [['approvals_reviewer'], CODEX_CLIENT_DEFAULTS.approvalsReviewer],
-  [['suppress_unstable_features_warning'], true],
+  [
+    ['suppress_unstable_features_warning'],
+    CODEX_STATIC_DEFAULTS.suppressUnstableFeaturesWarning,
+  ],
   [['web_search'], CODEX_CLIENT_DEFAULTS.webSearch],
-  [['service_tier'], 'default'],
-  [['model_providers', 'copilot_api', 'supports_standalone_web_search'], true],
-  [['model_providers', 'copilot_api', 'request_max_retries'], 3],
-  [['model_providers', 'copilot_api', 'stream_max_retries'], 3],
-  [['model_providers', 'copilot_api', 'stream_idle_timeout_ms'], 300000],
-  [['features', 'remote_compaction_v2'], true],
-  [['features', 'api_key_model_discovery'], true],
+  [['service_tier'], CODEX_STATIC_DEFAULTS.serviceTier],
+  [
+    ['model_providers', 'copilot_api', 'supports_standalone_web_search'],
+    CODEX_STATIC_DEFAULTS.providerSupportsStandaloneWebSearch,
+  ],
+  [
+    ['model_providers', 'copilot_api', 'request_max_retries'],
+    CODEX_STATIC_DEFAULTS.providerRequestMaxRetries,
+  ],
+  [
+    ['model_providers', 'copilot_api', 'stream_max_retries'],
+    CODEX_STATIC_DEFAULTS.providerStreamMaxRetries,
+  ],
+  [
+    ['model_providers', 'copilot_api', 'stream_idle_timeout_ms'],
+    CODEX_STATIC_DEFAULTS.providerStreamIdleTimeoutMs,
+  ],
+  [
+    ['features', 'remote_compaction_v2'],
+    CODEX_STATIC_DEFAULTS.featureRemoteCompactionV2,
+  ],
+  [
+    ['features', 'api_key_model_discovery'],
+    CODEX_STATIC_DEFAULTS.featureApiKeyModelDiscovery,
+  ],
   [
     ['features', 'default_mode_request_user_input'],
     CODEX_CLIENT_DEFAULTS.defaultModeRequestUserInput,
   ],
-  [['features', 'standalone_web_search'], true],
+  [
+    ['features', 'standalone_web_search'],
+    CODEX_STATIC_DEFAULTS.featureStandaloneWebSearch,
+  ],
   [['features', 'daemon_auto_start'], CODEX_CLIENT_DEFAULTS.daemonAutoStart],
   [['features', 'prevent_idle_sleep'], CODEX_CLIENT_DEFAULTS.preventIdleSleep],
-  [['features', 'defer_mailbox_preemption'], true],
-  [['features', 'instant_interrupt'], false],
-  [['features', 'unified_image_budget'], false],
+  [
+    ['features', 'defer_mailbox_preemption'],
+    CODEX_STATIC_DEFAULTS.featureDeferMailboxPreemption,
+  ],
+  [
+    ['features', 'instant_interrupt'],
+    CODEX_STATIC_DEFAULTS.featureInstantInterrupt,
+  ],
+  [
+    ['features', 'unified_image_budget'],
+    CODEX_STATIC_DEFAULTS.featureUnifiedImageBudget,
+  ],
   [
     ['desktop', 'enabled-reasoning-efforts'],
-    ['low', 'medium', 'high', 'xhigh', 'ultra', 'max'],
+    [...CODEX_ENABLED_REASONING_EFFORTS],
   ],
-  [['analytics', 'enabled'], false],
+  [['analytics', 'enabled'], CODEX_STATIC_DEFAULTS.analyticsEnabled],
 ]
 const PROVIDER_WRAPPER = `import provider from '../copilot-api/provider.js'
 import { readFileSync } from 'node:fs'

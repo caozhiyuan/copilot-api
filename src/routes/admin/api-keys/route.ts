@@ -17,7 +17,7 @@ import {
   normalizeApiKeyRecords,
   normalizeApiKeys,
 } from "~/lib/config/api-key-config"
-import { reloadServerConfig } from "~/lib/config/config-reload"
+import { reloadServerConfig } from "~/services/config-reload"
 import { forwardError } from "~/lib/http/error"
 import type { ApiKeyQuotaUsage, GatewayApiKeyConfig } from "~/lib/types/api-key"
 

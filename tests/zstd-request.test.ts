@@ -1,7 +1,10 @@
 import { describe, expect, test } from "bun:test"
 import { Hono } from "hono"
 
-import { zstdDecompressionMiddleware } from "~/lib/http/zstd-request"
+import {
+  toUint8Array,
+  zstdDecompressionMiddleware,
+} from "~/lib/http/zstd-request"
 import { createServer } from "~/server"
 
 const createApp = () => {
@@ -91,5 +94,27 @@ describe("zstd request middleware", () => {
         type: "invalid_request_error",
       },
     })
+  })
+
+  test("normalizes binary decompression outputs into ArrayBuffer-backed Uint8Array", () => {
+    const direct = new Uint8Array([1, 2, 3])
+    expect(toUint8Array(direct)).toBe(direct)
+
+    const arrayBuffer = new Uint8Array([4, 5, 6]).buffer
+    const fromBuffer = toUint8Array(arrayBuffer)
+    expect(fromBuffer.buffer).toBeInstanceOf(ArrayBuffer)
+    expect(Array.from(fromBuffer)).toEqual([4, 5, 6])
+
+    const view = new DataView(new Uint8Array([7, 8, 9, 10]).buffer, 1, 2)
+    const fromView = toUint8Array(view)
+    expect(fromView.buffer).toBeInstanceOf(ArrayBuffer)
+    expect(Array.from(fromView)).toEqual([8, 9])
+
+    const shared = new SharedArrayBuffer(3)
+    const sharedView = new Uint8Array(shared)
+    sharedView.set([11, 12, 13])
+    const fromShared = toUint8Array(sharedView)
+    expect(fromShared.buffer).toBeInstanceOf(ArrayBuffer)
+    expect(Array.from(fromShared)).toEqual([11, 12, 13])
   })
 })

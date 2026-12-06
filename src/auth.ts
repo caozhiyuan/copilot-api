@@ -43,6 +43,7 @@ import {
   type QuickProviderName,
 } from "./lib/config/quick-providers"
 import { withConfigMutation } from "./lib/config/config-mutation"
+import { assertCustomProviderName } from "./lib/config/provider-auth"
 import { prompt } from "./lib/cli/interactive-prompt"
 import { state } from "./lib/state"
 import {
@@ -170,28 +171,6 @@ async function resolveProviderSelection(
   }
 
   return provider
-}
-
-function assertCustomProviderName(providerName: string): void {
-  if (!providerName) {
-    throw new Error("Provider name must be a non-empty string")
-  }
-
-  if (!/^[A-Za-z0-9][A-Za-z0-9_-]*$/u.test(providerName)) {
-    throw new Error(
-      "Provider name must start with a letter or number and contain only letters, numbers, underscores, or hyphens",
-    )
-  }
-
-  if (
-    providerName === "copilot"
-    || providerName === "github-copilot"
-    || providerName === "codex"
-  ) {
-    throw new Error(
-      `Provider name '${providerName}' is reserved for a builtin provider`,
-    )
-  }
 }
 
 async function promptRequiredText(

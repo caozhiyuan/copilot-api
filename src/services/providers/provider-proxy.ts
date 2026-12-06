@@ -39,18 +39,10 @@ const ANTHROPIC_FORWARDABLE_HEADERS = [
   "anthropic-beta",
 ] as const
 
-const STRIPPED_RESPONSE_HEADERS = [
-  "connection",
-  "content-encoding",
-  "content-length",
-  "keep-alive",
-  "proxy-authenticate",
-  "proxy-authorization",
-  "te",
-  "trailer",
-  "transfer-encoding",
-  "upgrade",
-] as const
+export {
+  createProviderProxyResponse,
+  createProviderProxyResponseHeaders,
+} from "~/lib/http/proxy-response"
 
 export function supportsNativeDeepSeekAlphaSearch(
   providerConfig: ResolvedProviderConfig,
@@ -205,29 +197,6 @@ async function applyXaiGrokBuildHeaders(
   headers["x-grok-conv-id"] = sessionId
   headers["x-grok-session-id"] = sessionId
   headers["x-grok-req-id"] = randomUUID()
-}
-
-export function createProviderProxyResponse(
-  upstreamResponse: Response,
-  body?: ReadableStream<Uint8Array> | null,
-): Response {
-  return new Response(body ?? upstreamResponse.body, {
-    headers: createProviderProxyResponseHeaders(upstreamResponse.headers),
-    status: upstreamResponse.status,
-    statusText: upstreamResponse.statusText,
-  })
-}
-
-export function createProviderProxyResponseHeaders(
-  upstreamHeaders: Headers,
-): Headers {
-  const headers = new Headers(upstreamHeaders)
-
-  for (const headerName of STRIPPED_RESPONSE_HEADERS) {
-    headers.delete(headerName)
-  }
-
-  return headers
 }
 
 export async function forwardProviderMessages(

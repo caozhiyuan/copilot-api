@@ -96,6 +96,7 @@ export function managedOAuthQuotaCredential(
   ) {
     return oauthQuotaCredential(provider, accountId, target)
   }
+  return undefined
 }
 
 function normalizeTarget(target: UpstreamQuotaTarget): UpstreamQuotaTarget {
@@ -266,6 +267,7 @@ async function recordQuota(
   } catch (error) {
     consola.warn("Failed to save upstream quota cooldown", error)
   }
+  return undefined
 }
 
 async function readQuotaErrorBody(response: Response): Promise<unknown> {
@@ -293,6 +295,7 @@ async function readQuotaErrorBody(response: Response): Promise<unknown> {
     void reader.cancel().catch(() => {})
     reader.releaseLock()
   }
+  return undefined
 }
 
 export async function observeHttpQuota(

@@ -9,7 +9,7 @@ import { runProviderSetup } from "./auth"
 import { isGitHubCopilotEnabled } from "./lib/providers/github-copilot-provider"
 import { listEnabledProviders, mergeConfigWithDefaults } from "./lib/config"
 import { withConfigMutation } from "./lib/config/config-mutation"
-import { setupCopilotRuntime } from "~/lib/providers/copilot-runtime"
+import { setupCopilotRuntime } from "~/services/copilot/runtime"
 import { readSelectedGitHubToken } from "./lib/auth/copilot-accounts"
 import {
   GITHUB_TOKEN_ENV,
@@ -30,7 +30,7 @@ import {
   resolveServerBinding,
 } from "./lib/http/server-host"
 import { state } from "./lib/state"
-import { defaultOAuthLoginSessionManager } from "./lib/auth/oauth-login-session"
+import { defaultOAuthLoginSessionManager } from "~/services/auth/oauth-login-session"
 import { loadGatewayPlugins } from "./lib/plugins/gateway-plugins"
 import {
   registerProcessCleanup,

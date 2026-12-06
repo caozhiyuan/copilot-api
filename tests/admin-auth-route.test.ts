@@ -8,7 +8,7 @@ import path from "node:path"
 import {
   createOAuthLoginSessionManager,
   OAuthLoginSessionError,
-} from "~/lib/auth/oauth-login-session"
+} from "~/services/auth/oauth-login-session"
 import {
   GITHUB_TOKEN_ENV,
   readCodexCredentials,

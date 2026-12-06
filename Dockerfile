@@ -4,6 +4,7 @@ WORKDIR /app
 ENV NODE_ENV=production
 
 COPY package.json bun.lock ./
+COPY packages/shared/package.json ./packages/shared/
 COPY desktop/package.json desktop/bun.lock ./desktop/
 RUN bun install --frozen-lockfile && \
     ELECTRON_SKIP_BINARY_DOWNLOAD=1 bun install --cwd desktop --frozen-lockfile
@@ -19,6 +20,7 @@ ENV NODE_ENV=production \
     COPILOT_API_HOME=/data
 
 COPY package.json bun.lock ./
+COPY packages/shared/package.json ./packages/shared/
 RUN bun install --frozen-lockfile --production --ignore-scripts --no-cache
 
 COPY --from=builder /app/dist ./dist

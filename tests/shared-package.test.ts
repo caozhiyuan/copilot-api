@@ -1,0 +1,124 @@
+import { describe, expect, test } from "bun:test"
+
+import {
+  CLAUDE_ENV_DEFAULTS,
+  CODEX_ENABLED_REASONING_EFFORTS,
+  CODEX_STATIC_DEFAULTS,
+} from "@copilot-api/shared/client-presets"
+import { ConfigEditorError } from "@copilot-api/shared/config-editor-errors"
+import { isValidCostAmount } from "@copilot-api/shared/currency"
+import { getDefaultImageModel } from "@copilot-api/shared/image-models"
+import {
+  isWildcardHostname,
+  normalizeHostnameBase,
+} from "@copilot-api/shared/server-host"
+import { translateXaiImageGeneration } from "@copilot-api/shared/xai-images"
+import {
+  createProviderProxyResponse,
+  createProviderProxyResponseHeaders,
+} from "~/lib/http/proxy-response"
+import { CODEX_API_BASE_URL as codexAuthBaseUrl } from "~/lib/auth/oauth/codex"
+import { CODEX_API_BASE_URL as codexServiceBaseUrl } from "~/services/codex/constants"
+
+describe("@copilot-api/shared workspace package", () => {
+  test("exposes shared client presets and browser-safe helpers", () => {
+    expect(CLAUDE_ENV_DEFAULTS.CLAUDE_CODE_AUTO_COMPACT_WINDOW).toBe("400000")
+    expect(CLAUDE_ENV_DEFAULTS.MCP_CONNECT_TIMEOUT_MS).toBe("20000")
+    expect(CODEX_ENABLED_REASONING_EFFORTS).toEqual([
+      "low",
+      "medium",
+      "high",
+      "xhigh",
+      "ultra",
+      "max",
+    ])
+    expect(CODEX_STATIC_DEFAULTS.modelContextWindow).toBe(400000)
+    expect(CODEX_STATIC_DEFAULTS.analyticsEnabled).toBe(false)
+
+    expect(new ConfigEditorError("validation", "bad value").code).toBe(
+      "validation",
+    )
+    expect(isValidCostAmount(12.5)).toBe(true)
+    expect(getDefaultImageModel("codex")).toBe("gpt-image-2")
+    expect(isWildcardHostname("[::]")).toBe(true)
+    expect(normalizeHostnameBase("[::1]")).toBe("::1")
+    expect(
+      translateXaiImageGeneration({ prompt: "a cat" }, "grok-imagine-image"),
+    ).toMatchObject({
+      model: "grok-imagine-image",
+      prompt: "a cat",
+    })
+  })
+
+  test("keeps CODEX_API_BASE_URL aligned between lib/auth and services/codex", () => {
+    expect(codexServiceBaseUrl).toBe(codexAuthBaseUrl)
+    expect(codexAuthBaseUrl).toBe("https://chatgpt.com/backend-api")
+  })
+})
+
+describe("proxy-response helpers", () => {
+  test("strips hop-by-hop and encoding headers while preserving safe response headers", () => {
+    const headers = createProviderProxyResponseHeaders(
+      new Headers({
+        "content-type": "application/json",
+        "x-request-id": "req_123",
+        connection: "keep-alive",
+        "content-encoding": "gzip",
+        "content-length": "999",
+        "keep-alive": "timeout=5",
+        "proxy-authenticate": "Basic",
+        "proxy-authorization": "secret",
+        te: "trailers",
+        trailer: "Expires",
+        "transfer-encoding": "chunked",
+        upgrade: "websocket",
+      }),
+    )
+
+    expect(headers.get("content-type")).toBe("application/json")
+    expect(headers.get("x-request-id")).toBe("req_123")
+    for (const stripped of [
+      "connection",
+      "content-encoding",
+      "content-length",
+      "keep-alive",
+      "proxy-authenticate",
+      "proxy-authorization",
+      "te",
+      "trailer",
+      "transfer-encoding",
+      "upgrade",
+    ]) {
+      expect(headers.has(stripped)).toBe(false)
+    }
+  })
+
+  test("creates proxy responses with original or overridden body streams", async () => {
+    const makeUpstream = () =>
+      new Response('{"ok":true}', {
+        status: 201,
+        statusText: "Created",
+        headers: {
+          "content-type": "application/json",
+          "content-encoding": "br",
+          "x-custom": "1",
+        },
+      })
+
+    const passthrough = createProviderProxyResponse(makeUpstream())
+    expect(passthrough.status).toBe(201)
+    expect(passthrough.statusText).toBe("Created")
+    expect(passthrough.headers.get("content-encoding")).toBeNull()
+    expect(passthrough.headers.get("x-custom")).toBe("1")
+    expect(await passthrough.text()).toBe('{"ok":true}')
+
+    const overrideBody = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(new TextEncoder().encode("override"))
+        controller.close()
+      },
+    })
+    const overridden = createProviderProxyResponse(makeUpstream(), overrideBody)
+    expect(await overridden.text()).toBe("override")
+  })
+})

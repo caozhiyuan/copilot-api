@@ -1,7 +1,7 @@
 import type {
   ProviderAccountStrategy,
   ProviderApiKeyStrategy,
-} from '../../../src/lib/types/config'
+} from '@copilot-api/shared/types/config'
 import type {
   ProviderManagementConfig,
   ProviderManagementUpdate,

@@ -9,11 +9,11 @@ import { pipeline } from 'node:stream/promises'
 import {
   translateXaiImageEditJson,
   translateXaiImageGeneration,
-} from '../../src/services/xai/images'
+} from '@copilot-api/shared/xai-images'
 import {
   DEFAULT_IMAGE_MODELS,
   getDefaultImageModel,
-} from '../../src/lib/catalog/image-models'
+} from '@copilot-api/shared/image-models'
 import {
   IMAGE_QUALITIES,
   IMAGE_SIZES,

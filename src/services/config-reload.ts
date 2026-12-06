@@ -8,7 +8,7 @@ import {
   applyCopilotRuntime,
   prepareCopilotRuntime,
   setupCopilotRuntime,
-} from "~/lib/providers/copilot-runtime"
+} from "~/services/copilot/runtime"
 import {
   readCopilotAccount,
   readSelectedGitHubToken,

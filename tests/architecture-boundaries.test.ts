@@ -4,6 +4,10 @@ import { dirname, join, relative, resolve } from "node:path"
 
 const REPO_ROOT = resolve(import.meta.dir, "..")
 const SRC_ROOT = join(REPO_ROOT, "src")
+const SHARED_ROOT = join(REPO_ROOT, "packages/shared/src")
+const DESKTOP_SRC_ROOT = join(REPO_ROOT, "desktop/src")
+const DESKTOP_SHARED_ROOT = join(REPO_ROOT, "desktop/shared")
+const DESKTOP_ELECTRON_ROOT = join(REPO_ROOT, "desktop/electron")
 
 const IMPORT_PATTERN =
   /(?:import|export)\s+(?:type\s+)?(?:[^;"']*?\s+from\s+)?["']([^"']+)["']|import\(\s*["']([^"']+)["']\s*\)/g
@@ -25,20 +29,19 @@ function toRepoRelative(filePath: string): string {
   return relative(REPO_ROOT, filePath).replaceAll("\\", "/")
 }
 
-function resolveInternalImport(
-  fromFile: string,
-  specifier: string,
-  srcFiles: Set<string>,
-): string | null {
-  let candidateBase: string
-  if (specifier.startsWith("~/")) {
-    candidateBase = join(SRC_ROOT, specifier.slice(2))
-  } else if (specifier.startsWith(".")) {
-    candidateBase = resolve(dirname(fromFile), specifier)
-  } else {
-    return null
+function extractImportSpecifiers(content: string): Array<string> {
+  const specifiers: Array<string> = []
+  for (const match of content.matchAll(IMPORT_PATTERN)) {
+    const specifier = match[1] ?? match[2]
+    if (specifier) specifiers.push(specifier)
   }
+  return specifiers
+}
 
+function resolveCandidateFile(
+  candidateBase: string,
+  knownFiles: Set<string>,
+): string | null {
   const candidates = [
     candidateBase,
     `${candidateBase}.ts`,
@@ -49,7 +52,7 @@ function resolveInternalImport(
 
   for (const candidate of candidates) {
     const rel = toRepoRelative(candidate)
-    if (srcFiles.has(rel)) {
+    if (knownFiles.has(rel)) {
       return rel
     }
   }
@@ -57,8 +60,29 @@ function resolveInternalImport(
   return null
 }
 
-function buildSourceImportGraph(): Map<string, Set<string>> {
-  const absoluteFiles = collectTsFiles(SRC_ROOT)
+function resolveInternalImport(
+  fromFile: string,
+  specifier: string,
+  knownFiles: Set<string>,
+  aliasRoot?: string,
+): string | null {
+  let candidateBase: string
+  if (aliasRoot && specifier.startsWith("~/")) {
+    candidateBase = join(aliasRoot, specifier.slice(2))
+  } else if (specifier.startsWith(".")) {
+    candidateBase = resolve(dirname(fromFile), specifier)
+  } else {
+    return null
+  }
+
+  return resolveCandidateFile(candidateBase, knownFiles)
+}
+
+function buildImportGraph(
+  rootDir: string,
+  aliasRoot?: string,
+): Map<string, Set<string>> {
+  const absoluteFiles = collectTsFiles(rootDir)
   const fileSet = new Set(absoluteFiles.map(toRepoRelative))
   const graph = new Map<string, Set<string>>()
 
@@ -66,10 +90,13 @@ function buildSourceImportGraph(): Map<string, Set<string>> {
     const from = toRepoRelative(filePath)
     const content = readFileSync(filePath, "utf8")
     const deps = new Set<string>()
-    for (const match of content.matchAll(IMPORT_PATTERN)) {
-      const specifier = match[1] ?? match[2]
-      if (!specifier) continue
-      const resolved = resolveInternalImport(filePath, specifier, fileSet)
+    for (const specifier of extractImportSpecifiers(content)) {
+      const resolved = resolveInternalImport(
+        filePath,
+        specifier,
+        fileSet,
+        aliasRoot,
+      )
       if (resolved && resolved !== from) {
         deps.add(resolved)
       }
@@ -130,15 +157,16 @@ function findStronglyConnectedComponents(
 }
 
 describe("architecture boundaries", () => {
-  const graph = buildSourceImportGraph()
+  const srcGraph = buildImportGraph(SRC_ROOT, SRC_ROOT)
+  const sharedGraph = buildImportGraph(SHARED_ROOT)
 
   test("src has no circular dependencies", () => {
-    expect(findStronglyConnectedComponents(graph)).toEqual([])
+    expect(findStronglyConnectedComponents(srcGraph)).toEqual([])
   })
 
   test("src/lib/types only imports internal modules from src/lib/types", () => {
     const violations: Array<string> = []
-    for (const [from, deps] of graph) {
+    for (const [from, deps] of srcGraph) {
       if (!from.startsWith("src/lib/types/")) continue
       for (const to of deps) {
         if (!to.startsWith("src/lib/types/")) {
@@ -151,11 +179,112 @@ describe("architecture boundaries", () => {
 
   test("src/lib never imports from src/routes", () => {
     const violations: Array<string> = []
-    for (const [from, deps] of graph) {
+    for (const [from, deps] of srcGraph) {
       if (!from.startsWith("src/lib/")) continue
       for (const to of deps) {
         if (to.startsWith("src/routes/")) {
           violations.push(`${from} -> ${to}`)
+        }
+      }
+    }
+    expect(violations).toEqual([])
+  })
+
+  test("src/lib never imports from src/services", () => {
+    const violations: Array<string> = []
+    for (const [from, deps] of srcGraph) {
+      if (!from.startsWith("src/lib/")) continue
+      for (const to of deps) {
+        if (to.startsWith("src/services/")) {
+          violations.push(`${from} -> ${to}`)
+        }
+      }
+    }
+    expect(violations).toEqual([])
+  })
+
+  test("packages/shared has no circular dependencies", () => {
+    expect(findStronglyConnectedComponents(sharedGraph)).toEqual([])
+  })
+
+  test("packages/shared/src/types only imports internal modules from packages/shared/src/types", () => {
+    const violations: Array<string> = []
+    for (const [from, deps] of sharedGraph) {
+      if (!from.startsWith("packages/shared/src/types/")) continue
+      for (const to of deps) {
+        if (!to.startsWith("packages/shared/src/types/")) {
+          violations.push(`${from} -> ${to}`)
+        }
+      }
+    }
+    expect(violations).toEqual([])
+  })
+
+  test("packages/shared stays browser-safe and never imports src, desktop, or node built-ins", () => {
+    const violations: Array<string> = []
+    for (const filePath of collectTsFiles(SHARED_ROOT)) {
+      const from = toRepoRelative(filePath)
+      const content = readFileSync(filePath, "utf8")
+      for (const specifier of extractImportSpecifiers(content)) {
+        if (specifier.startsWith("node:") || specifier.startsWith("~/")) {
+          violations.push(`${from} -> ${specifier}`)
+          continue
+        }
+        if (specifier.startsWith(".")) {
+          const target = toRepoRelative(resolve(dirname(filePath), specifier))
+          if (!target.startsWith("packages/shared/src/")) {
+            violations.push(`${from} -> ${specifier}`)
+          }
+        }
+      }
+    }
+    expect(violations).toEqual([])
+  })
+
+  test("desktop renderer and desktop/shared never import root src/ directly", () => {
+    const violations: Array<string> = []
+    for (const rootDir of [DESKTOP_SRC_ROOT, DESKTOP_SHARED_ROOT]) {
+      for (const filePath of collectTsFiles(rootDir)) {
+        const from = toRepoRelative(filePath)
+        const content = readFileSync(filePath, "utf8")
+        for (const specifier of extractImportSpecifiers(content)) {
+          if (specifier.startsWith("~/")) {
+            violations.push(`${from} -> ${specifier}`)
+            continue
+          }
+          if (specifier.startsWith(".")) {
+            const target = toRepoRelative(resolve(dirname(filePath), specifier))
+            if (target.startsWith("src/")) {
+              violations.push(`${from} -> ${specifier}`)
+            }
+          }
+        }
+      }
+    }
+    expect(violations).toEqual([])
+  })
+
+  test("desktop/electron never imports from root src/services or src/routes", () => {
+    const violations: Array<string> = []
+    for (const filePath of collectTsFiles(DESKTOP_ELECTRON_ROOT)) {
+      const from = toRepoRelative(filePath)
+      const content = readFileSync(filePath, "utf8")
+      for (const specifier of extractImportSpecifiers(content)) {
+        if (
+          specifier.startsWith("~/services/")
+          || specifier.startsWith("~/routes/")
+        ) {
+          violations.push(`${from} -> ${specifier}`)
+          continue
+        }
+        if (specifier.startsWith(".")) {
+          const target = toRepoRelative(resolve(dirname(filePath), specifier))
+          if (
+            target.startsWith("src/services/")
+            || target.startsWith("src/routes/")
+          ) {
+            violations.push(`${from} -> ${specifier}`)
+          }
         }
       }
     }

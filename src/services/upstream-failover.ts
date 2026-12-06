@@ -23,7 +23,7 @@ import {
   type ResponsesStreamChunk,
 } from "~/lib/http/responses-stream-event"
 import { GITHUB_COPILOT_PROVIDER } from "~/lib/providers/github-copilot-provider"
-import { getCopilotSessionAccount } from "~/lib/providers/copilot-runtime"
+import { getCopilotSessionAccount } from "~/services/copilot/runtime"
 import {
   classifyUpstreamError,
   classifyUpstreamResponse,

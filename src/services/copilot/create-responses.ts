@@ -37,7 +37,7 @@ import {
   getCopilotQuotaCredential,
   observeCopilotHttpQuota,
   resolveCopilotRequestRuntime,
-} from "~/lib/providers/copilot-runtime"
+} from "~/services/copilot/runtime"
 import { observeResponsesQuota } from "~/lib/providers/upstream-quota-cooldown"
 import {
   createWebSocketUrl,

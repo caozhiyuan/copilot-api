@@ -19,9 +19,9 @@ import { readProviderOAuthRevision } from "~/lib/auth/provider-oauth-revision"
 import { deleteProviderManagementConfig } from "~/lib/config/provider-management"
 import { HTTPError } from "~/lib/http/http-error"
 import { PATHS } from "~/lib/storage/paths"
-import * as github from "~/services/github/get-user"
-import * as copilotToken from "~/services/github/get-copilot-token"
-import * as copilotUsage from "~/services/github/get-copilot-usage"
+import * as github from "~/lib/auth/github/get-user"
+import * as copilotToken from "~/lib/auth/github/get-copilot-token"
+import * as copilotUsage from "~/lib/auth/github/get-copilot-usage"
 
 const originalPaths = { ...PATHS }
 const originalEnterpriseUrl = process.env.COPILOT_API_ENTERPRISE_URL

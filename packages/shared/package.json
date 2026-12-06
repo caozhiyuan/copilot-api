@@ -1,0 +1,28 @@
+{
+  "name": "@copilot-api/shared",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    "./client-presets": "./src/client-presets.ts",
+    "./config-editor": "./src/config-editor.ts",
+    "./config-editor-errors": "./src/config-editor-errors.ts",
+    "./currency": "./src/currency.ts",
+    "./image-models": "./src/image-models.ts",
+    "./server-host": "./src/server-host.ts",
+    "./types/api-key": "./src/types/api-key.ts",
+    "./types/config": "./src/types/config.ts",
+    "./types/copilot-rate-limit": "./src/types/copilot-rate-limit.ts",
+    "./types/gateway-plugins": "./src/types/gateway-plugins.ts",
+    "./types/models": "./src/types/models.ts",
+    "./types/oauth": "./src/types/oauth.ts",
+    "./types/pricing": "./src/types/pricing.ts",
+    "./types/provider-management": "./src/types/provider-management.ts",
+    "./types/subscription-usage": "./src/types/subscription-usage.ts",
+    "./types/token-usage": "./src/types/token-usage.ts",
+    "./xai-images": "./src/xai-images.ts"
+  },
+  "peerDependencies": {
+    "zod": "^4.0.0"
+  }
+}

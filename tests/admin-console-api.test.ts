@@ -11,7 +11,7 @@ import {
   loadProviderModelOptions,
 } from "~/lib/catalog/provider-model-options"
 import { invalidateConfigCache, reloadConfig } from "~/lib/config"
-import * as copilotRuntime from "~/lib/providers/copilot-runtime"
+import * as copilotRuntime from "~/services/copilot/runtime"
 import type { ProviderManagementConfig } from "~/lib/types/provider-management"
 import {
   ConfigEditorError,

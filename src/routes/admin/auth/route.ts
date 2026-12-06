@@ -13,7 +13,7 @@ import {
   defaultOAuthLoginSessionManager,
   OAuthLoginSessionError,
   type OAuthLoginProvider,
-} from "~/lib/auth/oauth-login-session"
+} from "~/services/auth/oauth-login-session"
 import {
   getCodexAccounts,
   removeCodexAccount,
@@ -27,7 +27,7 @@ import {
 import { loadModelsDevProviderOptions } from "~/lib/catalog/models-dev-cache"
 import { listEnabledProviders } from "~/lib/config"
 import { withConfigMutation } from "~/lib/config/config-mutation"
-import { reloadServerConfig } from "~/lib/config/config-reload"
+import { reloadServerConfig } from "~/services/config-reload"
 import {
   configureProviderAuth,
   type ProviderAuthInput,

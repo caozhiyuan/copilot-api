@@ -1,4 +1,9 @@
 import {
+  CLAUDE_ENV_DEFAULTS,
+  CODEX_ENABLED_REASONING_EFFORTS,
+  CODEX_STATIC_DEFAULTS,
+} from '@copilot-api/shared/client-presets'
+import {
   CODEX_CLIENT_DEFAULTS,
   type ClientPlugin,
   type CodexClientOptions,
@@ -85,20 +90,6 @@ const SKILLS_REPO_URL =
 const AGY_STATUSLINE_URL =
   'https://github.com/caozhiyuan/copilot-api/tree/dev/plugin/agy/statusline'
 const CLAUDE_MARKETPLACE_URL = 'https://github.com/caozhiyuan/copilot-api.git'
-
-const CLAUDE_ENV_DEFAULTS: ReadonlyArray<readonly [string, string]> = [
-  ['CLAUDE_CODE_AUTO_COMPACT_WINDOW', '400000'],
-  ['CLAUDE_CODE_AUTO_MODE_SERVER', '0'],
-  ['DISABLE_NON_ESSENTIAL_MODEL_CALLS', '1'],
-  ['CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC', '1'],
-  ['CLAUDE_CODE_ATTRIBUTION_HEADER', '0'],
-  ['CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION', 'false'],
-  ['CLAUDE_CODE_DISABLE_TERMINAL_TITLE', 'true'],
-  ['CLAUDE_CODE_ENABLE_AWAY_SUMMARY', '0'],
-  ['CLAUDE_CODE_TOTAL_TOKENS_REMINDER', 'off'],
-  ['CLAUDE_CODE_EFFORT_LEVEL', 'max'],
-  ['MCP_CONNECT_TIMEOUT_MS', '20000'],
-]
 
 export function sanitizeSingleLine(value: string): string {
   return value.replaceAll(/[\r\n\0]/gu, '').trim()
@@ -214,18 +205,20 @@ function buildCodexConfig(
   const reasoningEffort =
     sanitizeSingleLine(input.codex.reasoningEffort)
     || CODEX_CLIENT_DEFAULTS.reasoningEffort
+  const enabledReasoningEfforts =
+    CODEX_ENABLED_REASONING_EFFORTS.map(quoteTomlString).join(', ')
   const tomlLines = [
     `model = ${quoteTomlString(model)}`,
     `model_reasoning_effort = ${quoteTomlString(reasoningEffort)}`,
     'model_provider = "copilot_api"',
-    'model_reasoning_summary = "auto"',
-    'plan_mode_reasoning_effort = "max"',
-    'model_context_window = 400000',
+    `model_reasoning_summary = ${quoteTomlString(CODEX_STATIC_DEFAULTS.modelReasoningSummary)}`,
+    `plan_mode_reasoning_effort = ${quoteTomlString(CODEX_STATIC_DEFAULTS.planModeReasoningEffort)}`,
+    `model_context_window = ${CODEX_STATIC_DEFAULTS.modelContextWindow}`,
     `sandbox_mode = ${quoteTomlString(input.codex.sandboxMode)}`,
     `approvals_reviewer = ${quoteTomlString(input.codex.approvalsReviewer)}`,
-    'suppress_unstable_features_warning = true',
+    `suppress_unstable_features_warning = ${String(CODEX_STATIC_DEFAULTS.suppressUnstableFeaturesWarning)}`,
     `web_search = ${quoteTomlString(input.codex.webSearch)}`,
-    'service_tier = "default"',
+    `service_tier = ${quoteTomlString(CODEX_STATIC_DEFAULTS.serviceTier)}`,
     '',
     '[model_providers.copilot_api]',
     'name = "OpenAI"',
@@ -234,28 +227,28 @@ function buildCodexConfig(
     'env_key = "GITHUB_COPILOT_API_KEY"',
     'requires_openai_auth = true',
     'supports_websockets = false',
-    'supports_standalone_web_search = true',
+    `supports_standalone_web_search = ${String(CODEX_STATIC_DEFAULTS.providerSupportsStandaloneWebSearch)}`,
     'wire_api = "responses"',
-    'request_max_retries = 3',
-    'stream_max_retries = 3',
-    'stream_idle_timeout_ms = 300000',
+    `request_max_retries = ${CODEX_STATIC_DEFAULTS.providerRequestMaxRetries}`,
+    `stream_max_retries = ${CODEX_STATIC_DEFAULTS.providerStreamMaxRetries}`,
+    `stream_idle_timeout_ms = ${CODEX_STATIC_DEFAULTS.providerStreamIdleTimeoutMs}`,
     '',
     '[features]',
-    'remote_compaction_v2 = true',
-    'api_key_model_discovery = true',
+    `remote_compaction_v2 = ${String(CODEX_STATIC_DEFAULTS.featureRemoteCompactionV2)}`,
+    `api_key_model_discovery = ${String(CODEX_STATIC_DEFAULTS.featureApiKeyModelDiscovery)}`,
     `default_mode_request_user_input = ${String(input.codex.defaultModeRequestUserInput)}`,
-    'standalone_web_search = true',
+    `standalone_web_search = ${String(CODEX_STATIC_DEFAULTS.featureStandaloneWebSearch)}`,
     `daemon_auto_start = ${String(input.codex.daemonAutoStart)}`,
     `prevent_idle_sleep = ${String(input.codex.preventIdleSleep)}`,
-    'defer_mailbox_preemption = true',
-    'instant_interrupt = false',
-    'unified_image_budget = false',
+    `defer_mailbox_preemption = ${String(CODEX_STATIC_DEFAULTS.featureDeferMailboxPreemption)}`,
+    `instant_interrupt = ${String(CODEX_STATIC_DEFAULTS.featureInstantInterrupt)}`,
+    `unified_image_budget = ${String(CODEX_STATIC_DEFAULTS.featureUnifiedImageBudget)}`,
     '',
     '[desktop]',
-    'enabled-reasoning-efforts = ["low", "medium", "high", "xhigh", "ultra", "max"]',
+    `enabled-reasoning-efforts = [${enabledReasoningEfforts}]`,
     '',
     '[analytics]',
-    'enabled = false',
+    `enabled = ${String(CODEX_STATIC_DEFAULTS.analyticsEnabled)}`,
     '',
   ]
 
@@ -309,7 +302,7 @@ function buildClaudeConfig(
     CLAUDE_CODE_USE_VERTEX: '0',
     CLAUDE_CODE_USE_BEDROCK: '0',
     CLAUDE_CODE_USE_FOUNDRY: '0',
-    ...Object.fromEntries(CLAUDE_ENV_DEFAULTS),
+    ...CLAUDE_ENV_DEFAULTS,
   }
 
   const settingsJson = `${JSON.stringify({ model: main, env }, null, 2)}\n`

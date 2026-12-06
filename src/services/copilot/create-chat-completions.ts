@@ -21,7 +21,7 @@ import { setPluginRequestActualModel } from "~/lib/http/request-context"
 import {
   observeCopilotHttpQuota,
   resolveCopilotRequestRuntime,
-} from "~/lib/providers/copilot-runtime"
+} from "~/services/copilot/runtime"
 import { fetchUpstreamWithLifecycle } from "~/services/upstream-http"
 
 const MIB = 1024 * 1024

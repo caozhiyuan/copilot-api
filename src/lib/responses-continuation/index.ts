@@ -7,7 +7,7 @@ import type {
   ResponseStreamEvent,
   ResponsesPayload,
 } from "~/lib/types/responses"
-import type { PooledWebSocketConnection } from "~/services/responses-websocket"
+import type { PooledWebSocketConnection } from "~/lib/types/responses-websocket"
 
 type ContinuationItem = ResponseInputItem | ResponseOutputItem
 

@@ -11,12 +11,12 @@ import { persistCodexCredentials } from "~/lib/auth/token"
 import { persistXaiCredentials } from "~/lib/auth/xai-token"
 import { listEnabledProviders } from "~/lib/config"
 import { withConfigMutation } from "~/lib/config/config-mutation"
-import { reloadServerConfig } from "~/lib/config/config-reload"
+import { reloadServerConfig } from "~/services/config-reload"
 import {
   getDeviceCode,
   type DeviceCodeResponse,
-} from "~/services/github/get-device-code"
-import { pollAccessToken } from "~/services/github/poll-access-token"
+} from "~/lib/auth/github/get-device-code"
+import { pollAccessToken } from "~/lib/auth/github/poll-access-token"
 
 export type OAuthLoginProvider = "copilot" | "codex" | "xai"
 

@@ -37,8 +37,8 @@ export default defineConfig({
   renderer: {
     root: '.',
     server: {
-      // The renderer imports the dependency-free shared hostname module
-      // from the repo root (../src); allow the dev server to serve it.
+      // The renderer imports browser-safe helpers from the @copilot-api/shared
+      // workspace package under ../packages/shared; allow the dev server to serve it.
       fs: {
         allow: [resolve(__dirname, '..')],
       },

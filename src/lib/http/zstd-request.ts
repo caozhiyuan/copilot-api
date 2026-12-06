@@ -58,7 +58,9 @@ export const zstdDecompressionMiddleware: MiddlewareHandler = async (
   return next()
 }
 
-const decompressZstd = async (input: Uint8Array): Promise<Uint8Array> => {
+const decompressZstd = async (
+  input: Uint8Array,
+): Promise<Uint8Array<ArrayBuffer>> => {
   const bun = getBunRuntime()
   if (bun?.zstdDecompress) {
     return toUint8Array(await bun.zstdDecompress(input))
@@ -78,7 +80,7 @@ const decompressZstd = async (input: Uint8Array): Promise<Uint8Array> => {
     })
   }
 
-  return decompressFallback(input)
+  return toUint8Array(decompressFallback(input))
 }
 
 const getBunRuntime = (): BunRuntime | undefined =>
@@ -92,14 +94,20 @@ const getNodeZlib = async (): Promise<NodeZlibModule | null> => {
   return nodeZlibPromise
 }
 
-const toUint8Array = (data: BinaryData): Uint8Array => {
-  if (data instanceof Uint8Array) {
-    return data
+export const toUint8Array = (data: BinaryData): Uint8Array<ArrayBuffer> => {
+  if (data instanceof Uint8Array && data.buffer instanceof ArrayBuffer) {
+    return data as Uint8Array<ArrayBuffer>
   }
 
   if (data instanceof ArrayBuffer) {
     return new Uint8Array(data)
   }
 
-  return new Uint8Array(data.buffer, data.byteOffset, data.byteLength)
+  const view =
+    data instanceof Uint8Array ? data : (
+      new Uint8Array(data.buffer, data.byteOffset, data.byteLength)
+    )
+  const copy = new Uint8Array(view.byteLength)
+  copy.set(view)
+  return copy
 }
