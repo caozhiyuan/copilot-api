@@ -429,6 +429,14 @@ const en = {
     tokenInvalid: 'Invalid token, please try again',
     waitingCodexAuth:
       'Open the authorization page in your browser and finish within 2 minutes.',
+    codexRemoteCallbackHint:
+      'Running remotely or in Docker? After signing in, your browser redirects to a localhost:1455 URL that cannot load — copy that full address bar URL or code and paste it below.',
+    codexRemoteCallbackPlaceholder:
+      'http://localhost:1455/auth/callback?code=...',
+    codexRemoteCallbackSubmit: 'Submit callback',
+    codexRemoteCallbackSubmitting: 'Submitting…',
+    copilotExternalOverride:
+      'GitHub Copilot is currently using a token from an environment variable or CLI flag. Remove that override before switching accounts.',
     cancelCodexAuth: 'Cancel authorization',
     cancelling: 'Cancelling…',
     loginConsent: 'By signing in you authorize access to Copilot API',

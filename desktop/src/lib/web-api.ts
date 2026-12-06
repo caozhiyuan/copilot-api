@@ -6,9 +6,15 @@ import type {
   AppConfigDocument,
   AppConfigSaveResult,
   AppUpdateStatus,
+  AuthResult,
+  AuthStatus,
+  CodexAccountSummary,
+  CopilotDeviceCodeInfo,
   DesktopSettings,
   GatewayApiKeyConfig,
   ModelMappingsConfig,
+  ModelsDevProviderOption,
+  ProviderAuthInput,
   ProviderManagementConfig,
   ProviderModelOptions,
   ServerAuthInfo,
@@ -20,6 +26,7 @@ import type {
   SubscriptionUsage,
   TokenUsagePeriod,
   TokenUsageUpstreamCredential,
+  XaiAuthInfo,
 } from '../types/ipc'
 import type { SaveMediaInput } from '../types/media'
 import type { ConfigEditorReply } from './config-editor-errors'
@@ -30,8 +37,27 @@ const WEB_SETTINGS_STORAGE_KEY = 'copilot-api.console.settings'
 const THEME_STORAGE_KEY = 'copilot-api-theme-pref'
 const LANG_STORAGE_KEY = 'copilot-api-lang-pref'
 const LOG_POLL_INTERVAL_MS = 3000
+const DEFAULT_OAUTH_POLL_INTERVAL_MS = 1000
 const GATEWAY_LOG_TIMESTAMP =
   /^\[(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z)\]/u
+
+type WebOAuthProvider = 'copilot' | 'codex' | 'xai'
+
+interface OAuthSessionSnapshot {
+  id: string
+  provider: WebOAuthProvider
+  status:
+    'starting' | 'pending' | 'saving' | 'succeeded' | 'failed' | 'cancelled'
+  copilotAuth?: CopilotDeviceCodeInfo
+  codexAuth?: { url: string; callbackMode: 'local-or-manual' | 'manual-only' }
+  xaiAuth?: XaiAuthInfo
+  result?: AuthResult
+  error?: string
+}
+
+export interface WebElectronAPIOptions {
+  oauthPollIntervalMs?: number
+}
 
 export class AdminAuthError extends Error {
   readonly status: number
@@ -90,6 +116,7 @@ export function getStoredAdminKey(): string {
 }
 
 export function setStoredAdminKey(key: string, remember = false): void {
+  authGeneration += 1
   const normalized = key.trim()
   try {
     if (!normalized) {
@@ -303,8 +330,28 @@ function formatLocalLogTime(text: string): string {
   })
 }
 
-export function createWebElectronAPI(): Window['electronAPI'] {
+export function createWebElectronAPI(
+  options: WebElectronAPIOptions = {},
+): Window['electronAPI'] {
+  const oauthPollIntervalMs =
+    options.oauthPollIntervalMs ?? DEFAULT_OAUTH_POLL_INTERVAL_MS
   const logListeners = new Set<(log: ServerLogRecord) => void>()
+  const copilotAuthListeners = new Set<(info: CopilotDeviceCodeInfo) => void>()
+  const copilotSavingListeners = new Set<() => void>()
+  const codexAuthUrlListeners = new Set<(url: string) => void>()
+  const codexSavingListeners = new Set<() => void>()
+  const xaiAuthListeners = new Set<(info: XaiAuthInfo) => void>()
+  const xaiSavingListeners = new Set<() => void>()
+  const activeOAuthSessions = new Map<
+    WebOAuthProvider,
+    {
+      sessionId: string | null
+      startAbort: AbortController
+      cancelled: boolean
+      wake: () => void
+      abortCancelled: () => void
+    }
+  >()
   let logPollTimer: ReturnType<typeof setInterval> | null = null
   let logPollInFlight = false
   let lastLogSequence = 0
@@ -312,6 +359,327 @@ export function createWebElectronAPI(): Window['electronAPI'] {
   let logSequenceOffset = 0
   let pendingLogRequest: Promise<void> = Promise.resolve()
   let seenAuthGeneration = authGeneration
+
+  const cancelAllOAuthPollers = () => {
+    for (const active of activeOAuthSessions.values()) {
+      active.abortCancelled()
+    }
+    activeOAuthSessions.clear()
+  }
+
+  const cancelServerOAuthBestEffort = (
+    provider: WebOAuthProvider,
+    sessionId: string | null,
+    adminKey: string,
+  ) => {
+    if (!adminKey) return Promise.resolve()
+    const path =
+      sessionId ?
+        `/admin/auth/oauth/${provider}/sessions/${encodeURIComponent(sessionId)}`
+      : `/admin/auth/oauth/${provider}/sessions/active`
+    return adminFetch(
+      path,
+      { method: 'DELETE' },
+      { adminKey, notifyOn401: false },
+    ).then(
+      () => {},
+      () => {},
+    )
+  }
+
+  const runAuthMutation = async (
+    path: string,
+    init: RequestInit,
+  ): Promise<AuthResult> => {
+    try {
+      return await adminJson<AuthResult>(path, init)
+    } catch (error) {
+      if (error instanceof AdminAuthError) throw error
+      return {
+        success: false,
+        mode: 'none',
+        error: error instanceof Error ? error.message : String(error),
+      }
+    }
+  }
+
+  const snapshotToAuthResult = (snapshot: OAuthSessionSnapshot): AuthResult => {
+    if (snapshot.result) return snapshot.result
+    if (snapshot.status === 'cancelled') {
+      return { success: false, mode: 'none', cancelled: true }
+    }
+    if (snapshot.status === 'succeeded') {
+      return {
+        success: true,
+        mode: snapshot.provider === 'copilot' ? 'copilot' : 'provider',
+      }
+    }
+    return {
+      success: false,
+      mode: 'none',
+      error: snapshot.error ?? 'Authorization failed',
+    }
+  }
+
+  const startOAuthSession = async (
+    provider: WebOAuthProvider,
+    input?: { alias?: string },
+  ): Promise<AuthResult> => {
+    const generation = authGeneration
+    const startAdminKey = getStoredAdminKey()
+    let wakeWaiter: (() => void) | undefined
+    const activeEntry = {
+      sessionId: null as string | null,
+      startAbort: new AbortController(),
+      cancelled: false,
+      wake: () => {
+        wakeWaiter?.()
+      },
+      abortCancelled: () => {
+        activeEntry.cancelled = true
+        activeEntry.startAbort.abort()
+        wakeWaiter?.()
+      },
+    }
+    activeOAuthSessions.set(provider, activeEntry)
+
+    const requestStart = async (): Promise<Response> =>
+      await adminFetch(`/admin/auth/oauth/${provider}/sessions`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify(input?.alias ? { alias: input.alias } : {}),
+        signal: activeEntry.startAbort.signal,
+      })
+
+    let initial: OAuthSessionSnapshot
+    try {
+      let startResponse = await requestStart()
+      // Recover automatically if a stale pending session from a previous page
+      // load or tab is holding the provider slot, while never interrupting a
+      // session that is already saving credentials.
+      if (
+        startResponse.status === 409
+        && !activeEntry.cancelled
+        && generation === authGeneration
+      ) {
+        const cancelResp = await adminFetch(
+          `/admin/auth/oauth/${provider}/sessions/active`,
+          { method: 'DELETE', signal: activeEntry.startAbort.signal },
+        )
+        if (cancelResp.ok) {
+          const cancelData = (await cancelResp.json()) as {
+            cancelled?: boolean
+          }
+          if (
+            cancelData.cancelled
+            && !activeEntry.cancelled
+            && generation === authGeneration
+          ) {
+            startResponse = await requestStart()
+          }
+        }
+      }
+
+      if (activeEntry.cancelled || generation !== authGeneration) {
+        if (startResponse.ok) {
+          const late = (await startResponse.json().catch(() => null)) as {
+            id?: string
+          } | null
+          if (late?.id) {
+            void cancelServerOAuthBestEffort(provider, late.id, startAdminKey)
+          }
+        }
+        return { success: false, mode: 'none', cancelled: true }
+      }
+
+      initial = (await (
+        await requireAdminResponse(startResponse)
+      ).json()) as OAuthSessionSnapshot
+    } catch (error) {
+      if (activeEntry.cancelled || generation !== authGeneration) {
+        return { success: false, mode: 'none', cancelled: true }
+      }
+      if (error instanceof AdminAuthError) throw error
+      return {
+        success: false,
+        mode: 'none',
+        error: error instanceof Error ? error.message : String(error),
+      }
+    } finally {
+      if (
+        (activeEntry.cancelled || generation !== authGeneration)
+        && activeOAuthSessions.get(provider) === activeEntry
+      ) {
+        activeOAuthSessions.delete(provider)
+      }
+    }
+
+    if (activeEntry.cancelled || generation !== authGeneration) {
+      void cancelServerOAuthBestEffort(provider, initial.id, startAdminKey)
+      return { success: false, mode: 'none', cancelled: true }
+    }
+
+    activeEntry.sessionId = initial.id
+
+    let authPublished = false
+    let savingPublished = false
+    const emitFromSnapshot = (snapshot: OAuthSessionSnapshot) => {
+      if (!authPublished) {
+        if (provider === 'copilot' && snapshot.copilotAuth) {
+          authPublished = true
+          for (const listener of copilotAuthListeners) {
+            listener(snapshot.copilotAuth)
+          }
+        } else if (provider === 'codex' && snapshot.codexAuth?.url) {
+          authPublished = true
+          for (const listener of codexAuthUrlListeners) {
+            listener(snapshot.codexAuth.url)
+          }
+        } else if (provider === 'xai' && snapshot.xaiAuth) {
+          authPublished = true
+          for (const listener of xaiAuthListeners) {
+            listener(snapshot.xaiAuth)
+          }
+        }
+      }
+      if (!savingPublished && snapshot.status === 'saving') {
+        savingPublished = true
+        const listeners =
+          provider === 'copilot' ? copilotSavingListeners
+          : provider === 'codex' ? codexSavingListeners
+          : xaiSavingListeners
+        for (const listener of listeners) {
+          listener()
+        }
+      }
+    }
+
+    emitFromSnapshot(initial)
+    if (
+      initial.status === 'succeeded'
+      || initial.status === 'failed'
+      || initial.status === 'cancelled'
+    ) {
+      if (activeOAuthSessions.get(provider) === activeEntry) {
+        activeOAuthSessions.delete(provider)
+      }
+      return snapshotToAuthResult(initial)
+    }
+
+    const waitNextPoll = () =>
+      new Promise<void>((resolve) => {
+        if (activeEntry.cancelled) {
+          resolve()
+          return
+        }
+        const finish = () => {
+          clearTimeout(timer)
+          wakeWaiter = undefined
+          resolve()
+        }
+        const timer = setTimeout(finish, oauthPollIntervalMs)
+        wakeWaiter = finish
+      })
+
+    let consecutiveErrors = 0
+    try {
+      for (;;) {
+        await waitNextPoll()
+        if (activeEntry.cancelled || generation !== authGeneration) {
+          return { success: false, mode: 'none', cancelled: true }
+        }
+        try {
+          const response = await adminFetch(
+            `/admin/auth/oauth/${provider}/sessions/${encodeURIComponent(initial.id)}`,
+          )
+          if (response.status === 401) {
+            return { success: false, mode: 'none', cancelled: true }
+          }
+          if (response.status === 404) {
+            return {
+              success: false,
+              mode: 'none',
+              error: await readApiError(response),
+            }
+          }
+          if (!response.ok) {
+            throw new Error(await readApiError(response))
+          }
+          consecutiveErrors = 0
+          const snapshot = (await response.json()) as OAuthSessionSnapshot
+          if (activeEntry.cancelled || generation !== authGeneration) {
+            return { success: false, mode: 'none', cancelled: true }
+          }
+          emitFromSnapshot(snapshot)
+          if (
+            snapshot.status === 'succeeded'
+            || snapshot.status === 'failed'
+            || snapshot.status === 'cancelled'
+          ) {
+            return snapshotToAuthResult(snapshot)
+          }
+        } catch (error) {
+          if (error instanceof AdminAuthError) {
+            return { success: false, mode: 'none', cancelled: true }
+          }
+          consecutiveErrors += 1
+          if (consecutiveErrors >= 3) {
+            return {
+              success: false,
+              mode: 'none',
+              error: error instanceof Error ? error.message : String(error),
+            }
+          }
+        }
+      }
+    } finally {
+      if (activeOAuthSessions.get(provider) === activeEntry) {
+        activeOAuthSessions.delete(provider)
+      }
+    }
+  }
+
+  const cancelOAuthSession = async (
+    provider: WebOAuthProvider,
+  ): Promise<boolean> => {
+    const active = activeOAuthSessions.get(provider)
+    if (!active) return false
+    const key = getStoredAdminKey()
+    if (!active.sessionId) {
+      active.abortCancelled()
+      if (activeOAuthSessions.get(provider) === active) {
+        activeOAuthSessions.delete(provider)
+      }
+      if (key) {
+        void cancelServerOAuthBestEffort(provider, null, key)
+      }
+      return true
+    }
+    if (!key) {
+      active.abortCancelled()
+      if (activeOAuthSessions.get(provider) === active) {
+        activeOAuthSessions.delete(provider)
+      }
+      return true
+    }
+    const response = await adminFetch(
+      `/admin/auth/oauth/${provider}/sessions/${encodeURIComponent(active.sessionId)}`,
+      { method: 'DELETE' },
+    )
+    if (response.status === 404) {
+      active.abortCancelled()
+      return true
+    }
+    const payload = (await (await requireAdminResponse(response)).json()) as {
+      cancelled: boolean
+    }
+    if (payload.cancelled) {
+      active.abortCancelled()
+    } else {
+      active.wake()
+    }
+    return payload.cancelled
+  }
 
   const resetLogCursor = () => {
     lastLogSequence = 0
@@ -418,39 +786,141 @@ export function createWebElectronAPI(): Window['electronAPI'] {
   }
 
   return {
-    getAuthStatus: () => Promise.resolve({ success: true, mode: 'provider' }),
+    getAuthStatus: () => adminJson<AuthStatus>('/admin/auth/status'),
     getDeviceCode: () => unsupportedInWeb('GitHub sign-in'),
-    saveToken: () => unsupportedInWeb('GitHub sign-in'),
-    checkSavedToken: () => Promise.resolve({ success: true, mode: 'provider' }),
-    configureProvider: () => unsupportedInWeb('Provider auth setup'),
-    getModelsDevProviders: () => Promise.resolve([]),
-    getCopilotAccounts: () => Promise.resolve([]),
-    switchCopilotAccount: () =>
-      unsupportedInWeb('GitHub Copilot account switching'),
-    removeCopilotAccount: () =>
-      unsupportedInWeb('GitHub Copilot account removal'),
-    startCopilotLogin: () => unsupportedInWeb('GitHub sign-in'),
-    cancelCopilotLogin: () => Promise.resolve(false),
-    onCopilotAuth: () => () => {},
-    onCopilotLoginSaving: () => () => {},
-    getCodexAccounts: () => Promise.resolve([]),
-    switchCodexAccount: () => unsupportedInWeb('Codex account switching'),
-    removeCodexAccount: () => unsupportedInWeb('Codex account removal'),
-    startCodexLogin: () => unsupportedInWeb('Codex OAuth login'),
-    cancelCodexLogin: () => Promise.resolve(false),
-    onCodexAuthUrl: () => () => {},
-    onCodexLoginSaving: () => () => {},
-    getXaiAccounts: () => Promise.resolve([]),
-    switchXaiAccount: () => unsupportedInWeb('xAI account switching'),
-    removeXaiAccount: () => unsupportedInWeb('xAI account removal'),
-    startXaiLogin: () => unsupportedInWeb('xAI OAuth login'),
-    cancelXaiLogin: () => Promise.resolve(false),
-    onXaiAuth: () => () => {},
-    onXaiLoginSaving: () => () => {},
-    logout: () => {
+    saveToken: (token: string) =>
+      runAuthMutation('/admin/auth/copilot/token', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ token }),
+      }),
+    checkSavedToken: () => adminJson<AuthStatus>('/admin/auth/status'),
+    configureProvider: (input: ProviderAuthInput) =>
+      runAuthMutation('/admin/auth/providers', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify(input),
+      }),
+    getModelsDevProviders: () =>
+      adminJson<Array<ModelsDevProviderOption>>(
+        '/admin/auth/models-dev-providers',
+      ),
+    getCopilotAccounts: () =>
+      adminJson<Array<CodexAccountSummary>>(
+        '/admin/auth/oauth/copilot/accounts',
+      ),
+    switchCopilotAccount: (accountId: string) =>
+      runAuthMutation('/admin/auth/oauth/copilot/accounts/select', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ accountId }),
+      }),
+    removeCopilotAccount: (accountId: string) =>
+      runAuthMutation(
+        `/admin/auth/oauth/copilot/accounts/${encodeURIComponent(accountId)}`,
+        { method: 'DELETE' },
+      ),
+    startCopilotLogin: (input) => startOAuthSession('copilot', input),
+    cancelCopilotLogin: () => cancelOAuthSession('copilot'),
+    onCopilotAuth: (callback) => {
+      copilotAuthListeners.add(callback)
+      return () => {
+        copilotAuthListeners.delete(callback)
+      }
+    },
+    onCopilotLoginSaving: (callback) => {
+      copilotSavingListeners.add(callback)
+      return () => {
+        copilotSavingListeners.delete(callback)
+      }
+    },
+    getCodexAccounts: () =>
+      adminJson<Array<CodexAccountSummary>>('/admin/auth/oauth/codex/accounts'),
+    switchCodexAccount: (accountId: string) =>
+      runAuthMutation('/admin/auth/oauth/codex/accounts/select', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ accountId }),
+      }),
+    removeCodexAccount: (accountId: string) =>
+      runAuthMutation(
+        `/admin/auth/oauth/codex/accounts/${encodeURIComponent(accountId)}`,
+        { method: 'DELETE' },
+      ),
+    startCodexLogin: (input) => startOAuthSession('codex', input),
+    cancelCodexLogin: () => cancelOAuthSession('codex'),
+    submitCodexCallback: async (callbackUrlOrCode: string) => {
+      const active = activeOAuthSessions.get('codex')
+      if (!active?.sessionId) {
+        throw new Error('No Codex authorization is currently in progress.')
+      }
+      await adminJson(
+        `/admin/auth/oauth/codex/sessions/${encodeURIComponent(active.sessionId)}/callback`,
+        {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ callbackUrlOrCode }),
+        },
+      )
+      active.wake()
+    },
+    onCodexAuthUrl: (callback) => {
+      codexAuthUrlListeners.add(callback)
+      return () => {
+        codexAuthUrlListeners.delete(callback)
+      }
+    },
+    onCodexLoginSaving: (callback) => {
+      codexSavingListeners.add(callback)
+      return () => {
+        codexSavingListeners.delete(callback)
+      }
+    },
+    getXaiAccounts: () =>
+      adminJson<Array<CodexAccountSummary>>('/admin/auth/oauth/xai/accounts'),
+    switchXaiAccount: (accountId: string) =>
+      runAuthMutation('/admin/auth/oauth/xai/accounts/select', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ accountId }),
+      }),
+    removeXaiAccount: (accountId: string) =>
+      runAuthMutation(
+        `/admin/auth/oauth/xai/accounts/${encodeURIComponent(accountId)}`,
+        { method: 'DELETE' },
+      ),
+    startXaiLogin: (input) => startOAuthSession('xai', input),
+    cancelXaiLogin: () => cancelOAuthSession('xai'),
+    onXaiAuth: (callback) => {
+      xaiAuthListeners.add(callback)
+      return () => {
+        xaiAuthListeners.delete(callback)
+      }
+    },
+    onXaiLoginSaving: (callback) => {
+      xaiSavingListeners.add(callback)
+      return () => {
+        xaiSavingListeners.delete(callback)
+      }
+    },
+    logout: async () => {
+      const adminKey = getStoredAdminKey()
+      const activeEntries = [...activeOAuthSessions.entries()].map(
+        ([provider, entry]) => ({
+          provider,
+          sessionId: entry.sessionId,
+        }),
+      )
+      cancelAllOAuthPollers()
       clearStoredAdminKey()
       resetLogCursor()
-      return Promise.resolve()
+      if (adminKey && activeEntries.length > 0) {
+        await Promise.all(
+          activeEntries.map(({ provider, sessionId }) =>
+            cancelServerOAuthBestEffort(provider, sessionId, adminKey),
+          ),
+        )
+      }
     },
 
     startServer: async () => {

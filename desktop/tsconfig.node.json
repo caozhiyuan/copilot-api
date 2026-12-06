@@ -35,6 +35,7 @@
     "../src/lib/auth/oauth/**/*.ts",
     "../src/lib/providers/opencode.ts",
     "../src/lib/storage/paths.ts",
+    "../src/lib/config/provider-auth.ts",
     "../src/lib/config/provider-config.ts",
     "../src/lib/config/provider-management.ts",
     "../src/lib/catalog/provider-model-catalog.ts",

@@ -399,6 +399,14 @@ const zh: Locale = {
     authFailed: '授权失败，请重试',
     tokenInvalid: 'Token 无效，请重试',
     waitingCodexAuth: '请手动打开授权页面，在 2 分钟内完成 Codex 授权。',
+    codexRemoteCallbackHint:
+      '远程或 Docker 部署时，浏览器完成登录后会跳转到无法打开的 localhost:1455 地址；复制浏览器地址栏中的完整链接或授权码粘贴到下方即可完成登录。',
+    codexRemoteCallbackPlaceholder:
+      'http://localhost:1455/auth/callback?code=...',
+    codexRemoteCallbackSubmit: '提交回调',
+    codexRemoteCallbackSubmitting: '提交中…',
+    copilotExternalOverride:
+      '当前 GitHub Copilot 正由环境变量或启动参数接管。切换账号前请先移除对应配置。',
     cancelCodexAuth: '取消授权',
     cancelling: '正在取消…',
     loginConsent: '登录即代表授权访问 Copilot API',

@@ -25,7 +25,13 @@ type ElectronAppRegionStyle = CSSProperties & {
 const dragRegionStyle: ElectronAppRegionStyle = { WebkitAppRegion: 'drag' }
 const noDragRegionStyle: ElectronAppRegionStyle = { WebkitAppRegion: 'no-drag' }
 
-function WebHeaderActions({ onSignOut }: { onSignOut?: () => void }) {
+function WebHeaderActions({
+  onChangeAuth,
+  onSignOut,
+}: {
+  onChangeAuth?: () => void
+  onSignOut?: () => void
+}) {
   const { langPref, setLangPref, t } = useLanguage()
   const { resolvedTheme, setThemePref } = useTheme()
   const isZh = resolveLanguage(langPref, navigator.language) === 'zh'
@@ -75,6 +81,16 @@ function WebHeaderActions({ onSignOut }: { onSignOut?: () => void }) {
           {t('header.running')}
         </span>
       </div>
+
+      {onChangeAuth && (
+        <button
+          type="button"
+          onClick={onChangeAuth}
+          className="px-2.5 py-1 text-[13px] border border-line text-ink-soft rounded-md hover:bg-sunken hover:text-ink transition-colors"
+        >
+          {t('header.changeAuth')}
+        </button>
+      )}
 
       <button
         type="button"
@@ -240,7 +256,7 @@ export default function Header({
               {t('webConsole.badge')}
             </span>
           </div>
-          <WebHeaderActions onSignOut={onSignOut} />
+          <WebHeaderActions onChangeAuth={onChangeAuth} onSignOut={onSignOut} />
         </div>
         {isRemoteHttpConsole() && (
           <p

@@ -105,7 +105,7 @@ describe('runtime-mode and web-api bridge', () => {
       canGenerateClientConfigs: true,
       canManageDesktopSettings: false,
       canCheckAppUpdates: false,
-      canChangeAuth: false,
+      canChangeAuth: true,
       canViewLogs: true,
     })
   })
@@ -181,6 +181,87 @@ describe('runtime-mode and web-api bridge', () => {
           key: headers.get('x-api-key'),
         })
 
+        if (url === '/admin/auth/status') {
+          return jsonResponse({
+            success: true,
+            mode: 'provider',
+            providers: ['dashscope'],
+          })
+        }
+        if (url === '/admin/auth/models-dev-providers') {
+          return jsonResponse([
+            {
+              id: 'openai',
+              name: 'OpenAI',
+              api: 'https://api.openai.com/v1',
+              type: 'openai-responses',
+            },
+          ])
+        }
+        if (url === '/admin/auth/providers' && init?.method === 'POST') {
+          return jsonResponse({
+            success: true,
+            mode: 'provider',
+            providers: ['deepseek'],
+          })
+        }
+        if (url === '/admin/auth/copilot/token' && init?.method === 'POST') {
+          return jsonResponse({ success: true, mode: 'copilot' })
+        }
+        if (url === '/admin/auth/oauth/copilot/accounts') {
+          return jsonResponse([
+            { accountId: '1', login: 'octocat', active: true },
+          ])
+        }
+        if (url === '/admin/auth/oauth/copilot/accounts/select') {
+          return jsonResponse({ success: true, mode: 'copilot' })
+        }
+        if (
+          url === '/admin/auth/oauth/copilot/accounts/2'
+          && init?.method === 'DELETE'
+        ) {
+          return jsonResponse({ success: true, mode: 'copilot' })
+        }
+        if (url === '/admin/auth/oauth/codex/accounts') {
+          return jsonResponse([{ accountId: 'c1', active: true }])
+        }
+        if (url === '/admin/auth/oauth/codex/accounts/select') {
+          return jsonResponse({
+            success: true,
+            mode: 'provider',
+            providers: ['codex'],
+          })
+        }
+        if (
+          url === '/admin/auth/oauth/codex/accounts/c2'
+          && init?.method === 'DELETE'
+        ) {
+          return jsonResponse({
+            success: true,
+            mode: 'provider',
+            providers: ['codex'],
+          })
+        }
+        if (url === '/admin/auth/oauth/xai/accounts') {
+          return jsonResponse([{ accountId: 'x1', active: true }])
+        }
+        if (url === '/admin/auth/oauth/xai/accounts/select') {
+          return jsonResponse({
+            success: true,
+            mode: 'provider',
+            providers: ['xai'],
+          })
+        }
+        if (
+          url === '/admin/auth/oauth/xai/accounts/x2'
+          && init?.method === 'DELETE'
+        ) {
+          return jsonResponse({
+            success: true,
+            mode: 'provider',
+            providers: ['xai'],
+          })
+        }
         if (url === '/admin/status') {
           return jsonResponse({
             ok: true,
@@ -270,10 +351,61 @@ describe('runtime-mode and web-api bridge', () => {
     expect(await api.getAuthStatus()).toEqual({
       success: true,
       mode: 'provider',
+      providers: ['dashscope'],
     })
     expect(await api.checkSavedToken()).toEqual({
       success: true,
       mode: 'provider',
+      providers: ['dashscope'],
+    })
+    expect(await api.getModelsDevProviders()).toHaveLength(1)
+    expect(
+      await api.configureProvider({ provider: 'deepseek', apiKey: 'sk-ds' }),
+    ).toEqual({
+      success: true,
+      mode: 'provider',
+      providers: ['deepseek'],
+    })
+    expect(await api.saveToken('gho_test')).toEqual({
+      success: true,
+      mode: 'copilot',
+    })
+    expect(await api.getCopilotAccounts()).toEqual([
+      { accountId: '1', login: 'octocat', active: true },
+    ])
+    expect(await api.switchCopilotAccount('1')).toEqual({
+      success: true,
+      mode: 'copilot',
+    })
+    expect(await api.removeCopilotAccount('2')).toEqual({
+      success: true,
+      mode: 'copilot',
+    })
+    expect(await api.getCodexAccounts()).toEqual([
+      { accountId: 'c1', active: true },
+    ])
+    expect(await api.switchCodexAccount('c1')).toEqual({
+      success: true,
+      mode: 'provider',
+      providers: ['codex'],
+    })
+    expect(await api.removeCodexAccount('c2')).toEqual({
+      success: true,
+      mode: 'provider',
+      providers: ['codex'],
+    })
+    expect(await api.getXaiAccounts()).toEqual([
+      { accountId: 'x1', active: true },
+    ])
+    expect(await api.switchXaiAccount('x1')).toEqual({
+      success: true,
+      mode: 'provider',
+      providers: ['xai'],
+    })
+    expect(await api.removeXaiAccount('x2')).toEqual({
+      success: true,
+      mode: 'provider',
+      providers: ['xai'],
     })
     expect(await api.getServerStatus()).toEqual({
       running: true,
@@ -400,6 +532,429 @@ describe('runtime-mode and web-api bridge', () => {
     expect(getStoredAdminKey()).toBe('')
 
     expect(calls.every((entry) => entry.key === 'admin-token')).toBe(true)
+  })
+
+  test('bridges Copilot, Codex (with manual callback), and xAI OAuth login sessions over HTTP polling', async () => {
+    setStoredAdminKey('admin-token')
+    let copilotPolls = 0
+    let codexSubmitted = false
+    let xaiCancelCalled = false
+
+    globalThis.fetch = mock(
+      async (input: string | URL | Request, init?: RequestInit) => {
+        const url = requestUrl(input)
+        const method = init?.method ?? 'GET'
+
+        // Copilot: start -> poll(saving) -> poll(succeeded)
+        if (url === '/admin/auth/oauth/copilot/sessions' && method === 'POST') {
+          return jsonResponse({
+            id: 'cop-1',
+            provider: 'copilot',
+            status: 'pending',
+            copilotAuth: {
+              user_code: 'CODE-1',
+              verification_uri: 'https://github.com/login/device',
+            },
+          })
+        }
+        if (
+          url === '/admin/auth/oauth/copilot/sessions/cop-1'
+          && method === 'GET'
+        ) {
+          copilotPolls += 1
+          if (copilotPolls === 1) {
+            return jsonResponse({
+              id: 'cop-1',
+              provider: 'copilot',
+              status: 'saving',
+            })
+          }
+          return jsonResponse({
+            id: 'cop-1',
+            provider: 'copilot',
+            status: 'succeeded',
+            result: { success: true, mode: 'copilot' },
+          })
+        }
+        if (
+          url === '/admin/auth/oauth/copilot/sessions/cop-1'
+          && method === 'DELETE'
+        ) {
+          return jsonResponse({ cancelled: false })
+        }
+
+        // Codex: start -> manual callback -> poll(succeeded)
+        if (url === '/admin/auth/oauth/codex/sessions' && method === 'POST') {
+          return jsonResponse({
+            id: 'cod-1',
+            provider: 'codex',
+            status: 'pending',
+            codexAuth: {
+              url: 'https://auth.openai.com/oauth/authorize?state=s1',
+              callbackMode: 'local-or-manual',
+            },
+          })
+        }
+        if (
+          url === '/admin/auth/oauth/codex/sessions/cod-1/callback'
+          && method === 'POST'
+        ) {
+          codexSubmitted = true
+          return jsonResponse({
+            id: 'cod-1',
+            provider: 'codex',
+            status: 'pending',
+          })
+        }
+        if (
+          url === '/admin/auth/oauth/codex/sessions/cod-1'
+          && method === 'GET'
+        ) {
+          if (!codexSubmitted) {
+            return jsonResponse({
+              id: 'cod-1',
+              provider: 'codex',
+              status: 'pending',
+            })
+          }
+          return jsonResponse({
+            id: 'cod-1',
+            provider: 'codex',
+            status: 'succeeded',
+            result: { success: true, mode: 'provider', providers: ['codex'] },
+          })
+        }
+
+        // xAI: start -> cancel
+        if (url === '/admin/auth/oauth/xai/sessions' && method === 'POST') {
+          return jsonResponse({
+            id: 'xai-1',
+            provider: 'xai',
+            status: 'pending',
+            xaiAuth: {
+              url: 'https://auth.x.ai/device?user_code=X1',
+              verificationUri: 'https://auth.x.ai/device',
+              userCode: 'X1',
+              expiresAt: Date.now() + 60_000,
+            },
+          })
+        }
+        if (
+          url === '/admin/auth/oauth/xai/sessions/xai-1'
+          && method === 'GET'
+        ) {
+          return jsonResponse({
+            id: 'xai-1',
+            provider: 'xai',
+            status: 'pending',
+          })
+        }
+        if (
+          url === '/admin/auth/oauth/xai/sessions/xai-1'
+          && method === 'DELETE'
+        ) {
+          xaiCancelCalled = true
+          return jsonResponse({ cancelled: true })
+        }
+
+        // Validation error on auth mutation
+        if (url === '/admin/auth/providers' && method === 'POST') {
+          return jsonResponse(
+            { error: { message: 'apiKey must be a non-empty string' } },
+            400,
+          )
+        }
+
+        return jsonResponse({ error: { message: 'Not found' } }, 404)
+      },
+    ) as unknown as typeof fetch
+
+    const api = createWebElectronAPI({ oauthPollIntervalMs: 5 })
+
+    // Auth mutation returns error object instead of throwing on 400
+    expect(
+      await api.configureProvider({ provider: 'deepseek', apiKey: '' }),
+    ).toEqual({
+      success: false,
+      mode: 'none',
+      error: 'apiKey must be a non-empty string',
+    })
+
+    // Copilot full cycle
+    const copilotAuthSpy = mock(() => {})
+    const copilotSavingSpy = mock(() => {})
+    const unsubCopAuth = api.onCopilotAuth(copilotAuthSpy)
+    const unsubCopSaving = api.onCopilotLoginSaving(copilotSavingSpy)
+    const copilotResult = await api.startCopilotLogin({ alias: 'Work' })
+    expect(copilotResult).toEqual({ success: true, mode: 'copilot' })
+    expect(copilotAuthSpy).toHaveBeenCalledWith({
+      user_code: 'CODE-1',
+      verification_uri: 'https://github.com/login/device',
+    })
+    expect(copilotSavingSpy).toHaveBeenCalledTimes(1)
+    unsubCopAuth()
+    unsubCopSaving()
+
+    // Codex with manual callback submission
+    const codexUrlSpy = mock(() => {})
+    const unsubCodexUrl = api.onCodexAuthUrl(codexUrlSpy)
+    await expect(api.submitCodexCallback!('code')).rejects.toThrow(
+      'No Codex authorization',
+    )
+    const codexPromise = api.startCodexLogin({ alias: 'Remote' })
+    await new Promise((resolve) => setTimeout(resolve, 10))
+    expect(codexUrlSpy).toHaveBeenCalledWith(
+      'https://auth.openai.com/oauth/authorize?state=s1',
+    )
+    await api.submitCodexCallback!(
+      'http://localhost:1455/auth/callback?code=ok&state=s1',
+    )
+    expect(await codexPromise).toEqual({
+      success: true,
+      mode: 'provider',
+      providers: ['codex'],
+    })
+    unsubCodexUrl()
+
+    // xAI start + cancel
+    const xaiAuthSpy = mock(() => {})
+    const unsubXaiAuth = api.onXaiAuth(xaiAuthSpy)
+    const xaiPromise = api.startXaiLogin()
+    await new Promise((resolve) => setTimeout(resolve, 10))
+    expect(xaiAuthSpy).toHaveBeenCalledTimes(1)
+    expect(await api.cancelXaiLogin()).toBe(true)
+    expect(xaiCancelCalled).toBe(true)
+    expect(await xaiPromise).toEqual({
+      success: false,
+      mode: 'none',
+      cancelled: true,
+    })
+    unsubXaiAuth()
+
+    // Session 404, non-cancellable saving cancel (false), and logout cancellation
+    let savingPolls = 0
+    globalThis.fetch = mock(
+      async (input: string | URL | Request, init?: RequestInit) => {
+        const url = requestUrl(input)
+        const method = init?.method ?? 'GET'
+        if (url === '/admin/auth/oauth/copilot/sessions' && method === 'POST') {
+          return jsonResponse({
+            id: 'cop-saving',
+            provider: 'copilot',
+            status: 'pending',
+            copilotAuth: {
+              user_code: 'SAV-1',
+              verification_uri: 'https://github.com/login/device',
+            },
+          })
+        }
+        if (
+          url === '/admin/auth/oauth/copilot/sessions/cop-saving'
+          && method === 'DELETE'
+        ) {
+          return jsonResponse({ cancelled: false })
+        }
+        if (
+          url === '/admin/auth/oauth/copilot/sessions/cop-saving'
+          && method === 'GET'
+        ) {
+          savingPolls += 1
+          return jsonResponse({
+            id: 'cop-saving',
+            provider: 'copilot',
+            status: savingPolls === 1 ? 'saving' : 'succeeded',
+            result:
+              savingPolls === 1 ? undefined : (
+                { success: true, mode: 'copilot' }
+              ),
+          })
+        }
+        if (url === '/admin/auth/oauth/xai/sessions' && method === 'POST') {
+          return jsonResponse({
+            id: 'xai-gone',
+            provider: 'xai',
+            status: 'pending',
+          })
+        }
+        if (url === '/admin/auth/oauth/xai/sessions/xai-gone') {
+          return jsonResponse({ error: { message: 'Session expired' } }, 404)
+        }
+        if (url === '/admin/auth/oauth/codex/sessions' && method === 'POST') {
+          return jsonResponse({
+            id: 'cod-logout',
+            provider: 'codex',
+            status: 'pending',
+          })
+        }
+        return jsonResponse({
+          id: 'cod-logout',
+          provider: 'codex',
+          status: 'pending',
+        })
+      },
+    ) as unknown as typeof fetch
+
+    const copSavingPromise = api.startCopilotLogin()
+    await new Promise((resolve) => setTimeout(resolve, 10))
+    expect(await api.cancelCopilotLogin()).toBe(false)
+    expect(await copSavingPromise).toEqual({ success: true, mode: 'copilot' })
+
+    expect(await api.startXaiLogin()).toEqual({
+      success: false,
+      mode: 'none',
+      error: 'Session expired',
+    })
+
+    const codLogoutPromise = api.startCodexLogin()
+    await new Promise((resolve) => setTimeout(resolve, 10))
+    await api.logout()
+    expect(await codLogoutPromise).toEqual({
+      success: false,
+      mode: 'none',
+      cancelled: true,
+    })
+
+    // Regression: cancel while POST /sessions is still in flight returns true and cleans up
+    setStoredAdminKey('admin-token')
+    const startGate = Promise.withResolvers<Response>()
+    const deletedPaths: Array<{ url: string; key: string | null }> = []
+    globalThis.fetch = mock(
+      async (input: string | URL | Request, init?: RequestInit) => {
+        const url = requestUrl(input)
+        const method = init?.method ?? 'GET'
+        const key = new Headers(init?.headers).get('x-api-key')
+        if (url === '/admin/auth/oauth/copilot/sessions' && method === 'POST') {
+          return await startGate.promise
+        }
+        if (method === 'DELETE') {
+          deletedPaths.push({ url, key })
+          return jsonResponse({ cancelled: true })
+        }
+        return jsonResponse({})
+      },
+    ) as unknown as typeof fetch
+
+    const inFlightStart = api.startCopilotLogin()
+    expect(await api.cancelCopilotLogin()).toBe(true)
+    startGate.resolve(
+      jsonResponse({
+        id: 'late-cop-1',
+        provider: 'copilot',
+        status: 'pending',
+        copilotAuth: {
+          user_code: 'LATE',
+          verification_uri: 'https://github.com/login/device',
+        },
+      }),
+    )
+    expect(await inFlightStart).toEqual({
+      success: false,
+      mode: 'none',
+      cancelled: true,
+    })
+    await new Promise((resolve) => setTimeout(resolve, 10))
+    expect(
+      deletedPaths.some(
+        (entry) =>
+          entry.url.includes('/admin/auth/oauth/copilot/sessions/')
+          && entry.key === 'admin-token',
+      ),
+    ).toBe(true)
+
+    // Regression: 409 orphaned session recovers via DELETE /sessions/active and retries
+    let startAttempts = 0
+    let activeCancelled = false
+    globalThis.fetch = mock(
+      async (input: string | URL | Request, init?: RequestInit) => {
+        const url = requestUrl(input)
+        const method = init?.method ?? 'GET'
+        if (url === '/admin/auth/oauth/xai/sessions' && method === 'POST') {
+          startAttempts += 1
+          if (startAttempts === 1) {
+            return jsonResponse(
+              { error: { message: 'xAI sign-in is already in progress.' } },
+              409,
+            )
+          }
+          return jsonResponse({
+            id: 'xai-fresh',
+            provider: 'xai',
+            status: 'succeeded',
+            result: { success: true, mode: 'provider', providers: ['xai'] },
+          })
+        }
+        if (
+          url === '/admin/auth/oauth/xai/sessions/active'
+          && method === 'DELETE'
+        ) {
+          activeCancelled = true
+          return jsonResponse({ cancelled: true })
+        }
+        return jsonResponse({})
+      },
+    ) as unknown as typeof fetch
+
+    expect(await api.startXaiLogin()).toEqual({
+      success: true,
+      mode: 'provider',
+      providers: ['xai'],
+    })
+    expect(activeCancelled).toBe(true)
+    expect(startAttempts).toBe(2)
+
+    // Regression: logout sends authenticated DELETE before clearing key, and late 401 cannot clear a newly stored key
+    const logoutDeletes: Array<{ url: string; key: string | null }> = []
+    globalThis.fetch = mock(
+      async (input: string | URL | Request, init?: RequestInit) => {
+        const url = requestUrl(input)
+        const method = init?.method ?? 'GET'
+        const key = new Headers(init?.headers).get('x-api-key')
+        if (url === '/admin/auth/oauth/codex/sessions' && method === 'POST') {
+          return jsonResponse({
+            id: 'cod-signout',
+            provider: 'codex',
+            status: 'pending',
+          })
+        }
+        if (
+          url === '/admin/auth/oauth/codex/sessions/cod-signout'
+          && method === 'DELETE'
+        ) {
+          logoutDeletes.push({ url, key })
+          return jsonResponse({ cancelled: true })
+        }
+        return jsonResponse({
+          id: 'cod-signout',
+          provider: 'codex',
+          status: 'pending',
+        })
+      },
+    ) as unknown as typeof fetch
+
+    const activeBeforeLogout = api.startCodexLogin()
+    await new Promise((resolve) => setTimeout(resolve, 10))
+    await api.logout()
+    expect(await activeBeforeLogout).toEqual({
+      success: false,
+      mode: 'none',
+      cancelled: true,
+    })
+    expect(logoutDeletes).toEqual([
+      {
+        url: '/admin/auth/oauth/codex/sessions/cod-signout',
+        key: 'admin-token',
+      },
+    ])
+
+    // setStoredAdminKey increments authGeneration so a late 401 from an older request does not clear the new key
+    const stale401 = Promise.withResolvers<Response>()
+    globalThis.fetch = mock(() => stale401.promise) as unknown as typeof fetch
+    setStoredAdminKey('old-key')
+    const staleReq = api.getManagedApiKeys().catch(() => null)
+    setStoredAdminKey('new-key')
+    stale401.resolve(jsonResponse({ error: { message: 'Unauthorized' } }, 401))
+    await staleReq
+    expect(getStoredAdminKey()).toBe('new-key')
   })
 
   test('resumes log polling after restart and keeps new logs above the previous clear watermark', async () => {

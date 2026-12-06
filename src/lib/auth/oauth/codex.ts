@@ -15,6 +15,7 @@ const SCOPE = "openid profile email offline_access"
 const JWT_CLAIM_PATH = "https://api.openai.com/auth"
 const REFRESH_BUFFER_MS = 60_000
 const CALLBACK_TIMEOUT_MS = 120_000
+const MANUAL_CALLBACK_TIMEOUT_MS = 300_000
 const REFRESH_TIMEOUT_MS = 30_000
 
 interface TokenSuccessResult {
@@ -44,16 +45,19 @@ export interface LoginCodexOptions {
   onAuth: (info: CodexAuthInfo) => void
   onPrompt: (message: string) => Promise<string>
   onProgress?: (message: string) => void
+  manualCode?: Promise<string>
+  manualTimeoutMs?: number
+  onCallbackListenerUnavailable?: () => void
   signal?: AbortSignal
 }
 
 export class CodexOAuthError extends Error {
   readonly reason: "callback_timeout" | "callback_unavailable"
 
-  constructor(reason: CodexOAuthError["reason"]) {
+  constructor(reason: CodexOAuthError["reason"], timeoutMinutes = 2) {
     super(
       reason === "callback_timeout" ?
-        "Codex authorization timed out after 2 minutes"
+        `Codex authorization timed out after ${timeoutMinutes} minutes`
       : "Could not listen for Codex authorization on port 1455",
     )
     this.reason = reason
@@ -87,7 +91,7 @@ function createState(): string {
   return randomBytes(16).toString("hex")
 }
 
-function parseAuthorizationInput(input: string): {
+export function parseCodexAuthorizationInput(input: string): {
   code?: string
   state?: string
 } {
@@ -439,6 +443,116 @@ async function waitForAuthorizationCode(
   }
 }
 
+async function waitForLocalOrManualCode(options: {
+  state: string
+  manualCode: Promise<string>
+  manualTimeoutMs: number
+  signal?: AbortSignal
+  onCallbackListenerUnavailable?: () => void
+}): Promise<string> {
+  options.signal?.throwIfAborted()
+  const localAbort = new AbortController()
+  const localSignal =
+    options.signal ?
+      AbortSignal.any([options.signal, localAbort.signal])
+    : localAbort.signal
+
+  const resolved = Promise.withResolvers<
+    { kind: "local"; code: string } | { kind: "manual"; input: string }
+  >()
+  let settled = false
+  const settle = (
+    outcome:
+      | { kind: "local"; code: string }
+      | { kind: "manual"; input: string }
+      | { kind: "error"; error: unknown },
+  ) => {
+    if (settled) return
+    settled = true
+    if (outcome.kind === "error") {
+      resolved.reject(outcome.error)
+      return
+    }
+    resolved.resolve(outcome)
+  }
+
+  const localWait = waitForAuthorizationCode(options.state, localSignal)
+    .then((code) => {
+      settle({ kind: "local", code })
+    })
+    .catch((error: unknown) => {
+      if (options.signal?.aborted) {
+        settle({ kind: "error", error })
+        return
+      }
+      if (localAbort.signal.aborted) {
+        return
+      }
+      if (error instanceof CodexOAuthError) {
+        options.onCallbackListenerUnavailable?.()
+        return
+      }
+      settle({ kind: "error", error })
+    })
+
+  void options.manualCode.then(
+    (input) => {
+      localAbort.abort()
+      settle({ kind: "manual", input })
+    },
+    (error: unknown) => {
+      localAbort.abort()
+      settle({ kind: "error", error })
+    },
+  )
+
+  const onAbort = () => {
+    localAbort.abort()
+    settle({
+      kind: "error",
+      error:
+        options.signal?.reason instanceof Error ?
+          options.signal.reason
+        : new Error("Login cancelled"),
+    })
+  }
+  options.signal?.addEventListener("abort", onAbort, { once: true })
+
+  const manualTimeoutMinutes = Math.max(
+    1,
+    Math.round(options.manualTimeoutMs / 60_000),
+  )
+  const manualTimeout = setTimeout(() => {
+    localAbort.abort()
+    settle({
+      kind: "error",
+      error: new CodexOAuthError("callback_timeout", manualTimeoutMinutes),
+    })
+  }, options.manualTimeoutMs)
+  manualTimeout.unref?.()
+
+  try {
+    const winner = await resolved.promise
+    options.signal?.throwIfAborted()
+    if (winner.kind === "local") {
+      return winner.code
+    }
+    const parsed = parseCodexAuthorizationInput(winner.input)
+    if (parsed.state && parsed.state !== options.state) {
+      throw new Error("Codex OAuth state mismatch")
+    }
+    if (!parsed.code) {
+      throw new Error("Missing Codex authorization code")
+    }
+    return parsed.code
+  } finally {
+    clearTimeout(manualTimeout)
+    options.signal?.removeEventListener("abort", onAbort)
+    localAbort.abort()
+    await localWait.catch(() => undefined)
+  }
+}
+
 export async function loginCodex(
   options: LoginCodexOptions,
 ): Promise<CodexCredentials> {
@@ -454,24 +568,34 @@ export async function loginCodex(
 
   let code: string | null = null
   let callbackError: CodexOAuthError | undefined
-  try {
-    code = await waitForAuthorizationCode(state, options.signal)
-  } catch (error) {
-    options.signal?.throwIfAborted()
-    if (!(error instanceof CodexOAuthError)) throw error
-    callbackError = error
-  }
-  options.signal?.throwIfAborted()
-  if (!code) {
-    const input = await options.onPrompt(
-      "Paste the authorization code or full redirect URL:",
-    )
-    options.signal?.throwIfAborted()
-    const parsed = parseAuthorizationInput(input)
-    if (parsed.state && parsed.state !== state) {
-      throw new Error("Codex OAuth state mismatch")
+  if (options.manualCode) {
+    code = await waitForLocalOrManualCode({
+      state,
+      manualCode: options.manualCode,
+      manualTimeoutMs: options.manualTimeoutMs ?? MANUAL_CALLBACK_TIMEOUT_MS,
+      signal: options.signal,
+      onCallbackListenerUnavailable: options.onCallbackListenerUnavailable,
+    })
+  } else {
+    try {
+      code = await waitForAuthorizationCode(state, options.signal)
+    } catch (error) {
+      options.signal?.throwIfAborted()
+      if (!(error instanceof CodexOAuthError)) throw error
+      callbackError = error
     }
-    code = parsed.code ?? null
+    options.signal?.throwIfAborted()
+    if (!code) {
+      const input = await options.onPrompt(
+        "Paste the authorization code or full redirect URL:",
+      )
+      options.signal?.throwIfAborted()
+      const parsed = parseCodexAuthorizationInput(input)
+      if (parsed.state && parsed.state !== state) {
+        throw new Error("Codex OAuth state mismatch")
+      }
+      code = parsed.code ?? null
+    }
   }
 
   if (!code) {

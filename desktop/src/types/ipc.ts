@@ -75,6 +75,7 @@ export interface AuthResult {
 
 export interface AuthStatus extends AuthResult {
   mode: DesktopAuthMode
+  copilotExternalSource?: 'cli' | 'env'
 }
 
 export type CodexAccountSummary = OAuthAccountSummary
@@ -391,6 +392,7 @@ declare global {
       removeCodexAccount: (accountId: string) => Promise<AuthResult>
       startCodexLogin: (input?: CodexLoginInput) => Promise<AuthResult>
       cancelCodexLogin: () => Promise<boolean>
+      submitCodexCallback?: (callbackUrlOrCode: string) => Promise<void>
       onCodexAuthUrl: (callback: (url: string) => void) => () => void
       onCodexLoginSaving: (callback: () => void) => () => void
       getXaiAccounts: () => Promise<Array<CodexAccountSummary>>

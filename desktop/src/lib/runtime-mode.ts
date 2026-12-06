@@ -30,7 +30,7 @@ export function getRuntimeCapabilities(): RuntimeCapabilities {
     canGenerateClientConfigs: isWeb,
     canManageDesktopSettings: !isWeb,
     canCheckAppUpdates: !isWeb,
-    canChangeAuth: !isWeb,
+    canChangeAuth: true,
     canViewLogs: true,
   }
 }

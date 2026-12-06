@@ -44,6 +44,7 @@ test.each(["0", "65536", "4141.5", "abc", "", "  ", "-1", "1e3"])(
         "proxy-env": false,
         "show-token": false,
         verbose: false,
+        "console-setup": false,
       },
       cmd: start,
       rawArgs: ["--port", value],

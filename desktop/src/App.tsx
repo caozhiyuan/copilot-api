@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react'
+import { useState, useEffect, useRef } from 'react'
 import WebConsoleLogin from './components/WebConsoleLogin'
 import AuthPage from './pages/AuthPage'
 import DashboardPage from './pages/DashboardPage'
@@ -50,7 +50,15 @@ export default function App() {
   const [initialServerStatus, setInitialServerStatus] = useState<ServerStatus>()
   const [webAuthError, setWebAuthError] = useState('')
   const [languageReady, setLanguageReady] = useState(hasCachedLangPref)
+  const mountedRef = useRef(true)
   const { setLangPref, t } = useLanguage()
+
+  useEffect(() => {
+    mountedRef.current = true
+    return () => {
+      mountedRef.current = false
+    }
+  }, [])
 
   useEffect(() => {
     if (!isWebConsoleMode()) return
@@ -72,16 +80,28 @@ export default function App() {
       }
       try {
         const status = await verifyAdminKey(storedKey)
-        if (!active) return
+        const authStatus = await window.electronAPI
+          .getAuthStatus()
+          .catch((cause: unknown) => {
+            if (cause instanceof AdminAuthError) throw cause
+            return null
+          })
+        if (!active || !getStoredAdminKey()) return
         setPort(status.port)
         setHost('')
-        setAuthMode('provider')
+        setAuthMode(authStatus?.mode ?? 'provider')
         setInitialServerStatus({
           running: status.running,
           port: status.port,
           host: '',
         })
         setWebAuthError('')
+        if (authStatus?.mode === 'none') {
+          setDashboardTab('dashboard')
+          setCanReturnFromAuth(true)
+          setPage('auth')
+          return
+        }
         setPage('dashboard')
       } catch (cause) {
         if (cause instanceof AdminAuthError) {
@@ -153,7 +173,9 @@ export default function App() {
 
   const handleAuthSuccess = (result: AuthResult) => {
     setAuthMode(result.mode ?? 'provider')
-    setInitialServerStatus(undefined)
+    setInitialServerStatus(
+      isWebConsoleMode() ? { running: true, port, host: '' } : undefined,
+    )
     setCanReturnFromAuth(false)
     setPage('dashboard')
   }
@@ -175,21 +197,37 @@ export default function App() {
     setPage('dashboard')
   }
 
-  const handleWebAuthenticated = (status: AdminStatusResponse) => {
+  const handleWebAuthenticated = async (status: AdminStatusResponse) => {
+    let authStatus: Awaited<
+      ReturnType<typeof window.electronAPI.getAuthStatus>
+    > | null = null
+    try {
+      authStatus = await window.electronAPI.getAuthStatus()
+    } catch (cause) {
+      if (cause instanceof AdminAuthError) return
+      authStatus = null
+    }
+    if (!mountedRef.current || !getStoredAdminKey()) return
     setPort(status.port)
     setHost('')
-    setAuthMode('provider')
+    setAuthMode(authStatus?.mode ?? 'provider')
     setInitialServerStatus({
       running: status.running,
       port: status.port,
       host: '',
     })
     setWebAuthError('')
+    if (authStatus?.mode === 'none') {
+      setDashboardTab('dashboard')
+      setCanReturnFromAuth(true)
+      setPage('auth')
+      return
+    }
     setPage('dashboard')
   }
 
   const handleWebSignOut = () => {
-    clearStoredAdminKey()
+    void window.electronAPI.logout()
     setWebAuthError('')
     setPage('webLogin')
   }
@@ -202,7 +240,7 @@ export default function App() {
     return (
       <WebConsoleLogin
         initialError={webAuthError}
-        onAuthenticated={handleWebAuthenticated}
+        onAuthenticated={(status) => void handleWebAuthenticated(status)}
       />
     )
   }
@@ -214,6 +252,7 @@ export default function App() {
         onBack={
           canReturnFromAuth ? () => void handleBackToDashboard() : undefined
         }
+        onSignOut={isWebConsoleMode() ? handleWebSignOut : undefined}
         onSuccess={handleAuthSuccess}
       />
     )

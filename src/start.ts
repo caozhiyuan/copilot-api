@@ -19,6 +19,7 @@ import { initOpencodeVersion } from "./lib/providers/opencode"
 import { ensurePaths, PATHS } from "./lib/storage/paths"
 import { initProxyFromEnv } from "./lib/http/proxy"
 import {
+  getConfiguredAdminApiKeys,
   getConfiguredApiKeys,
   getMissingApiKeysMessage,
 } from "./lib/auth/request-auth"
@@ -28,6 +29,7 @@ import {
   resolveServerBinding,
 } from "./lib/http/server-host"
 import { state } from "./lib/state"
+import { defaultOAuthLoginSessionManager } from "./lib/auth/oauth-login-session"
 import { loadGatewayPlugins } from "./lib/plugins/gateway-plugins"
 import {
   registerProcessCleanup,
@@ -41,6 +43,22 @@ interface RunServerOptions {
   githubToken?: string
   showToken: boolean
   proxyEnv: boolean
+  consoleSetup?: boolean
+}
+
+export interface ConsoleSetupModeInput {
+  consoleSetup: boolean
+  hasBuiltConsoleWeb: boolean
+  isInteractiveTerminal: boolean
+  hasAdminApiKey: boolean
+}
+
+export function shouldStartInConsoleSetupMode(
+  input: ConsoleSetupModeInput,
+): boolean {
+  if (!input.hasAdminApiKey) return false
+  if (input.consoleSetup) return true
+  return !input.isInteractiveTerminal && input.hasBuiltConsoleWeb
 }
 
 type GitHubTokenSource = "cli" | "env" | "file"
@@ -76,11 +94,21 @@ async function setupCopilotMode(
   await setupCopilotRuntime(githubToken, source)
 }
 
-async function setupProviderMode(): Promise<void> {
+async function setupProviderMode(options: {
+  allowConsoleSetup: boolean
+  serverUrl: string
+}): Promise<void> {
   const enabledProviders = listEnabledProviders()
 
   if (enabledProviders.length > 0) {
     consola.info(`Using enabled providers: ${enabledProviders.join(", ")}`)
+    return
+  }
+
+  if (options.allowConsoleSetup) {
+    consola.info(
+      `No enabled providers configured. Starting in Web Console setup mode. Open ${options.serverUrl}/console and sign in with auth.adminApiKey from ${PATHS.CONFIG_PATH}.`,
+    )
     return
   }
 
@@ -150,6 +178,14 @@ export async function runServer(options: RunServerOptions): Promise<void> {
   await startModelsDevCache()
 
   const serverUrl = formatServerUrl(binding.clientHostname, options.port)
+  const { hasBuiltConsoleWebDir } = await import("./routes/console/route")
+  const hasBuiltConsoleWeb = hasBuiltConsoleWebDir()
+  const allowConsoleSetup = shouldStartInConsoleSetupMode({
+    consoleSetup: Boolean(options.consoleSetup),
+    hasBuiltConsoleWeb,
+    isInteractiveTerminal: Boolean(process.stdin.isTTY && process.stdout.isTTY),
+    hasAdminApiKey: getConfiguredAdminApiKeys().length > 0,
+  })
 
   const resolvedGitHubToken =
     isGitHubCopilotEnabled() ?
@@ -161,17 +197,17 @@ export async function runServer(options: RunServerOptions): Promise<void> {
       resolvedGitHubToken.source,
     )
   } else {
-    await setupProviderMode()
+    await setupProviderMode({ allowConsoleSetup, serverUrl })
   }
 
-  const { hasBuiltConsoleWebDir } = await import("./routes/console/route")
-  consola.box(formatStartupLinks(serverUrl, hasBuiltConsoleWebDir()).join("\n"))
+  consola.box(formatStartupLinks(serverUrl, hasBuiltConsoleWeb).join("\n"))
 
   const { createServer } = await import("./server")
   const plugins = await loadGatewayPlugins(process.env.COPILOT_API_PLUGINS, {
     port: options.port,
     baseDir: PATHS.APP_DIR,
   })
+  registerProcessCleanup(() => defaultOAuthLoginSessionManager.cancelAll())
   if (plugins) registerProcessCleanup(() => plugins.close())
   const server = createServer({
     networkExposed: binding.networkExposed,
@@ -265,6 +301,12 @@ export const start = defineCommand({
       default: false,
       description: "Initialize proxy from environment variables",
     },
+    "console-setup": {
+      type: "boolean",
+      default: false,
+      description:
+        "Start without configured providers so initial authorization can be completed in the Web Console",
+    },
   },
   async run({ args }) {
     const port = parseServerPort(args.port)
@@ -279,6 +321,7 @@ export const start = defineCommand({
       githubToken: args["github-token"],
       showToken: args["show-token"],
       proxyEnv: args["proxy-env"],
+      consoleSetup: args["console-setup"],
     })
   },
 })

@@ -19,7 +19,9 @@ import {
 } from '../components/auth/ProviderInputCard'
 import Header from '../components/Header'
 import { useLanguage } from '../contexts/LanguageContext'
+import { copyTextToClipboard } from '../lib/browser-compat'
 import { refreshProviderAuthStatus } from '../lib/provider-management-auth'
+import { isWebConsoleMode } from '../lib/runtime-mode'
 import type {
   AuthResult,
   CodexAccountSummary,
@@ -33,6 +35,7 @@ import type {
 interface AuthPageProps {
   backTarget?: 'home' | 'providers'
   onBack?: () => void
+  onSignOut?: () => void
   onSuccess: (result: AuthResult) => void
 }
 
@@ -82,6 +85,7 @@ function accountActions(provider: OAuthProvider) {
 export default function AuthPage({
   backTarget = 'home',
   onBack,
+  onSignOut,
   onSuccess,
 }: AuthPageProps) {
   const { t } = useLanguage()
@@ -115,6 +119,9 @@ export default function AuthPage({
   const [oauthAlias, setOAuthAlias] = useState('')
   const [oauthNotice, setOAuthNotice] = useState('')
   const [codexAuthUrl, setCodexAuthUrl] = useState('')
+  const [codexCallbackInput, setCodexCallbackInput] = useState('')
+  const [codexCallbackSubmitting, setCodexCallbackSubmitting] = useState(false)
+  const [codexCallbackSubmitted, setCodexCallbackSubmitted] = useState(false)
   const [oauthSaving, setOAuthSaving] = useState(false)
   const [oauthCancelling, setOAuthCancelling] = useState(false)
   const oauthLoginRef = useRef<{
@@ -160,7 +167,7 @@ export default function AuthPage({
 
   const copyText = async (text: string) => {
     try {
-      await navigator.clipboard.writeText(text)
+      await copyTextToClipboard(text)
       if (!mountedRef.current) return
       setCopied(true)
       clearTimeout(copyFeedbackTimer.current)
@@ -205,6 +212,9 @@ export default function AuthPage({
       setLoading(false)
     }
     setCodexAuthUrl('')
+    setCodexCallbackInput('')
+    setCodexCallbackSubmitting(false)
+    setCodexCallbackSubmitted(false)
     setOAuthSaving(false)
     setOAuthCancelling(false)
     setView('default')
@@ -307,6 +317,14 @@ export default function AuthPage({
     setOAuthNotice('')
     try {
       await loadOAuthAccounts(provider)
+      if (provider === 'copilot' && isWebConsoleMode()) {
+        const status = await window.electronAPI
+          .getAuthStatus()
+          .catch(() => null)
+        if (status?.copilotExternalSource) {
+          setOAuthNotice(t('auth.copilotExternalOverride'))
+        }
+      }
       setView('oauth-accounts')
     } catch (err) {
       setError((err as Error).message)
@@ -324,6 +342,9 @@ export default function AuthPage({
     setError('')
     setOAuthNotice('')
     setCodexAuthUrl('')
+    setCodexCallbackInput('')
+    setCodexCallbackSubmitting(false)
+    setCodexCallbackSubmitted(false)
     setDeviceCode(null)
     setOAuthSaving(false)
     setOAuthCancelling(false)
@@ -395,6 +416,9 @@ export default function AuthPage({
         oauthLoginRef.current = null
         setLoading(false)
         setCodexAuthUrl('')
+        setCodexCallbackInput('')
+        setCodexCallbackSubmitting(false)
+        setCodexCallbackSubmitted(false)
         setDeviceCode(null)
         setOAuthSaving(false)
         setOAuthCancelling(false)
@@ -416,6 +440,9 @@ export default function AuthPage({
         setView('oauth-accounts')
         setLoading(false)
         setCodexAuthUrl('')
+        setCodexCallbackInput('')
+        setCodexCallbackSubmitting(false)
+        setCodexCallbackSubmitted(false)
         setDeviceCode(null)
         setOAuthSaving(false)
         setOAuthCancelling(false)
@@ -440,6 +467,27 @@ export default function AuthPage({
       await window.electronAPI.openUrl(codexAuthUrl)
     } catch (err) {
       setError((err as Error).message)
+    }
+  }
+
+  const handleSubmitCodexCallback = async () => {
+    const submit = window.electronAPI.submitCodexCallback
+    if (
+      !submit
+      || codexCallbackSubmitted
+      || codexCallbackSubmitting
+      || !codexCallbackInput.trim()
+    )
+      return
+    setCodexCallbackSubmitting(true)
+    setError('')
+    try {
+      await submit(codexCallbackInput.trim())
+      if (mountedRef.current) setCodexCallbackSubmitted(true)
+    } catch (err) {
+      if (mountedRef.current) setError((err as Error).message)
+    } finally {
+      if (mountedRef.current) setCodexCallbackSubmitting(false)
     }
   }
 
@@ -519,6 +567,7 @@ export default function AuthPage({
             !onBack,
           ).catch((reason: unknown) => setError(String(reason)))
         }}
+        onSignOut={onSignOut}
       />
 
       <div className="flex-1 overflow-y-auto min-h-0 flex flex-col">
@@ -709,13 +758,27 @@ export default function AuthPage({
           {view === 'codex-pending' && (
             <CodexPendingCard
               authUrl={codexAuthUrl}
+              callbackInput={codexCallbackInput}
+              callbackSubmitting={
+                codexCallbackSubmitting || codexCallbackSubmitted
+              }
               copied={copied}
               oauthCancelling={oauthCancelling}
               oauthSaving={oauthSaving}
               onBack={handleBack}
+              onCallbackInputChange={
+                window.electronAPI.submitCodexCallback ?
+                  setCodexCallbackInput
+                : undefined
+              }
               onCancel={() => void handleCancelAccountOAuth()}
               onCopyUrl={handleCopyCodexUrl}
               onOpenUrl={() => void handleOpenCodexUrl()}
+              onSubmitCallback={
+                window.electronAPI.submitCodexCallback ?
+                  () => void handleSubmitCodexCallback()
+                : undefined
+              }
               t={t}
             />
           )}

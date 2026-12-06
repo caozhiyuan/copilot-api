@@ -4,6 +4,7 @@ import {
   GATEWAY_INSTANCE_HEADER,
 } from "./lib/logs/server-log-buffer"
 import { apiKeyAdminRoutes } from "./routes/admin/api-keys/route"
+import { authAdminRoutes } from "./routes/admin/auth/route"
 import { clientsAdminRoutes } from "./routes/admin/clients/route"
 import { logsAdminRoutes } from "./routes/admin/logs/route"
 import { providersAdminRoutes } from "./routes/admin/providers/route"
@@ -162,6 +163,7 @@ export function createServer(options: CreateServerOptions = {}): Hono {
   )
 
   server.route("/chat/completions", completionRoutes)
+  server.route("/admin/auth", authAdminRoutes)
   server.route("/admin/config", configRoutes)
   server.route("/admin/providers", providersAdminRoutes)
   server.route("/admin/logs", logsAdminRoutes)

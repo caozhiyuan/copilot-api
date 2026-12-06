@@ -462,4 +462,470 @@ describe('WebConsoleLogin and Web Console shell', () => {
     expect(getStoredAdminKey()).toBe('')
     expect(container.querySelector('#web-console-admin-key')).not.toBeNull()
   })
+
+  test('opens Auth Config from Web Console, configures providers, shows external Copilot warning, and submits Codex remote callback', async () => {
+    setStoredAdminKey('valid-admin')
+    Object.defineProperty(win, 'electronAPI', {
+      configurable: true,
+      writable: true,
+      value: createWebElectronAPI({ oauthPollIntervalMs: 5 }),
+    })
+
+    let codexCompleted = false
+    let configuredProviderBody: Record<string, unknown> | null = null
+
+    globalThis.fetch = mock(
+      async (input: string | URL | Request, init?: RequestInit) => {
+        const url = requestUrl(input)
+        const method = init?.method ?? 'GET'
+        if (url === '/admin/status') {
+          return jsonResponse({
+            ok: true,
+            running: true,
+            port: 4141,
+            networkExposed: false,
+            auth: { enabled: false },
+          })
+        }
+        if (url === '/admin/auth/status') {
+          return jsonResponse({
+            success: true,
+            mode: 'copilot',
+            providers: ['deepseek'],
+            copilotExternalSource: 'env',
+          })
+        }
+        if (url === '/admin/auth/oauth/copilot/accounts') {
+          return jsonResponse([
+            { accountId: '1', login: 'octocat', active: true },
+          ])
+        }
+        if (url === '/admin/auth/oauth/codex/accounts') {
+          return jsonResponse(
+            codexCompleted ? [{ accountId: 'acct_remote', active: true }] : [],
+          )
+        }
+        if (url === '/admin/auth/oauth/codex/sessions' && method === 'POST') {
+          return jsonResponse({
+            id: 'codex-web-1',
+            provider: 'codex',
+            status: 'pending',
+            codexAuth: {
+              url: 'https://auth.openai.com/oauth/authorize?state=webstate',
+              callbackMode: 'local-or-manual',
+            },
+          })
+        }
+        if (
+          url === '/admin/auth/oauth/codex/sessions/codex-web-1/callback'
+          && method === 'POST'
+        ) {
+          const payload = JSON.parse(
+            typeof init?.body === 'string' ? init.body : '{}',
+          ) as {
+            callbackUrlOrCode?: string
+          }
+          if (payload.callbackUrlOrCode?.includes('bad')) {
+            return jsonResponse(
+              { error: { message: 'Codex OAuth state mismatch' } },
+              400,
+            )
+          }
+          codexCompleted = true
+          return jsonResponse({
+            id: 'codex-web-1',
+            provider: 'codex',
+            status: 'pending',
+          })
+        }
+        if (
+          url === '/admin/auth/oauth/codex/sessions/codex-web-1'
+          && method === 'GET'
+        ) {
+          return jsonResponse(
+            codexCompleted ?
+              {
+                id: 'codex-web-1',
+                provider: 'codex',
+                status: 'succeeded',
+                result: {
+                  success: true,
+                  mode: 'provider',
+                  providers: ['codex'],
+                },
+              }
+            : {
+                id: 'codex-web-1',
+                provider: 'codex',
+                status: 'pending',
+              },
+          )
+        }
+        if (url === '/admin/auth/providers' && method === 'POST') {
+          configuredProviderBody = JSON.parse(
+            typeof init?.body === 'string' ? init.body : '{}',
+          ) as Record<string, unknown>
+          return jsonResponse({
+            success: true,
+            mode: 'provider',
+            providers: ['deepseek'],
+          })
+        }
+        if (url === '/admin/models') return jsonResponse({ data: [] })
+        if (url === '/admin/providers') {
+          return jsonResponse({ configPath: 'config.json', providers: [] })
+        }
+        if (url === '/admin/api-keys') return jsonResponse([])
+        if (url.startsWith('/admin/token-usage')) {
+          return jsonResponse({
+            period: 'today',
+            range: { start_ms: 0, end_ms: 1, start_utc: '', end_utc: '' },
+            totals: {
+              request_count: 0,
+              input_tokens: 0,
+              output_tokens: 0,
+              cache_read_input_tokens: 0,
+              cache_creation_input_tokens: 0,
+              costs: [],
+              total_tokens: 0,
+            },
+            byModel: [],
+            items: [],
+            total: 0,
+            page: 1,
+            pageSize: 20,
+          })
+        }
+        return jsonResponse({})
+      },
+    ) as unknown as typeof fetch
+
+    await act(async () => {
+      root.render(
+        createElement(ThemeProvider, {
+          children: createElement(LanguageProvider, {
+            children: createElement(App),
+          }),
+        }),
+      )
+    })
+    await flush()
+
+    const findButton = (pattern: RegExp) =>
+      Array.from(container.querySelectorAll<HTMLButtonElement>('button')).find(
+        (btn) => pattern.test(btn.textContent ?? ''),
+      )
+
+    // Open Auth Config from Web Console header
+    const authConfigBtn = findButton(/Auth config|授权配置/i)
+    expect(authConfigBtn).toBeDefined()
+    await act(async () => {
+      authConfigBtn!.click()
+    })
+    await flush()
+
+    // Copilot account card shows external override notice when env/CLI token is active
+    const githubBtn = findButton(/Sign in with GitHub|使用 GitHub 授权/i)
+    expect(githubBtn).toBeDefined()
+    await act(async () => {
+      githubBtn!.click()
+    })
+    await flush()
+    expect(container.textContent).toMatch(/environment variable|环境变量/i)
+
+    // Back to Auth Config root, open Codex OAuth and submit remote callback URL
+    await act(async () => {
+      findButton(/← Back|← 返回/i)!.click()
+    })
+    await flush()
+    await act(async () => {
+      findButton(/OpenAI Codex/i)!.click()
+    })
+    await flush()
+    await act(async () => {
+      findButton(/Add or sign in again|添加或重新登录/i)!.click()
+    })
+    await flush()
+
+    const callbackInput =
+      container.querySelector<HTMLInputElement>('input[type="text"]')
+    expect(callbackInput).not.toBeNull()
+
+    // Submitting invalid callback shows error while keeping pending card open
+    await act(async () => {
+      setInputValue(
+        callbackInput!,
+        'http://localhost:1455/auth/callback?code=x&state=bad',
+      )
+    })
+    await act(async () => {
+      findButton(/Submit callback|提交回调/i)!.click()
+    })
+    await flush()
+    expect(container.textContent).toContain('Codex OAuth state mismatch')
+    expect(container.querySelector('input[type="text"]')).not.toBeNull()
+
+    // Submitting valid callback completes sign-in and returns to account list
+    await act(async () => {
+      setInputValue(
+        callbackInput!,
+        'http://localhost:1455/auth/callback?code=ok&state=webstate',
+      )
+    })
+    await act(async () => {
+      findButton(/Submit callback|提交回调/i)!.click()
+    })
+    await flush()
+    expect(container.textContent).toContain('1/3')
+
+    // Go back and configure DeepSeek quick provider -> returns to Dashboard
+    await act(async () => {
+      findButton(/← Back|← 返回/i)!.click()
+    })
+    await flush()
+    await act(async () => {
+      findButton(/DeepSeek/i)!.click()
+    })
+    await flush()
+    const keyArea = container.querySelector<HTMLTextAreaElement>('textarea')!
+    await act(async () => {
+      const descriptor = Object.getOwnPropertyDescriptor(
+        win.HTMLTextAreaElement.prototype,
+        'value',
+      )
+      descriptor?.set?.call(keyArea, 'sk-ds-web')
+      keyArea.dispatchEvent(new Event('input', { bubbles: true }))
+      keyArea.dispatchEvent(new Event('change', { bubbles: true }))
+    })
+    await act(async () => {
+      findButton(/Confirm|确认添加/i)!.click()
+    })
+    await flush()
+    expect(configuredProviderBody).toMatchObject({
+      provider: 'deepseek',
+      apiKey: 'sk-ds-web',
+    })
+    expect(container.textContent).toContain('Web Console')
+  })
+
+  test('routes directly to AuthPage on cold start when no provider is configured yet', async () => {
+    setStoredAdminKey('cold-admin')
+    let configured = false
+
+    globalThis.fetch = mock(
+      async (input: string | URL | Request, init?: RequestInit) => {
+        const url = requestUrl(input)
+        const method = init?.method ?? 'GET'
+        if (url === '/admin/status') {
+          return jsonResponse({
+            ok: true,
+            running: true,
+            port: 4141,
+            networkExposed: false,
+            auth: { enabled: false },
+          })
+        }
+        if (url === '/admin/auth/status') {
+          return jsonResponse(
+            configured ?
+              { success: true, mode: 'provider', providers: ['deepseek'] }
+            : { success: false, mode: 'none', providers: [] },
+          )
+        }
+        if (url === '/admin/auth/providers' && method === 'POST') {
+          configured = true
+          return jsonResponse({
+            success: true,
+            mode: 'provider',
+            providers: ['deepseek'],
+          })
+        }
+        if (url === '/admin/models') return jsonResponse({ data: [] })
+        if (url === '/admin/providers') {
+          return jsonResponse({ configPath: 'config.json', providers: [] })
+        }
+        if (url === '/admin/api-keys') return jsonResponse([])
+        if (url.startsWith('/admin/token-usage')) {
+          return jsonResponse({
+            period: 'today',
+            range: { start_ms: 0, end_ms: 1, start_utc: '', end_utc: '' },
+            totals: {
+              request_count: 0,
+              input_tokens: 0,
+              output_tokens: 0,
+              cache_read_input_tokens: 0,
+              cache_creation_input_tokens: 0,
+              costs: [],
+              total_tokens: 0,
+            },
+            byModel: [],
+            items: [],
+            total: 0,
+            page: 1,
+            pageSize: 20,
+          })
+        }
+        return jsonResponse({})
+      },
+    ) as unknown as typeof fetch
+
+    await act(async () => {
+      root.render(
+        createElement(ThemeProvider, {
+          children: createElement(LanguageProvider, {
+            children: createElement(App),
+          }),
+        }),
+      )
+    })
+    await flush()
+
+    // Cold start lands directly on AuthPage so initial setup works in the browser.
+    expect(container.textContent).toMatch(
+      /Sign in with GitHub|使用 GitHub 授权/i,
+    )
+
+    const findButton = (pattern: RegExp) =>
+      Array.from(container.querySelectorAll<HTMLButtonElement>('button')).find(
+        (btn) => pattern.test(btn.textContent ?? ''),
+      )
+    await act(async () => {
+      findButton(/DeepSeek/i)!.click()
+    })
+    await flush()
+
+    const keyArea = container.querySelector<HTMLTextAreaElement>('textarea')!
+    await act(async () => {
+      const descriptor = Object.getOwnPropertyDescriptor(
+        win.HTMLTextAreaElement.prototype,
+        'value',
+      )
+      descriptor?.set?.call(keyArea, 'sk-first-provider')
+      keyArea.dispatchEvent(new Event('input', { bubbles: true }))
+      keyArea.dispatchEvent(new Event('change', { bubbles: true }))
+    })
+    await act(async () => {
+      findButton(/Confirm|确认添加/i)!.click()
+    })
+    await flush()
+
+    // After saving the first provider, transitions straight to the Dashboard.
+    expect(container.textContent).toContain('Web Console')
+    expect(container.querySelector('[role="tablist"]')).not.toBeNull()
+  })
+
+  test('routes directly to AuthPage after fresh WebConsoleLogin on cold start and sends authenticated DELETE on sign out during OAuth', async () => {
+    Object.defineProperty(win, 'electronAPI', {
+      configurable: true,
+      writable: true,
+      value: createWebElectronAPI({ oauthPollIntervalMs: 5 }),
+    })
+
+    const serverDeletes: Array<{ url: string; key: string | null }> = []
+    globalThis.fetch = mock(
+      async (input: string | URL | Request, init?: RequestInit) => {
+        const url = requestUrl(input)
+        const method = init?.method ?? 'GET'
+        const key = new Headers(init?.headers).get('x-api-key')
+        if (key !== 'fresh-cold-admin') {
+          return jsonResponse({ error: { message: 'Unauthorized' } }, 401)
+        }
+        if (url === '/admin/status') {
+          return jsonResponse({
+            ok: true,
+            running: true,
+            port: 4141,
+            networkExposed: false,
+            auth: { enabled: false },
+          })
+        }
+        if (url === '/admin/auth/status') {
+          return jsonResponse({ success: false, mode: 'none', providers: [] })
+        }
+        if (url === '/admin/auth/oauth/codex/accounts') {
+          return jsonResponse([])
+        }
+        if (url === '/admin/auth/oauth/codex/sessions' && method === 'POST') {
+          return jsonResponse({
+            id: 'codex-signout-1',
+            provider: 'codex',
+            status: 'pending',
+            codexAuth: {
+              url: 'https://auth.openai.com/oauth/authorize?state=so1',
+              callbackMode: 'local-or-manual',
+            },
+          })
+        }
+        if (
+          url === '/admin/auth/oauth/codex/sessions/codex-signout-1'
+          && method === 'DELETE'
+        ) {
+          serverDeletes.push({ url, key })
+          return jsonResponse({ cancelled: true })
+        }
+        if (url === '/admin/auth/oauth/codex/sessions/codex-signout-1') {
+          return jsonResponse({
+            id: 'codex-signout-1',
+            provider: 'codex',
+            status: 'pending',
+          })
+        }
+        return jsonResponse({})
+      },
+    ) as unknown as typeof fetch
+
+    await act(async () => {
+      root.render(
+        createElement(ThemeProvider, {
+          children: createElement(LanguageProvider, {
+            children: createElement(App),
+          }),
+        }),
+      )
+    })
+    await flush()
+
+    // Sign in from WebConsoleLogin -> cold start lands directly on AuthPage
+    const keyInput = container.querySelector<HTMLInputElement>(
+      '#web-console-admin-key',
+    )!
+    await act(async () => {
+      setInputValue(keyInput, 'fresh-cold-admin')
+    })
+    await act(async () => {
+      container
+        .querySelector('form')!
+        .dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }))
+    })
+    await flush()
+
+    const findButton = (pattern: RegExp) =>
+      Array.from(container.querySelectorAll<HTMLButtonElement>('button')).find(
+        (btn) => pattern.test(btn.textContent ?? ''),
+      )
+    expect(findButton(/OpenAI Codex/i)).toBeDefined()
+
+    // Start Codex OAuth and then click Sign out in header
+    await act(async () => {
+      findButton(/OpenAI Codex/i)!.click()
+    })
+    await flush()
+    await act(async () => {
+      findButton(/Add or sign in again|添加或重新登录/i)!.click()
+    })
+    await flush()
+
+    await act(async () => {
+      findButton(/Sign out|退出登录/i)!.click()
+    })
+    await flush()
+
+    expect(serverDeletes).toEqual([
+      {
+        url: '/admin/auth/oauth/codex/sessions/codex-signout-1',
+        key: 'fresh-cold-admin',
+      },
+    ])
+    expect(container.querySelector('#web-console-admin-key')).not.toBeNull()
+  })
 })
