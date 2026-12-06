@@ -1,5 +1,8 @@
 import { useEffect, useState } from 'react'
-import { formSelectClass } from '../components/ui/FormControls'
+import {
+  CheckboxSwitch,
+  formSelectBaseClass,
+} from '../components/ui/FormControls'
 import { useLanguage } from '../contexts/LanguageContext'
 import {
   createModelMappingRow,
@@ -215,26 +218,22 @@ export default function ModelMappingsPage({
           >
             {t('advancedConfig.remove')}
           </button>
-          <div className="col-span-full flex flex-wrap items-center gap-x-4 gap-y-2 text-[12px] text-ink-soft">
-            <label className="flex items-center gap-2">
-              <input
-                type="checkbox"
+          <div className="col-span-full flex flex-wrap items-center gap-x-6 gap-y-2 pt-0.5 text-[12px] text-ink-soft">
+            <label className="inline-flex cursor-pointer items-center gap-2.5">
+              {t('advancedConfig.listMapping')}
+              <CheckboxSwitch
                 checked={row.listed ?? false}
                 disabled={disabled}
-                onChange={(event) =>
-                  changeRow(row.id, { listed: event.target.checked })
-                }
-                className="accent-brand"
+                onChange={(listed) => changeRow(row.id, { listed })}
               />
-              {t('advancedConfig.listMapping')}
             </label>
             {parseModelMappingTargets(row.target).length > 1 && (
-              <label className="flex min-w-0 items-center gap-2">
+              <label className="inline-flex min-w-0 items-center gap-2">
                 <span className="shrink-0">
                   {t('advancedConfig.targetStrategy')}
                 </span>
                 <select
-                  className={`${formSelectClass} max-w-52`}
+                  className={`${formSelectBaseClass} h-6 max-w-40 px-2`}
                   value={row.strategy ?? 'failover'}
                   disabled={disabled}
                   onChange={(event) =>
