@@ -26,27 +26,11 @@ jobs:
     permissions:
       contents: read
       packages: write
-      # This is used to complete the identity challenge
-      # with sigstore/fulcio when running outside of PRs.
-      id-token: write
 
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Set version
-        id: version
-        run: |
-          mkdir -p handlers
-          echo ${GITHUB_REF#refs/tags/v} > handlers/VERSION
-
-      # Install the cosign tool except on PR.
-      # Pinned to v4.1.3 (cosign v3.1.4): https://github.com/sigstore/cosign-installer
-      - name: Install cosign
-        if: github.event_name != 'pull_request'
-        uses: sigstore/cosign-installer@v4.1.3
-        with:
-          cosign-release: v3.1.4
       - name: Set up QEMU
         uses: docker/setup-qemu-action@v3
         with:

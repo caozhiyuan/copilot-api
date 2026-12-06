@@ -1,3 +1,4 @@
+import consola from "consola"
 import path from "node:path"
 
 import { registerProcessCleanup } from "~/lib/process-cleanup"
@@ -15,8 +16,18 @@ import {
 const DB_PATH_ENV = "COPILOT_API_SQLITE_DB_PATH"
 const INLINE_WORKER_ENV = "COPILOT_API_SQLITE_INLINE"
 const DEFAULT_DB_FILENAME = "copilot-api.sqlite"
+const WORKER_HEALTHY_WINDOW_MS = 30_000
+const INITIAL_WORKER_RESTART_BACKOFF_MS = 1_000
+const MAX_WORKER_RESTART_BACKOFF_MS = 30_000
+
+export const usageRuntimeDependencies = {
+  now: (): number => Date.now(),
+}
 
 let worker: UsageWorkerClient | undefined
+let workerCreatedAt = 0
+let nextWorkerRestartAt = 0
+let workerRestartBackoffMs = 0
 let closing: Promise<void> | undefined
 let closingWorker = false
 
@@ -27,6 +38,24 @@ function getDbPath(): string {
   return (
     process.env[DB_PATH_ENV] ?? path.join(PATHS.APP_DIR, DEFAULT_DB_FILENAME)
   )
+}
+
+function createUsageWorker(): UsageWorkerClient {
+  const dbPath = getDbPath()
+  if (process.env[INLINE_WORKER_ENV] === "1") {
+    setInlineUsageDbPath(dbPath)
+    return new InlineUsageWorker({
+      handlers: usageDatabaseOperations,
+      onTerminate: () => setInlineUsageDbPath(null),
+    })
+  }
+  return new UsageWorker(dbPath)
+}
+
+function resetWorkerRestartState(): void {
+  workerCreatedAt = 0
+  nextWorkerRestartAt = 0
+  workerRestartBackoffMs = 0
 }
 
 export function isTokenUsageStorageEnabled(): boolean {
@@ -43,17 +72,26 @@ export function isUsageWorkerFailed(): boolean {
 
 export function getUsageWorker(): UsageWorkerClient {
   if (closingWorker) throw new Error("SQLite usage store is closing")
-  if (!worker) {
-    const dbPath = getDbPath()
-    if (process.env[INLINE_WORKER_ENV] === "1") {
-      setInlineUsageDbPath(dbPath)
-      worker = new InlineUsageWorker({
-        handlers: usageDatabaseOperations,
-        onTerminate: () => setInlineUsageDbPath(null),
-      })
-    } else {
-      worker = new UsageWorker(dbPath)
+  if (worker?.failed) {
+    const now = usageRuntimeDependencies.now()
+    if (now < nextWorkerRestartAt) {
+      return worker
     }
+
+    const previous = worker
+    const survivedMs = now - workerCreatedAt
+    workerRestartBackoffMs =
+      survivedMs >= WORKER_HEALTHY_WINDOW_MS || workerRestartBackoffMs === 0 ?
+        INITIAL_WORKER_RESTART_BACKOFF_MS
+      : Math.min(workerRestartBackoffMs * 2, MAX_WORKER_RESTART_BACKOFF_MS)
+    nextWorkerRestartAt = now + workerRestartBackoffMs
+    consola.warn("SQLite usage worker failed; restarting worker")
+    void previous.terminate().catch(() => {})
+    worker = undefined
+  }
+  if (!worker) {
+    worker = createUsageWorker()
+    workerCreatedAt = usageRuntimeDependencies.now()
     registerProcessCleanup(closeUsageStore)
   }
   return worker
@@ -77,16 +115,19 @@ export function closeUsageStore(): Promise<void> {
 
     const current = worker
     // Settlements can still enqueue writes while the poll and worker drain.
-    if (current) await current.waitForIdle()
+    if (current && !current.failed) await current.waitForIdle()
     closingWorker = true
     try {
-      await current?.execute("closeUsageDatabase")
+      if (current && !current.failed) {
+        await current.execute("closeUsageDatabase")
+      }
     } finally {
       worker = undefined
+      resetWorkerRestartState()
       for (const hook of resetHooks) {
         hook()
       }
-      await current?.terminate()
+      await current?.terminate().catch(() => {})
     }
   })().finally(() => {
     closingWorker = false

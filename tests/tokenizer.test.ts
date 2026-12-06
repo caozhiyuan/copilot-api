@@ -174,4 +174,59 @@ describe("image token estimates", () => {
     expect(gptResult.output).toBeGreaterThan(0)
     expect(nonGptResult.input).toBeGreaterThan(0)
   })
+
+  test("falls back to o200k_base for legacy encodings and guards deep tool schema recursion", async () => {
+    const legacyModel = createFallbackModel("gpt-legacy")
+    legacyModel.capabilities.tokenizer = "r50k_base"
+    const cl100kModel = createFallbackModel("gpt-4")
+    cl100kModel.capabilities.tokenizer = "cl100k_base"
+
+    const legacyCount = await getTokenCount(
+      { model: legacyModel.id, messages: [{ role: "user", content: "hello" }] },
+      legacyModel,
+    )
+    const o200kCount = await getTokenCount(
+      { model: model.id, messages: [{ role: "user", content: "hello" }] },
+      model,
+    )
+    expect(legacyCount).toEqual(o200kCount)
+
+    const cl100kCount = await getTokenCount(
+      { model: cl100kModel.id, messages: [{ role: "user", content: "hello" }] },
+      cl100kModel,
+    )
+    expect(cl100kCount.input).toBeGreaterThan(0)
+
+    // Construct a 64-level deep recursive array/object tool schema.
+    let nested: Record<string, unknown> = { type: "string" }
+    for (let depth = 0; depth < 64; depth += 1) {
+      nested = {
+        type: "object",
+        properties: {
+          items: {
+            type: "array",
+            items: nested,
+          },
+        },
+      }
+    }
+    const deepCount = await getTokenCount(
+      {
+        model: model.id,
+        tools: [
+          {
+            type: "function",
+            function: {
+              name: "deep_tool",
+              description: "Deeply nested schema",
+              parameters: nested,
+            },
+          },
+        ],
+        messages: [{ role: "user", content: "run" }],
+      },
+      model,
+    )
+    expect(deepCount.input).toBeGreaterThan(0)
+  })
 })

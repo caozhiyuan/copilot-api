@@ -38,7 +38,7 @@ jobs:
         run: bun run lint:all
 
       - name: Run type check
-        run: bun run typecheck
+        run: bun run typecheck:all
 
       - name: Run tests
         run: bun run test:full

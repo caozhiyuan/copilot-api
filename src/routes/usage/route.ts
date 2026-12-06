@@ -1,3 +1,4 @@
+import consola from "consola"
 import { Hono } from "hono"
 
 import { getCopilotUsage } from "~/services/github/get-copilot-usage"
@@ -27,11 +28,12 @@ usageRoute.get("/:provider", async (c) => {
 })
 
 usageRoute.get("/", async (c) => {
+  c.header("Cache-Control", "no-store")
   try {
-    const usage = await getCopilotUsage()
+    const usage = await getCopilotUsage(undefined, c.req.raw.signal)
     return c.json(usage)
   } catch (error) {
-    console.error("Error fetching Copilot usage:", error)
-    return c.json({ error: "Failed to fetch Copilot usage" }, 500)
+    consola.error("Error fetching Copilot usage:", error)
+    return c.json({ error: "Failed to fetch Copilot usage" }, 502)
   }
 })

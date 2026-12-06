@@ -44,6 +44,7 @@ import {
   closeUsageStore,
   getUsageWorker,
   isUsageWorkerFailed,
+  usageRuntimeDependencies,
 } from "~/lib/token-usage/runtime"
 import { usageDatabaseOperations } from "~/lib/token-usage/operations"
 import {
@@ -816,6 +817,70 @@ describe("api-key-quota-runtime and retention lifecycle", () => {
       expect(await realWorker.execute("readQuotaBuckets", 0, 0)).toEqual([])
       await closeUsageStore()
     } finally {
+      await closeUsageStore()
+      if (previousInline === undefined)
+        Reflect.deleteProperty(process.env, "COPILOT_API_SQLITE_INLINE")
+      else process.env.COPILOT_API_SQLITE_INLINE = previousInline
+    }
+  })
+
+  test("restarts a failed usage worker with crash-loop backoff and resets after healthy uptime", async () => {
+    const previousInline = process.env.COPILOT_API_SQLITE_INLINE
+    const previousNow = usageRuntimeDependencies.now
+    let now = 100_000
+    usageRuntimeDependencies.now = () => now
+
+    try {
+      process.env[DB_PATH_ENV] = ":memory:"
+      process.env.COPILOT_API_SQLITE_INLINE = "1"
+      await closeUsageStore()
+
+      const first = getUsageWorker()
+      expect(isUsageWorkerFailed()).toBe(false)
+
+      // First failure restarts immediately.
+      await first.terminate()
+      expect(isUsageWorkerFailed()).toBe(true)
+
+      now += 100
+      const second = getUsageWorker()
+      expect(second).not.toBe(first)
+      expect(isUsageWorkerFailed()).toBe(false)
+      expect(await second.execute("readQuotaBuckets", 0, 0)).toEqual([])
+
+      // Second rapid failure stays in 1s backoff window without respawning.
+      await second.terminate()
+      now += 500
+      expect(getUsageWorker()).toBe(second)
+      expect(isUsageWorkerFailed()).toBe(true)
+
+      // Once backoff elapses, a third worker spawns and backoff doubles to 2s.
+      now += 500
+      const third = getUsageWorker()
+      expect(third).not.toBe(second)
+      expect(isUsageWorkerFailed()).toBe(false)
+
+      await third.terminate()
+      now += 1_500
+      expect(getUsageWorker()).toBe(third)
+
+      now += 500
+      const fourth = getUsageWorker()
+      expect(fourth).not.toBe(third)
+
+      // After surviving past the 30s healthy window, backoff resets to 1s.
+      now += 35_000
+      await fourth.terminate()
+      const fifth = getUsageWorker()
+      expect(fifth).not.toBe(fourth)
+      expect(await fifth.execute("readQuotaBuckets", 0, 0)).toEqual([])
+
+      // Closing an already-failed worker cleans up cleanly without rejecting.
+      await fifth.terminate()
+      await closeUsageStore()
+      expect(isUsageWorkerFailed()).toBe(false)
+    } finally {
+      usageRuntimeDependencies.now = previousNow
       await closeUsageStore()
       if (previousInline === undefined)
         Reflect.deleteProperty(process.env, "COPILOT_API_SQLITE_INLINE")
