@@ -16,8 +16,12 @@ const windowsLoader = [
   'const file = Buffer.from(process.argv[1], "base64url").toString("utf8");',
   'await import(pathToFileURL(file));'
 ].join('\n');
-const windowsCommand = 'node --import=data:text/javascript;base64,' +
-  Buffer.from(windowsLoader).toString('base64') + ' -e 0 -- ';
+const windowsLoaderBase64 = Buffer.from(windowsLoader).toString('base64');
+const windowsNodeCommand = 'node --import=data:text/javascript;base64,' +
+  windowsLoaderBase64 + ' -e 0 -- ';
+const windowsBunCommand = 'bun --preload=data:text/javascript;base64,' +
+  windowsLoaderBase64 + ' -e 0 -- ';
+const windowsCommands = [windowsNodeCommand, windowsBunCommand];
 const pluginScriptPath =
   /(?:^|[\\/])(?:copilot-api-statusline|copilot-api[\\/]plugin[\\/]agy[\\/]statusline)[\\/]scripts[\\/]statusline\.js$/i;
 
@@ -25,19 +29,26 @@ function quotePosix(value) {
   return "'" + value.replace(/'/g, "'\\''") + "'";
 }
 
-function makeCommand(file = pluginScript, platform = process.platform, node = process.execPath) {
+function isBunRuntime(runtime) {
+  return typeof runtime === 'string' && /(?:^|[\\/])bun(?:\.exe)?$/i.test(runtime);
+}
+
+function makeCommand(file = pluginScript, platform = process.platform, runtime = process.execPath) {
   if (platform === 'win32') {
-    return windowsCommand + Buffer.from(path.win32.resolve(file)).toString('base64url');
+    const prefix = isBunRuntime(runtime) ? windowsBunCommand : windowsNodeCommand;
+    return prefix + Buffer.from(path.win32.resolve(file)).toString('base64url');
   }
-  return quotePosix(node) + ' ' + quotePosix(path.posix.resolve(file));
+  return quotePosix(runtime) + ' ' + quotePosix(path.posix.resolve(file));
 }
 
 function isOurs(command) {
   if (typeof command !== 'string') return false;
-  if (command.startsWith(windowsCommand)) {
-    const argument = command.slice(windowsCommand.length);
-    return /^[A-Za-z0-9_-]+$/.test(argument) &&
-      pluginScriptPath.test(Buffer.from(argument, 'base64url').toString('utf8'));
+  for (const prefix of windowsCommands) {
+    if (command.startsWith(prefix)) {
+      const argument = command.slice(prefix.length);
+      return /^[A-Za-z0-9_-]+$/.test(argument) &&
+        pluginScriptPath.test(Buffer.from(argument, 'base64url').toString('utf8'));
+    }
   }
   // Match commands written by the earlier POSIX and Windows installers.
   return pluginScriptPath.test(command.trimEnd().replace(/(?: -e 0|['"])$/, ''));
@@ -93,7 +104,7 @@ if (require.main === module) {
   try {
     const args = process.argv.slice(2);
     if (args.some(arg => arg !== '--force')) {
-      throw new Error('Usage: node ./scripts/install.js [--force]');
+      throw new Error('Usage: bun|node ./scripts/install.js [--force]');
     }
     const result = configure(configFile, makeCommand(), args.includes('--force'));
     console.log(result.status + ': ' + configFile);

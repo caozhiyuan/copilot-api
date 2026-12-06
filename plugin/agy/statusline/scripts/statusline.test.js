@@ -54,6 +54,7 @@ test('preserves unrelated settings and does not replace foreign statuslines', ()
   assert.equal(configure(config, cmd).status, 'unchanged');
   assert.equal(isOurs(cmd), true);
   assert.equal(isOurs('node /foreign/statusline.js'), false);
+  assert.equal(isOurs('bun /foreign/statusline.js'), false);
 }));
 
 test('invalid settings are never overwritten', () => withTemp(dir => {
@@ -68,13 +69,21 @@ test('invalid settings are never overwritten', () => withTemp(dir => {
 test('uses the target platform and encodes the Windows script path', () => {
   assert.equal(makeCommand('/tmp/a folder/statusline.js', 'linux', '/usr/bin/node'),
     "'/usr/bin/node' '/tmp/a folder/statusline.js'");
+  assert.equal(makeCommand('/tmp/a folder/statusline.js', 'darwin', '/Users/me/.bun/bin/bun'),
+    "'/Users/me/.bun/bin/bun' '/tmp/a folder/statusline.js'");
   const file = 'C:\\a folder & (100%)\\copilot-api-statusline\\scripts\\statusline.js';
-  const command = makeCommand(file, 'win32');
-  const argument = command.split(' ').at(-1);
-  assert.match(argument, /^[A-Za-z0-9_-]+$/);
-  assert.equal(Buffer.from(argument, 'base64url').toString('utf8'), file);
-  assert.equal(isOurs(command), true);
-  assert.equal(isOurs(command + ' extra-argument'), false);
+  for (const [runtime, expectedPrefix] of [
+    ['C:\\Program Files\\nodejs\\node.exe', 'node --import='],
+    ['C:\\Users\\me\\.bun\\bin\\bun.exe', 'bun --preload=']
+  ]) {
+    const command = makeCommand(file, 'win32', runtime);
+    assert.ok(command.startsWith(expectedPrefix));
+    const argument = command.split(' ').at(-1);
+    assert.match(argument, /^[A-Za-z0-9_-]+$/);
+    assert.equal(Buffer.from(argument, 'base64url').toString('utf8'), file);
+    assert.equal(isOurs(command), true);
+    assert.equal(isOurs(command + ' extra-argument'), false);
+  }
 });
 
 test('runs the generated command in a path with spaces and shell characters', () => withTemp(dir => {
@@ -89,7 +98,11 @@ test('runs the generated command in a path with spaces and shell characters', ()
 }));
 
 test('renders when Node runs the Windows import loader', () => withTemp(dir => {
-  const [, loader] = makeCommand(statuslineFile, 'win32').split(' ');
+  if (process.versions.bun &&
+      spawnSync('node', ['--version'], { stdio: 'ignore', timeout: 5000 }).status !== 0) {
+    return;
+  }
+  const [, loader] = makeCommand(statuslineFile, 'win32', 'node').split(' ');
   const argument = Buffer.from(statuslineFile).toString('base64url');
   const result = spawnSync('node', [loader, '-e', '0', '--', argument], {
     input: '{}', encoding: 'utf8', env: fixtureEnv(dir), timeout: 5000
@@ -98,14 +111,37 @@ test('renders when Node runs the Windows import loader', () => withTemp(dir => {
   assert.match(result.stdout, /Last request N\/A \| Session N\/A/);
 }));
 
+test('renders when Bun runs the Windows preload loader', () => withTemp(dir => {
+  const bunBin = process.versions.bun ? process.execPath : 'bun';
+  if (!process.versions.bun) {
+    const check = process.platform === 'win32'
+      ? spawnSync('bun --version', { shell: true, stdio: 'ignore', timeout: 5000 })
+      : spawnSync('bun', ['--version'], { stdio: 'ignore', timeout: 5000 });
+    if (check.status !== 0) return;
+  }
+  const [, loader] = makeCommand(statuslineFile, 'win32', bunBin).split(' ');
+  const argument = Buffer.from(statuslineFile).toString('base64url');
+  const result = process.versions.bun || process.platform !== 'win32'
+    ? spawnSync(bunBin, [loader, '-e', '0', '--', argument], {
+        input: '{}', encoding: 'utf8', env: fixtureEnv(dir), timeout: 5000
+      })
+    : spawnSync(`bun ${loader} -e 0 -- ${argument}`, {
+        shell: true, input: '{}', encoding: 'utf8', env: fixtureEnv(dir), timeout: 5000
+      });
+  assert.equal(result.status, 0, result.stderr || result.error?.message);
+  assert.match(result.stdout, /Last request N\/A \| Session N\/A/);
+}));
+
 test('migrates commands from the previous installer and a source checkout', () => withTemp(dir => {
   const config = path.join(dir, 'settings.json');
-  const command = makeCommand('C:\\new\\copilot-api-statusline\\scripts\\statusline.js', 'win32');
+  const command = makeCommand('C:\\new\\copilot-api-statusline\\scripts\\statusline.js', 'win32', 'bun');
   const oldCommands = [
     'node C:\\old\\copilot-api-statusline\\scripts\\statusline.js',
     'node --import file:///C:/old%20folder/copilot-api-statusline/scripts/statusline.js -e 0',
     makeCommand('/work/copilot-api/plugin/agy/statusline/scripts/statusline.js', 'linux', '/usr/bin/node'),
-    makeCommand('C:\\old\\copilot-api-statusline\\scripts\\statusline.js', 'win32')
+    makeCommand('/work/copilot-api/plugin/agy/statusline/scripts/statusline.js', 'linux', '/Users/me/.bun/bin/bun'),
+    makeCommand('C:\\old\\copilot-api-statusline\\scripts\\statusline.js', 'win32', 'node'),
+    makeCommand('C:\\old\\copilot-api-statusline\\scripts\\statusline.js', 'win32', 'bun')
   ];
   for (const oldCommand of oldCommands) {
     fs.writeFileSync(config, JSON.stringify({ statusLine: { type: 'command', command: oldCommand } }));

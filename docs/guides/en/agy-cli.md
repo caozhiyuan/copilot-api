@@ -88,7 +88,7 @@ For LLM Gateway sessions, `accept-edits` automatically approves workspace file e
 
 The plugin monitors most AGY runtime metrics, including model and agent state, context and token usage, cache hit rates, subagent and Workflow Agent counts, and quota reported by the CLI.
 
-With Node.js 20+ on your `PATH`, install the plugin from your terminal.
+With Bun (recommended for faster refreshes) or Node.js 20+ on your `PATH`, install the plugin from your terminal.
 
 ```sh
 agy plugin install https://github.com/caozhiyuan/copilot-api/tree/dev/plugin/agy/statusline

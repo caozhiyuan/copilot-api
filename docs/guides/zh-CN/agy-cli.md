@@ -88,7 +88,7 @@ AGY 可以给目录里带 `my-gemini-` 前缀的模型发送图片和 PDF。例�
 
 插件可以监控大部分 AGY 运行指标，包括模型和 Agent 状态、上下文与 Token 用量、缓存命中率、子 Agent 和 Workflow Agent 数量，以及 CLI 提供的额度。
 
-确保终端可以运行 Node.js 20 或更新版本，然后安装插件。
+确保终端可以运行 Bun（推荐，状态栏刷新更快）或 Node.js 20+，然后安装插件。
 
 ```sh
 agy plugin install https://github.com/caozhiyuan/copilot-api/tree/dev/plugin/agy/statusline
