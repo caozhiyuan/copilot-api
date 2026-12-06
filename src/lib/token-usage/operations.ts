@@ -27,6 +27,29 @@ import type { UsageDatabaseOperations } from "./worker-client"
 // The worker serializes these database operations. Callers use store/runtime exports.
 export const usageDatabaseOperations: UsageDatabaseOperations = {
   writeTokenUsageEvent,
+  resolveOAuthSessionAccount: async (
+    provider,
+    apiKeyId,
+    sessionId,
+    preferredAccountId,
+  ) => {
+    const db = await getUsageDb()
+    const select = db.prepare<{ account_id: string }>(`
+      SELECT account_id FROM oauth_session_accounts
+      WHERE provider = ? AND api_key_id = ? AND session_id = ?
+    `)
+    const existing = select.get(provider, apiKeyId, sessionId)
+    if (existing || preferredAccountId === undefined) {
+      return existing?.account_id
+    }
+    db.prepare(
+      `
+      INSERT INTO oauth_session_accounts (provider, api_key_id, session_id, account_id)
+      VALUES (?, ?, ?, ?) ON CONFLICT DO NOTHING
+    `,
+    ).run(provider, apiKeyId, sessionId, preferredAccountId)
+    return select.get(provider, apiKeyId, sessionId)?.account_id
+  },
   writeTokenUsageTiming,
   getTokenUsageSummary: queryTokenUsageSummary,
   getTokenUsageDailySummary: queryTokenUsageDailySummary,

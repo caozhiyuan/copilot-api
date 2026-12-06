@@ -16,6 +16,12 @@ import type {
 
 export interface UsageDatabaseOperations {
   writeTokenUsageEvent: (event: PersistedTokenUsageEvent) => Promise<boolean>
+  resolveOAuthSessionAccount: (
+    provider: string,
+    apiKeyId: string,
+    sessionId: string,
+    preferredAccountId?: string,
+  ) => Promise<string | undefined>
   writeTokenUsageTiming: (
     timing: Pick<
       RequestTiming,

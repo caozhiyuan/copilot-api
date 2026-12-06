@@ -183,15 +183,23 @@ export async function handleProviderResponsesForProvider(
         new AbortController()
       : undefined
     const tier = payload.service_tier?.trim().toLowerCase()
+    const auth =
+      providerConfig.oauthAccountId ?
+        {
+          accountId: providerConfig.oauthAccountId,
+          accessToken: providerConfig.apiKey,
+        }
+      : undefined
     const planType =
       tier === "fast" || tier === "priority" ?
-        getCodexSubscriptionPlanType()
+        getCodexSubscriptionPlanType(auth)
       : undefined
     const upstreamResponse = await forwardCodexResponses(
       payload,
       c.req.raw.headers,
       providerConfig.baseUrl,
       {
+        auth,
         clientSignal:
           streamAbort ?
             AbortSignal.any([c.req.raw.signal, streamAbort.signal])

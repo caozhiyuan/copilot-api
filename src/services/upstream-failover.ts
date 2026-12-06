@@ -1,6 +1,7 @@
 import consola from "consola"
-import { createHash } from "node:crypto"
 
+import { getCodexSessionAccount } from "~/lib/auth/codex-session-auth"
+import { getXaiSessionAccount } from "~/lib/auth/oauth-session-account"
 import { findEndpointModel } from "~/lib/catalog/models"
 import { parseProviderModelAlias } from "~/lib/catalog/provider-model"
 import {
@@ -21,10 +22,12 @@ import {
   type ResponsesStreamChunk,
 } from "~/lib/http/responses-stream-event"
 import { GITHUB_COPILOT_PROVIDER } from "~/lib/providers/github-copilot-provider"
+import { getCopilotSessionAccount } from "~/lib/providers/copilot-runtime"
 import {
   classifyUpstreamError,
   classifyUpstreamResponse,
   getCredentialSlotId,
+  hashSessionCandidate,
   resolveActiveSessionId,
   upstreamCooldownTracker,
   type FailoverCandidate,
@@ -322,11 +325,7 @@ function orderUpstreamCandidates(
       candidates
         .map((candidate) => ({
           candidate,
-          score: createHash("sha256")
-            .update(sessionId)
-            .update("\0")
-            .update(candidate.id)
-            .digest(),
+          score: hashSessionCandidate(sessionId, candidate.id),
         }))
         .sort((left, right) => right.score.compare(left.score))
         .map(({ candidate }) => candidate)
@@ -499,20 +498,43 @@ export async function executeWithModelTargetFailover(
   }
 
   const eligibleTargets = filterModelTargetsForApiKey(targets)
-  const { githubToken } = state
-  const copilotScope =
+  const providers = eligibleTargets.map(
+    (target) => resolveTargetProviderModel(target).provider,
+  )
+  const hasCopilot = providers.includes(GITHUB_COPILOT_PROVIDER)
+  // Resolve identity before ordering. Credential loading stays with the target
+  // attempt so a failed account lookup cannot preempt another provider.
+  const [copilotAccount, codexAccount, xaiAccount] = await Promise.all([
+    hasCopilot ? getCopilotSessionAccount().catch(() => undefined) : undefined,
     (
-      githubToken
-      && eligibleTargets.some(
-        (target) =>
-          resolveTargetProviderModel(target).provider
-          === GITHUB_COPILOT_PROVIDER,
+      providers.some(
+        (provider) => typeof provider !== "string" && provider.name === "codex",
       )
     ) ?
+      getCodexSessionAccount().catch(() => undefined)
+    : undefined,
+    (
+      providers.some(
+        (provider) =>
+          typeof provider !== "string"
+          && provider.name === "xai"
+          && provider.authType === "oauth2",
+      )
+    ) ?
+      getXaiSessionAccount().catch(() => undefined)
+    : undefined,
+  ])
+  const { githubToken } = state
+  const copilotScope =
+    hasCopilot && githubToken && !copilotAccount ?
       `\0${getCredentialSlotId(githubToken)}`
     : ""
+  const oauthScope =
+    copilotAccount || codexAccount || xaiAccount ?
+      `\0${JSON.stringify([copilotAccount, codexAccount, xaiAccount])}`
+    : ""
   // The route prefix also lets mapping edits clear all of its account scopes.
-  const scope = `route:${requestedModel}${copilotScope}`
+  const scope = `route:${requestedModel}${copilotScope}${oauthScope}`
   const candidates = eligibleTargets.map((target) => ({
     id: target,
     value: target,

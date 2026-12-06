@@ -77,6 +77,8 @@
   - 可选的 `apiKeyStrategy` 默认为 `"failover"`，按配置顺序选择 Key。设为 `"session-balanced"` 会按会话 ID 的哈希把不同会话分配给健康 Key。同一个根会话优先复用同一把 Key，无会话 ID 时按配置顺序选 Key。冷却和重试规则相同。
   - `authType`：可选，控制上游认证方式。普通 provider 支持 `x-api-key`、`x-goog-api-key`、`authorization` 和 `azure-entra`。Google provider 默认 `x-goog-api-key`；Anthropic provider 默认 `x-api-key`；OpenAI 兼容和 OpenAI Responses provider 默认 `authorization`。`authorization` 会发送 `Authorization: Bearer <apiKey>`。`azure-entra` 使用 Azure Identity 的 `DefaultAzureCredential` 和 `https://cognitiveservices.azure.com/.default` scope 获取并发送 Bearer token，不需要配置 `apiKey`。Azure OpenAI v1 endpoint 可配置为 `{ "type": "openai-compatible", "baseUrl": "https://<resource-name>.openai.azure.com/openai", "authType": "azure-entra" }`。本地可先执行 `az login`，在 Azure 中可使用托管身份，也可设置标准的 `AZURE_TENANT_ID`、`AZURE_CLIENT_ID` 和 `AZURE_CLIENT_SECRET` 环境变量。`oauth2` 仅用于内置 `codex` 和 `xai` provider，分别由 `auth login --provider codex` 和 `auth login --provider xai` 自动配置。
   - `accountId`：用于内置 `codex` 和 `xai` provider，记录当前选中的账号。CLI 或桌面端切换账号时自动更新。
+  - `accountStrategy`：用于 `providers.github-copilot`、`providers.codex` 和 `providers.xai` 下保存的 OAuth 账号。默认值 `"default"` 使用手动选中的账号。登录后，可在相应 provider 配置中加入 `"accountStrategy": "session-balanced"`。网关优先按根会话 ID 分配账号，其次使用会话亲和 ID。两者都没有时，继续使用手动选中的账号。GitHub Copilot 的启动参数和环境变量令牌仍优先。
+  - 会话均衡按 provider、网关 Key ID 和会话 ID 将账号绑定存入 SQLite。重启网关或添加账号后，已有会话继续使用原账号。原账号不可用时，可重新登录该账号或开启新会话。客户端提供根会话 ID 时，用量事件会在 `root_session_id` 中记录它。
   - `pricingCurrency`：可选，显式配置 token 单价的币种，例如 `USD` 或 `CNY`。快捷 provider 默认 DashScope、DeepSeek 为 `CNY`，Codex、xAI、Kimi、OpenCode Go、OpenRouter 为 `USD`。models.dev 目录价格始终按 USD 使用。费用按币种分别汇总，不做汇率换算。
   - `models`：可选，按模型 ID 配置的映射。每个键为请求中的模型名，值支持：
     - `temperature`：可选，当请求未指定时使用的默认温度。
@@ -209,7 +211,7 @@
 
 手动修改文件后，请重启服务，或调用 `/admin/config/reload` 使配置生效。桌面端使用“保存并应用”时会自动刷新，服务停止时保存则在下次启动生效。
 
-内置 GitHub Copilot 也支持统一管理：`providers["github-copilot"]` 只需配置 `enabled`，可选 `agentsModels`，无需 URL、API Key 或协议类型。旧配置没有这一项时默认启用，继续使用已有 GitHub 登录凭据。使用 `copilot-api provider disable github-copilot` / `copilot-api provider enable github-copilot`，或在 Providers 页面切换后保存并重启网关。禁用会跳过 Copilot 初始化，从所有客户端的模型列表移除其模型并拒绝 Copilot 请求，其他启用的 provider 可继续使用。
+内置 GitHub Copilot 也支持统一管理：`providers["github-copilot"]` 支持 `enabled`、`agentsModels` 和 `accountStrategy`，沿用内置的 URL 和认证方式。旧配置没有这一项时默认启用，继续使用已有 GitHub 登录凭据。使用 `copilot-api provider disable github-copilot` / `copilot-api provider enable github-copilot`，或在 Providers 页面切换后保存并重启网关。禁用会跳过 Copilot 初始化，从所有客户端的模型列表移除其模型并拒绝 Copilot 请求，其他启用的 provider 可继续使用。
 
 
 ### Codex 多 Agent 兼容性

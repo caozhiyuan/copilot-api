@@ -69,6 +69,14 @@ export function resolveActiveSessionId(): string | undefined {
   return sessionAffinity || undefined
 }
 
+export function hashSessionCandidate(sessionId: string, candidateId: string) {
+  return createHash("sha256")
+    .update(sessionId)
+    .update("\0")
+    .update(candidateId)
+    .digest()
+}
+
 function clampRetryAfterMs(delayMs: number): number | undefined {
   if (!Number.isFinite(delayMs) || delayMs <= 0) {
     return undefined

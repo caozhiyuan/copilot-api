@@ -3,8 +3,8 @@ import os from "node:os"
 
 import { getGrokBuildVersion } from "~/lib/providers/grok-build"
 import { XAI_API_BASE_URL } from "~/lib/auth/oauth/xai"
-import { resolveProviderConfig } from "~/lib/providers/provider-resolver"
 import { readXaiCredentials } from "~/lib/auth/xai-token"
+import { resolveProviderConfig } from "~/lib/providers/provider-resolver"
 import { state } from "~/lib/state"
 import { isGitHubCopilotEnabled } from "~/lib/providers/github-copilot-provider"
 import { getCopilotUsage } from "~/services/github/get-copilot-usage"
@@ -15,7 +15,10 @@ import type {
   SubscriptionUsage,
 } from "~/lib/types/subscription-usage"
 import { CODEX_API_BASE_URL } from "~/services/codex/constants"
-import { buildCodexRequestHeaders } from "~/services/codex/create-responses"
+import {
+  buildCodexRequestHeaders,
+  type CodexAuthContext,
+} from "~/services/codex/create-responses"
 
 // Published @openai/codex stable version, checked on 2026-10-25.
 const CODEX_CLI_VERSION = "0.166.0"
@@ -24,13 +27,12 @@ const CODEX_PLAN_CACHE_TTL_MS = 5 * 60_000
 const CODEX_PLAN_RETRY_MS = 30_000
 
 interface CodexPlanCacheEntry {
-  accountId: string
   accessToken: string
   expiresAt: number
   planType: Promise<string | undefined>
 }
 
-let cachedCodexPlan: CodexPlanCacheEntry | undefined
+const cachedCodexPlans = new Map<string, CodexPlanCacheEntry>()
 
 const amount = z
   .union([
@@ -386,7 +388,7 @@ export function normalizeXaiUsage(value: unknown): SubscriptionUsage {
   }
 }
 
-function buildCodexUsageHeaders(): Headers {
+function buildCodexUsageHeaders(auth?: CodexAuthContext): Headers {
   // Match codex-login's default_client UA format and backend account scoping.
   const platform =
     process.platform === "win32" ? "Windows"
@@ -402,29 +404,33 @@ function buildCodexUsageHeaders(): Headers {
       originator: "codex_cli_rs",
       accept: "application/json",
     }),
+    auth,
   )
 }
 
-export function getCodexSubscriptionPlanType(): Promise<string | undefined> {
-  const { codexAccountId: accountId, codexAccessToken: accessToken } = state
+export function getCodexSubscriptionPlanType(
+  auth?: CodexAuthContext,
+): Promise<string | undefined> {
+  const accountId = auth?.accountId ?? state.codexAccountId
+  const accessToken = auth?.accessToken ?? state.codexAccessToken
   if (!accountId || !accessToken) return Promise.resolve(undefined)
 
-  if (
-    cachedCodexPlan?.accountId === accountId
-    && cachedCodexPlan.accessToken === accessToken
-    && cachedCodexPlan.expiresAt > Date.now()
-  ) {
-    return cachedCodexPlan.planType
+  const now = Date.now()
+  const cached = cachedCodexPlans.get(accountId)
+  if (cached?.accessToken === accessToken && cached.expiresAt > now) {
+    return cached.planType
+  }
+  for (const [id, entry] of cachedCodexPlans) {
+    if (entry.expiresAt <= now) cachedCodexPlans.delete(id)
   }
 
   const entry: CodexPlanCacheEntry = {
-    accountId,
     accessToken,
-    expiresAt: Date.now() + CODEX_PLAN_CACHE_TTL_MS,
+    expiresAt: now + CODEX_PLAN_CACHE_TTL_MS,
     planType: fetchSubscriptionUsage(
       "codex",
       CODEX_USAGE_URL,
-      buildCodexUsageHeaders(),
+      buildCodexUsageHeaders({ accountId, accessToken }),
       AbortSignal.timeout(3_000),
     ).then(
       (usage) => usage?.planType,
@@ -434,7 +440,7 @@ export function getCodexSubscriptionPlanType(): Promise<string | undefined> {
       },
     ),
   }
-  cachedCodexPlan = entry
+  cachedCodexPlans.set(accountId, entry)
   return entry.planType
 }
 
@@ -464,10 +470,14 @@ export async function getSubscriptionUsage(
       Accept: "application/json",
     })
   } else if (provider === "codex") {
-    headers = buildCodexUsageHeaders()
+    headers = buildCodexUsageHeaders(
+      config.oauthAccountId ?
+        { accountId: config.oauthAccountId, accessToken: config.apiKey }
+      : undefined,
+    )
     url = CODEX_USAGE_URL
   } else {
-    const credentials = await readXaiCredentials()
+    const credentials = await readXaiCredentials(config.oauthAccountId)
     if (!credentials) return null
     if (credentials.accessToken !== config.apiKey) {
       throw new Error("Subscription account changed during the usage query")

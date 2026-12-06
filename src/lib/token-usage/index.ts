@@ -1,5 +1,5 @@
 import { requestContext, generateTraceId } from "~/lib/http/request-context"
-import { state } from "~/lib/state"
+import { getRequestCopilotRuntime } from "~/lib/providers/github-copilot-provider"
 import { GITHUB_COPILOT_PROVIDER } from "~/lib/providers/github-copilot-provider"
 
 import { EventBus } from "../plugins/event-bus"
@@ -64,6 +64,7 @@ export interface TokenUsageEventInput extends UsageTokens {
   pricing?: TokenUsagePricingConfig | null
   pricingCurrency?: string | null
   providerName?: string | null
+  rootSessionId?: string | null
   sessionId?: string | null
   source: TokenUsageSource
   traceId?: string | null
@@ -123,7 +124,7 @@ function resolveUserId(input: TokenUsageEventInput): string {
   if (input.source === "provider") {
     return input.providerName?.trim() || ""
   }
-  return state.userName?.trim() || ""
+  return getRequestCopilotRuntime().userName?.trim() || ""
 }
 
 function resolveUpstreamCredential(
@@ -176,6 +177,12 @@ function toPersistedEvent(
     model: input.model.trim() || "unknown",
     output_tokens: normalizeToken(input.output_tokens),
     provider_name: input.providerName?.trim() || null,
+    root_session_id:
+      input.rootSessionId === null ?
+        null
+      : input.rootSessionId?.trim()
+        || requestContext.getStore()?.rootSessionId?.trim()
+        || null,
     session_id: resolveTokenUsageSessionId(
       input.sessionId,
       input.fallbackSessionId,

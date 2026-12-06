@@ -59,6 +59,15 @@ export function initializeTokenUsageDb(db: SqliteDatabase): void {
   db.exec("PRAGMA busy_timeout = 5000")
   db.exec("PRAGMA journal_mode = WAL")
   db.exec(`
+    CREATE TABLE IF NOT EXISTS oauth_session_accounts (
+      provider TEXT NOT NULL,
+      api_key_id TEXT NOT NULL,
+      session_id TEXT NOT NULL,
+      account_id TEXT NOT NULL,
+      PRIMARY KEY (provider, api_key_id, session_id)
+    )
+  `)
+  db.exec(`
     CREATE TABLE IF NOT EXISTS token_usage_events (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       created_at_ms INTEGER NOT NULL,
@@ -99,6 +108,7 @@ export function initializeTokenUsageDb(db: SqliteDatabase): void {
   ensureColumn(db, "request_id", "TEXT")
   ensureColumn(db, "upstream_request_id", "TEXT")
   ensureColumn(db, "upstream_credential", "TEXT")
+  ensureColumn(db, "root_session_id", "TEXT")
   ensureColumn(db, "first_token_ms", "REAL")
   ensureColumn(db, "duration_ms", "REAL")
   ensureColumn(db, "request_outcome", "TEXT")

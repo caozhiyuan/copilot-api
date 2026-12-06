@@ -26,6 +26,7 @@ import type {
   Tool,
 } from "~/lib/types/chat-completions"
 import { createChatCompletions } from "~/services/copilot/create-chat-completions"
+import { resolveCopilotRequestRuntime } from "~/lib/providers/copilot-runtime"
 import {
   executeWithModelTargetFailover,
   withUpstreamResponseHeaders,
@@ -92,6 +93,7 @@ async function handleCompletionForTarget(
     payload.tools = payload.tools.map(normalizeToolParameters)
   }
 
+  await resolveCopilotRequestRuntime()
   const selectedModel = findEndpointModel(payload.model)
   payload.model = selectedModel?.id ?? payload.model
 

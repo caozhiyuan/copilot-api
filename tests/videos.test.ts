@@ -347,6 +347,52 @@ describe("video routes", () => {
     expect((await getApiKeyQuotaUsage(key)).usedAmount).toBe(1.13)
   })
 
+  test("defers unavailable OAuth jobs so newer jobs can settle", async () => {
+    videoUsageSettlementDependencies.resolveProviderConfig = (
+      _name,
+      _getAzureAccessToken,
+      options,
+    ) => {
+      if (options?.oauthAccountId === "removed") {
+        return Promise.reject(new Error("Bound xAI account is unavailable"))
+      }
+      return Promise.resolve(
+        options?.oauthAccountId === "unconfigured" ? null : providerConfig,
+      )
+    }
+    const key = { id: "video-owner", key: "test-key" }
+    const accounts = [
+      "removed",
+      "removed",
+      "unconfigured",
+      "unconfigured",
+      "healthy",
+    ]
+    for (const [index, accountId] of accounts.entries()) {
+      await saveVideoUsageJob({
+        provider_name: "xai",
+        request_id: `video-${index}`,
+        api_key_id: key.id,
+        api_key_name: null,
+        oauth_account_id: accountId,
+        model: doneResult.model,
+        trace_id: "video-trace",
+        session_id: "video-session",
+      })
+    }
+
+    const { signal } = new AbortController()
+    const pollTime = Date.now() + 10_000
+    fetchMock.mockResolvedValueOnce(Response.json(doneResult))
+    await settlePendingVideoUsage(signal, pollTime)
+    expect(fetchMock).not.toHaveBeenCalled()
+
+    await settlePendingVideoUsage(signal, pollTime + 5_000)
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+    expect(getUpstreamUrl(0)).toBe("https://api.x.ai/v1/videos/video-4")
+    expect((await getApiKeyQuotaUsage(key)).usedAmount).toBe(1.13)
+  })
+
   test("aborts in-flight settlement fetches on shutdown and stops polling on 404 or unbilled done results", async () => {
     await saveVideoUsageJob({
       provider_name: "xai",

@@ -39,6 +39,7 @@ import type {
   ResponsesStream,
 } from "~/lib/types/responses"
 import { createResponses as createCopilotResponses } from "~/services/copilot/create-responses"
+import { resolveCopilotRequestRuntime } from "~/lib/providers/copilot-runtime"
 
 import type {
   AnthropicContentBlockStartEvent,
@@ -384,6 +385,7 @@ export const handleWebSearchViaResponses = async (
     model: webSearchModel,
   })
 
+  await resolveCopilotRequestRuntime()
   const selectedModel: Model | undefined = findEndpointModel(webSearchModel)
   const { vision, initiator } = getResponsesRequestOptions(responsesPayload)
   const transport =

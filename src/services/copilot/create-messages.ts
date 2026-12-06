@@ -23,7 +23,7 @@ import {
   requestContext,
   setPluginRequestActualModel,
 } from "~/lib/http/request-context"
-import { state } from "~/lib/state"
+import { resolveCopilotRequestRuntime } from "~/lib/providers/copilot-runtime"
 import { fetchUpstreamWithLifecycle } from "~/services/upstream-http"
 
 export type MessagesStream = ReturnType<typeof events>
@@ -85,7 +85,8 @@ export const createMessages = async (
     compactType?: CompactType
   },
 ): Promise<CreateMessagesReturn> => {
-  if (!state.copilotToken) throw new Error("Copilot token not found")
+  const runtime = await resolveCopilotRequestRuntime()
+  if (!runtime.copilotToken) throw new Error("Copilot token not found")
 
   const enableVision = payload.messages.some((message) => {
     if (!Array.isArray(message.content)) return false
@@ -108,7 +109,7 @@ export const createMessages = async (
   }
 
   const headers: Record<string, string> = {
-    ...copilotHeaders(state, options.requestId, enableVision),
+    ...copilotHeaders(runtime, options.requestId, enableVision),
     "x-initiator": isInitiateRequest ? "user" : "agent",
   }
 
@@ -123,7 +124,7 @@ export const createMessages = async (
   if (requestContext.getStore()?.isClaudeCode && !isOpencodeOauthApp()) {
     headers["anthropic-version"] =
       options.anthropicVersionHeader ?? "2023-06-01"
-    prepareMessageProxyHeaders(headers, state)
+    prepareMessageProxyHeaders(headers, runtime)
   }
 
   // align with vscode copilot extension anthropic-beta
@@ -141,7 +142,7 @@ export const createMessages = async (
   const transportConfig = getUpstreamTransportConfig()
   setPluginRequestActualModel(payload.model)
   const response = await fetchUpstreamWithLifecycle(
-    `${copilotBaseUrl(state)}/v1/messages`,
+    `${copilotBaseUrl(runtime)}/v1/messages`,
     {
       method: "POST",
       headers,

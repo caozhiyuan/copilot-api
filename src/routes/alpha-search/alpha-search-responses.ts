@@ -33,6 +33,7 @@ import {
 } from "~/routes/messages/web-search/backend"
 import type { ResponsesPayload, ResponsesResult } from "~/lib/types/responses"
 import { createResponses as createCopilotResponses } from "~/services/copilot/create-responses"
+import { resolveCopilotRequestRuntime } from "~/lib/providers/copilot-runtime"
 import { forwardProviderResponses } from "~/services/providers/provider-proxy"
 
 const logger = createHandlerLogger("alpha-search-responses-handler")
@@ -656,6 +657,7 @@ async function resolveRemoteModel(
     }
   }
 
+  await resolveCopilotRequestRuntime()
   const selectedModel =
     alphaSearchResponsesDependencies.findEndpointModel(model)
   if (!selectedModel?.supported_endpoints?.includes("/responses")) {

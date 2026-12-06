@@ -5,7 +5,10 @@ import {
 
 import { createTimeoutDispatcher } from "~/lib/http/timeout-dispatcher"
 import { CODEX_API_BASE_URL } from "~/services/codex/constants"
-import { buildCodexRequestHeaders } from "~/services/codex/create-responses"
+import {
+  buildCodexRequestHeaders,
+  getCodexRequestAuth,
+} from "~/services/codex/create-responses"
 
 export type CodexImagesOperation = "generations" | "edits"
 
@@ -30,7 +33,10 @@ export async function forwardCodexImages(
   request: Request,
   operation: CodexImagesOperation,
 ): Promise<Response> {
-  const headers = buildCodexRequestHeaders(request.headers)
+  const headers = buildCodexRequestHeaders(
+    request.headers,
+    await getCodexRequestAuth(),
+  )
   if (!headers.has("accept")) {
     headers.set("accept", "application/json")
   }
