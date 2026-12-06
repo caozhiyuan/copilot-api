@@ -26,6 +26,12 @@ export async function settlePendingVideoUsage(
   await Promise.all(
     jobs.map(async (job) => {
       try {
+        // Reschedule before loading credentials so unavailable accounts do not hold the batch.
+        if (
+          !(await deferVideoUsageJob(job, now + VIDEO_USAGE_RETRY_DELAY_MS))
+          || signal.aborted
+        )
+          return
         const accountId = job.oauth_account_id ?? ""
         let config = configs.get(accountId)
         if (!config) {
@@ -43,8 +49,6 @@ export async function settlePendingVideoUsage(
         }
         const providerConfig = await config
         if (!providerConfig || signal.aborted) return
-        if (!(await deferVideoUsageJob(job, now + VIDEO_USAGE_RETRY_DELAY_MS)))
-          return
         const pollSignal = AbortSignal.any([
           signal,
           AbortSignal.timeout(VIDEO_USAGE_REQUEST_TIMEOUT_MS),

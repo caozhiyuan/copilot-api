@@ -586,6 +586,36 @@ describe("subscription usage requests", () => {
     )
   })
 
+  test("caches interleaved Codex accounts and backs off failures independently", async () => {
+    const primary = {
+      accountId: "balanced-primary",
+      accessToken: "primary-token",
+    }
+    const secondary = {
+      accountId: "balanced-secondary",
+      accessToken: "secondary-token",
+    }
+    const start = Date.now()
+    setSystemTime(start)
+    const fetcher = track(spyOn(globalThis, "fetch"))
+      .mockResolvedValueOnce(Response.json({ plan_type: "plus" }))
+      .mockResolvedValueOnce(new Response(null, { status: 503 }))
+      .mockResolvedValueOnce(Response.json({ plan_type: "business" }))
+
+    const primaryPlan = getCodexSubscriptionPlanType(primary)
+    const secondaryPlan = getCodexSubscriptionPlanType(secondary)
+    expect(await primaryPlan).toBe("plus")
+    expect(await secondaryPlan).toBeUndefined()
+    expect(getCodexSubscriptionPlanType(primary)).toBe(primaryPlan)
+    expect(getCodexSubscriptionPlanType(secondary)).toBe(secondaryPlan)
+    expect(fetcher).toHaveBeenCalledTimes(2)
+
+    setSystemTime(start + 30_000)
+    expect(await getCodexSubscriptionPlanType(secondary)).toBe("business")
+    expect(getCodexSubscriptionPlanType(primary)).toBe(primaryPlan)
+    expect(fetcher).toHaveBeenCalledTimes(3)
+  })
+
   test("retries failed Fast plan lookups and expires plan changes", async () => {
     state.codexAccountId = undefined
     state.codexAccessToken = undefined

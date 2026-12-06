@@ -27,13 +27,12 @@ const CODEX_PLAN_CACHE_TTL_MS = 5 * 60_000
 const CODEX_PLAN_RETRY_MS = 30_000
 
 interface CodexPlanCacheEntry {
-  accountId: string
   accessToken: string
   expiresAt: number
   planType: Promise<string | undefined>
 }
 
-let cachedCodexPlan: CodexPlanCacheEntry | undefined
+const cachedCodexPlans = new Map<string, CodexPlanCacheEntry>()
 
 const amount = z
   .union([
@@ -416,18 +415,18 @@ export function getCodexSubscriptionPlanType(
   const accessToken = auth?.accessToken ?? state.codexAccessToken
   if (!accountId || !accessToken) return Promise.resolve(undefined)
 
-  if (
-    cachedCodexPlan?.accountId === accountId
-    && cachedCodexPlan.accessToken === accessToken
-    && cachedCodexPlan.expiresAt > Date.now()
-  ) {
-    return cachedCodexPlan.planType
+  const now = Date.now()
+  const cached = cachedCodexPlans.get(accountId)
+  if (cached?.accessToken === accessToken && cached.expiresAt > now) {
+    return cached.planType
+  }
+  for (const [id, entry] of cachedCodexPlans) {
+    if (entry.expiresAt <= now) cachedCodexPlans.delete(id)
   }
 
   const entry: CodexPlanCacheEntry = {
-    accountId,
     accessToken,
-    expiresAt: Date.now() + CODEX_PLAN_CACHE_TTL_MS,
+    expiresAt: now + CODEX_PLAN_CACHE_TTL_MS,
     planType: fetchSubscriptionUsage(
       "codex",
       CODEX_USAGE_URL,
@@ -441,7 +440,7 @@ export function getCodexSubscriptionPlanType(
       },
     ),
   }
-  cachedCodexPlan = entry
+  cachedCodexPlans.set(accountId, entry)
   return entry.planType
 }
 
