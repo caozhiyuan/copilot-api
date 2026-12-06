@@ -7,6 +7,7 @@ import { getDefaultImageModel } from "~/lib/catalog/image-models"
 import { createHandlerLogger } from "~/lib/logger"
 import { parseProviderModelAlias } from "~/lib/catalog/provider-model"
 import { resolveProviderConfig } from "~/lib/providers/provider-resolver"
+import { setRequestUpstreamQuotaTarget } from "~/lib/providers/upstream-quota-cooldown"
 import {
   forwardCopilotImagesWithLogging,
   forwardProviderImagesWithLogging,
@@ -29,12 +30,14 @@ async function handleProviderImages(
   const provider = c.req.param("provider") ?? ""
 
   try {
-    const providerConfig =
+    const initialProviderConfig =
       provider === GITHUB_COPILOT_PROVIDER ? null : (
-        await resolveProviderConfig(provider)
+        await resolveProviderConfig(provider, undefined, {
+          skipOAuthSession: true,
+        })
       )
-    if (!providerConfig && provider !== GITHUB_COPILOT_PROVIDER) {
-      return c.json(
+    const providerNotFound = () =>
+      c.json(
         {
           error: {
             message: `Provider '${provider}' not found or disabled`,
@@ -43,7 +46,15 @@ async function handleProviderImages(
         },
         404,
       )
+
+    if (!initialProviderConfig && provider !== GITHUB_COPILOT_PROVIDER) {
+      return providerNotFound()
     }
+
+    const isOAuthProvider =
+      initialProviderConfig !== null
+      && (initialProviderConfig.name === "codex"
+        || initialProviderConfig.authType === "oauth2")
 
     const forward = async (
       request: Request,
@@ -51,13 +62,19 @@ async function handleProviderImages(
       multipartForm?: FormData,
     ) => {
       const context = { logger, provider, model, multipartForm }
-      if (!providerConfig) {
+      if (model !== undefined) setRequestUpstreamQuotaTarget(model)
+      if (!initialProviderConfig) {
         return await forwardCopilotImagesWithLogging(
           request,
           operation,
           context,
         )
       }
+      const providerConfig =
+        isOAuthProvider ?
+          await resolveProviderConfig(provider)
+        : initialProviderConfig
+      if (!providerConfig) return providerNotFound()
       return await forwardProviderImagesWithLogging(
         providerConfig,
         request,
@@ -66,7 +83,7 @@ async function handleProviderImages(
       )
     }
 
-    const target = providerConfig?.name ?? provider
+    const target = initialProviderConfig?.name ?? provider
     const defaultModel = getDefaultImageModel(target)
     const isMultipartEdit =
       operation === "edits"

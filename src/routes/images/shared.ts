@@ -76,6 +76,7 @@ export async function routeImagesRequest(
       parsed.originalRequest
     : await parsed.createRequest(alias.model, alias.provider)
 
+  setRequestUpstreamQuotaTarget(alias.model)
   if (alias.provider === GITHUB_COPILOT_PROVIDER) {
     return await forwardCopilotImagesWithLogging(request, operation, {
       logger,
@@ -84,7 +85,6 @@ export async function routeImagesRequest(
     })
   }
 
-  setRequestUpstreamQuotaTarget(alias.model)
   const providerConfig = await imageRouteDependencies.resolveProviderConfig(
     alias.provider,
   )

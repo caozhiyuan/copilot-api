@@ -121,7 +121,9 @@ async function getProviderCodexCandidates(
   if (provider === "codex") return []
 
   try {
-    const providerConfig = await resolveProviderConfig(provider)
+    const providerConfig = await resolveProviderConfig(provider, undefined, {
+      skipOAuthSession: true,
+    })
     if (!providerConfig || providerConfig.name === "codex") return []
 
     const providerModels = await getProviderModelRecords(

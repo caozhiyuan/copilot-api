@@ -513,9 +513,11 @@ export async function forwardProviderImages(
     request.url,
     `/v1/images/${operation}`,
   )
-  return await executeWithProviderKeyFailover(
+  let attempted = false
+  const response = await executeWithProviderKeyFailover(
     providerConfig,
     async (selectedProvider) => {
+      attempted = true
       const headers = buildProviderUpstreamHeaders(
         selectedProvider,
         request.headers,
@@ -551,4 +553,6 @@ export async function forwardProviderImages(
     },
     { maxAttempts: 1, clientSignal: request.signal },
   )
+  if (!attempted) await request.body?.cancel().catch(() => {})
+  return response
 }

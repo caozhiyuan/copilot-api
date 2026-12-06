@@ -3,6 +3,7 @@ import { Hono } from "hono"
 import { forwardError } from "~/lib/http/error"
 import { createHandlerLogger, debugJsonAsync } from "~/lib/logger"
 import { resolveProviderConfig } from "~/lib/providers/provider-resolver"
+import { setRequestUpstreamQuotaTarget } from "~/lib/providers/upstream-quota-cooldown"
 import { handleAlphaSearchRequest } from "~/routes/alpha-search/route"
 import {
   createProviderProxyResponse,
@@ -20,10 +21,31 @@ export const providerAlphaSearchRouteDependencies = {
   resolveProviderConfig,
 }
 
+async function readAlphaSearchModel(
+  request: Request,
+): Promise<string | undefined> {
+  try {
+    const body: unknown = await request.clone().json()
+    if (
+      typeof body === "object"
+      && body !== null
+      && "model" in body
+      && typeof body.model === "string"
+    ) {
+      return body.model
+    }
+  } catch {
+    // Let downstream validation return the normal 400 error.
+  }
+  return undefined
+}
+
 providerAlphaSearchRoutes.post("/", async (c) => {
   const provider = c.req.param("provider") ?? ""
 
   try {
+    const model = await readAlphaSearchModel(c.req.raw)
+    if (model) setRequestUpstreamQuotaTarget(model)
     const providerConfig =
       await providerAlphaSearchRouteDependencies.resolveProviderConfig(provider)
     if (!providerConfig) {

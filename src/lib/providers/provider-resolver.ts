@@ -94,7 +94,7 @@ function toCodexRefreshHttpError(error: unknown): HTTPError | null {
 export async function resolveProviderConfig(
   providerName: string,
   getAzureAccessToken: () => Promise<string> = getDefaultAzureAccessToken,
-  options?: { oauthAccountId?: string },
+  options?: { oauthAccountId?: string; skipOAuthSession?: boolean },
 ): Promise<ResolvedProviderConfig | null> {
   const normalizedProviderName = providerName.trim()
   if (!normalizedProviderName) {
@@ -109,7 +109,10 @@ export async function resolveProviderConfig(
 
     let credentials: Awaited<ReturnType<typeof getCodexSessionCredentials>>
     try {
-      credentials = await getCodexSessionCredentials()
+      credentials =
+        options?.skipOAuthSession ? undefined : (
+          await getCodexSessionCredentials()
+        )
       if (!credentials) await setupCodexToken()
     } catch (error) {
       if (isMissingCodexCredentialsError(error)) {
@@ -135,7 +138,9 @@ export async function resolveProviderConfig(
 
   const providerConfig = getProviderConfig(normalizedProviderName)
   if (providerConfig?.name === "xai" && providerConfig.authType === "oauth2") {
-    const accountId = options?.oauthAccountId ?? (await getXaiSessionAccount())
+    const accountId =
+      options?.oauthAccountId
+      ?? (options?.skipOAuthSession ? undefined : await getXaiSessionAccount())
     const auth = await getXaiAuthContext(accountId)
     if (accountId && !auth) throw unavailableOAuthSessionAccount("xai")
     return auth ?

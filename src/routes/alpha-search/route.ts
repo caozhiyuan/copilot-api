@@ -16,6 +16,10 @@ import { findEndpointModel } from "~/lib/catalog/models"
 import { resolveCopilotRequestRuntime } from "~/lib/providers/copilot-runtime"
 import { parseProviderModelAlias } from "~/lib/catalog/provider-model"
 import { resolveProviderConfig } from "~/lib/providers/provider-resolver"
+import {
+  isQuotaCooldownError,
+  setRequestUpstreamQuotaTarget,
+} from "~/lib/providers/upstream-quota-cooldown"
 import type {
   AlphaSearchRequest,
   AlphaSearchResponse,
@@ -94,6 +98,7 @@ async function handleCodexRequest(
   model: string,
   resolvedProviderConfig?: ResolvedProviderConfig,
 ): Promise<Response> {
+  setRequestUpstreamQuotaTarget(model)
   const codexProviderConfig =
     resolvedProviderConfig
     ?? (await alphaSearchRouteDependencies.resolveProviderConfig("codex"))
@@ -189,12 +194,18 @@ export async function handleAlphaSearchRequest(
   }
 
   if (alphaSearchRouteDependencies.isAlphaSearchCodexPriorityEnabled()) {
-    const codexProviderConfig =
-      await alphaSearchRouteDependencies.resolveProviderConfig("codex")
+    const codexModel =
+      payload.model.startsWith("gpt") ? payload.model : "gpt-6-luna"
+    setRequestUpstreamQuotaTarget(codexModel)
+    let codexProviderConfig: ResolvedProviderConfig | null = null
+    try {
+      codexProviderConfig =
+        await alphaSearchRouteDependencies.resolveProviderConfig("codex")
+    } catch (error) {
+      if (!isQuotaCooldownError(error)) throw error
+    }
     if (codexProviderConfig) {
-      if (!payload.model.startsWith("gpt")) {
-        payload.model = "gpt-6-luna"
-      }
+      payload.model = codexModel
       return await forwardCodexAlphaSearchRequest(
         createAlphaSearchRequest(c.req.raw, payload),
         payload.model,
@@ -241,6 +252,7 @@ export async function handleAlphaSearchRequest(
     messagesBackedModel ? payload.model : requestedModel
 
   if (providerModelAlias) {
+    setRequestUpstreamQuotaTarget(payload.model)
     const providerConfig =
       await alphaSearchRouteDependencies.resolveProviderConfig(
         providerModelAlias.provider,
@@ -296,6 +308,8 @@ async function isMessagesBackedModel(model: string): Promise<boolean> {
     const providerConfig =
       await alphaSearchRouteDependencies.resolveProviderConfig(
         providerAlias.provider,
+        undefined,
+        { skipOAuthSession: true },
       )
     if (!providerConfig) return false
     if (supportsNativeDeepSeekAlphaSearch(providerConfig)) return false
@@ -311,6 +325,7 @@ async function isMessagesBackedModel(model: string): Promise<boolean> {
     )
   }
 
+  setRequestUpstreamQuotaTarget(model)
   await resolveCopilotRequestRuntime()
   const endpoints =
     alphaSearchRouteDependencies.findEndpointModel(model)?.supported_endpoints
@@ -329,6 +344,8 @@ async function isNativeSearchModel(model: string): Promise<boolean> {
     const providerConfig =
       await alphaSearchRouteDependencies.resolveProviderConfig(
         providerAlias.provider,
+        undefined,
+        { skipOAuthSession: true },
       )
     return (
       providerConfig !== null
@@ -340,6 +357,7 @@ async function isNativeSearchModel(model: string): Promise<boolean> {
     )
   }
 
+  setRequestUpstreamQuotaTarget(model)
   await resolveCopilotRequestRuntime()
   const endpoints =
     alphaSearchRouteDependencies.findEndpointModel(model)?.supported_endpoints

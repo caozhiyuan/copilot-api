@@ -29,13 +29,14 @@ export function getRequestOAuthSessionAccount(provider: OAuthProvider) {
   return request && requestAccounts.get(request)?.get(provider)
 }
 
-export function getXaiSessionAccount() {
+export function getXaiSessionAccount(options?: { persist?: boolean }) {
   return resolveOAuthSessionAccount(
     "xai",
     async () =>
       (await readXaiCredentialStore())?.accounts.map(
         ({ accountId }) => accountId,
       ) ?? [],
+    options,
   )
 }
 
@@ -53,6 +54,7 @@ export function unavailableOAuthSessionAccount(provider: OAuthProvider) {
 export async function resolveOAuthSessionAccount(
   provider: OAuthProvider,
   listAccountIds: () => Promise<Array<string>>,
+  options?: { persist?: boolean },
 ): Promise<string | undefined> {
   const request = requestContext.getStore()
   if (!request) return
@@ -75,6 +77,7 @@ export async function resolveOAuthSessionAccount(
     return
   }
 
+  const persist = options?.persist !== false
   const target = getRequestUpstreamQuotaTarget()
   const pending = (async () => {
     const ids = await listAccountIds()
@@ -90,10 +93,12 @@ export async function resolveOAuthSessionAccount(
       ranked,
       target,
       Date.now(),
+      persist,
     )
     if (retryAt !== undefined) throw quotaCooldownError(retryAt)
     return accountId
   })()
+  if (!persist) return await pending
   if (accounts) accounts.set(provider, pending)
   else requestAccounts.set(request, new Map([[provider, pending]]))
   try {

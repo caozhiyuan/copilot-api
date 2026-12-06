@@ -12,7 +12,10 @@ import { HTTPError } from "~/lib/http/error"
 import { recordResponsesFirstToken } from "~/lib/http/first-token"
 import { createHandlerLogger, debugJson } from "~/lib/logger"
 import { resolveProviderConfig } from "~/lib/providers/provider-resolver"
-import { setRequestUpstreamQuotaTarget } from "~/lib/providers/upstream-quota-cooldown"
+import {
+  observeProviderResponsesQuota,
+  setRequestUpstreamQuotaTarget,
+} from "~/lib/providers/upstream-quota-cooldown"
 import { requestContext } from "~/lib/http/request-context"
 import {
   readResponsesStreamEvent,
@@ -473,4 +476,9 @@ const getResponsesStreamEventUsage = (
 }
 
 const getResponsesEvents = (response: Response): ResponsesStream =>
-  createResponsesSafeStream(createResponsesHttpEventStream(response))
+  createResponsesSafeStream(
+    observeProviderResponsesQuota(
+      createResponsesHttpEventStream(response),
+      response,
+    ),
+  )

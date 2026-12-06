@@ -141,11 +141,44 @@ export function quotaCooldownResponse(retryAt: number): Response {
   )
 }
 
+const responseQuotaCredentials = new WeakMap<
+  Response,
+  UpstreamQuotaCredential
+>()
+
+export function attachResponseQuotaCredential(
+  response: Response,
+  credential: UpstreamQuotaCredential,
+): void {
+  responseQuotaCredentials.set(response, credential)
+}
+
+export function observeProviderResponsesQuota<T extends ResponsesStreamChunk>(
+  source: AsyncGenerator<T, void, unknown>,
+  response: Response,
+): AsyncGenerator<T, void, unknown> {
+  const credential = responseQuotaCredentials.get(response)
+  return credential ? observeResponsesQuota(source, credential) : source
+}
+
+export class UpstreamQuotaCooldownError extends HTTPError {
+  readonly retryAt: number
+
+  constructor(retryAt: number) {
+    super("Upstream quota is exhausted", quotaCooldownResponse(retryAt))
+    this.name = "UpstreamQuotaCooldownError"
+    this.retryAt = retryAt
+  }
+}
+
 export function quotaCooldownError(retryAt: number): HTTPError {
-  return new HTTPError(
-    "Upstream quota is exhausted",
-    quotaCooldownResponse(retryAt),
-  )
+  return new UpstreamQuotaCooldownError(retryAt)
+}
+
+export function isQuotaCooldownError(
+  error: unknown,
+): error is UpstreamQuotaCooldownError {
+  return error instanceof UpstreamQuotaCooldownError
 }
 
 function positiveSeconds(value: unknown): number | undefined {
@@ -281,10 +314,10 @@ function readErrorEvent(
   }
 }
 
-export function observeResponsesQuota(
-  source: AsyncIterable<ResponsesStreamChunk>,
+export function observeResponsesQuota<T extends ResponsesStreamChunk>(
+  source: AsyncIterable<T>,
   credential: UpstreamQuotaCredential,
-): AsyncGenerator<ResponsesStreamChunk, void, unknown> {
+): AsyncGenerator<T, void, unknown> {
   return (async function* () {
     try {
       for await (const chunk of source) {

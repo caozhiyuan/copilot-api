@@ -12,10 +12,12 @@ import {
 } from "~/lib/providers/upstream-cooldown"
 import {
   observeHttpQuota,
+  observeProviderResponsesQuota,
   observeResponsesQuota,
   readQuotaCooldowns,
 } from "~/lib/providers/upstream-quota-cooldown"
 import { closeUsageStore } from "~/lib/token-usage/runtime"
+import { forwardProviderImages } from "~/services/providers/provider-proxy"
 import { createResponsesHttpEventStream } from "~/services/responses-http"
 import {
   executeWithProviderKeyFailover,
@@ -219,4 +221,79 @@ test("keeps generic throttles out of quota cooldown and respects Retry-After for
   expect(await quota.json()).toMatchObject({
     error: { code: "billing_hard_limit_reached" },
   })
+})
+
+test("cancels unread image request bodies when every upstream API key is in quota cooldown", async () => {
+  for (const apiKey of provider.apiKeys ?? []) {
+    await observeHttpQuota(
+      {
+        provider: provider.name,
+        credentialId: getCredentialSlotId(apiKey),
+      },
+      Response.json(
+        { error: { code: "insufficient_quota", resets_in_seconds: 600 } },
+        { status: 429 },
+      ),
+    )
+  }
+
+  let canceled = false
+  const body = new ReadableStream<Uint8Array>({
+    start(controller) {
+      controller.enqueue(new TextEncoder().encode('{"prompt":"cat"}'))
+    },
+    cancel() {
+      canceled = true
+    },
+  })
+  const request = new Request("http://localhost/v1/images/generations", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body,
+    duplex: "half",
+  } as RequestInit)
+
+  const response = await forwardProviderImages(provider, request, "generations")
+  expect(response.status).toBe(429)
+  expect(Number(response.headers.get("Retry-After"))).toBeGreaterThan(590)
+  expect(canceled).toBe(true)
+})
+
+test("records quota cooldowns from non-Codex Responses SSE error events via provider failover", async () => {
+  const model = "gpt-responses-fixture"
+  const event = {
+    type: "error",
+    status_code: 429,
+    error: {
+      type: "usage_limit_reached",
+      param: "model",
+      resets_in_seconds: 900,
+    },
+  }
+  const upstreamResponse = await executeWithProviderKeyFailover(
+    provider,
+    () =>
+      Promise.resolve(
+        new Response(`event: error\ndata: ${JSON.stringify(event)}\n\n`, {
+          status: 200,
+          headers: { "content-type": "text/event-stream" },
+        }),
+      ),
+    { quotaTarget: { model } },
+  )
+
+  const chunks = await Array.fromAsync(
+    observeProviderResponsesQuota(
+      createResponsesHttpEventStream(upstreamResponse),
+      upstreamResponse,
+    ),
+  )
+  expect(chunks).toHaveLength(1)
+  const cooling = await readQuotaCooldowns(provider.name, { model })
+  expect(cooling.get(getCredentialSlotId(provider.apiKey))).toBeGreaterThan(
+    Date.now() + 890_000,
+  )
+  expect(
+    await readQuotaCooldowns(provider.name, { model: "other-model" }),
+  ).toHaveProperty("size", 0)
 })

@@ -38,6 +38,7 @@ export const usageDatabaseOperations: UsageDatabaseOperations = {
     preferredAccountIds,
     target,
     now,
+    persist = true,
   ) => {
     const db = await getUsageDb()
     const select =
@@ -69,7 +70,7 @@ export const usageDatabaseOperations: UsageDatabaseOperations = {
         ),
       }
     }
-    if (!select || !sessionId) return { accountId: preferred }
+    if (!persist || !select || !sessionId) return { accountId: preferred }
     db.prepare(
       `
       INSERT INTO oauth_session_accounts (provider, api_key_id, session_id, account_id)

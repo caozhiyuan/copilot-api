@@ -25,6 +25,7 @@ export interface UsageDatabaseOperations {
     preferredAccountIds: Array<string>,
     target: UpstreamQuotaTarget,
     now: number,
+    persist?: boolean,
   ) => Promise<{ accountId?: string; retryAt?: number }>
   readUpstreamQuotaCooldowns: (
     provider: string,

@@ -64,17 +64,23 @@ export async function observeCopilotHttpQuota(
   if (credential) await observeHttpQuota(credential, response)
 }
 
-export async function getCopilotSessionAccount(): Promise<string | undefined> {
+export async function getCopilotSessionAccount(options?: {
+  persist?: boolean
+}): Promise<string | undefined> {
   if (!state.githubToken || state.githubTokenSource !== "file") return
-  return await resolveOAuthSessionAccount("github-copilot", async () => {
-    const accountIds = (await getCopilotAccounts()).map(
-      ({ accountId }) => accountId,
-    )
-    for (const cachedId of accountRuntimes.keys()) {
-      if (!accountIds.includes(cachedId)) accountRuntimes.delete(cachedId)
-    }
-    return accountIds
-  })
+  return await resolveOAuthSessionAccount(
+    "github-copilot",
+    async () => {
+      const accountIds = (await getCopilotAccounts()).map(
+        ({ accountId }) => accountId,
+      )
+      for (const cachedId of accountRuntimes.keys()) {
+        if (!accountIds.includes(cachedId)) accountRuntimes.delete(cachedId)
+      }
+      return accountIds
+    },
+    options,
+  )
 }
 
 export async function resolveCopilotRequestRuntime(): Promise<State> {

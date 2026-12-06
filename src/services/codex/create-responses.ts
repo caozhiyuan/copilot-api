@@ -163,7 +163,7 @@ const applyOpencodeCodexHeaders = (headers: Headers): void => {
   }
 }
 
-const requireCodexAuthContext = (): CodexAuthContext => {
+export const requireCodexAuthContext = (): CodexAuthContext => {
   const { codexAccessToken: accessToken, codexAccountId: accountId } = state
 
   if (!accessToken) {

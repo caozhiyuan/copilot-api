@@ -36,6 +36,7 @@ import {
   type UpstreamCooldownTracker,
 } from "~/lib/providers/upstream-cooldown"
 import {
+  attachResponseQuotaCredential,
   getRequestUpstreamQuotaTarget,
   managedOAuthQuotaCredential,
   observeHttpQuota,
@@ -314,8 +315,7 @@ function getProviderApiKeyCandidates(
   }))
 }
 
-function orderUpstreamCandidates(
-  scope: string,
+function rankUpstreamCandidates(
   candidates: Array<FailoverCandidate<string>>,
   strategy: ProviderApiKeyStrategy | undefined,
   options: Pick<FailoverOptions, "sessionId" | "tracker">,
@@ -350,6 +350,20 @@ function orderUpstreamCandidates(
         .map(({ candidate }) => candidate)
     : candidates
 
+  return { tracker, sessionId, ranked }
+}
+
+function orderUpstreamCandidates(
+  scope: string,
+  candidates: Array<FailoverCandidate<string>>,
+  strategy: ProviderApiKeyStrategy | undefined,
+  options: Pick<FailoverOptions, "sessionId" | "tracker">,
+) {
+  const { tracker, sessionId, ranked } = rankUpstreamCandidates(
+    candidates,
+    strategy,
+    options,
+  )
   return {
     tracker,
     sessionId,
@@ -395,7 +409,10 @@ export async function executeWithProviderKeyFailover(
     const response = await execute(providerConfig)
     const { name, oauthAccountId } = providerConfig
     const credential = managedOAuthQuotaCredential(name, oauthAccountId, target)
-    if (credential) await observeHttpQuota(credential, response)
+    if (credential) {
+      attachResponseQuotaCredential(response, credential)
+      await observeHttpQuota(credential, response)
+    }
     return response
   }
 
@@ -436,6 +453,7 @@ export async function executeWithProviderKeyFailover(
     try {
       const response = await execute(attemptConfig)
       if (response.ok) {
+        attachResponseQuotaCredential(response, credential)
         tracker.recordSuccess(scope, candidate.id, sessionId)
         return response
       }
@@ -561,7 +579,22 @@ export async function executeWithModelTargetFailover(
   }
 
   const eligibleTargets = filterModelTargetsForApiKey(targets)
-  const resolved = eligibleTargets.map(resolveTargetProviderModel)
+  const candidates = eligibleTargets.map((target) => ({
+    id: target,
+    value: target,
+  }))
+  const strategy =
+    getConfig().modelMappingStrategies?.[
+      options.mappingSource ?? requestedModel
+    ]
+  const { tracker, sessionId, ranked } = rankUpstreamCandidates(
+    candidates,
+    strategy,
+    options,
+  )
+  const resolved = ranked.map((candidate) =>
+    resolveTargetProviderModel(candidate.value),
+  )
   const copilotTarget = resolved.find(
     ({ provider }) => provider === GITHUB_COPILOT_PROVIDER,
   )
@@ -574,20 +607,21 @@ export async function executeWithModelTargetFailover(
       && provider.name === "xai"
       && provider.authType === "oauth2",
   )
-  // Resolve identity before ordering. Credential loading stays with the target
-  // attempt so a failed account lookup cannot preempt another provider.
-  const resolveAccount = (
+  // Peek identity before ordering without persisting a session binding or
+  // caching across targets. Credential loading and binding stay with the
+  // attempted target so each model uses its own quota scope.
+  const peekAccount = (
     target: { model: string } | undefined,
-    load: () => Promise<string | undefined>,
+    load: (options?: { persist?: boolean }) => Promise<string | undefined>,
   ) => {
     if (!target) return
     setRequestUpstreamQuotaTarget(target.model, serviceTier)
-    return load().catch(() => undefined)
+    return load({ persist: false }).catch(() => undefined)
   }
   const [copilotAccount, codexAccount, xaiAccount] = await Promise.all([
-    resolveAccount(copilotTarget, getCopilotSessionAccount),
-    resolveAccount(codexTarget, getCodexSessionAccount),
-    resolveAccount(xaiTarget, getXaiSessionAccount),
+    peekAccount(copilotTarget, getCopilotSessionAccount),
+    peekAccount(codexTarget, getCodexSessionAccount),
+    peekAccount(xaiTarget, getXaiSessionAccount),
   ])
   const { githubToken } = state
   const copilotScope =
@@ -600,20 +634,7 @@ export async function executeWithModelTargetFailover(
     : ""
   // The route prefix also lets mapping edits clear all of its account scopes.
   const scope = `route:${requestedModel}${copilotScope}${oauthScope}`
-  const candidates = eligibleTargets.map((target) => ({
-    id: target,
-    value: target,
-  }))
-  const strategy =
-    getConfig().modelMappingStrategies?.[
-      options.mappingSource ?? requestedModel
-    ]
-  const { tracker, sessionId, ordered } = orderUpstreamCandidates(
-    scope,
-    candidates,
-    strategy,
-    options,
-  )
+  const ordered = tracker.orderCandidates(scope, ranked, sessionId)
   const maxAttempts = Math.min(
     ordered.length,
     Math.max(1, options.maxAttempts ?? DEFAULT_MAX_FAILOVER_ATTEMPTS),

@@ -12,7 +12,10 @@ import { GITHUB_COPILOT_PROVIDER } from "~/lib/providers/github-copilot-provider
 import { getProviderModelPdfSupport } from "~/lib/catalog/model-pdf-support"
 import { createFallbackModel } from "~/lib/catalog/provider-model"
 import { fromClaudeDiscoveryModelId } from "~/lib/catalog/claude-models"
-import { resolveConfiguredProviderModelAlias } from "~/lib/providers/provider-resolver"
+import {
+  resolveConfiguredProviderModelAlias,
+  resolveProviderConfig,
+} from "~/lib/providers/provider-resolver"
 import { getTokenCount } from "~/lib/catalog/tokenizer"
 import { handleProviderCountTokensForProvider } from "~/routes/provider/messages/count-tokens-handler"
 import { type Model } from "~/lib/types/models"
@@ -101,6 +104,8 @@ export async function handleCountTokens(c: Context) {
 
   const providerModelAlias = await resolveConfiguredProviderModelAlias(
     anthropicPayload.model,
+    (provider) =>
+      resolveProviderConfig(provider, undefined, { skipOAuthSession: true }),
   )
   if (providerModelAlias) {
     anthropicPayload.model = providerModelAlias.model
