@@ -164,6 +164,7 @@ function usageEventFromRow(row: SqliteRow): TokenUsageEventRecord {
     output_tokens: numberFromRow(row, "output_tokens"),
     provider_name: nullableStringFromRow(row, "provider_name"),
     session_id: stringFromRow(row, "session_id"),
+    root_session_id: nullableStringFromRow(row, "root_session_id"),
     source: stringFromRow(row, "source") as TokenUsageSource,
     total_nano_aiu: nullableNumberFromRow(row, "total_nano_aiu"),
     total_tokens: numberFromRow(row, "total_tokens"),
@@ -661,6 +662,7 @@ export async function queryTokenUsageEventsPage(
       created_at_ms,
       created_at_utc,
       trace_id,
+      root_session_id,
       session_id,
       user_id,
       ${input.includeUpstreamCredentials === false ? "" : "upstream_credential,"}

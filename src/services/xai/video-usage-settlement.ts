@@ -21,13 +21,28 @@ export async function settlePendingVideoUsage(
 ): Promise<void> {
   const jobs = await getDueVideoUsageJobs("xai", now, VIDEO_USAGE_BATCH_SIZE)
   if (!jobs.length || signal.aborted) return
-  const providerConfig =
-    await videoUsageSettlementDependencies.resolveProviderConfig("xai")
-  if (!providerConfig || signal.aborted) return
+  const configs = new Map<string, ReturnType<typeof resolveProviderConfig>>()
 
   await Promise.all(
     jobs.map(async (job) => {
       try {
+        const accountId = job.oauth_account_id ?? ""
+        let config = configs.get(accountId)
+        if (!config) {
+          config =
+            accountId ?
+              videoUsageSettlementDependencies.resolveProviderConfig(
+                "xai",
+                undefined,
+                {
+                  oauthAccountId: accountId,
+                },
+              )
+            : videoUsageSettlementDependencies.resolveProviderConfig("xai")
+          configs.set(accountId, config)
+        }
+        const providerConfig = await config
+        if (!providerConfig || signal.aborted) return
         if (!(await deferVideoUsageJob(job, now + VIDEO_USAGE_RETRY_DELAY_MS)))
           return
         const pollSignal = AbortSignal.any([

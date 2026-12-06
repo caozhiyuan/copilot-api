@@ -79,24 +79,10 @@ async function handleVideos(
       operation === "generations" ?
         await parseGenerationRequest(c.req.raw)
       : { operation: "result", requestId: c.req.param("request_id") ?? "" }
-    const providerConfig =
-      await videoRouteDependencies.resolveProviderConfig("xai")
-    if (!providerConfig) {
-      return c.json(
-        {
-          error: {
-            message: "Provider 'xai' not found or disabled",
-            type: "invalid_request_error",
-          },
-        },
-        404,
-      )
-    }
-
     const key = requestContext.getStore()?.apiKey
     const job =
       videoRequest.operation === "result" ?
-        await getVideoUsageJob(providerConfig.name, videoRequest.requestId)
+        await getVideoUsageJob("xai", videoRequest.requestId)
       : undefined
     if (key && videoRequest.operation === "result") {
       if (job?.api_key_id ? job.api_key_id !== key.id : key.quota)
@@ -109,6 +95,23 @@ async function handleVideos(
           },
           403,
         )
+    }
+    const providerConfig =
+      job?.oauth_account_id ?
+        await videoRouteDependencies.resolveProviderConfig("xai", undefined, {
+          oauthAccountId: job.oauth_account_id,
+        })
+      : await videoRouteDependencies.resolveProviderConfig("xai")
+    if (!providerConfig) {
+      return c.json(
+        {
+          error: {
+            message: "Provider 'xai' not found or disabled",
+            type: "invalid_request_error",
+          },
+        },
+        404,
+      )
     }
     setPluginRequestActualModel(
       SUPPORTED_VIDEO_MODEL,

@@ -27,6 +27,7 @@ import {
   type ResponsesStreamChunk,
 } from "~/lib/http/responses-stream-event"
 import { FULL_MODEL_CATALOG_HEADER } from "~/lib/http/internal-headers"
+import { getCodexSessionCredentials } from "~/lib/auth/codex-session-auth"
 import { state } from "~/lib/state"
 import {
   createWebSocketUrl,
@@ -66,7 +67,7 @@ type CodexResponsesWebSocketPayload = ResponsesPayload & {
 type CodexResponsesWebSocketRequest =
   PooledWebSocketRequest<CodexResponsesWebSocketPayload>
 
-interface CodexAuthContext {
+export interface CodexAuthContext {
   accessToken: string
   accountId: string
 }
@@ -167,6 +168,10 @@ const requireCodexAuthContext = (): CodexAuthContext => {
   }
 
   return { accessToken, accountId }
+}
+
+export async function getCodexRequestAuth(): Promise<CodexAuthContext> {
+  return (await getCodexSessionCredentials()) ?? requireCodexAuthContext()
 }
 
 export function resolveCodexResponsesUrl(
@@ -397,6 +402,7 @@ export async function forwardCodexResponses(
   requestHeaders: Headers,
   baseUrl: string = CODEX_API_BASE_URL,
   options: {
+    auth?: CodexAuthContext
     clientSignal?: AbortSignal
     onResponseHeaders?: (headers: Headers) => void
     transport?: ResponsesTransport
@@ -405,7 +411,10 @@ export async function forwardCodexResponses(
   consola.log(`<-- model: ${payload.model}`)
   options.clientSignal?.throwIfAborted()
   setPluginRequestActualModel(payload.model, "codex")
-  const forwarding = { ...options, auth: requireCodexAuthContext() }
+  const forwarding = {
+    ...options,
+    auth: options.auth ?? (await getCodexRequestAuth()),
+  }
   const transport = resolveCodexResponsesTransport(options.transport)
 
   if (payload.stream && transport === "websocket") {

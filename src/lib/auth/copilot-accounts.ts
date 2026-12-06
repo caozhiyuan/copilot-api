@@ -293,6 +293,12 @@ export async function readCopilotAccount(
   return findAccount(await readAccounts(), selector)
 }
 
+export async function readCopilotAccountById(accountId: string) {
+  return (await readAccounts()).accounts.find(
+    (account) => account.accountId === accountId,
+  )
+}
+
 export async function selectCopilotAccount(
   selector: string,
   expectedToken?: string,

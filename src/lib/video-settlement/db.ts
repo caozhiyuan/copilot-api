@@ -11,23 +11,25 @@ export function initializeVideoUsageJobs(db: SqliteDatabase): void {
       api_key_id TEXT NOT NULL,
       api_key_name TEXT,
       upstream_credential TEXT,
+      oauth_account_id TEXT,
       model TEXT NOT NULL,
       trace_id TEXT NOT NULL,
+      root_session_id TEXT,
       session_id TEXT NOT NULL,
       settled INTEGER NOT NULL DEFAULT 0,
       next_poll_at_ms INTEGER,
       PRIMARY KEY (provider_name, request_id)
     )
   `)
-  if (
-    !db
-      .prepare("PRAGMA table_info(api_key_video_jobs)")
-      .all()
-      .some((column) => column.name === "upstream_credential")
-  ) {
-    db.exec(
-      "ALTER TABLE api_key_video_jobs ADD COLUMN upstream_credential TEXT",
-    )
+  const columns = db.prepare("PRAGMA table_info(api_key_video_jobs)").all()
+  for (const name of [
+    "upstream_credential",
+    "oauth_account_id",
+    "root_session_id",
+  ]) {
+    if (!columns.some((column) => column.name === name)) {
+      db.exec(`ALTER TABLE api_key_video_jobs ADD COLUMN ${name} TEXT`)
+    }
   }
   db.exec(`
     CREATE INDEX IF NOT EXISTS idx_api_key_video_jobs_due
@@ -82,8 +84,8 @@ export function writeVideoUsageJobRow(
     `
     INSERT INTO api_key_video_jobs (
       provider_name, request_id, api_key_id, api_key_name, upstream_credential, model, trace_id,
-      session_id, next_poll_at_ms
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+      session_id, next_poll_at_ms, oauth_account_id, root_session_id
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     ON CONFLICT (provider_name, request_id) DO NOTHING
   `,
   ).run(
@@ -96,6 +98,8 @@ export function writeVideoUsageJobRow(
     job.trace_id,
     job.session_id,
     job.api_key_id ? Date.now() + VIDEO_USAGE_POLL_INTERVAL_MS : null,
+    job.oauth_account_id ?? null,
+    job.root_session_id ?? null,
   )
 }
 

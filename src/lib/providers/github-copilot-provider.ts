@@ -1,8 +1,13 @@
 import { getConfig, type AppConfig } from "../config/config-store"
 import { HTTPError } from "../http/http-error"
+import { requestContext } from "../http/request-context-store"
 import { state, type State } from "../state"
 
 export const GITHUB_COPILOT_PROVIDER = "github-copilot"
+
+export function getRequestCopilotRuntime(): State {
+  return requestContext.getStore()?.copilotRuntime ?? state
+}
 
 // Missing configuration preserves the legacy builtin Copilot behavior.
 export function isGitHubCopilotEnabled(

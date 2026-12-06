@@ -7,11 +7,13 @@ import type {
 } from "../types/api-key"
 import type { RequestEventObserver } from "../types/gateway-plugins"
 import type { RequestTiming } from "../types/token-usage"
+import type { State } from "../state"
 
 export interface RequestContext {
   apiKey?: GatewayApiKeyConfig
   apiKeyUsageIds?: Set<string>
   upstreamCredentials?: Map<string, string>
+  copilotRuntime?: State
   rateLimitLease?: ApiKeyRateLimitLease
   traceId: string
   startTime: number

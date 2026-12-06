@@ -1,5 +1,8 @@
 import { CODEX_API_BASE_URL } from "~/services/codex/constants"
-import { buildCodexRequestHeaders } from "~/services/codex/create-responses"
+import {
+  buildCodexRequestHeaders,
+  getCodexRequestAuth,
+} from "~/services/codex/create-responses"
 import { recordNativeAlphaSearchUsage } from "~/lib/token-usage/alpha-search"
 
 const CODEX_ALPHA_SEARCH_URL = `${CODEX_API_BASE_URL}/codex/alpha/search`
@@ -13,7 +16,10 @@ export function resolveCodexAlphaSearchUrl(requestUrl: string): string {
 export async function forwardCodexAlphaSearch(
   request: Request,
 ): Promise<Response> {
-  const headers = buildCodexRequestHeaders(request.headers)
+  const headers = buildCodexRequestHeaders(
+    request.headers,
+    await getCodexRequestAuth(),
+  )
   if (!headers.has("accept")) {
     headers.set("accept", "application/json")
   }

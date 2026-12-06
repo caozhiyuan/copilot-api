@@ -13,6 +13,7 @@ import { setPluginRequestModel } from "~/lib/http/request-events"
 import { setPluginRequestActualModel } from "~/lib/http/request-context"
 import { createHandlerLogger, debugJson, debugJsonAsync } from "~/lib/logger"
 import { findEndpointModel } from "~/lib/catalog/models"
+import { resolveCopilotRequestRuntime } from "~/lib/providers/copilot-runtime"
 import { parseProviderModelAlias } from "~/lib/catalog/provider-model"
 import { resolveProviderConfig } from "~/lib/providers/provider-resolver"
 import type {
@@ -310,6 +311,7 @@ async function isMessagesBackedModel(model: string): Promise<boolean> {
     )
   }
 
+  await resolveCopilotRequestRuntime()
   const endpoints =
     alphaSearchRouteDependencies.findEndpointModel(model)?.supported_endpoints
     ?? []
@@ -338,6 +340,7 @@ async function isNativeSearchModel(model: string): Promise<boolean> {
     )
   }
 
+  await resolveCopilotRequestRuntime()
   const endpoints =
     alphaSearchRouteDependencies.findEndpointModel(model)?.supported_endpoints
     ?? []

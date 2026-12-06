@@ -42,6 +42,7 @@ const xaiAccounts = createOAuthAccountManager({
   selectAccount: (accountId) => syncXaiProviderConfig(accountId),
 })
 export const getXaiAccounts = xaiAccounts.list
+export const readXaiCredentialStore = xaiAccounts.store.readStore
 export const selectXaiAccount = xaiAccounts.select
 export const removeXaiAccount = xaiAccounts.remove
 
@@ -68,23 +69,30 @@ const pendingPersistence = new Map<string, XaiCredentials>()
 type XaiAuthContext = Pick<XaiCredentials, "accessToken" | "accountId">
 const requestAuthContexts = new WeakMap<
   RequestContext,
-  { config: ProviderConfig | null; auth: Promise<XaiAuthContext | null> }
+  {
+    accountId?: string
+    config: ProviderConfig | null
+    auth: Promise<XaiAuthContext | null>
+  }
 >()
 
 export async function getXaiAccessToken(): Promise<string | null> {
   return (await getXaiAuthContext())?.accessToken ?? null
 }
 
-export async function getXaiAuthContext(): Promise<XaiAuthContext | null> {
+export async function getXaiAuthContext(
+  accountId?: string,
+): Promise<XaiAuthContext | null> {
   const request = requestContext.getStore()
-  if (!request) return loadXaiAuthContext()
+  if (!request) return await loadXaiAuthContext(accountId)
 
   const config = getRawProviderConfig("xai")
   const cached = requestAuthContexts.get(request)
-  if (cached?.config === config) return cached.auth
+  if (cached?.config === config && cached.accountId === accountId)
+    return cached.auth
 
-  const auth = loadXaiAuthContext()
-  requestAuthContexts.set(request, { config, auth })
+  const auth = loadXaiAuthContext(accountId)
+  requestAuthContexts.set(request, { accountId, config, auth })
   try {
     return await auth
   } catch (error) {
@@ -94,8 +102,10 @@ export async function getXaiAuthContext(): Promise<XaiAuthContext | null> {
   }
 }
 
-async function loadXaiAuthContext(): Promise<XaiAuthContext | null> {
-  const credentials = await readXaiCredentials()
+async function loadXaiAuthContext(
+  accountId?: string,
+): Promise<XaiAuthContext | null> {
+  const credentials = await readXaiCredentials(accountId)
   if (!credentials) return null
   const accessToken =
     isXaiCredentialsExpired(credentials) ?

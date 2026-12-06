@@ -13,7 +13,8 @@ import { rememberCopilotCredential } from "~/lib/providers/upstream-credential"
 import { HTTPError } from "~/lib/http/error"
 import { assertGitHubCopilotEnabled } from "~/lib/providers/github-copilot-provider"
 import { DEFAULT_IMAGE_MODELS } from "~/lib/catalog/image-models"
-import { state } from "~/lib/state"
+import { state, type State } from "~/lib/state"
+import { resolveCopilotRequestRuntime } from "~/lib/providers/copilot-runtime"
 import { createTimeoutDispatcher } from "~/lib/http/timeout-dispatcher"
 
 export const DEFAULT_COPILOT_IMAGE_MODEL =
@@ -28,15 +29,16 @@ const copilotImagesDispatcher = createTimeoutDispatcher(
 export function resolveCopilotImagesUrl(
   requestUrl: string,
   operation: "generations" | "edits",
+  runtime: State = state,
 ): string {
   const upstreamUrl = new URL(
-    `${copilotBaseUrl(state).replace(/\/+$/u, "")}/v1/images/${operation}`,
+    `${copilotBaseUrl(runtime).replace(/\/+$/u, "")}/v1/images/${operation}`,
   )
   if (
     upstreamUrl.hostname === "api.githubcopilot.com"
     && !getCopilotBaseUrlOverride()
   ) {
-    upstreamUrl.hostname = `api.${state.accountType}.githubcopilot.com`
+    upstreamUrl.hostname = `api.${runtime.accountType}.githubcopilot.com`
   }
   upstreamUrl.search = new URL(requestUrl).search
   return upstreamUrl.toString()
@@ -47,7 +49,8 @@ export async function forwardCopilotImages(
   operation: "generations" | "edits",
 ): Promise<Response> {
   assertGitHubCopilotEnabled()
-  if (!state.githubToken) {
+  const runtime = await resolveCopilotRequestRuntime()
+  if (!runtime.githubToken) {
     throw new HTTPError(
       "GitHub token not found",
       Response.json(
@@ -62,11 +65,11 @@ export async function forwardCopilotImages(
     )
   }
 
-  rememberCopilotCredential(state.userName)
+  rememberCopilotCredential(runtime.userName)
   const init: RequestInit & { duplex: "half" } = {
     method: "POST",
     headers: {
-      authorization: `Bearer ${state.githubToken}`,
+      authorization: `Bearer ${runtime.githubToken}`,
       "content-type": "application/json",
       accept: request.headers.get("accept") ?? "application/json",
       "copilot-integration-id": "vscode-chat",
@@ -76,7 +79,7 @@ export async function forwardCopilotImages(
       "openai-intent": "conversation-agent",
       "x-initiator": "agent",
       "x-github-api-version": "2026-08-01",
-      "x-client-machine-id": state.vsCodeDeviceId,
+      "x-client-machine-id": runtime.vsCodeDeviceId,
       "x-interaction-id": randomUUID(),
     },
     body: request.body,
@@ -86,7 +89,7 @@ export async function forwardCopilotImages(
       AbortSignal.timeout(COPILOT_IMAGES_TIMEOUT_MS),
     ]),
   }
-  const upstreamUrl = resolveCopilotImagesUrl(request.url, operation)
+  const upstreamUrl = resolveCopilotImagesUrl(request.url, operation, runtime)
   const response =
     typeof Bun !== "undefined" ?
       await fetch(upstreamUrl, init)

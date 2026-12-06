@@ -18,7 +18,7 @@ import {
 import { createHandlerLogger } from "~/lib/logger"
 import { stripInternalRequestHeaders } from "~/lib/http/internal-headers"
 import { resolveProviderConfig } from "~/lib/providers/provider-resolver"
-import { state } from "~/lib/state"
+import { getCodexRequestAuth } from "~/services/codex/create-responses"
 import { getSyntheticCodexModels } from "~/routes/models/codex-model-candidates"
 import type {
   CodexModel,
@@ -482,12 +482,17 @@ async function loadCodexCatalog(
   c: Context,
   fallback: CodexCatalogResult | null = null,
 ): Promise<CodexCatalogResult | Response | null> {
-  const accountId = state.codexAccountId
+  const auth = await getCodexRequestAuth()
+  const { accountId } = auth
   // Codex appends its version after the configured catalog query parameters.
   const version = c.req.queries("client_version")?.at(-1)
 
   try {
-    const response = await forwardCodexModels(c.req.url, c.req.raw.headers)
+    const response = await forwardCodexModels(
+      c.req.url,
+      c.req.raw.headers,
+      auth,
+    )
     if (!response.ok) return response
 
     const catalog: unknown = await response.json().catch((error: unknown) => {

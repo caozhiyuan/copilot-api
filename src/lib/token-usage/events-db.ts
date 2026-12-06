@@ -19,6 +19,7 @@ function insertTokenUsageEvent(
         created_at_ms,
         created_at_utc,
         trace_id,
+        root_session_id,
         session_id,
         user_id,
         source,
@@ -44,7 +45,7 @@ function insertTokenUsageEvent(
         api_key_id,
         api_key_name,
         api_key_cost_nanos
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       ON CONFLICT(source, provider_name, endpoint, upstream_request_id) DO NOTHING
     `,
     )
@@ -52,6 +53,7 @@ function insertTokenUsageEvent(
       event.created_at_ms,
       event.created_at_utc,
       event.trace_id,
+      event.root_session_id ?? null,
       event.session_id,
       event.user_id,
       event.source,

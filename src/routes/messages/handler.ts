@@ -17,7 +17,7 @@ import {
 } from "~/lib/catalog/claude-models"
 import { findEndpointModel } from "~/lib/catalog/models"
 import { resolveConfiguredProviderModelAlias } from "~/lib/providers/provider-resolver"
-import { state } from "~/lib/state"
+import { resolveCopilotRequestRuntime } from "~/lib/providers/copilot-runtime"
 import { requestContext } from "~/lib/http/request-context"
 import type { SubagentMarker } from "~/lib/http/subagent"
 import type { TokenUsageEndpoint } from "~/lib/token-usage"
@@ -207,6 +207,7 @@ export async function handleCompletionPayload(
 
   debugJson(logger, "Anthropic request payload:", anthropicPayload)
 
+  const runtime = await resolveCopilotRequestRuntime()
   normalizeSystemMessages(anthropicPayload)
 
   sanitizeIdeTools(anthropicPayload)
@@ -229,7 +230,7 @@ export async function handleCompletionPayload(
   // set "CLAUDE_CODE_SUBAGENT_MODEL": "you small model" also can avoid this
   const anthropicBeta = c.req.header("anthropic-beta")
   logger.debug("Anthropic Beta header:", anthropicBeta)
-  if (!state.tokenBasedBilling && !isClaudeAutoModel) {
+  if (!runtime.tokenBasedBilling && !isClaudeAutoModel) {
     const tools = anthropicPayload.tools
     const noTools = !tools || tools.length === 0
     if (anthropicBeta && noTools && compactType === 0) {
@@ -245,7 +246,7 @@ export async function handleCompletionPayload(
     logger.debug("Compact request type:", compactType)
   }
 
-  if (!state.tokenBasedBilling) {
+  if (!runtime.tokenBasedBilling) {
     const lastMessageCacheControl = getLastMessageContentCacheControl(
       anthropicPayload.messages.at(-1),
     )

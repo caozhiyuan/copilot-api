@@ -81,6 +81,7 @@ export interface PersistedTokenUsageEvent extends TokenUsageTiming {
   model: string
   output_tokens: number
   provider_name: string | null
+  root_session_id?: string | null
   session_id: string
   source: TokenUsageSource
   total_cost_nanos: number | null
@@ -129,6 +130,7 @@ export interface TokenUsageEventRecord extends TokenUsageTiming {
   model: string
   output_tokens: number
   provider_name: string | null
+  root_session_id?: string | null
   session_id: string
   source: TokenUsageSource
   total_nano_aiu: number | null
@@ -217,8 +219,10 @@ export interface VideoUsageJob {
   api_key_id: string
   api_key_name: string | null
   upstream_credential?: string | null
+  oauth_account_id?: string | null
   model: string
   trace_id: string
+  root_session_id?: string | null
   session_id: string
   settled: number
   next_poll_at_ms: number | null

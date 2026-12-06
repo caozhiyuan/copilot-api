@@ -38,6 +38,7 @@ import type {
   ResponsesTransport,
 } from "~/lib/types/responses"
 import { createResponses as createCopilotResponses } from "~/services/copilot/create-responses"
+import { resolveCopilotRequestRuntime } from "~/lib/providers/copilot-runtime"
 import { createResponsesErrorServerSentEventChunk } from "~/services/responses-websocket-helpers"
 import {
   executeWithModelTargetFailover,
@@ -164,6 +165,7 @@ const handleResponsesForTarget = async (
 
   const fallbackSessionId = sessionId ?? getUUID(requestId)
   logger.debug("Extracted session ID:", fallbackSessionId)
+  await resolveCopilotRequestRuntime()
   const selectedModel = responsesHandlerDependencies.findEndpointModel(
     payload.model,
   )

@@ -33,6 +33,7 @@ import { HTTPError } from "~/lib/http/error"
 import { getResponsesContinuationSession } from "~/lib/responses-continuation"
 import { setPluginRequestActualModel } from "~/lib/http/request-context"
 import { state } from "~/lib/state"
+import { resolveCopilotRequestRuntime } from "~/lib/providers/copilot-runtime"
 import {
   createWebSocketUrl,
   ResponsesWebSocketMessageTooLargeError,
@@ -88,13 +89,14 @@ export const createResponses = async (
     allowCompactionHttpFallback,
   }: ResponsesRequestOptions,
 ): Promise<CreateResponsesReturn> => {
-  if (!state.copilotToken) throw new Error("Copilot token not found")
+  const runtime = await resolveCopilotRequestRuntime()
+  if (!runtime.copilotToken) throw new Error("Copilot token not found")
 
   // Capture baseUrl alongside the auth headers so fallback never pairs an old
   // token with a refreshed host.
-  const baseUrl = copilotBaseUrl(state)
+  const baseUrl = copilotBaseUrl(runtime)
   const headers: Record<string, string> = {
-    ...copilotHeaders(state, requestId, vision),
+    ...copilotHeaders(runtime, requestId, vision),
     "x-initiator": initiator,
   }
 
@@ -131,6 +133,7 @@ export const createResponses = async (
       headers,
       {
         baseUrl,
+        copilotToken: runtime.copilotToken,
         requestId,
         subagentMarker,
       },
@@ -300,6 +303,7 @@ export const prepareResponsesWebSocketRequest = (
   preparedHeaders: Record<string, string>,
   options: {
     baseUrl?: string
+    copilotToken?: string
     requestId: string
     subagentMarker?: SubagentMarker | null
   },
@@ -317,16 +321,18 @@ export const prepareResponsesWebSocketRequest = (
 export const buildResponsesWebSocketPoolKey = (
   payload: ResponsesPayload,
   {
+    copilotToken = state.copilotToken,
     requestId,
     subagentMarker,
   }: {
+    copilotToken?: string
     requestId: string
     subagentMarker?: SubagentMarker | null
   },
 ): string => {
   const tokenFingerprint =
-    state.copilotToken ?
-      createHash("sha256").update(state.copilotToken).digest("hex").slice(0, 16)
+    copilotToken ?
+      createHash("sha256").update(copilotToken).digest("hex").slice(0, 16)
     : "missing-token"
   const subagentKey =
     subagentMarker ?

@@ -169,6 +169,11 @@ describe("token usage db module", () => {
     expect(columns).toContain("request_id")
     expect(columns).toContain("upstream_request_id")
     expect(columns).toContain("upstream_credential")
+    expect(columns).toContain("root_session_id")
+    expect(
+      db.prepare("SELECT root_session_id FROM token_usage_events").get()
+        ?.root_session_id,
+    ).toBeNull()
     expect(
       db.prepare("SELECT upstream_credential FROM token_usage_events").get()
         ?.upstream_credential,
@@ -176,6 +181,10 @@ describe("token usage db module", () => {
     expect(
       readVideoUsageJob(db, "xai", "legacy")?.upstream_credential,
     ).toBeNull()
+    expect(readVideoUsageJob(db, "xai", "legacy")).toMatchObject({
+      oauth_account_id: null,
+      root_session_id: null,
+    })
     expect(columns).toContain("first_token_ms")
     expect(columns).toContain("duration_ms")
     expect(columns).toContain("request_outcome")

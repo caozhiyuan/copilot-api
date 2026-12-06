@@ -18,7 +18,7 @@ import { getUpstreamTransportConfig } from "~/lib/config"
 import { logCopilotRateLimits } from "~/lib/providers/copilot-rate-limit"
 import { HTTPError } from "~/lib/http/error"
 import { setPluginRequestActualModel } from "~/lib/http/request-context"
-import { state } from "~/lib/state"
+import { resolveCopilotRequestRuntime } from "~/lib/providers/copilot-runtime"
 import { fetchUpstreamWithLifecycle } from "~/services/upstream-http"
 
 const MIB = 1024 * 1024
@@ -36,7 +36,8 @@ export const createChatCompletions = async (
     applyResponsesBodyLimit?: boolean
   },
 ) => {
-  if (!state.copilotToken) throw new Error("Copilot token not found")
+  const runtime = await resolveCopilotRequestRuntime()
+  if (!runtime.copilotToken) throw new Error("Copilot token not found")
 
   const body = JSON.stringify(payload)
   if (options.applyResponsesBodyLimit) {
@@ -68,7 +69,7 @@ export const createChatCompletions = async (
 
   // Build headers and add x-initiator
   const headers: Record<string, string> = {
-    ...copilotHeaders(state, options.requestId, enableVision),
+    ...copilotHeaders(runtime, options.requestId, enableVision),
     "x-initiator": isAgentCall ? "agent" : "user",
   }
 
@@ -85,7 +86,7 @@ export const createChatCompletions = async (
   const transportConfig = getUpstreamTransportConfig()
   setPluginRequestActualModel(payload.model)
   const response = await fetchUpstreamWithLifecycle(
-    `${copilotBaseUrl(state)}/chat/completions`,
+    `${copilotBaseUrl(runtime)}/chat/completions`,
     {
       method: "POST",
       headers,

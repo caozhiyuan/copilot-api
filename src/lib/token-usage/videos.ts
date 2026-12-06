@@ -1,4 +1,5 @@
 import type { ResolvedProviderConfig } from "~/lib/config"
+import { getRequestOAuthSessionAccount } from "~/lib/auth/oauth-session-account"
 import { requestContext } from "~/lib/http/request-context"
 import { getProviderUpstreamCredential } from "~/lib/providers/upstream-credential"
 
@@ -60,6 +61,9 @@ export async function recordVideoResultUsage(
       && result.request_id.trim()
       && context
     ) {
+      const accountId = options.providerConfig.oauthAccountId
+      const sessionAccount =
+        accountId ? await getRequestOAuthSessionAccount("xai") : undefined
       await saveVideoUsageJob({
         provider_name: options.providerConfig.name,
         request_id: result.request_id,
@@ -68,8 +72,11 @@ export async function recordVideoResultUsage(
         upstream_credential: getProviderUpstreamCredential(
           options.providerConfig,
         ),
+        oauth_account_id:
+          sessionAccount === accountId ? sessionAccount : undefined,
         model: options.defaultModel,
         trace_id: context.traceId,
+        root_session_id: context.rootSessionId?.trim() || null,
         session_id: resolveTokenUsageSessionId(undefined),
       })
     }
@@ -106,6 +113,7 @@ export async function recordVideoResultUsage(
     cost,
     upstreamRequestId: options.requestId,
     traceId: job?.trace_id,
+    rootSessionId: job ? (job.root_session_id ?? null) : undefined,
     sessionId: job?.session_id,
   })
 }

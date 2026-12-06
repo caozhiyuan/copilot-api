@@ -1,6 +1,6 @@
 import type { Model } from "~/lib/types/models"
 
-import { state } from "~/lib/state"
+import { getRequestCopilotRuntime } from "~/lib/providers/github-copilot-provider"
 
 /**
  * Converts a Copilot upstream model ID to a client-friendly ID that Claude Code
@@ -21,7 +21,7 @@ export interface NormalizedSdkModelId {
 }
 
 export const findEndpointModel = (sdkModelId: string): Model | undefined => {
-  const models = state.models?.data ?? []
+  const models = getRequestCopilotRuntime().models?.data ?? []
   const exactMatch = models.find((m) => m.id === sdkModelId)
   if (exactMatch) {
     return exactMatch
