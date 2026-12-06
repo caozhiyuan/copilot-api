@@ -1,5 +1,6 @@
 import { Worker } from "node:worker_threads"
 
+import type { UpstreamQuotaTarget } from "../http/request-context-store"
 import type { ApiKeyQuotaBucket } from "../types/api-key"
 import type {
   PersistedTokenUsageEvent,
@@ -13,15 +14,31 @@ import type {
   TokenUsageSummary,
   VideoUsageJob,
 } from "../types/token-usage"
+import type { UpstreamQuotaCooldown } from "./quota-cooldowns-db"
 
 export interface UsageDatabaseOperations {
   writeTokenUsageEvent: (event: PersistedTokenUsageEvent) => Promise<boolean>
   resolveOAuthSessionAccount: (
     provider: string,
     apiKeyId: string,
-    sessionId: string,
-    preferredAccountId?: string,
-  ) => Promise<string | undefined>
+    sessionId: string | undefined,
+    preferredAccountIds: Array<string>,
+    target: UpstreamQuotaTarget,
+    now: number,
+    persist?: boolean,
+  ) => Promise<{ accountId?: string; retryAt?: number }>
+  readUpstreamQuotaCooldowns: (
+    provider: string,
+    target: UpstreamQuotaTarget,
+    now: number,
+  ) => Promise<Array<UpstreamQuotaCooldown>>
+  writeUpstreamQuotaCooldown: (
+    provider: string,
+    credentialId: string,
+    target: UpstreamQuotaTarget,
+    retryAt: number,
+    now: number,
+  ) => Promise<void>
   writeTokenUsageTiming: (
     timing: Pick<
       RequestTiming,

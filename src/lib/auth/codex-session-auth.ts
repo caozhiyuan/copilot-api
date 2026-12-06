@@ -24,13 +24,14 @@ const requestCredentials = new WeakMap<
   Promise<CodexCredentials | undefined>
 >()
 
-export function getCodexSessionAccount() {
+export function getCodexSessionAccount(options?: { persist?: boolean }) {
   return resolveOAuthSessionAccount(
     "codex",
     async () =>
       (await readCodexCredentialStore())?.accounts.map(
         ({ accountId }) => accountId,
       ) ?? [],
+    options,
   )
 }
 
@@ -61,5 +62,10 @@ export async function getCodexSessionCredentials(): Promise<
     )
   })()
   requestCredentials.set(request, pending)
-  return await pending
+  try {
+    return await pending
+  } catch (error) {
+    requestCredentials.delete(request)
+    throw error
+  }
 }

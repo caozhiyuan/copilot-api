@@ -14,7 +14,10 @@ import { HTTPError } from "~/lib/http/error"
 import { assertGitHubCopilotEnabled } from "~/lib/providers/github-copilot-provider"
 import { DEFAULT_IMAGE_MODELS } from "~/lib/catalog/image-models"
 import { state, type State } from "~/lib/state"
-import { resolveCopilotRequestRuntime } from "~/lib/providers/copilot-runtime"
+import {
+  observeCopilotHttpQuota,
+  resolveCopilotRequestRuntime,
+} from "~/lib/providers/copilot-runtime"
 import { createTimeoutDispatcher } from "~/lib/http/timeout-dispatcher"
 
 export const DEFAULT_COPILOT_IMAGE_MODEL =
@@ -98,5 +101,6 @@ export async function forwardCopilotImages(
         dispatcher: copilotImagesDispatcher,
       } as unknown as UndiciRequestInit)) as unknown as Response)
   logCopilotRateLimits(response.headers)
+  await observeCopilotHttpQuota(response)
   return response
 }

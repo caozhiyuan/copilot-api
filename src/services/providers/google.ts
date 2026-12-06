@@ -62,6 +62,7 @@ export async function forwardGoogleGenerateContent(
     {
       clientSignal: options.clientSignal,
       sessionId: options.sessionId,
+      quotaTarget: { model: upstreamModel },
     },
   )
 }

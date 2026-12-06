@@ -18,7 +18,7 @@ import {
 import { createHandlerLogger } from "~/lib/logger"
 import { stripInternalRequestHeaders } from "~/lib/http/internal-headers"
 import { resolveProviderConfig } from "~/lib/providers/provider-resolver"
-import { getCodexRequestAuth } from "~/services/codex/create-responses"
+import { requireCodexAuthContext } from "~/services/codex/create-responses"
 import { getSyntheticCodexModels } from "~/routes/models/codex-model-candidates"
 import type {
   CodexModel,
@@ -105,7 +105,10 @@ export async function handleCodexModelsProxy(
   resolvedProviderConfig?: ResolvedProviderConfig,
 ): Promise<Response> {
   const codexProviderConfig =
-    resolvedProviderConfig ?? (await resolveProviderConfig("codex"))
+    resolvedProviderConfig
+    ?? (await resolveProviderConfig("codex", undefined, {
+      skipOAuthSession: true,
+    }))
   if (!codexProviderConfig) {
     return c.json(
       {
@@ -482,7 +485,7 @@ async function loadCodexCatalog(
   c: Context,
   fallback: CodexCatalogResult | null = null,
 ): Promise<CodexCatalogResult | Response | null> {
-  const auth = await getCodexRequestAuth()
+  const auth = requireCodexAuthContext()
   const { accountId } = auth
   // Codex appends its version after the configured catalog query parameters.
   const version = c.req.queries("client_version")?.at(-1)
@@ -522,7 +525,9 @@ async function tryGetCodexCatalog(
   c: Context,
 ): Promise<CodexCatalogResult | null> {
   try {
-    const providerConfig = await resolveProviderConfig("codex")
+    const providerConfig = await resolveProviderConfig("codex", undefined, {
+      skipOAuthSession: true,
+    })
     if (!providerConfig) return null
 
     const result = await loadCodexCatalog(c)

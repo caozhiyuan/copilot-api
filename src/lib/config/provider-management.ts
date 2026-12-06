@@ -2,7 +2,7 @@ import { z } from "zod"
 
 import { GITHUB_COPILOT_PROVIDER } from "../providers/github-copilot-provider"
 
-import { upstreamRoutingStrategySchema } from "./config-editor"
+import { providerApiKeyStrategySchema } from "./config-editor"
 import {
   invalidateConfigCache,
   readEditableConfigFromDisk,
@@ -26,7 +26,7 @@ const updateSchema = z
         z
           .object({
             enabled: z.boolean().optional(),
-            apiKeyStrategy: upstreamRoutingStrategySchema.optional(),
+            apiKeyStrategy: providerApiKeyStrategySchema.optional(),
             agentsModels: z
               .array(z.string().trim().min(1))
               .nullable()
@@ -90,8 +90,11 @@ export function getProviderManagementConfig(
           ...(supportsApiKeyStrategy(name, provider) ?
             {
               apiKeyStrategy:
-                provider.apiKeyStrategy === "session-balanced" ?
-                  "session-balanced"
+                (
+                  provider.apiKeyStrategy === "session-balanced"
+                  || provider.apiKeyStrategy === "client-key-balanced"
+                ) ?
+                  provider.apiKeyStrategy
                 : "failover",
             }
           : {}),

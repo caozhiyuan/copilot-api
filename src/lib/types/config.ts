@@ -70,8 +70,13 @@ export interface ModelConfig {
 
 export type ModelMappingTarget = string | Array<string>
 export type UpstreamRoutingStrategy = "failover" | "session-balanced"
-export type ProviderApiKeyStrategy = UpstreamRoutingStrategy
-export type ProviderAccountStrategy = "default" | "session-balanced"
+export type ProviderApiKeyStrategy =
+  | UpstreamRoutingStrategy
+  | "client-key-balanced"
+export type ProviderAccountStrategy =
+  | "default"
+  | "session-balanced"
+  | "client-key-balanced"
 
 export interface ProviderConfig {
   type?: string

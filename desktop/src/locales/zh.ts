@@ -273,6 +273,7 @@ const zh: Locale = {
   routingStrategy: {
     failover: '顺序故障转移',
     sessionBalanced: '按会话负载均衡',
+    clientKeyBalanced: '按网关 Key 负载均衡',
   },
   providers: {
     title: 'Provider 管理',

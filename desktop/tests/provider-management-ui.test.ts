@@ -1379,54 +1379,61 @@ describe('provider management UI', () => {
     expect(container.textContent).not.toContain('github-copilot')
   })
 
-  test('saves an upstream key strategy and retains it across provider switches', async () => {
-    saveConfig.mockImplementation((input) =>
-      Promise.resolve({
-        ...fixture,
-        providers: fixture.providers.map((provider) => ({
-          ...provider,
-          apiKeyStrategy:
-            input.providers?.[provider.name]?.apiKeyStrategy
-            ?? provider.apiKeyStrategy,
-        })),
-      }),
-    )
-    await render({ serverRunning: true })
+  test.each(['session-balanced', 'client-key-balanced'] as const)(
+    'saves the %s key strategy and retains it across provider switches',
+    async (strategy) => {
+      saveConfig.mockImplementation((input) =>
+        Promise.resolve({
+          ...fixture,
+          providers: fixture.providers.map((provider) => ({
+            ...provider,
+            apiKeyStrategy:
+              input.providers?.[provider.name]?.apiKeyStrategy
+              ?? provider.apiKeyStrategy,
+          })),
+        }),
+      )
+      await render({ serverRunning: true })
 
-    const select = () => container.querySelector<HTMLSelectElement>('select')
-    expect(select()?.value).toBe('failover')
-    expect(select()?.labels?.[0]?.textContent).toBe('Upstream API key strategy')
-    await act(async () => {
-      select()!.value = 'session-balanced'
-      select()!.dispatchEvent(new Event('change', { bubbles: true }))
-    })
-    await act(async () => {
-      container
-        .querySelector<HTMLButtonElement>('nav button[aria-label="codex"]')!
-        .click()
-    })
-    expect(select()).toBeNull()
-    await act(async () => {
-      container
-        .querySelector<HTMLButtonElement>('nav button[aria-label="dashscope"]')!
-        .click()
-    })
-    expect(select()?.value).toBe('session-balanced')
-    await act(async () => button('Save').click())
-    expect(saveConfig).toHaveBeenNthCalledWith(1, {
-      providers: { dashscope: { apiKeyStrategy: 'session-balanced' } },
-    })
-    expect(select()?.value).toBe('session-balanced')
+      const select = () => container.querySelector<HTMLSelectElement>('select')
+      expect(select()?.value).toBe('failover')
+      expect(select()?.labels?.[0]?.textContent).toBe(
+        'Upstream API key strategy',
+      )
+      await act(async () => {
+        select()!.value = strategy
+        select()!.dispatchEvent(new Event('change', { bubbles: true }))
+      })
+      await act(async () => {
+        container
+          .querySelector<HTMLButtonElement>('nav button[aria-label="codex"]')!
+          .click()
+      })
+      expect(select()).toBeNull()
+      await act(async () => {
+        container
+          .querySelector<HTMLButtonElement>(
+            'nav button[aria-label="dashscope"]',
+          )!
+          .click()
+      })
+      expect(select()?.value).toBe(strategy)
+      await act(async () => button('Save').click())
+      expect(saveConfig).toHaveBeenNthCalledWith(1, {
+        providers: { dashscope: { apiKeyStrategy: strategy } },
+      })
+      expect(select()?.value).toBe(strategy)
 
-    await act(async () => {
-      select()!.value = 'failover'
-      select()!.dispatchEvent(new Event('change', { bubbles: true }))
-    })
-    await act(async () => button('Save').click())
-    expect(saveConfig).toHaveBeenNthCalledWith(2, {
-      providers: { dashscope: { apiKeyStrategy: 'failover' } },
-    })
-  })
+      await act(async () => {
+        select()!.value = 'failover'
+        select()!.dispatchEvent(new Event('change', { bubbles: true }))
+      })
+      await act(async () => button('Save').click())
+      expect(saveConfig).toHaveBeenNthCalledWith(2, {
+        providers: { dashscope: { apiKeyStrategy: 'failover' } },
+      })
+    },
+  )
 
   test('lists enabled providers before disabled ones', async () => {
     getConfig.mockImplementation(() =>

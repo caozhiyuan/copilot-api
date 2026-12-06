@@ -252,7 +252,11 @@ export function getProviderConfig(name: string): ResolvedProviderConfig | null {
     modelsDevProviderId: provider.modelsDevProviderId,
     apiKey,
     ...(apiKeys.length > 0 ? { apiKeys } : {}),
-    ...(apiKeyStrategy === "failover" || apiKeyStrategy === "session-balanced" ?
+    ...((
+      apiKeyStrategy === "failover"
+      || apiKeyStrategy === "session-balanced"
+      || apiKeyStrategy === "client-key-balanced"
+    ) ?
       { apiKeyStrategy }
     : {}),
     authType,

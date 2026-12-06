@@ -18,6 +18,7 @@ import {
 import { findEndpointModel } from "~/lib/catalog/models"
 import { resolveConfiguredProviderModelAlias } from "~/lib/providers/provider-resolver"
 import { resolveCopilotRequestRuntime } from "~/lib/providers/copilot-runtime"
+import { setRequestUpstreamQuotaTarget } from "~/lib/providers/upstream-quota-cooldown"
 import { requestContext } from "~/lib/http/request-context"
 import type { SubagentMarker } from "~/lib/http/subagent"
 import type { TokenUsageEndpoint } from "~/lib/token-usage"
@@ -183,6 +184,7 @@ export async function handleCompletionPayload(
     )
   }
 
+  setRequestUpstreamQuotaTarget(anthropicPayload.model)
   const providerModelAlias = await resolveConfiguredProviderModelAlias(
     anthropicPayload.model,
     providerMessagesHandlerDependencies.resolveProviderConfig,

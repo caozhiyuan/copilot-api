@@ -33,7 +33,9 @@ export async function handleProviderCountTokensForProvider(
   normalizeSystemMessages(anthropicPayload)
   const modelId = anthropicPayload.model.trim()
 
-  const providerConfig = await resolveProviderConfig(provider)
+  const providerConfig = await resolveProviderConfig(provider, undefined, {
+    skipOAuthSession: true,
+  })
   if (!providerConfig) {
     return c.json(
       {

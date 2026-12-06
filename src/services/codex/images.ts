@@ -4,6 +4,11 @@ import {
 } from "undici"
 
 import { createTimeoutDispatcher } from "~/lib/http/timeout-dispatcher"
+import {
+  getRequestUpstreamQuotaTarget,
+  managedOAuthQuotaCredential,
+  observeHttpQuota,
+} from "~/lib/providers/upstream-quota-cooldown"
 import { CODEX_API_BASE_URL } from "~/services/codex/constants"
 import {
   buildCodexRequestHeaders,
@@ -33,10 +38,8 @@ export async function forwardCodexImages(
   request: Request,
   operation: CodexImagesOperation,
 ): Promise<Response> {
-  const headers = buildCodexRequestHeaders(
-    request.headers,
-    await getCodexRequestAuth(),
-  )
+  const auth = await getCodexRequestAuth()
+  const headers = buildCodexRequestHeaders(request.headers, auth)
   if (!headers.has("accept")) {
     headers.set("accept", "application/json")
   }
@@ -57,14 +60,20 @@ export async function forwardCodexImages(
   }
 
   const upstreamUrl = resolveCodexImagesUrl(request.url, operation)
-  if (typeof Bun !== "undefined") {
-    return await fetch(upstreamUrl, init)
-  }
-
   // Node and Undici expose separate fetch types, but their streamed request
   // and response objects are runtime-compatible here.
-  return (await undiciFetch(upstreamUrl, {
-    ...init,
-    dispatcher: codexImagesDispatcher,
-  } as unknown as UndiciRequestInit)) as unknown as Response
+  const response =
+    typeof Bun !== "undefined" ?
+      await fetch(upstreamUrl, init)
+    : ((await undiciFetch(upstreamUrl, {
+        ...init,
+        dispatcher: codexImagesDispatcher,
+      } as unknown as UndiciRequestInit)) as unknown as Response)
+  const credential = managedOAuthQuotaCredential(
+    "codex",
+    auth.accountId,
+    getRequestUpstreamQuotaTarget(),
+  )
+  if (credential) await observeHttpQuota(credential, response)
+  return response
 }

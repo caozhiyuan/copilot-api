@@ -18,6 +18,7 @@ import { HTTPError } from "~/lib/http/error"
 import { recordChatCompletionFirstToken } from "~/lib/http/first-token"
 import { createHandlerLogger, debugJson } from "~/lib/logger"
 import { resolveProviderConfig } from "~/lib/providers/provider-resolver"
+import { setRequestUpstreamQuotaTarget } from "~/lib/providers/upstream-quota-cooldown"
 import { writeSSEIfConnected } from "~/lib/http/sse"
 import {
   createProviderTokenUsageRecorder,
@@ -47,6 +48,7 @@ export async function handleProviderChatCompletionsForProvider(
   },
 ): Promise<Response> {
   const { payload, provider } = options
+  setRequestUpstreamQuotaTarget(payload.model)
   const configuredProvider = await resolveProviderConfig(provider)
   const providerConfig =
     configuredProvider

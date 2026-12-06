@@ -9,11 +9,17 @@ import type { RequestEventObserver } from "../types/gateway-plugins"
 import type { RequestTiming } from "../types/token-usage"
 import type { State } from "../state"
 
+export interface UpstreamQuotaTarget {
+  model?: string
+  serviceTier?: string
+}
+
 export interface RequestContext {
   apiKey?: GatewayApiKeyConfig
   apiKeyUsageIds?: Set<string>
   upstreamCredentials?: Map<string, string>
   copilotRuntime?: State
+  upstreamQuotaTarget?: UpstreamQuotaTarget
   rateLimitLease?: ApiKeyRateLimitLease
   traceId: string
   startTime: number

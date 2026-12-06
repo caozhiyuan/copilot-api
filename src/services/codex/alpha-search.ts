@@ -4,6 +4,11 @@ import {
   getCodexRequestAuth,
 } from "~/services/codex/create-responses"
 import { recordNativeAlphaSearchUsage } from "~/lib/token-usage/alpha-search"
+import {
+  getRequestUpstreamQuotaTarget,
+  managedOAuthQuotaCredential,
+  observeHttpQuota,
+} from "~/lib/providers/upstream-quota-cooldown"
 
 const CODEX_ALPHA_SEARCH_URL = `${CODEX_API_BASE_URL}/codex/alpha/search`
 
@@ -16,10 +21,8 @@ export function resolveCodexAlphaSearchUrl(requestUrl: string): string {
 export async function forwardCodexAlphaSearch(
   request: Request,
 ): Promise<Response> {
-  const headers = buildCodexRequestHeaders(
-    request.headers,
-    await getCodexRequestAuth(),
-  )
+  const auth = await getCodexRequestAuth()
+  const headers = buildCodexRequestHeaders(request.headers, auth)
   if (!headers.has("accept")) {
     headers.set("accept", "application/json")
   }
@@ -34,6 +37,12 @@ export async function forwardCodexAlphaSearch(
     headers,
     body,
   })
+  const credential = managedOAuthQuotaCredential(
+    "codex",
+    auth.accountId,
+    getRequestUpstreamQuotaTarget(),
+  )
+  if (credential) await observeHttpQuota(credential, response)
   await recordNativeAlphaSearchUsage(response, {
     providerName: "codex",
     requestBody: body,

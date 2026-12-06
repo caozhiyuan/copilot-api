@@ -9,6 +9,7 @@ import { forwardError } from "~/lib/http/error"
 import { createHandlerLogger, debugJson } from "~/lib/logger"
 import { parseProviderModelAlias } from "~/lib/catalog/provider-model"
 import { resolveProviderConfig } from "~/lib/providers/provider-resolver"
+import { setRequestUpstreamQuotaTarget } from "~/lib/providers/upstream-quota-cooldown"
 import { recordVideoResultUsage } from "~/lib/token-usage/videos"
 import { getVideoUsageJob } from "~/lib/video-settlement"
 import { createProviderProxyResponse } from "~/services/providers/provider-proxy"
@@ -95,6 +96,9 @@ async function handleVideos(
           },
           403,
         )
+    }
+    if (videoRequest.operation === "generations") {
+      setRequestUpstreamQuotaTarget(videoRequest.payload.model)
     }
     const providerConfig =
       job?.oauth_account_id ?

@@ -329,20 +329,27 @@ export default function ProviderManagementPanel({
                     aria-describedby={strategyHelpId}
                     className={`${formSelectClass} max-w-52`}
                     value={current.apiKeyStrategy}
-                    onChange={(event) =>
+                    onChange={(event) => {
+                      const value = event.target.value
                       editProvider(current.name, {
                         apiKeyStrategy:
-                          event.target.value === 'session-balanced' ?
-                            'session-balanced'
+                          (
+                            value === 'session-balanced'
+                            || value === 'client-key-balanced'
+                          ) ?
+                            value
                           : 'failover',
                       })
-                    }
+                    }}
                   >
                     <option value="failover">
                       {t('routingStrategy.failover')}
                     </option>
                     <option value="session-balanced">
                       {t('routingStrategy.sessionBalanced')}
+                    </option>
+                    <option value="client-key-balanced">
+                      {t('routingStrategy.clientKeyBalanced')}
                     </option>
                   </select>
                 </div>

@@ -329,7 +329,9 @@ async function getProviderModels(
   includeImageModels = false,
 ): Promise<Array<ClientModel>> {
   try {
-    const providerConfig = await resolveProviderConfig(provider)
+    const providerConfig = await resolveProviderConfig(provider, undefined, {
+      skipOAuthSession: true,
+    })
     if (!providerConfig) return []
 
     const upstreamModels =

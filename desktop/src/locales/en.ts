@@ -288,6 +288,7 @@ const en = {
   routingStrategy: {
     failover: 'Ordered failover',
     sessionBalanced: 'Balance by session',
+    clientKeyBalanced: 'Balance by gateway key',
   },
   providers: {
     title: 'Providers',

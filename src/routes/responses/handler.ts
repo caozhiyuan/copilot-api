@@ -39,6 +39,7 @@ import type {
 } from "~/lib/types/responses"
 import { createResponses as createCopilotResponses } from "~/services/copilot/create-responses"
 import { resolveCopilotRequestRuntime } from "~/lib/providers/copilot-runtime"
+import { setRequestUpstreamQuotaTarget } from "~/lib/providers/upstream-quota-cooldown"
 import { createResponsesErrorServerSentEventChunk } from "~/services/responses-websocket-helpers"
 import {
   executeWithModelTargetFailover,
@@ -93,6 +94,7 @@ export const handleResponses = async (c: Context) => {
   const { response } = await executeWithModelTargetFailover({
     requestedModel,
     targets,
+    quotaTarget: { serviceTier: originalPayload.service_tier ?? undefined },
     clientSignal: c.req.raw.signal,
     execute: (targetModel) =>
       handleResponsesForTarget(
@@ -143,6 +145,7 @@ const handleResponsesForTarget = async (
     "copilot",
   )
   if (taskTitleModel) payload.model = taskTitleModel
+  setRequestUpstreamQuotaTarget(payload.model)
   const publicModel = taskTitleModel ?? requestedModel
 
   debugJson(logger, "Responses request payload:", payload)

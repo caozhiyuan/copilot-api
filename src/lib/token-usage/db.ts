@@ -68,6 +68,16 @@ export function initializeTokenUsageDb(db: SqliteDatabase): void {
     )
   `)
   db.exec(`
+    CREATE TABLE IF NOT EXISTS upstream_quota_cooldowns (
+      provider TEXT NOT NULL,
+      credential_id TEXT NOT NULL,
+      model TEXT NOT NULL,
+      service_tier TEXT NOT NULL,
+      retry_at_ms INTEGER NOT NULL,
+      PRIMARY KEY (provider, credential_id, model, service_tier)
+    )
+  `)
+  db.exec(`
     CREATE TABLE IF NOT EXISTS token_usage_events (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       created_at_ms INTEGER NOT NULL,

@@ -8,7 +8,13 @@ import {
 import {
   hashSessionCandidate,
   resolveActiveSessionId,
+  upstreamClientKeyAffinity,
 } from "~/lib/providers/upstream-cooldown"
+import {
+  getRequestUpstreamQuotaTarget,
+  isBalancedAccountStrategy,
+  quotaCooldownError,
+} from "~/lib/providers/upstream-quota-cooldown"
 import { getUsageWorker } from "~/lib/token-usage/runtime"
 
 type OAuthProvider = "github-copilot" | "codex" | "xai"
@@ -23,13 +29,14 @@ export function getRequestOAuthSessionAccount(provider: OAuthProvider) {
   return request && requestAccounts.get(request)?.get(provider)
 }
 
-export function getXaiSessionAccount() {
+export function getXaiSessionAccount(options?: { persist?: boolean }) {
   return resolveOAuthSessionAccount(
     "xai",
     async () =>
       (await readXaiCredentialStore())?.accounts.map(
         ({ accountId }) => accountId,
       ) ?? [],
+    options,
   )
 }
 
@@ -47,6 +54,7 @@ export function unavailableOAuthSessionAccount(provider: OAuthProvider) {
 export async function resolveOAuthSessionAccount(
   provider: OAuthProvider,
   listAccountIds: () => Promise<Array<string>>,
+  options?: { persist?: boolean },
 ): Promise<string | undefined> {
   const request = requestContext.getStore()
   if (!request) return
@@ -56,32 +64,47 @@ export async function resolveOAuthSessionAccount(
 
   const sessionId = resolveActiveSessionId()
   const config = getRawProviderConfig(provider)
+  const clientKeyId = request.apiKey?.id
+  const affinityKey =
+    config?.accountStrategy === "client-key-balanced" ?
+      upstreamClientKeyAffinity(clientKeyId, sessionId)
+    : sessionId
   if (
-    !sessionId
-    || config?.accountStrategy !== "session-balanced"
-    || config.enabled === false
+    !affinityKey
+    || !isBalancedAccountStrategy(config?.accountStrategy)
+    || config?.enabled === false
   ) {
     return
   }
 
+  const persist = options?.persist !== false
+  const target = getRequestUpstreamQuotaTarget()
   const pending = (async () => {
     const ids = await listAccountIds()
-    let preferred: { id: string; score: Buffer } | undefined
-    for (const id of ids) {
-      const score = hashSessionCandidate(sessionId, id)
-      if (!preferred || score.compare(preferred.score) > 0) {
-        preferred = { id, score }
-      }
-    }
-    return await getUsageWorker().execute(
+    const ranked = ids
+      .map((id) => ({ id, score: hashSessionCandidate(affinityKey, id) }))
+      .sort((left, right) => right.score.compare(left.score))
+      .map(({ id }) => id)
+    const { accountId, retryAt } = await getUsageWorker().execute(
       "resolveOAuthSessionAccount",
       provider,
-      request.apiKey?.id ?? "",
+      clientKeyId ?? "",
       sessionId,
-      preferred?.id,
+      ranked,
+      target,
+      Date.now(),
+      persist,
     )
+    if (retryAt !== undefined) throw quotaCooldownError(retryAt)
+    return accountId
   })()
+  if (!persist) return await pending
   if (accounts) accounts.set(provider, pending)
   else requestAccounts.set(request, new Map([[provider, pending]]))
-  return await pending
+  try {
+    return await pending
+  } catch (error) {
+    requestAccounts.get(request)?.delete(provider)
+    throw error
+  }
 }

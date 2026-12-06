@@ -18,6 +18,7 @@ import {
   type UsageTokens,
 } from "~/lib/token-usage"
 import { resolveProviderConfig } from "~/lib/providers/provider-resolver"
+import { setRequestUpstreamQuotaTarget } from "~/lib/providers/upstream-quota-cooldown"
 import { generateRequestIdFromPayload, getUUID } from "~/lib/utils"
 import {
   alphaSearchRequestSchema,
@@ -624,6 +625,7 @@ async function resolveRemoteModel(
     provider ?
       request.model
     : alphaSearchResponsesDependencies.resolveMappedModel(request.model)
+  setRequestUpstreamQuotaTarget(model)
   if (provider) {
     const providerConfig =
       await alphaSearchResponsesDependencies.resolveProviderConfig(provider)

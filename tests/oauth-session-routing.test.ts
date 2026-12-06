@@ -7,33 +7,56 @@ import path from "node:path"
 import * as codexOAuth from "~/lib/auth/oauth/codex"
 import { invalidateCodexRuntime } from "~/lib/auth/token"
 import { findEndpointModel } from "~/lib/catalog/models"
+import { installModelsDevCatalog } from "~/lib/catalog/models-dev-cache"
 import {
   invalidateConfigCache,
   writeConfigToDisk,
   type AppConfig,
 } from "~/lib/config"
 import { requestContext } from "~/lib/http/request-context"
-import { resolveCopilotRequestRuntime } from "~/lib/providers/copilot-runtime"
+import {
+  getCopilotSessionAccount,
+  resolveCopilotRequestRuntime,
+} from "~/lib/providers/copilot-runtime"
 import { resolveProviderConfig } from "~/lib/providers/provider-resolver"
 import {
   hashSessionCandidate,
   UpstreamCooldownTracker,
+  upstreamClientKeyAffinity,
 } from "~/lib/providers/upstream-cooldown"
+import {
+  oauthQuotaCredential,
+  observeHttpQuota,
+  readQuotaCooldowns,
+  setRequestUpstreamQuotaTarget,
+} from "~/lib/providers/upstream-quota-cooldown"
 import { state, type State } from "~/lib/state"
 import { PATHS, reconfigurePaths } from "~/lib/storage/paths"
 import { recordTokenUsageEvent } from "~/lib/token-usage"
 import { closeUsageStore } from "~/lib/token-usage/runtime"
 import { getTokenUsageEventsPage } from "~/lib/token-usage/store"
 import { getVideoUsageJob } from "~/lib/video-settlement"
+import { alphaSearchRoutes } from "~/routes/alpha-search/route"
+import { imageRoutes } from "~/routes/images/route"
+import { messageRoutes } from "~/routes/messages/route"
+import { modelRoutes } from "~/routes/models/route"
+import { providerAlphaSearchRoutes } from "~/routes/provider/alpha-search/route"
+import { providerImageRoutes } from "~/routes/provider/images/route"
+import { providerMessageRoutes } from "~/routes/provider/messages/route"
+import { providerModelRoutes } from "~/routes/provider/models/route"
 import { videoRoutes } from "~/routes/videos/route"
 import {
   buildCodexRequestHeaders,
+  forwardCodexResponses,
   getCodexRequestAuth,
   prepareCodexResponsesWebSocketRequest,
 } from "~/services/codex/create-responses"
 import { createChatCompletions } from "~/services/copilot/create-chat-completions"
+import { forwardProviderResponses } from "~/services/providers/provider-proxy"
 import { executeWithModelTargetFailover } from "~/services/upstream-failover"
 import { settlePendingVideoUsage } from "~/services/xai/video-usage-settlement"
+
+import { modelsDevProviderCatalogFixture } from "./fixtures/models-dev-catalog"
 
 const originalPaths = { ...PATHS }
 const originalDbPath = process.env.COPILOT_API_SQLITE_DB_PATH
@@ -120,6 +143,22 @@ function rootFor(accountId: string, ids = ["1", "2"]): string {
     }
   }
   throw new Error(`No test root for account ${accountId}`)
+}
+
+function gatewayKeyFor(accountId: string): string {
+  const other = accountId === "1" ? "2" : "1"
+  for (let index = 0; index < 100; index++) {
+    const id = `gateway:${index}`
+    const affinity = upstreamClientKeyAffinity(id, undefined)
+    if (!affinity) throw new Error("Missing client key affinity")
+    if (
+      hashSessionCandidate(affinity, accountId).compare(
+        hashSessionCandidate(affinity, other),
+      ) > 0
+    )
+      return id
+  }
+  throw new Error(`No test gateway Key for account ${accountId}`)
 }
 
 function inSession<T>(
@@ -226,6 +265,564 @@ test("refreshes a bound Codex account once without activating it", async () => {
     "oauthAccountId",
     "1",
   )
+})
+
+test("reuses the preferred Codex account across roots, then skips its exhausted quota for new bindings", async () => {
+  setProviders({
+    ...providers,
+    codex: { ...providers.codex, accountStrategy: "client-key-balanced" },
+  })
+  const gatewayKey = gatewayKeyFor("2")
+  const selected = (root?: string, client = gatewayKey) =>
+    inSession(() => resolveProviderConfig("codex"), root, undefined, client)
+  expect(await selected("root-a")).toHaveProperty("oauthAccountId", "2")
+  expect(await selected("root-b")).toHaveProperty("oauthAccountId", "2")
+  expect(await selected()).toHaveProperty("oauthAccountId", "2")
+  expect(await selected("root-a", gatewayKeyFor("1"))).toHaveProperty(
+    "oauthAccountId",
+    "1",
+  )
+
+  mockFetch(() =>
+    Promise.resolve(
+      Response.json(
+        {
+          error: { type: "usage_limit_reached", resets_in_seconds: 7200 },
+        },
+        { status: 429 },
+      ),
+    ),
+  )
+  const error = await inSession(
+    () =>
+      forwardCodexResponses(
+        { model: "gpt-fixture", input: "test" },
+        new Headers(),
+        undefined,
+        { transport: "http" },
+      ),
+    "root-a",
+    undefined,
+    gatewayKey,
+  ).catch((reason: unknown) => reason)
+  expect(error).toHaveProperty("response.status", 429)
+  await closeUsageStore()
+
+  expect(await selected("root-a")).toHaveProperty("oauthAccountId", "2")
+  expect(await selected("root-c")).toHaveProperty("oauthAccountId", "1")
+  await observeHttpQuota(
+    oauthQuotaCredential("codex", "1"),
+    Response.json(
+      {
+        error: { type: "usage_limit_reached", resets_in_seconds: 300 },
+      },
+      { status: 429 },
+    ),
+  )
+  const allCooling = await selected("root-d").catch((reason: unknown) => reason)
+  expect(allCooling).toHaveProperty("response.status", 429)
+  expect(allCooling).toHaveProperty("response.headers")
+  expect(
+    Number(
+      (allCooling as { response: Response }).response.headers.get(
+        "Retry-After",
+      ),
+    ),
+  ).toBeGreaterThan(295)
+})
+
+test("records Copilot and xAI quota responses against their selected OAuth accounts", async () => {
+  setProviders({
+    ...providers,
+    "github-copilot": { accountStrategy: "client-key-balanced" },
+    xai: { ...providers.xai, accountStrategy: "client-key-balanced" },
+  })
+  saveCopilotFixtures(["1", "2"])
+  Object.assign(state, {
+    githubToken: "fixture-github-1",
+    githubTokenSource: "file",
+    copilotToken: "fixture-copilot-1",
+    userName: "user-1",
+    copilotApiUrl: "https://copilot.invalid",
+    models: { data: [], object: "list" },
+  })
+  mockFetch(() =>
+    Promise.resolve(
+      Response.json(
+        {
+          error: { code: "quota_exceeded" },
+        },
+        { status: 402 },
+      ),
+    ),
+  )
+  const key = gatewayKeyFor("1")
+  const copilot = await inSession(
+    () =>
+      createChatCompletions(
+        { model: "copilot-model", messages: [] },
+        { requestId: "fixture" },
+      ),
+    "root-a",
+    undefined,
+    key,
+  ).catch((reason: unknown) => reason)
+  expect(copilot).toHaveProperty("response.status", 402)
+  expect(
+    await inSession(getCopilotSessionAccount, "root-b", undefined, key),
+  ).toBe("2")
+
+  const xai = await inSession(
+    async () => {
+      const config = await resolveProviderConfig("xai")
+      if (!config) throw new Error("Missing fixture provider config")
+      expect(config.oauthAccountId).toBe("1")
+      return await forwardProviderResponses(
+        config,
+        { model: "xai-model", input: "test", prompt_cache_key: "root-a" },
+        new Headers(),
+      )
+    },
+    "root-a",
+    undefined,
+    key,
+  )
+  expect(xai.status).toBe(402)
+  expect(
+    await inSession(
+      () => resolveProviderConfig("xai"),
+      "root-b",
+      undefined,
+      key,
+    ),
+  ).toHaveProperty("oauthAccountId", "2")
+})
+
+test("skips a scoped OAuth quota only for a matching new request", async () => {
+  setProviders({
+    ...providers,
+    codex: { ...providers.codex, accountStrategy: "client-key-balanced" },
+  })
+  const key = gatewayKeyFor("2")
+  await observeHttpQuota(
+    oauthQuotaCredential("codex", "2", {
+      model: "limited-model",
+      serviceTier: "priority",
+    }),
+    Response.json(
+      {
+        error: {
+          type: "usage_limit_reached",
+          model: "limited-model",
+          param: "service_tier",
+        },
+      },
+      { status: 429 },
+    ),
+  )
+  const select = (root: string, model: string, tier?: string) =>
+    inSession(
+      () => {
+        setRequestUpstreamQuotaTarget(model, tier)
+        return resolveProviderConfig("codex")
+      },
+      root,
+      undefined,
+      key,
+    )
+  expect(await select("root-1", "limited-model", "fast")).toHaveProperty(
+    "oauthAccountId",
+    "1",
+  )
+  expect(await select("root-2", "limited-model")).toHaveProperty(
+    "oauthAccountId",
+    "2",
+  )
+  expect(await select("root-3", "other-model", "fast")).toHaveProperty(
+    "oauthAccountId",
+    "2",
+  )
+})
+
+test("keeps local model catalogs and count_tokens available while all OAuth accounts are in quota cooldown", async () => {
+  installModelsDevCatalog(modelsDevProviderCatalogFixture)
+  setProviders({
+    ...providers,
+    codex: { ...providers.codex, accountStrategy: "client-key-balanced" },
+    xai: { ...providers.xai, accountStrategy: "client-key-balanced" },
+  })
+  const key = gatewayKeyFor("2")
+  for (const id of ["1", "2"]) {
+    await observeHttpQuota(
+      oauthQuotaCredential("codex", id),
+      Response.json(
+        { error: { type: "usage_limit_reached", resets_in_seconds: 3600 } },
+        { status: 429 },
+      ),
+    )
+    await observeHttpQuota(
+      oauthQuotaCredential("xai", id),
+      Response.json(
+        { error: { code: "quota_exceeded", resets_in_seconds: 3600 } },
+        { status: 402 },
+      ),
+    )
+  }
+
+  mockFetch((input) => {
+    const url = new URL(input instanceof Request ? input.url : input.toString())
+    if (url.pathname.endsWith("/codex/models")) {
+      return Promise.resolve(
+        Response.json({
+          models: [
+            {
+              slug: "gpt-5.4",
+              display_name: "GPT-5.4",
+              description: "Codex fixture",
+              visibility: "list",
+              supported_in_api: true,
+              priority: 1,
+            },
+          ],
+        }),
+      )
+    }
+    return Promise.resolve(Response.json({ data: [] }))
+  })
+
+  const app = new Hono()
+    .route("/v1/models", modelRoutes)
+    .route("/:provider/v1/models", providerModelRoutes)
+    .route("/v1/messages", messageRoutes)
+    .route("/:provider/v1/messages", providerMessageRoutes)
+
+  const codexLocal = await inSession(
+    () => app.request("/codex/v1/models"),
+    undefined,
+    undefined,
+    key,
+  )
+  expect(codexLocal.status).toBe(200)
+
+  const codexCatalog = await inSession(
+    () =>
+      app.request("/codex/v1/models", {
+        headers: { "user-agent": "codex_cli_rs/0.100.0" },
+      }),
+    undefined,
+    undefined,
+    key,
+  )
+  expect(codexCatalog.status).toBe(200)
+
+  const xaiModels = await inSession(
+    () => app.request("/xai/v1/models"),
+    undefined,
+    undefined,
+    key,
+  )
+  expect(xaiModels.status).toBe(200)
+
+  const discovery = await inSession(
+    () => app.request("/v1/models"),
+    undefined,
+    undefined,
+    key,
+  )
+  expect(discovery.status).toBe(200)
+  const discovered = (await discovery.json()) as {
+    data: Array<{ id: string }>
+  }
+  expect(discovered.data.some((model) => model.id.startsWith("codex/"))).toBe(
+    true,
+  )
+
+  const countBody = JSON.stringify({
+    model: "codex/gpt-5.4",
+    max_tokens: 100,
+    messages: [{ role: "user", content: "hello" }],
+  })
+  const topLevelCount = await inSession(
+    () =>
+      app.request("/v1/messages/count_tokens", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: countBody,
+      }),
+    "count-session",
+    undefined,
+    key,
+  )
+  expect(topLevelCount.status).toBe(200)
+  expect(await topLevelCount.json()).toHaveProperty("input_tokens")
+
+  const providerCount = await inSession(
+    () =>
+      app.request("/codex/v1/messages/count_tokens", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          model: "gpt-5.4",
+          max_tokens: 100,
+          messages: [{ role: "user", content: "hello" }],
+        }),
+      }),
+    "count-session",
+    undefined,
+    key,
+  )
+  expect(providerCount.status).toBe(200)
+})
+
+test("honors model-scoped quota cooldowns and fallback priority on image and alpha-search routes", async () => {
+  setProviders({
+    ...providers,
+    codex: { ...providers.codex, accountStrategy: "client-key-balanced" },
+    xai: { ...providers.xai, accountStrategy: "client-key-balanced" },
+    deepseek: {
+      type: "openai-compatible",
+      baseUrl: "https://api.deepseek.com",
+      apiKey: "fixture-deepseek-key",
+    },
+  })
+  const key = gatewayKeyFor("2")
+  await observeHttpQuota(
+    oauthQuotaCredential("codex", "2", { model: "gpt-image-2" }),
+    Response.json(
+      {
+        error: {
+          type: "usage_limit_reached",
+          param: "model",
+          resets_in_seconds: 3600,
+        },
+      },
+      { status: 429 },
+    ),
+  )
+  await observeHttpQuota(
+    oauthQuotaCredential("codex", "2", { model: "gpt-6-luna" }),
+    Response.json(
+      {
+        error: {
+          type: "usage_limit_reached",
+          param: "model",
+          resets_in_seconds: 3600,
+        },
+      },
+      { status: 429 },
+    ),
+  )
+
+  const seen: Array<{ url: string; account: string | null }> = []
+  mockFetch((input, init) => {
+    const url = input instanceof Request ? input.url : input.toString()
+    const headers = new Headers(init?.headers)
+    seen.push({ url, account: headers.get("chatgpt-account-id") })
+    if (url.includes("/codex/alpha/search")) {
+      return Promise.resolve(
+        Response.json(
+          {
+            error: {
+              type: "usage_limit_reached",
+              param: "model",
+              resets_in_seconds: 3600,
+            },
+          },
+          { status: 429, headers: { "x-codex-active-limit": "codex_search" } },
+        ),
+      )
+    }
+    if (url.includes("api.deepseek.com/alpha/search")) {
+      return Promise.resolve(Response.json({ results: [] }))
+    }
+    return Promise.resolve(Response.json({ data: [{ b64_json: "AA==" }] }))
+  })
+
+  const app = new Hono()
+    .route("/v1/images", imageRoutes)
+    .route("/:provider/v1/images", providerImageRoutes)
+    .route("/v1/alpha/search", alphaSearchRoutes)
+    .route("/:provider/v1/alpha/search", providerAlphaSearchRoutes)
+
+  const scopedImage = await inSession(
+    () =>
+      app.request("/codex/v1/images/generations", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ model: "gpt-image-2", prompt: "cat" }),
+      }),
+    "img-root-1",
+    undefined,
+    key,
+  )
+  expect(scopedImage.status).toBe(200)
+
+  const defaultImage = await inSession(
+    () =>
+      app.request("/v1/images/generations", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ prompt: "cat" }),
+      }),
+    "img-root-2",
+    undefined,
+    key,
+  )
+  expect(defaultImage.status).toBe(200)
+
+  await inSession(
+    () =>
+      app.request("/v1/alpha/search", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ model: "claude-sonnet", query: "hi" }),
+      }),
+    "search-root-1",
+    undefined,
+    key,
+  )
+
+  await inSession(
+    () =>
+      app.request("/codex/v1/alpha/search", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ model: "gpt-5.4", query: "hi" }),
+      }),
+    "search-root-2",
+    undefined,
+    key,
+  )
+
+  expect(seen.map((entry) => entry.account)).toEqual(["1", "1", "1", "2"])
+  expect(
+    (await readQuotaCooldowns("codex", { model: "gpt-5.4" })).has("oauth:2"),
+  ).toBe(true)
+
+  for (const id of ["1", "2"]) {
+    await observeHttpQuota(
+      oauthQuotaCredential("codex", id),
+      Response.json(
+        { error: { type: "usage_limit_reached", resets_in_seconds: 1800 } },
+        { status: 429 },
+      ),
+    )
+  }
+
+  const deepseekSearch = await inSession(
+    () =>
+      app.request("/v1/alpha/search", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ model: "deepseek/deepseek-chat", query: "hi" }),
+      }),
+    "search-fallback",
+    undefined,
+    key,
+  )
+  expect(deepseekSearch.status).toBe(200)
+  expect(seen.at(-1)?.url).toContain("api.deepseek.com/alpha/search")
+
+  const xaiImage = await inSession(
+    () =>
+      app.request("/v1/images/generations", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ prompt: "cat" }),
+      }),
+    "img-fallback",
+    undefined,
+    key,
+  )
+  expect(xaiImage.status).toBe(200)
+  expect(seen.at(-1)?.url).toContain("/v1/images/generations")
+  expect(seen.at(-1)?.url).not.toContain("/codex/")
+
+  for (const id of ["1", "2"]) {
+    await observeHttpQuota(
+      oauthQuotaCredential("xai", id),
+      Response.json(
+        { error: { code: "quota_exceeded", resets_in_seconds: 600 } },
+        { status: 402 },
+      ),
+    )
+  }
+  const allDefaultImagesCooling = await inSession(
+    () =>
+      app.request("/v1/images/generations", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ prompt: "cat" }),
+      }),
+    "img-all-cooling",
+    undefined,
+    key,
+  )
+  expect(allDefaultImagesCooling.status).toBe(429)
+  expect(
+    Number(allDefaultImagesCooling.headers.get("Retry-After")),
+  ).toBeLessThanOrEqual(600)
+})
+
+test("peeks OAuth accounts without caching across multi-model targets on the same provider", async () => {
+  setProviders({
+    ...providers,
+    codex: { ...providers.codex, accountStrategy: "client-key-balanced" },
+  })
+  const key = gatewayKeyFor("2")
+  await observeHttpQuota(
+    oauthQuotaCredential("codex", "2", { model: "model-b" }),
+    Response.json(
+      {
+        error: {
+          type: "usage_limit_reached",
+          param: "model",
+          resets_in_seconds: 3600,
+        },
+      },
+      { status: 429 },
+    ),
+  )
+
+  const tracker = new UpstreamCooldownTracker()
+  const first = await inSession(
+    () =>
+      executeWithModelTargetFailover({
+        requestedModel: "dual",
+        targets: ["codex/model-a", "codex/model-b"],
+        tracker,
+        execute: (target) =>
+          Promise.resolve(
+            target === "codex/model-a" ?
+              new Response(null, { status: 503 })
+            : new Response("ok"),
+          ),
+      }),
+    "seed-root",
+    undefined,
+    key,
+  )
+  expect(first.targetModel).toBe("codex/model-b")
+
+  let chosenAccount: string | undefined
+  const second = await inSession(
+    () =>
+      executeWithModelTargetFailover({
+        requestedModel: "dual",
+        targets: ["codex/model-a", "codex/model-b"],
+        tracker,
+        execute: async (target) => {
+          expect(target).toBe("codex/model-b")
+          chosenAccount = (await resolveProviderConfig("codex"))?.oauthAccountId
+          return new Response("ok")
+        },
+      }),
+    "fresh-root",
+    undefined,
+    key,
+  )
+  expect(second.targetModel).toBe("codex/model-b")
+  expect(chosenAccount).toBe("1")
 })
 
 test("preserves selected accounts in default mode and for requests without a stable session", async () => {
