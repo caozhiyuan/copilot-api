@@ -366,7 +366,7 @@ describe('Desktop config editor', () => {
     ).toBeUndefined()
   })
 
-  test('publishes mappings only after their display checkbox is selected and saved', async () => {
+  test('defaults mapping visibility switches to off and saves opt-in changes', async () => {
     documentFixture.content = JSON.stringify({
       modelMappings: {
         'team-fast': 'codex/gpt-6-sol',
@@ -374,21 +374,21 @@ describe('Desktop config editor', () => {
       },
     })
     await render(true)
-    const checkboxes = () => [
+    const switches = () => [
       ...container.querySelectorAll<HTMLInputElement>(
-        '#config-panel-form section input[type="checkbox"]',
+        '#config-panel-form section input[role="switch"]',
       ),
     ]
-    expect(checkboxes().map(({ checked }) => checked)).toEqual([false, false])
-    await act(async () => checkboxes()[0].click())
+    expect(switches().map(({ checked }) => checked)).toEqual([false, false])
+    await act(async () => switches()[0].click())
     expect(save).not.toHaveBeenCalled()
     await click('Save and apply')
     expect(JSON.parse(save.mock.calls[0][0].content)).toMatchObject({
       listedModelMappings: ['team-fast'],
     })
-    expect(checkboxes().map(({ checked }) => checked)).toEqual([true, false])
+    expect(switches().map(({ checked }) => checked)).toEqual([true, false])
 
-    await act(async () => checkboxes()[0].click())
+    await act(async () => switches()[0].click())
     await click('Save and apply')
     expect(JSON.parse(save.mock.calls[1][0].content)).toMatchObject({
       listedModelMappings: [],
