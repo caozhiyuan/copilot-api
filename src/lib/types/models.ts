@@ -1,1 +1,1 @@
-export type * from "@copilot-api/shared/types/models"
+export type * from "@copilot-api/core/types/models"

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { isValidCostAmount } from '@copilot-api/shared/currency'
+import { isValidCostAmount } from '@copilot-api/core/currency'
 import { copyTextToClipboard, generateRandomId } from '../lib/browser-compat'
 import { primaryButtonClass } from '../lib/button-styles'
 import { formatCostAmount } from '../lib/token-usage-format'

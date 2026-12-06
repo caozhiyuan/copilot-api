@@ -1,1 +1,1 @@
-export type * from "@copilot-api/shared/types/provider-management"
+export type * from "@copilot-api/core/types/provider-management"

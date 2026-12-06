@@ -1,1 +1,1 @@
-export * from "@copilot-api/shared/server-host"
+export * from "@copilot-api/core/server-host"

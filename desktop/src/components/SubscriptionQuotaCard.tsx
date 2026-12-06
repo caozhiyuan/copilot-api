@@ -3,7 +3,7 @@ import { useEffect, useState } from 'react'
 import { useLanguage } from '../contexts/LanguageContext'
 import { subscriptionProviders } from '../lib/subscription-providers'
 import type { SubscriptionProvider, SubscriptionUsage } from '../types/ipc'
-import type { SubscriptionQuotaWindow } from '@copilot-api/shared/types/subscription-usage'
+import type { SubscriptionQuotaWindow } from '@copilot-api/core/types/subscription-usage'
 
 type TranslateFn = ReturnType<typeof useLanguage>['t']
 

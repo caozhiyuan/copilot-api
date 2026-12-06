@@ -1,1 +1,1 @@
-export * from '@copilot-api/shared/config-editor'
+export * from '@copilot-api/core/config-editor'

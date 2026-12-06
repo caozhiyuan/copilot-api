@@ -83,7 +83,7 @@
     "zod": "^4.6.6"
   },
   "devDependencies": {
-    "@copilot-api/shared": "workspace:*",
+    "@copilot-api/core": "workspace:*",
     "@eslint/js": "^9.37.0",
     "@opencode-ai/models": "0.0.85",
     "@types/bun": "^1.2.23",

@@ -1,14 +1,14 @@
 // Renderer-side host helpers. The web bundle cannot import
 // src/lib/http/server-host because that module depends on node:net, so this
 // module reuses the dependency-free primitives in
-// @copilot-api/shared/server-host. Parity with the server is locked by
+// @copilot-api/core/server-host. Parity with the server is locked by
 // tests/server-host-parity.test.ts. Wildcard handling differs on purpose:
 // the server maps wildcards to the dialable 127.0.0.1, while the dashboard
 // displays the friendlier localhost.
 import {
   isWildcardHostname,
   normalizeHostnameBase,
-} from '@copilot-api/shared/server-host'
+} from '@copilot-api/core/server-host'
 
 export function resolveDisplayHost(host: string | null | undefined): string {
   const normalizedHost = host?.trim()

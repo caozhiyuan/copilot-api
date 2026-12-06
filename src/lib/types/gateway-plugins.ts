@@ -1,1 +1,1 @@
-export type * from "@copilot-api/shared/types/gateway-plugins"
+export type * from "@copilot-api/core/types/gateway-plugins"

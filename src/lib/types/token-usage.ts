@@ -1,1 +1,1 @@
-export type * from "@copilot-api/shared/types/token-usage"
+export type * from "@copilot-api/core/types/token-usage"

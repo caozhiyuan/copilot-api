@@ -1,1 +1,1 @@
-export * from "@copilot-api/shared/xai-images"
+export * from "@copilot-api/core/xai-images"

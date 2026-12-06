@@ -1,11 +1,11 @@
 import type {
   ApiKeyQuotaUsage,
   GatewayApiKeyConfig,
-} from '@copilot-api/shared/types/api-key'
+} from '@copilot-api/core/types/api-key'
 export type {
   ApiKeyQuotaUsage,
   GatewayApiKeyConfig,
-} from '@copilot-api/shared/types/api-key'
+} from '@copilot-api/core/types/api-key'
 import type { LangPreference } from '../locales'
 import type {
   ClientAgent,
@@ -21,7 +21,7 @@ export type ClientIntegrationReply<T> = { data: T } | { error: string }
 import type {
   SubscriptionProvider,
   SubscriptionUsage,
-} from '@copilot-api/shared/types/subscription-usage'
+} from '@copilot-api/core/types/subscription-usage'
 export type { SubscriptionProvider, SubscriptionUsage }
 import type {
   CreatedImage,
@@ -34,15 +34,15 @@ import type { ConfigEditorReply } from '../lib/config-editor-errors'
 import type {
   XaiAuthInfo,
   OAuthAccountSummary,
-} from '@copilot-api/shared/types/oauth'
+} from '@copilot-api/core/types/oauth'
 export type { XaiAuthInfo }
-import type { TokenUsageUpstreamCredential } from '@copilot-api/shared/types/token-usage'
+import type { TokenUsageUpstreamCredential } from '@copilot-api/core/types/token-usage'
 export type { TokenUsageUpstreamCredential }
 import type {
   ProviderManagementConfig,
   ProviderManagementUpdate,
   ProviderModelOptions,
-} from '@copilot-api/shared/types/provider-management'
+} from '@copilot-api/core/types/provider-management'
 
 export type {
   ProviderManagementConfig,

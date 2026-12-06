@@ -1,7 +1,7 @@
 import type {
   ModelMappingTarget,
   UpstreamRoutingStrategy,
-} from '@copilot-api/shared/types/config'
+} from '@copilot-api/core/types/config'
 
 export interface ModelMappingRow {
   id: string

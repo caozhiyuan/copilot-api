@@ -23,7 +23,7 @@
     }
   },
   "include": [
-    "packages/shared/src/**/*",
+    "packages/core/src/**/*",
     "src/**/*",
     "tests/**/*",
     "eslint.config.js",

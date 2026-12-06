@@ -1,1 +1,1 @@
-export * from "@copilot-api/shared/image-models"
+export * from "@copilot-api/core/image-models"

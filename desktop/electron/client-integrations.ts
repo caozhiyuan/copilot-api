@@ -8,7 +8,7 @@ import {
   CLAUDE_ENV_DEFAULTS,
   CODEX_ENABLED_REASONING_EFFORTS,
   CODEX_STATIC_DEFAULTS,
-} from '@copilot-api/shared/client-presets'
+} from '@copilot-api/core/client-presets'
 import { writeFileAtomically } from '../../src/lib/storage/atomic-file'
 import {
   isObject,

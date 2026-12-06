@@ -4,9 +4,9 @@ import { dirname, join, relative, resolve } from "node:path"
 
 const REPO_ROOT = resolve(import.meta.dir, "..")
 const SRC_ROOT = join(REPO_ROOT, "src")
-const SHARED_ROOT = join(REPO_ROOT, "packages/shared/src")
+const CORE_ROOT = join(REPO_ROOT, "packages/core/src")
 const DESKTOP_SRC_ROOT = join(REPO_ROOT, "desktop/src")
-const DESKTOP_SHARED_ROOT = join(REPO_ROOT, "desktop/shared")
+const DESKTOP_CORE_ROOT = join(REPO_ROOT, "desktop/shared")
 const DESKTOP_ELECTRON_ROOT = join(REPO_ROOT, "desktop/electron")
 
 const IMPORT_PATTERN =
@@ -158,7 +158,7 @@ function findStronglyConnectedComponents(
 
 describe("architecture boundaries", () => {
   const srcGraph = buildImportGraph(SRC_ROOT, SRC_ROOT)
-  const sharedGraph = buildImportGraph(SHARED_ROOT)
+  const coreGraph = buildImportGraph(CORE_ROOT)
 
   test("src has no circular dependencies", () => {
     expect(findStronglyConnectedComponents(srcGraph)).toEqual([])
@@ -203,16 +203,16 @@ describe("architecture boundaries", () => {
     expect(violations).toEqual([])
   })
 
-  test("packages/shared has no circular dependencies", () => {
-    expect(findStronglyConnectedComponents(sharedGraph)).toEqual([])
+  test("packages/core has no circular dependencies", () => {
+    expect(findStronglyConnectedComponents(coreGraph)).toEqual([])
   })
 
-  test("packages/shared/src/types only imports internal modules from packages/shared/src/types", () => {
+  test("packages/core/src/types only imports internal modules from packages/core/src/types", () => {
     const violations: Array<string> = []
-    for (const [from, deps] of sharedGraph) {
-      if (!from.startsWith("packages/shared/src/types/")) continue
+    for (const [from, deps] of coreGraph) {
+      if (!from.startsWith("packages/core/src/types/")) continue
       for (const to of deps) {
-        if (!to.startsWith("packages/shared/src/types/")) {
+        if (!to.startsWith("packages/core/src/types/")) {
           violations.push(`${from} -> ${to}`)
         }
       }
@@ -220,9 +220,9 @@ describe("architecture boundaries", () => {
     expect(violations).toEqual([])
   })
 
-  test("packages/shared stays browser-safe and never imports src, desktop, or node built-ins", () => {
+  test("packages/core stays browser-safe and never imports src, desktop, or node built-ins", () => {
     const violations: Array<string> = []
-    for (const filePath of collectTsFiles(SHARED_ROOT)) {
+    for (const filePath of collectTsFiles(CORE_ROOT)) {
       const from = toRepoRelative(filePath)
       const content = readFileSync(filePath, "utf8")
       for (const specifier of extractImportSpecifiers(content)) {
@@ -232,7 +232,7 @@ describe("architecture boundaries", () => {
         }
         if (specifier.startsWith(".")) {
           const target = toRepoRelative(resolve(dirname(filePath), specifier))
-          if (!target.startsWith("packages/shared/src/")) {
+          if (!target.startsWith("packages/core/src/")) {
             violations.push(`${from} -> ${specifier}`)
           }
         }
@@ -243,7 +243,7 @@ describe("architecture boundaries", () => {
 
   test("desktop renderer and desktop/shared never import root src/ directly", () => {
     const violations: Array<string> = []
-    for (const rootDir of [DESKTOP_SRC_ROOT, DESKTOP_SHARED_ROOT]) {
+    for (const rootDir of [DESKTOP_SRC_ROOT, DESKTOP_CORE_ROOT]) {
       for (const filePath of collectTsFiles(rootDir)) {
         const from = toRepoRelative(filePath)
         const content = readFileSync(filePath, "utf8")

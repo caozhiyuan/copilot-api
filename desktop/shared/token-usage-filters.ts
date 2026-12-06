@@ -1,4 +1,4 @@
-import type { TokenUsageUpstreamCredential } from '@copilot-api/shared/types/token-usage'
+import type { TokenUsageUpstreamCredential } from '@copilot-api/core/types/token-usage'
 
 export function tokenUsageFilterArgs(
   apiKeyId?: string,

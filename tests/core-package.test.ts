@@ -4,15 +4,15 @@ import {
   CLAUDE_ENV_DEFAULTS,
   CODEX_ENABLED_REASONING_EFFORTS,
   CODEX_STATIC_DEFAULTS,
-} from "@copilot-api/shared/client-presets"
-import { ConfigEditorError } from "@copilot-api/shared/config-editor-errors"
-import { isValidCostAmount } from "@copilot-api/shared/currency"
-import { getDefaultImageModel } from "@copilot-api/shared/image-models"
+} from "@copilot-api/core/client-presets"
+import { ConfigEditorError } from "@copilot-api/core/config-editor-errors"
+import { isValidCostAmount } from "@copilot-api/core/currency"
+import { getDefaultImageModel } from "@copilot-api/core/image-models"
 import {
   isWildcardHostname,
   normalizeHostnameBase,
-} from "@copilot-api/shared/server-host"
-import { translateXaiImageGeneration } from "@copilot-api/shared/xai-images"
+} from "@copilot-api/core/server-host"
+import { translateXaiImageGeneration } from "@copilot-api/core/xai-images"
 import {
   createProviderProxyResponse,
   createProviderProxyResponseHeaders,
@@ -20,7 +20,7 @@ import {
 import { CODEX_API_BASE_URL as codexAuthBaseUrl } from "~/lib/auth/oauth/codex"
 import { CODEX_API_BASE_URL as codexServiceBaseUrl } from "~/services/codex/constants"
 
-describe("@copilot-api/shared workspace package", () => {
+describe("@copilot-api/core workspace package", () => {
   test("exposes shared client presets and browser-safe helpers", () => {
     expect(CLAUDE_ENV_DEFAULTS.CLAUDE_CODE_AUTO_COMPACT_WINDOW).toBe("400000")
     expect(CLAUDE_ENV_DEFAULTS.MCP_CONNECT_TIMEOUT_MS).toBe("20000")

@@ -1,1 +1,1 @@
-export type * from "@copilot-api/shared/types/copilot-rate-limit"
+export type * from "@copilot-api/core/types/copilot-rate-limit"

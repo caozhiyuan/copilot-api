@@ -4,7 +4,7 @@ import {
   validateAppConfigAtRevision,
   writeAppConfigDocument,
 } from '../../src/lib/config/config-document'
-import { ConfigEditorError } from '@copilot-api/shared/config-editor-errors'
+import { ConfigEditorError } from '@copilot-api/core/config-editor-errors'
 import { withConfigMutation } from '../../src/lib/config/config-mutation'
 import type { AppConfigSaveResult } from '../src/types/ipc'
 import type { createConfigRefresher } from './config-refresh'

@@ -24,7 +24,7 @@
         "zod": "^4.6.6",
       },
       "devDependencies": {
-        "@copilot-api/shared": "workspace:*",
+        "@copilot-api/core": "workspace:*",
         "@eslint/js": "^9.37.0",
         "@opencode-ai/models": "0.0.85",
         "@types/bun": "^1.2.23",
@@ -47,8 +47,8 @@
         "typescript-eslint": "^8.41.0",
       },
     },
-    "packages/shared": {
-      "name": "@copilot-api/shared",
+    "packages/core": {
+      "name": "@copilot-api/core",
       "version": "0.0.0",
       "peerDependencies": {
         "zod": "^4.0.0",
@@ -87,7 +87,7 @@
 
     "@clack/prompts": ["@clack/prompts@1.8.1", "", { "dependencies": { "@clack/core": "1.5.1", "fast-string-width": "^3.0.2", "fast-wrap-ansi": "^0.2.0", "sisteransi": "^1.0.5" } }, "sha512-dlT1m5e/0yUL0kRNcQn7yGLVThkgbB0Ga/1AmfDDC/8ik6AIiSf2QLQO2zPYvefsHP0aFgxO93cVLCCfDp7kzQ=="],
 
-    "@copilot-api/shared": ["@copilot-api/shared@workspace:packages/shared"],
+    "@copilot-api/core": ["@copilot-api/core@workspace:packages/core"],
 
     "@dual-bundle/import-meta-resolve": ["@dual-bundle/import-meta-resolve@4.2.1", "", {}, "sha512-id+7YRUgoUX6CgV0DtuhirQWodeeA7Lf4i2x71JS/vtA5pRb/hIGWlw+G6MeXvsM+MXrz0VAydTGElX1rAfgPg=="],
 

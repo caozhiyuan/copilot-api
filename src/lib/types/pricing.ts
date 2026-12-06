@@ -1,1 +1,1 @@
-export type * from "@copilot-api/shared/types/pricing"
+export type * from "@copilot-api/core/types/pricing"

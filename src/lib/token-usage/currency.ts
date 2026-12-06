@@ -1,1 +1,1 @@
-export * from "@copilot-api/shared/currency"
+export * from "@copilot-api/core/currency"
