@@ -120,6 +120,8 @@ contextBridge.exposeInMainWorld('electronAPI', {
     ipcRenderer.invoke('config:get-provider-model-options'),
   saveProviderManagementConfig: (input: unknown) =>
     ipcRenderer.invoke('config:save-provider-management', input),
+  deleteProviderManagementConfig: (name: string) =>
+    ipcRenderer.invoke('config:delete-provider-management', name),
   saveModelMappings: (modelMappings: Record<string, string | string[]>) =>
     ipcRenderer.invoke('config:save-model-mappings', modelMappings),
 

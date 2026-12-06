@@ -520,6 +520,11 @@ export function createWebElectronAPI(): Window['electronAPI'] {
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify(input),
       }),
+    deleteProviderManagementConfig: (name) =>
+      adminJson<ProviderManagementConfig>(
+        `/admin/providers/${encodeURIComponent(name)}`,
+        { method: 'DELETE' },
+      ),
     getProviderModelOptions: () =>
       adminJson<ProviderModelOptions>('/admin/providers/model-options'),
 

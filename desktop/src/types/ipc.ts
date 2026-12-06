@@ -431,6 +431,9 @@ declare global {
       saveProviderManagementConfig: (
         input: ProviderManagementUpdate,
       ) => Promise<ProviderManagementConfig>
+      deleteProviderManagementConfig: (
+        name: string,
+      ) => Promise<ProviderManagementConfig>
       saveModelMappings: (
         modelMappings: Record<string, ModelMappingValue>,
       ) => Promise<void>

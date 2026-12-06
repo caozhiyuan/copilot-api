@@ -45,6 +45,7 @@ export const getXaiAccounts = xaiAccounts.list
 export const readXaiCredentialStore = xaiAccounts.store.readStore
 export const selectXaiAccount = xaiAccounts.select
 export const removeXaiAccount = xaiAccounts.remove
+export const clearXaiAccounts = xaiAccounts.clear
 
 export async function readXaiCredentials(
   accountId = getRawProviderConfig("xai")?.accountId,

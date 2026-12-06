@@ -315,6 +315,22 @@ const zh: Locale = {
     savedRefreshed: '已保存，运行中的服务已自动刷新配置。',
     save: '保存',
     saving: '正在保存…',
+    delete: '删除',
+    deleting: '正在删除…',
+    deleted: 'Provider 已删除。',
+    deletedRefreshed: '已删除，运行中的服务已自动刷新配置。',
+    deleteDisabledOnlyHint: '请先停用该 Provider 再删除。',
+    deleteSaveDisableFirstHint: '请先保存停用状态后再删除该 Provider。',
+    deleteMinOneHint: '至少需要保留 1 个 Provider。',
+    deleteExternalHint: '由命令行参数或环境变量提供，无法在此删除。',
+    deleteConfirmTitle: '删除 Provider',
+    deleteConfirmBody:
+      '确定要删除「{name}」吗？此操作会移除该 Provider 的配置和密钥，且无法撤销。',
+    deleteConfirmOAuthBody:
+      '确定要删除「{name}」吗？此操作会移除该 Provider 的配置以及本地保存的 OAuth 账号凭据，且无法撤销。',
+    deleteConfirmUnsavedHint: '当前页面尚未保存的其他修改将会丢失。',
+    deleteConfirmAction: '确认删除',
+    cancel: '取消',
   },
   auth: {
     subtitle: '选择 Provider 授权或配置',

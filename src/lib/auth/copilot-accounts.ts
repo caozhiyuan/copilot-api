@@ -361,3 +361,18 @@ export async function clearSelectedGitHubToken(): Promise<void> {
     writeStore(filePath, store)
   })
 }
+
+export async function clearAllCopilotAccounts(): Promise<void> {
+  const filePath = credentialPath()
+  await withCredentialFileLock(filePath, async () => {
+    const store = await readStore(filePath)
+    if (store) {
+      writeStore(filePath, {
+        version: 1,
+        activeAccountId: null,
+        accounts: [],
+      })
+    }
+    await writeGitHubToken("")
+  })
+}

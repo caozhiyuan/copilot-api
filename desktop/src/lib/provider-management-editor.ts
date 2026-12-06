@@ -14,6 +14,7 @@ export interface ProviderDraft {
   enabled: boolean
   apiKeyStrategy?: ProviderApiKeyStrategy
   accountStrategy?: ProviderAccountStrategy
+  removable?: boolean
   mode: ModelSelectionMode
   models: string
 }
@@ -27,6 +28,7 @@ export function createProviderDrafts(
     enabled: provider.enabled,
     apiKeyStrategy: provider.apiKeyStrategy,
     accountStrategy: provider.accountStrategy,
+    removable: provider.removable,
     mode:
       provider.agentsModels === undefined ? 'auto'
       : provider.agentsModels.length ? 'selected'

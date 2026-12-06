@@ -335,6 +335,25 @@ const en = {
     savedRefreshed: 'Saved. The running server refreshed its configuration.',
     save: 'Save',
     saving: 'Saving…',
+    delete: 'Delete',
+    deleting: 'Deleting…',
+    deleted: 'Provider deleted.',
+    deletedRefreshed:
+      'Deleted. The running server refreshed its configuration.',
+    deleteDisabledOnlyHint: 'Disable this provider before deleting it.',
+    deleteSaveDisableFirstHint:
+      'Save the disabled state before deleting this provider.',
+    deleteMinOneHint: 'At least one provider must remain configured.',
+    deleteExternalHint:
+      'Configured via CLI or environment variable; cannot be deleted here.',
+    deleteConfirmTitle: 'Delete provider',
+    deleteConfirmBody:
+      'Delete "{name}"? This removes its configuration and API keys and cannot be undone.',
+    deleteConfirmOAuthBody:
+      'Delete "{name}"? This removes its configuration and saved local OAuth accounts and cannot be undone.',
+    deleteConfirmUnsavedHint: 'Unsaved changes on this page will be discarded.',
+    deleteConfirmAction: 'Confirm delete',
+    cancel: 'Cancel',
   },
   auth: {
     subtitle: 'Choose a provider to authorize or configure',

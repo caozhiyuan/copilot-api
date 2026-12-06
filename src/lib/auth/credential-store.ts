@@ -633,7 +633,19 @@ export function createOAuthCredentialStore(
     })
   }
 
-  return { readStore, readCredentials, writeCredentials, removeCredentials }
+  async function clearCredentials(): Promise<void> {
+    await withCredentialFileLock(credentialPath(), () =>
+      writeProtectedFile(credentialPath(), ""),
+    )
+  }
+
+  return {
+    readStore,
+    readCredentials,
+    writeCredentials,
+    removeCredentials,
+    clearCredentials,
+  }
 }
 
 const codexCredentialStore = createOAuthCredentialStore(
@@ -644,9 +656,4 @@ export const readCodexCredentialStore = codexCredentialStore.readStore
 export const readCodexCredentials = codexCredentialStore.readCredentials
 export const writeCodexCredentials = codexCredentialStore.writeCredentials
 export const removeCodexCredentials = codexCredentialStore.removeCredentials
-
-export async function clearCodexCredentials(): Promise<void> {
-  await withCodexCredentialLock(() =>
-    writeProtectedFile(PATHS.CODEX_CREDENTIAL_PATH, ""),
-  )
-}
+export const clearCodexCredentials = codexCredentialStore.clearCredentials

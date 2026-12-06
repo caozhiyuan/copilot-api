@@ -17,7 +17,11 @@ import {
 } from '../lib/provider-model-options'
 import { getProviderTypeLabel } from '../lib/provider-type-labels'
 import ProviderModelPicker from './ProviderModelPicker'
-import { CheckboxSwitch, formSelectClass } from './ui/FormControls'
+import {
+  CheckboxSwitch,
+  formSelectClass,
+  secondaryButtonClass,
+} from './ui/FormControls'
 import { PageLoadingSkeleton } from './ui/LoadingState'
 
 interface Props {
@@ -41,6 +45,8 @@ export default function ProviderManagementPanel({
 }: Props) {
   const { t } = useLanguage()
   const strategyHelpId = useId()
+  const deleteDialogTitleId = useId()
+  const deleteDialogDescId = useId()
   const [config, setConfig] = useState<ProviderManagementConfig | null>(null)
   const [drafts, setDrafts] = useState<ProviderDraft[]>([])
   const [activeName, setActiveName] = useState('')
@@ -48,9 +54,16 @@ export default function ProviderManagementPanel({
   const [modelsLoading, setModelsLoading] = useState(false)
   const [modelsError, setModelsError] = useState(false)
   const [error, setError] = useState('')
-  const [saved, setSaved] = useState(false)
+  const [statusMessage, setStatusMessage] = useState<
+    'saved' | 'deleted' | null
+  >(null)
   const [saving, setSaving] = useState(false)
+  const [deleting, setDeleting] = useState(false)
+  const [confirmDeleteName, setConfirmDeleteName] = useState<string | null>(
+    null,
+  )
   const [dirty, setDirty] = useState(false)
+  const busy = saving || deleting
 
   useEffect(() => {
     let active = true
@@ -106,13 +119,24 @@ export default function ProviderManagementPanel({
     }
   }, [config, serverRunning])
 
+  useEffect(() => {
+    if (!confirmDeleteName) return
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape' && !deleting) {
+        setConfirmDeleteName(null)
+      }
+    }
+    document.addEventListener('keydown', handleKeyDown)
+    return () => document.removeEventListener('keydown', handleKeyDown)
+  }, [confirmDeleteName, deleting])
+
   const editProvider = (name: string, update: Partial<ProviderDraft>) => {
     setDrafts((previous) =>
       previous.map((draft) =>
         draft.name === name ? { ...draft, ...update } : draft,
       ),
     )
-    setSaved(false)
+    setStatusMessage(null)
     setDirty(true)
   }
 
@@ -121,7 +145,7 @@ export default function ProviderManagementPanel({
     setSaving(true)
     onSavingChange?.(true)
     setError('')
-    setSaved(false)
+    setStatusMessage(null)
     try {
       const result = await window.electronAPI.saveProviderManagementConfig(
         buildProviderManagementUpdate(drafts, config),
@@ -137,7 +161,7 @@ export default function ProviderManagementPanel({
           : getDefaultProviderName(result.providers)
       })
       setDirty(false)
-      setSaved(true)
+      setStatusMessage('saved')
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : String(reason))
     } finally {
@@ -146,7 +170,50 @@ export default function ProviderManagementPanel({
     }
   }
 
+  const confirmDelete = async () => {
+    if (!config || !confirmDeleteName) return
+    setDeleting(true)
+    onSavingChange?.(true)
+    setError('')
+    setStatusMessage(null)
+    try {
+      const result =
+        await window.electronAPI.deleteProviderManagementConfig(
+          confirmDeleteName,
+        )
+      setConfig(result)
+      setDrafts(createProviderDrafts(result))
+      setActiveName(getDefaultProviderName(result.providers))
+      setConfirmDeleteName(null)
+      setDirty(false)
+      setStatusMessage('deleted')
+    } catch (reason) {
+      setConfirmDeleteName(null)
+      setError(reason instanceof Error ? reason.message : String(reason))
+    } finally {
+      setDeleting(false)
+      onSavingChange?.(false)
+    }
+  }
+
   const current = drafts.find((draft) => draft.name === activeName)
+  const persistedCurrent = config?.providers.find(
+    (provider) => provider.name === current?.name,
+  )
+  const isLastProvider = (config?.providers.length ?? 0) <= 1
+  const deleteDisabledReason =
+    !current ? undefined
+    : isLastProvider ? t('providers.deleteMinOneHint')
+    : current.removable === false ? t('providers.deleteExternalHint')
+    : current.enabled ? t('providers.deleteDisabledOnlyHint')
+    : persistedCurrent?.enabled !== false ?
+      t('providers.deleteSaveDisableFirstHint')
+    : undefined
+  const canDeleteCurrent = Boolean(current) && !deleteDisabledReason
+  const confirmTarget =
+    confirmDeleteName ?
+      drafts.find((draft) => draft.name === confirmDeleteName)
+    : undefined
   const strategyControl =
     current?.apiKeyStrategy !== undefined ?
       {
@@ -230,7 +297,7 @@ export default function ProviderManagementPanel({
             <button
               type="button"
               onClick={onOpenAuthConfig}
-              disabled={saving}
+              disabled={busy}
               className="inline-flex h-9 items-center justify-center rounded-lg border border-line bg-surface px-4 text-[13px] font-medium text-ink-soft transition hover:bg-sunken disabled:cursor-not-allowed disabled:opacity-40"
             >
               {t('header.changeAuth')}
@@ -243,7 +310,7 @@ export default function ProviderManagementPanel({
           )}
           <button
             type="button"
-            disabled={saving || !config}
+            disabled={busy || !config}
             onClick={() => {
               void save()
             }}
@@ -272,12 +339,18 @@ export default function ProviderManagementPanel({
           {error}
         </p>
       )}
-      {saved && (
+      {statusMessage && (
         <p
           role="status"
           className="mb-4 rounded-xl border border-green-200 bg-green-50 px-4 py-3 text-[13px] text-green-700 dark:border-green-500/25 dark:bg-green-500/10 dark:text-green-400"
         >
-          {t(serverRunning ? 'providers.savedRefreshed' : 'providers.saved')}
+          {t(
+            statusMessage === 'deleted' ?
+              serverRunning ? 'providers.deletedRefreshed'
+              : 'providers.deleted'
+            : serverRunning ? 'providers.savedRefreshed'
+            : 'providers.saved',
+          )}
         </p>
       )}
       {!config && !error && (
@@ -290,7 +363,7 @@ export default function ProviderManagementPanel({
       )}
       {current && (
         <fieldset
-          disabled={saving}
+          disabled={busy}
           className="grid min-h-0 min-w-0 flex-1 grid-rows-[auto_minmax(0,1fr)] gap-5 md:grid-cols-[220px_minmax(0,1fr)] md:grid-rows-[minmax(0,1fr)]"
         >
           <nav
@@ -346,18 +419,32 @@ export default function ProviderManagementPanel({
                   {getProviderTypeLabel(current.type)}
                 </span>
               </div>
-              <label className="inline-flex cursor-pointer items-center gap-2.5 text-[12px] font-medium text-ink-soft">
-                {t(
-                  current.enabled ? 'providers.enabled' : 'providers.disabled',
-                )}
-                <CheckboxSwitch
-                  ariaLabel={`${current.name}: ${t('providers.enabled')}`}
-                  checked={current.enabled}
-                  onChange={(enabled) =>
-                    editProvider(current.name, { enabled })
-                  }
-                />
-              </label>
+              <div className="flex shrink-0 items-center gap-3">
+                <label className="inline-flex cursor-pointer items-center gap-2.5 text-[12px] font-medium text-ink-soft">
+                  {t(
+                    current.enabled ? 'providers.enabled' : (
+                      'providers.disabled'
+                    ),
+                  )}
+                  <CheckboxSwitch
+                    ariaLabel={`${current.name}: ${t('providers.enabled')}`}
+                    checked={current.enabled}
+                    onChange={(enabled) =>
+                      editProvider(current.name, { enabled })
+                    }
+                  />
+                </label>
+                <button
+                  type="button"
+                  disabled={!canDeleteCurrent || busy}
+                  title={deleteDisabledReason}
+                  aria-label={`${current.name}: ${t('providers.delete')}`}
+                  onClick={() => setConfirmDeleteName(current.name)}
+                  className="inline-flex h-7 items-center justify-center rounded-lg border border-red-200 px-2.5 text-[12px] font-medium text-red-600 transition hover:bg-red-50 disabled:cursor-not-allowed disabled:opacity-40 dark:border-red-500/30 dark:text-red-400 dark:hover:bg-red-500/15"
+                >
+                  {t('providers.delete')}
+                </button>
+              </div>
             </div>
             <div className="flex min-h-0 flex-1 flex-col overflow-y-auto p-5">
               {strategyControl && (
@@ -454,6 +541,70 @@ export default function ProviderManagementPanel({
             </div>
           </div>
         </fieldset>
+      )}
+      {confirmTarget && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/45 p-4 backdrop-blur-xs"
+          onClick={(event) => {
+            event.stopPropagation()
+            if (!deleting) setConfirmDeleteName(null)
+          }}
+        >
+          <div
+            role="alertdialog"
+            aria-modal="true"
+            aria-labelledby={deleteDialogTitleId}
+            aria-describedby={deleteDialogDescId}
+            className="w-full max-w-md rounded-2xl border border-line bg-surface p-5 shadow-2xl"
+            onClick={(event) => event.stopPropagation()}
+          >
+            <h3
+              id={deleteDialogTitleId}
+              className="text-base font-semibold text-ink"
+            >
+              {t('providers.deleteConfirmTitle')}
+            </h3>
+            <p
+              id={deleteDialogDescId}
+              className="mt-2 text-[13px] leading-5 text-ink-soft"
+            >
+              {t(
+                confirmTarget.accountStrategy !== undefined ?
+                  'providers.deleteConfirmOAuthBody'
+                : 'providers.deleteConfirmBody',
+              ).replace('{name}', confirmTarget.name)}
+            </p>
+            {dirty && (
+              <p className="mt-2 text-[12px] text-amber-700 dark:text-amber-300">
+                {t('providers.deleteConfirmUnsavedHint')}
+              </p>
+            )}
+            <div className="mt-5 flex justify-end gap-2.5">
+              <button
+                type="button"
+                disabled={deleting}
+                onClick={() => setConfirmDeleteName(null)}
+                className={`inline-flex h-9 items-center justify-center px-4 text-[13px] font-medium ${secondaryButtonClass}`}
+              >
+                {t('providers.cancel')}
+              </button>
+              <button
+                type="button"
+                disabled={deleting}
+                onClick={() => {
+                  void confirmDelete()
+                }}
+                className="inline-flex h-9 items-center justify-center rounded-lg bg-red-600 px-4 text-[13px] font-semibold text-white transition hover:bg-red-700 disabled:cursor-not-allowed disabled:opacity-50"
+              >
+                {t(
+                  deleting ? 'providers.deleting' : (
+                    'providers.deleteConfirmAction'
+                  ),
+                )}
+              </button>
+            </div>
+          </div>
+        </div>
       )}
     </section>
   )

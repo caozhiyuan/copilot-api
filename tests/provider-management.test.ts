@@ -11,17 +11,24 @@ import {
 } from "~/lib/config/config-store"
 import { PATHS } from "~/lib/storage/paths"
 import {
+  applyProviderManagementDelete,
   applyProviderManagementUpdate,
+  deleteProviderManagementConfig,
   getProviderAgentModels,
   getProviderManagementConfig,
   isProviderAgentModelVisible,
   saveProviderManagementConfig,
 } from "~/lib/config/provider-management"
 
-const originalPath = PATHS.CONFIG_PATH
+const originalPaths = {
+  CONFIG_PATH: PATHS.CONFIG_PATH,
+  GITHUB_TOKEN_PATH: PATHS.GITHUB_TOKEN_PATH,
+  CODEX_CREDENTIAL_PATH: PATHS.CODEX_CREDENTIAL_PATH,
+  XAI_CREDENTIAL_PATH: PATHS.XAI_CREDENTIAL_PATH,
+}
 let tempDir: string | undefined
 afterEach(() => {
-  PATHS.CONFIG_PATH = originalPath
+  Object.assign(PATHS, originalPaths)
   invalidateConfigCache()
   if (tempDir) fs.rmSync(tempDir, { recursive: true, force: true })
   tempDir = undefined
@@ -301,5 +308,193 @@ describe("provider management", () => {
     ).toThrow()
     expect(fs.readFileSync(PATHS.CONFIG_PATH, "utf8")).toBe(before)
     expect(getProviderManagementConfig().providers).toHaveLength(3)
+  })
+  test("deletes disabled providers when at least one other provider remains", () => {
+    const base: AppConfig = {
+      ...fixture(),
+      providers: {
+        ...fixture().providers,
+        xai: { enabled: false, authType: "oauth2", accountId: "xai-1" },
+        "xai-api": { enabled: false, type: "openai-responses", apiKey: "k" },
+        "github-copilot": { enabled: false },
+      },
+    }
+
+    const removedCodex = applyProviderManagementDelete(base, "codex", {
+      hasGitHubCopilot: false,
+    })
+    expect(removedCodex.removedOAuthProvider).toBe("codex")
+    expect(removedCodex.config.providers).not.toHaveProperty("codex")
+    expect(removedCodex.config.providers).toHaveProperty("dashscope")
+
+    const removedXai = applyProviderManagementDelete(base, "xai", {
+      hasGitHubCopilot: false,
+    })
+    expect(removedXai.removedOAuthProvider).toBe("xai")
+    expect(removedXai.config.providers).not.toHaveProperty("xai")
+
+    const removedApi = applyProviderManagementDelete(base, "xai-api", {
+      hasGitHubCopilot: false,
+    })
+    expect(removedApi.removedOAuthProvider).toBeUndefined()
+    expect(removedApi.config.providers).not.toHaveProperty("xai-api")
+
+    const removedCopilot = applyProviderManagementDelete(
+      base,
+      "github-copilot",
+      { hasGitHubCopilot: true },
+    )
+    expect(removedCopilot.removedOAuthProvider).toBe("github-copilot")
+    expect(removedCopilot.config.providers).not.toHaveProperty("github-copilot")
+  })
+  test("rejects deleting enabled, last, missing, or externally managed providers", () => {
+    const config = fixture()
+    expect(() =>
+      applyProviderManagementDelete(config, "dashscope", {
+        hasGitHubCopilot: false,
+      }),
+    ).toThrow("Disable provider 'dashscope' before deleting it.")
+    expect(() =>
+      applyProviderManagementDelete(config, "github-copilot", {
+        hasGitHubCopilot: true,
+      }),
+    ).toThrow("Disable provider 'github-copilot' before deleting it.")
+    expect(() =>
+      applyProviderManagementDelete(
+        { providers: { "github-copilot": { enabled: false } } },
+        "github-copilot",
+        { hasGitHubCopilot: true, copilotRemovable: false },
+      ),
+    ).toThrow("cannot be deleted here")
+    expect(() =>
+      applyProviderManagementDelete(
+        { providers: { dashscope: { enabled: false } } },
+        "dashscope",
+        { hasGitHubCopilot: false },
+      ),
+    ).toThrow("At least one provider must remain configured.")
+    expect(() =>
+      applyProviderManagementDelete(
+        { providers: { "github-copilot": { enabled: false } } },
+        "github-copilot",
+        { hasGitHubCopilot: true },
+      ),
+    ).toThrow("At least one provider must remain configured.")
+    expect(() =>
+      applyProviderManagementDelete(config, "missing", {
+        hasGitHubCopilot: true,
+      }),
+    ).toThrow("is not configured")
+    expect(() =>
+      applyProviderManagementDelete(config, "copilot", {
+        hasGitHubCopilot: true,
+      }),
+    ).toThrow("is not configured")
+    expect(() =>
+      applyProviderManagementDelete(config, "github-copilot", {
+        hasGitHubCopilot: false,
+      }),
+    ).toThrow("is not configured")
+  })
+  test("deletes disabled providers on disk and clears saved OAuth credentials", async () => {
+    tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "provider-delete-"))
+    PATHS.CONFIG_PATH = path.join(tempDir, "config.json")
+    PATHS.GITHUB_TOKEN_PATH = path.join(tempDir, "github_token")
+    PATHS.CODEX_CREDENTIAL_PATH = path.join(tempDir, "codex_credentials.json")
+    PATHS.XAI_CREDENTIAL_PATH = path.join(tempDir, "xai_credentials.json")
+
+    fs.writeFileSync(
+      PATHS.CONFIG_PATH,
+      JSON.stringify({
+        providers: {
+          "github-copilot": { enabled: false },
+          dashscope: {
+            type: "openai-compatible",
+            enabled: true,
+            apiKey: "dash-key",
+          },
+          codex: {
+            type: "openai-responses",
+            enabled: false,
+            authType: "oauth2",
+            accountId: "codex-1",
+          },
+          xai: {
+            type: "openai-responses",
+            enabled: false,
+            authType: "oauth2",
+            accountId: "xai-1",
+          },
+        },
+      }),
+    )
+    fs.writeFileSync(PATHS.GITHUB_TOKEN_PATH, "gho_legacy")
+    const copilotAccountsPath = `${PATHS.GITHUB_TOKEN_PATH}.accounts.json`
+    fs.writeFileSync(
+      copilotAccountsPath,
+      JSON.stringify({
+        version: 1,
+        activeAccountId: "1",
+        accounts: [{ accountId: "1", login: "octocat", token: "gho_1" }],
+      }),
+    )
+    fs.writeFileSync(
+      PATHS.CODEX_CREDENTIAL_PATH,
+      JSON.stringify({
+        version: 1,
+        accounts: [
+          {
+            accountId: "codex-1",
+            accessToken: "at",
+            refreshToken: "rt",
+            expiresAt: Date.now() + 60_000,
+          },
+        ],
+      }),
+    )
+    fs.writeFileSync(
+      PATHS.XAI_CREDENTIAL_PATH,
+      JSON.stringify({
+        version: 1,
+        accounts: [
+          {
+            accountId: "xai-1",
+            accessToken: "at",
+            refreshToken: "rt",
+            expiresAt: Date.now() + 60_000,
+          },
+        ],
+      }),
+    )
+    invalidateConfigCache()
+
+    await deleteProviderManagementConfig("codex", { hasGitHubCopilot: true })
+    expect(fs.readFileSync(PATHS.CODEX_CREDENTIAL_PATH, "utf8")).toBe("")
+    expect(getConfig().providers).not.toHaveProperty("codex")
+
+    await deleteProviderManagementConfig("xai", { hasGitHubCopilot: true })
+    expect(fs.readFileSync(PATHS.XAI_CREDENTIAL_PATH, "utf8")).toBe("")
+    expect(getConfig().providers).not.toHaveProperty("xai")
+
+    await deleteProviderManagementConfig("github-copilot", {
+      hasGitHubCopilot: true,
+    })
+    expect(fs.readFileSync(PATHS.GITHUB_TOKEN_PATH, "utf8")).toBe("")
+    expect(
+      JSON.parse(fs.readFileSync(copilotAccountsPath, "utf8")) as {
+        version: number
+        activeAccountId: string | null
+        accounts: unknown[]
+      },
+    ).toEqual({ version: 1, activeAccountId: null, accounts: [] })
+    expect(getConfig().providers).not.toHaveProperty("github-copilot")
+
+    const error = await deleteProviderManagementConfig("dashscope", {
+      hasGitHubCopilot: false,
+    }).catch((reason: unknown) => reason)
+    expect(error).toBeInstanceOf(Error)
+    expect((error as Error).message).toBe(
+      "Disable provider 'dashscope' before deleting it.",
+    )
   })
 })

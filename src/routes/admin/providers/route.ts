@@ -10,7 +10,9 @@ import {
 } from "~/lib/config"
 import { reloadServerConfig } from "~/lib/config/config-reload"
 import {
+  applyProviderManagementDelete,
   applyProviderManagementUpdate,
+  clearRemovedProviderCredentials,
   getProviderManagementConfig,
   type ProviderManagementConfig,
 } from "~/lib/config/provider-management"
@@ -18,20 +20,39 @@ import { forwardError } from "~/lib/http/error"
 import { GITHUB_COPILOT_PROVIDER } from "~/lib/providers/github-copilot-provider"
 import { state } from "~/lib/state"
 
-async function filterAvailableProviders(
-  config: ProviderManagementConfig,
-): Promise<ProviderManagementConfig> {
-  const hasCopilotToken = Boolean(
+function isCopilotManagedExternally(): boolean {
+  return state.githubTokenSource === "cli" || Boolean(readGitHubTokenFromEnv())
+}
+
+async function hasAvailableGitHubCopilot(): Promise<boolean> {
+  return Boolean(
     state.githubToken
       ?? readGitHubTokenFromEnv()
       ?? (await readSelectedGitHubToken()),
   )
-  if (hasCopilotToken) return config
+}
+
+async function filterAvailableProviders(
+  config: ProviderManagementConfig,
+): Promise<ProviderManagementConfig> {
+  const hasCopilotToken = await hasAvailableGitHubCopilot()
+  if (!hasCopilotToken) {
+    return {
+      ...config,
+      providers: config.providers.filter(
+        (provider) => provider.name !== GITHUB_COPILOT_PROVIDER,
+      ),
+    }
+  }
+
+  if (!isCopilotManagedExternally()) return config
 
   return {
     ...config,
-    providers: config.providers.filter(
-      (provider) => provider.name !== GITHUB_COPILOT_PROVIDER,
+    providers: config.providers.map((provider) =>
+      provider.name === GITHUB_COPILOT_PROVIDER ?
+        { ...provider, removable: false }
+      : provider,
     ),
   }
 }
@@ -93,6 +114,50 @@ providersAdminRoutes.put("/", async (c) => {
     return c.json(
       await filterAvailableProviders(
         getProviderManagementConfig(updatedConfig),
+      ),
+    )
+  } catch (error) {
+    return forwardError(c, error)
+  }
+})
+
+providersAdminRoutes.delete("/:name", async (c) => {
+  const name = c.req.param("name")
+
+  let currentConfig: AppConfig
+  let hasCopilotToken: boolean
+  try {
+    currentConfig = readEditableConfigFromDisk()
+    hasCopilotToken = await hasAvailableGitHubCopilot()
+  } catch (error) {
+    return forwardError(c, error)
+  }
+
+  let deleted: ReturnType<typeof applyProviderManagementDelete>
+  try {
+    deleted = applyProviderManagementDelete(currentConfig, name, {
+      hasGitHubCopilot: hasCopilotToken,
+      copilotRemovable: !isCopilotManagedExternally(),
+    })
+  } catch (error) {
+    return c.json(
+      {
+        error: {
+          message: error instanceof Error ? error.message : String(error),
+          type: "invalid_request_error",
+        },
+      },
+      400,
+    )
+  }
+
+  try {
+    await clearRemovedProviderCredentials(deleted.removedOAuthProvider)
+    writeConfigToDisk(deleted.config)
+    await reloadServerConfig()
+    return c.json(
+      await filterAvailableProviders(
+        getProviderManagementConfig(deleted.config),
       ),
     )
   } catch (error) {

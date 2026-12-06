@@ -45,6 +45,9 @@ let saveConfig: ReturnType<
     (input: ProviderManagementUpdate) => Promise<ProviderManagementConfig>
   >
 >
+let deleteConfig: ReturnType<
+  typeof mock<(name: string) => Promise<ProviderManagementConfig>>
+>
 let getModelOptions: ReturnType<
   typeof mock<() => Promise<ProviderModelOptions>>
 >
@@ -55,6 +58,12 @@ beforeEach(async () => {
   ;({ win, root, container, cleanup: cleanupDom } = await createTestDom())
   getConfig = mock(() => Promise.resolve(structuredClone(fixture)))
   saveConfig = mock(() => Promise.resolve(structuredClone(fixture)))
+  deleteConfig = mock((name: string) =>
+    Promise.resolve({
+      ...fixture,
+      providers: fixture.providers.filter((provider) => provider.name !== name),
+    }),
+  )
   getModelOptions = mock(() =>
     Promise.resolve({
       dashscope: ['qwen-plus', 'qwen-coder'],
@@ -69,6 +78,7 @@ beforeEach(async () => {
     value: {
       getProviderManagementConfig: getConfig,
       saveProviderManagementConfig: saveConfig,
+      deleteProviderManagementConfig: deleteConfig,
       getProviderModelOptions: getModelOptions,
       fetchModels,
       getAuthStatus: () => Promise.resolve({ success: true, mode: 'provider' }),
@@ -1524,6 +1534,210 @@ describe('provider management UI', () => {
       })
     },
   )
+
+  test('deletes a disabled provider only after second confirmation and enforces disabled/min-one guards', async () => {
+    const deleteFixture: ProviderManagementConfig = {
+      configPath: 'config.json',
+      providers: [
+        {
+          name: 'dashscope',
+          type: 'openai-compatible',
+          enabled: true,
+          apiKeyStrategy: 'failover',
+        },
+        {
+          name: 'codex',
+          type: 'openai-responses',
+          enabled: false,
+          accountStrategy: 'default',
+          agentsModels: [],
+        },
+        {
+          name: 'github-copilot',
+          type: 'github-copilot',
+          enabled: false,
+          accountStrategy: 'default',
+          removable: false,
+        },
+      ],
+    }
+    getConfig.mockImplementation(() =>
+      Promise.resolve(structuredClone(deleteFixture)),
+    )
+    deleteConfig.mockImplementation((name) =>
+      Promise.resolve({
+        ...deleteFixture,
+        providers: deleteFixture.providers.filter(
+          (provider) => provider.name !== name,
+        ),
+      }),
+    )
+
+    await render({ serverRunning: true })
+
+    // Enabled provider cannot be deleted.
+    const deleteButton = (name: string) =>
+      container.querySelector<HTMLButtonElement>(
+        `button[aria-label="${name}: Delete"]`,
+      )!
+    expect(deleteButton('dashscope').disabled).toBe(true)
+    expect(deleteButton('dashscope').title).toBe(
+      'Disable this provider before deleting it.',
+    )
+
+    // Unsaved disable still requires saving before delete.
+    await act(async () => {
+      container
+        .querySelector<HTMLInputElement>(
+          'input[aria-label="dashscope: Enabled"]',
+        )!
+        .click()
+    })
+    expect(deleteButton('dashscope').disabled).toBe(true)
+    expect(deleteButton('dashscope').title).toBe(
+      'Save the disabled state before deleting this provider.',
+    )
+
+    // Externally managed disabled provider cannot be deleted.
+    await act(async () => {
+      container
+        .querySelector<HTMLButtonElement>(
+          'nav button[aria-label="github-copilot"]',
+        )!
+        .click()
+    })
+    expect(deleteButton('github-copilot').disabled).toBe(true)
+    expect(deleteButton('github-copilot').title).toBe(
+      'Configured via CLI or environment variable; cannot be deleted here.',
+    )
+
+    // Disabled OAuth provider can be deleted with confirmation (and warns about unsaved changes).
+    await act(async () => {
+      container
+        .querySelector<HTMLButtonElement>('nav button[aria-label="codex"]')!
+        .click()
+    })
+    expect(deleteButton('codex').disabled).toBe(false)
+    await act(async () => deleteButton('codex').click())
+
+    const dialog = () => container.querySelector('[role="alertdialog"]')
+    expect(dialog()).not.toBeNull()
+    expect(dialog()?.textContent).toContain('saved local OAuth accounts')
+    expect(dialog()?.textContent).toContain(
+      'Unsaved changes on this page will be discarded.',
+    )
+
+    // Cancel via Cancel button does not delete.
+    await act(async () => button('Cancel').click())
+    expect(dialog()).toBeNull()
+    expect(deleteConfig).not.toHaveBeenCalled()
+
+    // Cancel via Escape does not delete.
+    await act(async () => deleteButton('codex').click())
+    expect(dialog()).not.toBeNull()
+    await act(async () => {
+      win.document.dispatchEvent(
+        new win.KeyboardEvent('keydown', { key: 'Escape' }),
+      )
+    })
+    expect(dialog()).toBeNull()
+    expect(deleteConfig).not.toHaveBeenCalled()
+
+    // Cancel via backdrop click does not delete.
+    await act(async () => deleteButton('codex').click())
+    await act(async () => {
+      ;(dialog()!.parentElement as HTMLElement).click()
+    })
+    expect(dialog()).toBeNull()
+    expect(deleteConfig).not.toHaveBeenCalled()
+
+    // Confirm delete removes the provider and shows status message.
+    await act(async () => deleteButton('codex').click())
+    await act(async () => button('Confirm delete').click())
+    expect(deleteConfig).toHaveBeenCalledWith('codex')
+    expect(dialog()).toBeNull()
+    expect(container.querySelector('[role="status"]')?.textContent).toBe(
+      'Deleted. The running server refreshed its configuration.',
+    )
+    expect(
+      [...container.querySelectorAll('nav button')].map((node) =>
+        node.getAttribute('aria-label'),
+      ),
+    ).toEqual(['dashscope', 'github-copilot'])
+  })
+
+  test('disables delete when only one provider remains', async () => {
+    const singleFixture: ProviderManagementConfig = {
+      configPath: 'config.json',
+      providers: [
+        {
+          name: 'dashscope',
+          type: 'openai-compatible',
+          enabled: false,
+          apiKeyStrategy: 'failover',
+        },
+      ],
+    }
+    getConfig.mockImplementation(() =>
+      Promise.resolve(structuredClone(singleFixture)),
+    )
+    await render({ serverRunning: false })
+    const singleDeleteBtn = container.querySelector<HTMLButtonElement>(
+      'button[aria-label="dashscope: Delete"]',
+    )!
+    expect(singleDeleteBtn.disabled).toBe(true)
+    expect(singleDeleteBtn.title).toBe(
+      'At least one provider must remain configured.',
+    )
+  })
+
+  test('shows API-key confirmation body, offline status, and surfaces delete errors', async () => {
+    const twoFixture: ProviderManagementConfig = {
+      configPath: 'config.json',
+      providers: [
+        {
+          name: 'dashscope',
+          type: 'openai-compatible',
+          enabled: false,
+          apiKeyStrategy: 'failover',
+        },
+        {
+          name: 'deepseek',
+          type: 'anthropic',
+          enabled: false,
+          apiKeyStrategy: 'failover',
+        },
+      ],
+    }
+    getConfig.mockImplementation(() =>
+      Promise.resolve(structuredClone(twoFixture)),
+    )
+    deleteConfig.mockRejectedValueOnce(new Error('Disk write failed'))
+    await render({ serverRunning: false })
+
+    const deleteBtn = () =>
+      container.querySelector<HTMLButtonElement>(
+        'button[aria-label="dashscope: Delete"]',
+      )!
+    await act(async () => deleteBtn().click())
+    expect(
+      container.querySelector('[role="alertdialog"]')?.textContent,
+    ).toContain('configuration and API keys')
+    await act(async () => button('Confirm delete').click())
+    expect(container.querySelector('[role="alert"]')?.textContent).toBe(
+      'Disk write failed',
+    )
+
+    deleteConfig.mockResolvedValueOnce({
+      ...twoFixture,
+      providers: [twoFixture.providers[1]],
+    })
+    await act(async () => deleteBtn().click())
+    await act(async () => button('Confirm delete').click())
+    expect(container.querySelector('[role="status"]')?.textContent).toBe(
+      'Provider deleted.',
+    )
+  })
 
   test('lists enabled providers before disabled ones', async () => {
     getConfig.mockImplementation(() =>

@@ -1,7 +1,11 @@
 import { ipcMain } from 'electron'
 
 import { invalidateConfigCache } from '../../../src/lib/config/config-store'
-import { saveProviderManagementConfig } from '../../../src/lib/config/provider-management'
+import {
+  deleteProviderManagementConfig,
+  saveProviderManagementConfig,
+} from '../../../src/lib/config/provider-management'
+import { readToken } from '../auth'
 import { detectBunRuntime } from '../bun-runtime'
 import { configEditorReply } from '../config-editor'
 import { tMain } from '../i18n'
@@ -118,6 +122,18 @@ export function registerConfigAndSettingsIpcHandlers({
     saveAndRefreshConfig(() =>
       getDesktopProviderManagementConfig(saveProviderManagementConfig(input)),
     ),
+  )
+  ipcMain.handle('config:delete-provider-management', (_event, name: unknown) =>
+    saveAndRefreshConfig(async () => {
+      if (typeof name !== 'string') {
+        throw new Error('Provider name must be a string')
+      }
+      const hasGitHubCopilot = Boolean(await readToken())
+      const updated = await deleteProviderManagementConfig(name, {
+        hasGitHubCopilot,
+      })
+      return await getDesktopProviderManagementConfig(updated)
+    }),
   )
   ipcMain.handle('config:get-provider-model-options', () =>
     loadProviderModelOptions(),

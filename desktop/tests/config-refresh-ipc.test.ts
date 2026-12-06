@@ -177,6 +177,12 @@ beforeEach(async () => {
     configPath: 'test-config.json',
     providers: [],
   })
+  spyOn(providerManagement, 'deleteProviderManagementConfig').mockResolvedValue(
+    {
+      configPath: 'test-config.json',
+      providers: [],
+    },
+  )
   const result = {
     success: true,
     mode: 'provider' as const,
@@ -265,6 +271,10 @@ describe('desktop provider management IPC', () => {
       spyOn(providerManagement, 'saveProviderManagementConfig').mockReturnValue(
         config,
       )
+      spyOn(
+        providerManagement,
+        'deleteProviderManagementConfig',
+      ).mockResolvedValue(config)
 
       const expected = {
         ...config,
@@ -276,9 +286,17 @@ describe('desktop provider management IPC', () => {
       expect(await invoke('config:save-provider-management', {})).toEqual(
         expected,
       )
-      expect(fetch).toHaveBeenCalledTimes(1)
+      expect(
+        await invoke('config:delete-provider-management', 'codex'),
+      ).toEqual(expected)
+      expect(fetch).toHaveBeenCalledTimes(2)
     },
   )
+  test('rejects non-string provider name on delete', async () => {
+    await expect(
+      invoke('config:delete-provider-management', 123),
+    ).rejects.toThrow('Provider name must be a string')
+  })
 })
 
 describe('desktop model discovery IPC', () => {
@@ -1028,6 +1046,7 @@ describe('desktop saves automatically refresh the running gateway', () => {
 
   const updates: Array<[string, unknown]> = [
     ['config:save-provider-management', {}],
+    ['config:delete-provider-management', 'codex'],
     ['auth:configure-provider', {}],
     ['auth:switch-codex-account', 'account-id'],
     ['auth:remove-codex-account', 'account-id'],

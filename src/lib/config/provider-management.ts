@@ -185,3 +185,99 @@ export function saveProviderManagementConfig(
   invalidateConfigCache()
   return getProviderManagementConfig(updated)
 }
+
+export type RemovedOAuthProvider = "github-copilot" | "codex" | "xai"
+
+export interface DeleteProviderManagementOptions {
+  hasGitHubCopilot?: boolean
+  copilotRemovable?: boolean
+}
+
+export function applyProviderManagementDelete(
+  config: AppConfig,
+  name: string,
+  options: DeleteProviderManagementOptions = {},
+): {
+  config: AppConfig
+  removedOAuthProvider?: RemovedOAuthProvider
+} {
+  const normalized = name.trim()
+  if (!normalized || normalized === "copilot") {
+    throw new Error(`Provider '${name}' is not configured`)
+  }
+
+  const providers = { ...config.providers }
+  const hasGitHubCopilot = options.hasGitHubCopilot ?? true
+  const isCopilot = normalized === GITHUB_COPILOT_PROVIDER
+
+  if (isCopilot) {
+    if (!hasGitHubCopilot) {
+      throw new Error(`Provider '${normalized}' is not configured`)
+    }
+    if (options.copilotRemovable === false) {
+      throw new Error(
+        "GitHub Copilot is configured via --github-token or COPILOT_API_GITHUB_TOKEN and cannot be deleted here.",
+      )
+    }
+  } else if (!Object.hasOwn(providers, normalized)) {
+    throw new Error(`Provider '${normalized}' is not configured`)
+  }
+
+  const existing = providers[normalized]
+  if (existing?.enabled !== false) {
+    throw new Error(`Disable provider '${normalized}' before deleting it.`)
+  }
+
+  const configuredCount = Object.keys(providers).filter(
+    (key) => key !== "copilot" && key !== GITHUB_COPILOT_PROVIDER,
+  ).length
+  const totalProviders = configuredCount + (hasGitHubCopilot ? 1 : 0)
+  if (totalProviders <= 1) {
+    throw new Error("At least one provider must remain configured.")
+  }
+
+  const removedOAuthProvider: RemovedOAuthProvider | undefined =
+    isCopilot ? "github-copilot"
+    : (
+      (normalized === "codex" || normalized === "xai")
+      && existing.authType === "oauth2"
+    ) ?
+      normalized
+    : undefined
+
+  delete providers[normalized]
+  return {
+    config: {
+      ...config,
+      providers,
+    },
+    ...(removedOAuthProvider ? { removedOAuthProvider } : {}),
+  }
+}
+
+export async function clearRemovedProviderCredentials(
+  provider: RemovedOAuthProvider | undefined,
+): Promise<void> {
+  if (provider === "github-copilot") {
+    const { clearAllCopilotAccounts } = await import("../auth/copilot-accounts")
+    await clearAllCopilotAccounts()
+  } else if (provider === "codex") {
+    const { clearCodexAccounts } = await import("../auth/token")
+    await clearCodexAccounts()
+  } else if (provider === "xai") {
+    const { clearXaiAccounts } = await import("../auth/xai-token")
+    await clearXaiAccounts()
+  }
+}
+
+export async function deleteProviderManagementConfig(
+  name: string,
+  options: DeleteProviderManagementOptions = {},
+): Promise<ProviderManagementConfig> {
+  const { config: updated, removedOAuthProvider } =
+    applyProviderManagementDelete(readEditableConfigFromDisk(), name, options)
+  await clearRemovedProviderCredentials(removedOAuthProvider)
+  writeConfigToDisk(updated)
+  invalidateConfigCache()
+  return getProviderManagementConfig(updated)
+}

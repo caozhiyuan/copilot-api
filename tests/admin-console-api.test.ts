@@ -393,6 +393,99 @@ describe("admin console APIs", () => {
     expect(await loadProviderModelOptions()).toHaveProperty("dashscope")
   })
 
+  test("deletes disabled providers via DELETE /admin/providers/:name and enforces guards", async () => {
+    writeConfig({
+      auth: { adminApiKey: "admin-secret" },
+      providers: {
+        "github-copilot": { enabled: false },
+        dashscope: {
+          type: "openai-compatible",
+          enabled: true,
+          baseUrl: "https://dashscope.aliyuncs.com/compatible-mode",
+          apiKey: "sk-dash",
+        },
+        deepseek: {
+          type: "anthropic",
+          enabled: false,
+          baseUrl: "https://api.deepseek.com/anthropic",
+          apiKey: "sk-ds",
+        },
+      },
+    })
+    const app = createServer()
+    const headers = { "x-api-key": "admin-secret" }
+
+    // Externally managed CLI token marks github-copilot as non-removable.
+    state.githubToken = "gho_cli"
+    state.githubTokenSource = "cli"
+    const getWithCli = await app.request("/admin/providers", { headers })
+    expect(getWithCli.status).toBe(200)
+    const cliList = (await getWithCli.json()) as ProviderManagementConfig
+    expect(
+      cliList.providers.find((p) => p.name === "github-copilot")?.removable,
+    ).toBe(false)
+
+    const deleteCliCopilot = await app.request(
+      "/admin/providers/github-copilot",
+      { method: "DELETE", headers },
+    )
+    expect(deleteCliCopilot.status).toBe(400)
+
+    // File-backed github-copilot can be deleted while disabled if other providers remain.
+    state.githubToken = "gho_file"
+    state.githubTokenSource = "file"
+    fs.writeFileSync(PATHS.GITHUB_TOKEN_PATH, "gho_file")
+
+    // Enabled provider cannot be deleted.
+    const deleteEnabled = await app.request("/admin/providers/dashscope", {
+      method: "DELETE",
+      headers,
+    })
+    expect(deleteEnabled.status).toBe(400)
+
+    // Disabled deepseek can be deleted.
+    const deleteDeepseek = await app.request("/admin/providers/deepseek", {
+      method: "DELETE",
+      headers,
+    })
+    expect(deleteDeepseek.status).toBe(200)
+    const afterDeepseek =
+      (await deleteDeepseek.json()) as ProviderManagementConfig
+    expect(afterDeepseek.providers.map((p) => p.name)).toEqual([
+      "github-copilot",
+      "dashscope",
+    ])
+
+    // Disabled file-backed github-copilot can be deleted while dashscope remains.
+    const deleteCopilot = await app.request("/admin/providers/github-copilot", {
+      method: "DELETE",
+      headers,
+    })
+    expect(deleteCopilot.status).toBe(200)
+    const afterCopilot =
+      (await deleteCopilot.json()) as ProviderManagementConfig
+    expect(afterCopilot.providers.map((p) => p.name)).toEqual(["dashscope"])
+    expect(state.githubToken).toBeUndefined()
+
+    // Last remaining provider cannot be deleted even after disabling it.
+    writeConfig({
+      auth: { adminApiKey: "admin-secret" },
+      providers: {
+        dashscope: {
+          type: "openai-compatible",
+          enabled: false,
+          baseUrl: "https://dashscope.aliyuncs.com/compatible-mode",
+          apiKey: "sk-dash",
+        },
+      },
+    })
+    const deleteLast = await app.request("/admin/providers/dashscope", {
+      method: "DELETE",
+      headers,
+    })
+    expect(deleteLast.status).toBe(400)
+  })
+
   test("re-enabling disabled github-copilot via PUT /admin/providers restarts Copilot runtime", async () => {
     writeConfig({
       auth: { adminApiKey: "admin-secret" },

@@ -11,6 +11,7 @@ export interface ProviderManagementConfig {
     agentsModels?: Array<string>
     apiKeyStrategy?: ProviderApiKeyStrategy
     accountStrategy?: ProviderAccountStrategy
+    removable?: boolean
   }>
 }
 

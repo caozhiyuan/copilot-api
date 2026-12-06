@@ -166,6 +166,7 @@ const codexAccounts = createOAuthAccountManager({
 export const getCodexAccounts = codexAccounts.list
 export const selectCodexAccount = codexAccounts.select
 export const removeCodexAccount = codexAccounts.remove
+export const clearCodexAccounts = codexAccounts.clear
 
 export async function persistCodexCredentials(
   credentials: CodexCredentials,

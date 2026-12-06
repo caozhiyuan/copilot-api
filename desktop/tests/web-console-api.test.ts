@@ -205,6 +205,9 @@ describe('runtime-mode and web-api bridge', () => {
         if (url === '/admin/providers/model-options') {
           return jsonResponse({ dashscope: ['qwen-plus'] })
         }
+        if (url === '/admin/providers/dashscope' && init?.method === 'DELETE') {
+          return jsonResponse({ configPath: 'config.json', providers: [] })
+        }
         if (url === '/admin/api-keys') return jsonResponse([])
         if (url === '/admin/api-keys/k1') return jsonResponse([])
         if (url === '/admin/api-keys/usage') return jsonResponse([])
@@ -336,6 +339,7 @@ describe('runtime-mode and web-api bridge', () => {
 
     await api.getProviderManagementConfig()
     await api.saveProviderManagementConfig({ providers: {} })
+    await api.deleteProviderManagementConfig('dashscope')
     expect(await api.getProviderModelOptions()).toEqual({
       dashscope: ['qwen-plus'],
     })

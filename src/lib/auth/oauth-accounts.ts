@@ -76,5 +76,6 @@ export function createOAuthAccountManager(options: {
         const removed = await store.removeCredentials(account.accountId)
         return summarize(removed, false)
       }),
+    clear: () => withMutationLock(() => store.clearCredentials()),
   }
 }
