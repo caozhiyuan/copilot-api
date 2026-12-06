@@ -5,7 +5,7 @@ import { readGitHubTokenFromEnv } from "~/lib/auth/credential-store"
 import { loadProviderModelOptions } from "~/lib/catalog/provider-model-options"
 import { ConfigEditorError } from "~/lib/config/config-editor-errors"
 import { withConfigMutation } from "~/lib/config/config-mutation"
-import { reloadServerConfig } from "~/lib/config/config-reload"
+import { reloadServerConfig } from "~/services/config-reload"
 import {
   deleteProviderManagementConfig,
   getProviderManagementConfig,

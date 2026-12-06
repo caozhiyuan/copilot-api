@@ -4,7 +4,7 @@ import { HTTPError } from "~/lib/http/error"
 import {
   observeCopilotHttpQuota,
   resolveCopilotRequestRuntime,
-} from "~/lib/providers/copilot-runtime"
+} from "~/services/copilot/runtime"
 import { setRequestUpstreamQuotaTarget } from "~/lib/providers/upstream-quota-cooldown"
 
 export const createEmbeddings = async (payload: EmbeddingRequest) => {

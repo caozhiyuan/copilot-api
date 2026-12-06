@@ -20,7 +20,7 @@ import {
   type AppConfig,
 } from "~/lib/config/config-store"
 import { getClaudeAutoModel } from "~/lib/config/model-policy"
-import { reloadServerConfig } from "~/lib/config/config-reload"
+import { reloadServerConfig } from "~/services/config-reload"
 import * as configModule from "~/lib/config"
 import * as credentials from "~/lib/auth/credential-store"
 import {
@@ -33,12 +33,12 @@ import * as tokens from "~/lib/auth/token"
 import type { CodexCredentials } from "~/lib/auth/oauth/codex"
 import * as models from "~/services/copilot/models-cache"
 import * as copilotModels from "~/services/copilot/get-models"
-import * as githubUser from "~/services/github/get-user"
+import * as githubUser from "~/lib/auth/github/get-user"
 import * as vscode from "~/services/vscode-env"
 import { createServer } from "~/server"
-import { type GetCopilotTokenResponse } from "~/services/github/get-copilot-token"
-import * as copilotToken from "~/services/github/get-copilot-token"
-import * as copilotUsage from "~/services/github/get-copilot-usage"
+import { type GetCopilotTokenResponse } from "~/lib/auth/github/get-copilot-token"
+import * as copilotToken from "~/lib/auth/github/get-copilot-token"
+import * as copilotUsage from "~/lib/auth/github/get-copilot-usage"
 
 const originalPaths = { ...PATHS }
 const setupCopilotToken = tokens.setupCopilotToken

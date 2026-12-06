@@ -26,7 +26,7 @@ import type {
   Tool,
 } from "~/lib/types/chat-completions"
 import { createChatCompletions } from "~/services/copilot/create-chat-completions"
-import { resolveCopilotRequestRuntime } from "~/lib/providers/copilot-runtime"
+import { resolveCopilotRequestRuntime } from "~/services/copilot/runtime"
 import {
   executeWithModelTargetFailover,
   withUpstreamResponseHeaders,

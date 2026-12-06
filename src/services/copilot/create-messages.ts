@@ -26,7 +26,7 @@ import {
 import {
   observeCopilotHttpQuota,
   resolveCopilotRequestRuntime,
-} from "~/lib/providers/copilot-runtime"
+} from "~/services/copilot/runtime"
 import { fetchUpstreamWithLifecycle } from "~/services/upstream-http"
 
 export type MessagesStream = ReturnType<typeof events>

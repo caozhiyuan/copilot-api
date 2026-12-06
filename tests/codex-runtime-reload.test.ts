@@ -5,7 +5,7 @@ import path from "node:path"
 
 import * as credentialStore from "~/lib/auth/credential-store"
 import { invalidateCodexRuntime, stopCodexRefreshLoop } from "~/lib/auth/token"
-import { reloadServerConfig } from "~/lib/config/config-reload"
+import { reloadServerConfig } from "~/services/config-reload"
 import {
   invalidateConfigCache,
   reloadConfig,

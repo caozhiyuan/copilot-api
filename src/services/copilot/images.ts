@@ -17,7 +17,7 @@ import { state, type State } from "~/lib/state"
 import {
   observeCopilotHttpQuota,
   resolveCopilotRequestRuntime,
-} from "~/lib/providers/copilot-runtime"
+} from "~/services/copilot/runtime"
 import { createTimeoutDispatcher } from "~/lib/http/timeout-dispatcher"
 
 export const DEFAULT_COPILOT_IMAGE_MODEL =

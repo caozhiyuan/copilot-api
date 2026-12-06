@@ -5,14 +5,12 @@ import { WebSocket } from "undici"
 
 import type { ResponsesStreamChunk } from "~/lib/http/responses-stream-event"
 import { registerProcessCleanup } from "~/lib/process-cleanup"
+import type { PooledWebSocketConnection } from "~/lib/types/responses-websocket"
 import { createResponsesWebSocketInterruption } from "~/services/responses-websocket-interrupt"
 
-export const DEFAULT_MAX_POOLED_IDLE_WEBSOCKETS = 64
+export type { PooledWebSocketConnection }
 
-export interface PooledWebSocketConnection {
-  readonly id: string
-  readonly closed: boolean
-}
+export const DEFAULT_MAX_POOLED_IDLE_WEBSOCKETS = 64
 
 export interface PooledWebSocketRequest<TPayload> {
   headers: Record<string, string>

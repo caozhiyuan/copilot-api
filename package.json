@@ -24,6 +24,9 @@
   "license": "MIT",
   "author": "caozhiyuan",
   "type": "module",
+  "workspaces": [
+    "packages/*"
+  ],
   "bin": {
     "copilot-api": "./dist/main.js"
   },
@@ -80,6 +83,7 @@
     "zod": "^4.6.6"
   },
   "devDependencies": {
+    "@copilot-api/core": "workspace:*",
     "@eslint/js": "^9.37.0",
     "@opencode-ai/models": "0.0.85",
     "@types/bun": "^1.2.23",

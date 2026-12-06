@@ -21,22 +21,22 @@ import {
   readProviderOAuthRevision,
 } from "~/lib/auth/provider-oauth-revision"
 import {
+  CODEX_API_BASE_URL,
   isCodexCredentialsExpired,
   refreshCodexCredentials,
   type CodexCredentials,
 } from "~/lib/auth/oauth/codex"
-import { CODEX_API_BASE_URL } from "~/services/codex/constants"
 import {
   getCopilotToken,
   type GetCopilotTokenOptions,
   type GetCopilotTokenResponse,
-} from "~/services/github/get-copilot-token"
+} from "~/lib/auth/github/get-copilot-token"
 import {
   getCopilotUsage,
   parseCopilotAccountType,
-} from "~/services/github/get-copilot-usage"
-import { getDeviceCode } from "~/services/github/get-device-code"
-import { pollAccessToken } from "~/services/github/poll-access-token"
+} from "~/lib/auth/github/get-copilot-usage"
+import { getDeviceCode } from "~/lib/auth/github/get-device-code"
+import { pollAccessToken } from "~/lib/auth/github/poll-access-token"
 
 import { HTTPError } from "../http/http-error"
 import { state, type State } from "../state"

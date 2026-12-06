@@ -1,1 +1,1 @@
-export * from '../../../src/lib/config/config-editor'
+export * from '@copilot-api/core/config-editor'

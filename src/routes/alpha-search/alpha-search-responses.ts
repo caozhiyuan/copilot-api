@@ -34,7 +34,7 @@ import {
 } from "~/routes/messages/web-search/backend"
 import type { ResponsesPayload, ResponsesResult } from "~/lib/types/responses"
 import { createResponses as createCopilotResponses } from "~/services/copilot/create-responses"
-import { resolveCopilotRequestRuntime } from "~/lib/providers/copilot-runtime"
+import { resolveCopilotRequestRuntime } from "~/services/copilot/runtime"
 import { forwardProviderResponses } from "~/services/providers/provider-proxy"
 
 const logger = createHandlerLogger("alpha-search-responses-handler")

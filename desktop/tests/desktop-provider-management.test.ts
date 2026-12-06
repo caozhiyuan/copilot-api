@@ -18,7 +18,7 @@ import {
 import { GITHUB_TOKEN_ENV } from '../../src/lib/auth/credential-store'
 import { PATHS } from '../../src/lib/storage/paths'
 import { saveProviderManagementConfig } from '../../src/lib/config/provider-management'
-import * as githubUser from '../../src/services/github/get-user'
+import * as githubUser from '../../src/lib/auth/github/get-user'
 import { getDesktopProviderManagementConfig } from '../electron/provider-management'
 import { buildServerStartEnv } from '../electron/server-start-args'
 

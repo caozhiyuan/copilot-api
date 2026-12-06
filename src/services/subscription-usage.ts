@@ -7,7 +7,7 @@ import { readXaiCredentials } from "~/lib/auth/xai-token"
 import { resolveProviderConfig } from "~/lib/providers/provider-resolver"
 import { state } from "~/lib/state"
 import { isGitHubCopilotEnabled } from "~/lib/providers/github-copilot-provider"
-import { getCopilotUsage } from "~/services/github/get-copilot-usage"
+import { getCopilotUsage } from "~/lib/auth/github/get-copilot-usage"
 import { resolveProviderEndpointUrl } from "~/services/providers/provider-proxy"
 import type {
   SubscriptionProvider,

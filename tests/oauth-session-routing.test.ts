@@ -17,7 +17,7 @@ import { requestContext } from "~/lib/http/request-context"
 import {
   getCopilotSessionAccount,
   resolveCopilotRequestRuntime,
-} from "~/lib/providers/copilot-runtime"
+} from "~/services/copilot/runtime"
 import { resolveProviderConfig } from "~/lib/providers/provider-resolver"
 import {
   hashSessionCandidate,

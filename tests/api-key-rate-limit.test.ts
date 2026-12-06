@@ -20,7 +20,7 @@ import {
   isRateLimitedRequest,
   resetApiKeyRateLimits,
 } from "~/lib/auth/api-key-rate-limit"
-import { reloadServerConfig } from "~/lib/config/config-reload"
+import { reloadServerConfig } from "~/services/config-reload"
 import { invalidateConfigCache } from "~/lib/config/config-store"
 import { forwardError, HTTPError } from "~/lib/http/error"
 import { requestContext } from "~/lib/http/request-context"

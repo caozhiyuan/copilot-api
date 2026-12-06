@@ -21,7 +21,7 @@ import {
   normalizeCopilotUsage,
   normalizeOpencodeGoUsage,
 } from "~/services/subscription-usage"
-import * as copilotUsage from "~/services/github/get-copilot-usage"
+import * as copilotUsage from "~/lib/auth/github/get-copilot-usage"
 import { usageRoute } from "~/routes/usage/route"
 
 const initialState = { ...state }

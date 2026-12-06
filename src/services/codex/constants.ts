@@ -1,1 +1,1 @@
-export const CODEX_API_BASE_URL = "https://chatgpt.com/backend-api"
+export { CODEX_API_BASE_URL } from "~/lib/auth/oauth/codex"

@@ -6,13 +6,13 @@ import {
 import {
   getCopilotAccountType as fetchCopilotAccountType,
   type CopilotAccountType,
-} from '../../src/services/github/get-copilot-usage'
+} from '../../src/lib/auth/github/get-copilot-usage'
 import {
   getDeviceCode,
   type DeviceCodeResponse,
-} from '../../src/services/github/get-device-code'
-import { getGitHubUser as fetchGitHubUser } from '../../src/services/github/get-user'
-import { pollAccessToken } from '../../src/services/github/poll-access-token'
+} from '../../src/lib/auth/github/get-device-code'
+import { getGitHubUser as fetchGitHubUser } from '../../src/lib/auth/github/get-user'
+import { pollAccessToken } from '../../src/lib/auth/github/poll-access-token'
 
 export { getDeviceCode, pollAccessToken }
 export type { DeviceCodeResponse }

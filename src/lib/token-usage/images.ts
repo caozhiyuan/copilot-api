@@ -2,7 +2,7 @@ import type { ResolvedProviderConfig } from "~/lib/config"
 import { GITHUB_COPILOT_PROVIDER } from "~/lib/providers/github-copilot-provider"
 import { ImageJsonMetadataReader } from "~/lib/images/image-json-metadata"
 import { requestContext } from "~/lib/http/request-context"
-import { createProviderProxyResponse } from "~/services/providers/provider-proxy"
+import { createProviderProxyResponse } from "~/lib/http/proxy-response"
 
 import { createTokenUsageRecorder, type UsageTokens } from "./index"
 import { xaiUsdTicksToCost } from "./pricing"

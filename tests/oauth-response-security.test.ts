@@ -2,7 +2,7 @@ import { afterEach, expect, test } from "bun:test"
 import consola from "consola"
 
 import { refreshCodexCredentials } from "~/lib/auth/oauth/codex"
-import { pollAccessToken } from "~/services/github/poll-access-token"
+import { pollAccessToken } from "~/lib/auth/github/poll-access-token"
 
 const originalDebug = consola.debug
 const originalFetch = globalThis.fetch
