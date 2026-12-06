@@ -1,4 +1,4 @@
-import { invalidateConfigCache } from '../../src/lib/config/config-store'
+import { invalidateConfigCache } from '@copilot-api/runtime/config/config-store'
 import { resolveLiveWindow } from './app-lifecycle'
 import { createAppConfigEditor } from './config-editor'
 import { createConfigRefresher } from './config-refresh'

@@ -1,9 +1,9 @@
 import { describe, expect, test } from 'bun:test'
-import { installModelsDevCatalog } from '../../src/lib/catalog/models-dev-cache'
+import { installModelsDevCatalog } from '@copilot-api/runtime/catalog/models-dev-cache'
 import {
   modelsDevReleaseModelsFixture,
   modelsDevProviderCatalogFixture,
-} from '../../tests/fixtures/models-dev-catalog'
+} from '@copilot-api/runtime/testing/models-dev-catalog'
 import { buildProviderModelOptions } from '../electron/provider-model-options'
 import {
   mergeProviderModelOptions,

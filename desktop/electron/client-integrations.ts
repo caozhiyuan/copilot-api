@@ -9,7 +9,7 @@ import {
   CODEX_ENABLED_REASONING_EFFORTS,
   CODEX_STATIC_DEFAULTS,
 } from '@copilot-api/core/client-presets'
-import { writeFileAtomically } from '../../src/lib/storage/atomic-file'
+import { writeFileAtomically } from '@copilot-api/runtime/storage/atomic-file'
 import {
   isObject,
   patchJsonConfig,

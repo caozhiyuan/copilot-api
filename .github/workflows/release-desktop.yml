@@ -24,15 +24,11 @@ jobs:
         with:
           bun-version: "1.4.4"
 
-      - name: Install root dependencies
+      - name: Install workspace dependencies
         run: bun install --frozen-lockfile
 
       - name: Build server
         run: bun run build:desktop
-
-      - name: Install desktop dependencies
-        working-directory: desktop
-        run: bun install --frozen-lockfile
 
       - name: Typecheck desktop
         working-directory: desktop
@@ -76,15 +72,11 @@ jobs:
         with:
           bun-version: "1.4.4"
 
-      - name: Install root dependencies
+      - name: Install workspace dependencies
         run: bun install --frozen-lockfile
 
       - name: Build server
         run: bun run build:desktop
-
-      - name: Install desktop dependencies
-        working-directory: desktop
-        run: bun install --frozen-lockfile
 
       - name: Typecheck desktop
         working-directory: desktop
@@ -128,15 +120,11 @@ jobs:
         with:
           bun-version: "1.4.4"
 
-      - name: Install root dependencies
+      - name: Install workspace dependencies
         run: bun install --frozen-lockfile
 
       - name: Build server
         run: bun run build:desktop
-
-      - name: Install desktop dependencies
-        working-directory: desktop
-        run: bun install --frozen-lockfile
 
       - name: Typecheck desktop
         working-directory: desktop

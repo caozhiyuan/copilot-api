@@ -2,17 +2,17 @@ import {
   clearSelectedGitHubToken,
   readSelectedGitHubToken,
   saveCopilotAccount,
-} from '../../src/lib/auth/copilot-accounts'
+} from '@copilot-api/runtime/auth/copilot-accounts'
 import {
   getCopilotAccountType as fetchCopilotAccountType,
   type CopilotAccountType,
-} from '../../src/lib/auth/github/get-copilot-usage'
+} from '@copilot-api/runtime/auth/github/get-copilot-usage'
 import {
   getDeviceCode,
   type DeviceCodeResponse,
-} from '../../src/lib/auth/github/get-device-code'
-import { getGitHubUser as fetchGitHubUser } from '../../src/lib/auth/github/get-user'
-import { pollAccessToken } from '../../src/lib/auth/github/poll-access-token'
+} from '@copilot-api/runtime/auth/github/get-device-code'
+import { getGitHubUser as fetchGitHubUser } from '@copilot-api/runtime/auth/github/get-user'
+import { pollAccessToken } from '@copilot-api/runtime/auth/github/poll-access-token'
 
 export { getDeviceCode, pollAccessToken }
 export type { DeviceCodeResponse }

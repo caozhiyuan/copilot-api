@@ -22,7 +22,7 @@
     "./types/token-usage": "./src/types/token-usage.ts",
     "./xai-images": "./src/xai-images.ts"
   },
-  "peerDependencies": {
-    "zod": "^4.0.0"
+  "dependencies": {
+    "zod": "^4.6.6"
   }
 }

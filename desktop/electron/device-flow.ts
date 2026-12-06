@@ -1,4 +1,4 @@
-import type { DeviceCodeResponse } from '../../src/lib/auth/github/get-device-code'
+import type { DeviceCodeResponse } from '@copilot-api/runtime/auth/github/get-device-code'
 import type { DesktopSettings } from '../src/types/ipc'
 
 export interface DeviceFlowDependencies {

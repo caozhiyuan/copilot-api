@@ -12,7 +12,7 @@ import {
 import path from 'node:path'
 import electronUpdater from 'electron-updater'
 
-import { bindElectronFetch } from '../../src/lib/http/electron-fetch'
+import { bindElectronFetch } from '@copilot-api/runtime/http/electron-fetch'
 import type {
   DesktopProxySettings,
   DesktopSettings,
@@ -150,7 +150,7 @@ function getEffectiveProxySettings(
 let runtimeDependenciesPromise: Promise<RuntimeDependencies> | null = null
 
 function warmOpencodeVersion(): void {
-  void import('../../src/lib/providers/opencode')
+  void import('@copilot-api/runtime/providers/opencode')
     .then(({ initOpencodeVersion }) => initOpencodeVersion())
     .catch(() => {})
 }

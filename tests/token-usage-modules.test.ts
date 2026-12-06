@@ -49,6 +49,7 @@ import {
 import { usageDatabaseOperations } from "~/lib/token-usage/operations"
 import {
   InlineUsageWorker,
+  UsageWorker,
   type UsageDatabaseHandlers,
 } from "~/lib/token-usage/worker-client"
 import type {
@@ -885,6 +886,47 @@ describe("api-key-quota-runtime and retention lifecycle", () => {
       if (previousInline === undefined)
         Reflect.deleteProperty(process.env, "COPILOT_API_SQLITE_INLINE")
       else process.env.COPILOT_API_SQLITE_INLINE = previousInline
+    }
+  })
+
+  test("normalizes Error and non-Error worker error events in UsageWorker", async () => {
+    const stringWorker = new UsageWorker(":memory:")
+    const errorWorker = new UsageWorker(":memory:")
+    try {
+      const stringEmitter = (
+        stringWorker as unknown as {
+          worker: { emit: (event: string, value: unknown) => boolean }
+        }
+      ).worker
+      stringEmitter.emit("error", "worker exploded")
+      expect(stringWorker.failed).toBe(true)
+      let stringErr: unknown
+      try {
+        await stringWorker.execute("flushApiKeyQuotas")
+      } catch (error) {
+        stringErr = error
+      }
+      expect(stringErr).toBeInstanceOf(Error)
+      expect((stringErr as Error).message).toBe("worker exploded")
+
+      const realError = new Error("native crash")
+      const errorEmitter = (
+        errorWorker as unknown as {
+          worker: { emit: (event: string, value: unknown) => boolean }
+        }
+      ).worker
+      errorEmitter.emit("error", realError)
+      expect(errorWorker.failed).toBe(true)
+      let caughtRealError: unknown
+      try {
+        await errorWorker.execute("flushApiKeyQuotas")
+      } catch (error) {
+        caughtRealError = error
+      }
+      expect(caughtRealError).toBe(realError)
+    } finally {
+      await stringWorker.terminate()
+      await errorWorker.terminate()
     }
   })
 })

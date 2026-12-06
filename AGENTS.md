@@ -5,7 +5,8 @@
 - `src/`: Bun/TypeScript API gateway; `routes/` handles HTTP endpoints, `services/` integrates providers, `lib/` holds shared logic, and `lib/types/` defines OpenAI Chat Completions, OpenAI Responses, and Anthropic Messages contracts.
 - `tests/`: gateway tests named after the features they cover; `pages/`: static web assets; `docs/`: documentation and screenshots; `plugin/`: plugin scripts.
 - `packages/core/`: private `@copilot-api/core` workspace package holding browser-safe contract types, config validation, and client presets shared by the gateway and desktop app.
-- `desktop/`: Electron app with its own package, source, and checks; root ESLint excludes both `desktop/` and `plugin/`.
+- `packages/runtime/`: private `@copilot-api/runtime` workspace package holding Node-side config, auth/OAuth, catalog, storage, and host utilities shared by the gateway and Electron main process.
+- `desktop/`: Electron app workspace package (`copilot-api-desktop`, managed by the root `bun.lock` with `bunfig.toml` isolated linking) with its own ESLint/TypeScript configs; root ESLint excludes both `desktop/` and `plugin/`.
 
 ## Commands
 
@@ -16,7 +17,7 @@ Run from the repository root unless noted:
 - `bun run typecheck` / `bun run lint`: gateway TypeScript / ESLint checks.
 - `bun run typecheck:all` / `bun run lint:all`: gateway and desktop checks.
 - Run a specific test file with `bun test --isolate tests/provider-resolver.test.ts`. Use an explicit path for tests that read changed files at runtime or launch them as subprocesses.
-- Run tests affected by uncommitted changes with `bun run test:changed`. Bun selects tests through the import graph and may select zero tests.
+- Run tests affected by uncommitted changes with `bun run test:changed`. Changes in `packages/runtime/` run the full suite because Bun's changed-test selection can miss imports through the workspace package.
 - Run the full gateway, desktop, and plugin test suite with `bun run test:full`.
 - `bun run --cwd desktop test`: desktop tests; `bun run --cwd desktop build`: Electron app build.
 

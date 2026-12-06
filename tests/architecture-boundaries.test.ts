@@ -6,9 +6,11 @@ import { dirname, join, relative, resolve } from "node:path"
 const REPO_ROOT = resolve(import.meta.dir, "..")
 const SRC_ROOT = join(REPO_ROOT, "src")
 const CORE_ROOT = join(REPO_ROOT, "packages/core/src")
+const RUNTIME_ROOT = join(REPO_ROOT, "packages/runtime/src")
 const DESKTOP_SRC_ROOT = join(REPO_ROOT, "desktop/src")
 const DESKTOP_SHARED_ROOT = join(REPO_ROOT, "desktop/shared")
 const DESKTOP_ELECTRON_ROOT = join(REPO_ROOT, "desktop/electron")
+const DESKTOP_TESTS_ROOT = join(REPO_ROOT, "desktop/tests")
 
 const IMPORT_PATTERN =
   /(?:import|export)\s+(?:type\s+)?(?:[^;"']*?\s+from\s+)?["']([^"']+)["']|import\(\s*["']([^"']+)["']\s*\)/g
@@ -168,6 +170,8 @@ function findCoreImportViolations(
       isBuiltin(specifier)
       || specifier.startsWith("node:")
       || specifier.startsWith("~/")
+      || specifier === "@copilot-api/runtime"
+      || specifier.startsWith("@copilot-api/runtime/")
     ) {
       violations.push(`${from} -> ${specifier}`)
       continue
@@ -185,6 +189,7 @@ function findCoreImportViolations(
 describe("architecture boundaries", () => {
   const srcGraph = buildImportGraph(SRC_ROOT, SRC_ROOT)
   const coreGraph = buildImportGraph(CORE_ROOT)
+  const runtimeGraph = buildImportGraph(RUNTIME_ROOT)
 
   test("src has no circular dependencies", () => {
     expect(findStronglyConnectedComponents(srcGraph)).toEqual([])
@@ -246,7 +251,7 @@ describe("architecture boundaries", () => {
     expect(violations).toEqual([])
   })
 
-  test("packages/core stays browser-safe and never imports src, desktop, or node built-ins", () => {
+  test("packages/core stays browser-safe and never imports src, desktop, runtime, or node built-ins", () => {
     const violations: Array<string> = []
     for (const filePath of collectTsFiles(CORE_ROOT)) {
       const content = readFileSync(filePath, "utf8")
@@ -255,7 +260,7 @@ describe("architecture boundaries", () => {
     expect(violations).toEqual([])
   })
 
-  test("packages/core built-in check flags both bare and node:-prefixed built-in imports", () => {
+  test("packages/core built-in check flags bare built-ins, node: built-ins, and @copilot-api/runtime", () => {
     const sampleFile = join(CORE_ROOT, "sample.ts")
     const violations = findCoreImportViolations(
       sampleFile,
@@ -263,6 +268,7 @@ describe("architecture boundaries", () => {
         'import path from "path"',
         'import { readFile } from "fs/promises"',
         'import { randomUUID } from "node:crypto"',
+        'import { PATHS } from "@copilot-api/runtime/storage/paths"',
         'import { z } from "zod"',
         'import { isValidCostAmount } from "./currency"',
       ].join("\n"),
@@ -271,12 +277,43 @@ describe("architecture boundaries", () => {
       "packages/core/src/sample.ts -> path",
       "packages/core/src/sample.ts -> fs/promises",
       "packages/core/src/sample.ts -> node:crypto",
+      "packages/core/src/sample.ts -> @copilot-api/runtime/storage/paths",
     ])
   })
 
-  test("desktop renderer and desktop/shared never import root src/ directly", () => {
+  test("packages/runtime has no circular dependencies", () => {
+    expect(findStronglyConnectedComponents(runtimeGraph)).toEqual([])
+  })
+
+  test("packages/runtime never imports from src or desktop", () => {
     const violations: Array<string> = []
-    for (const rootDir of [DESKTOP_SRC_ROOT, DESKTOP_SHARED_ROOT]) {
+    for (const filePath of collectTsFiles(RUNTIME_ROOT)) {
+      const from = toRepoRelative(filePath)
+      const content = readFileSync(filePath, "utf8")
+      for (const specifier of extractImportSpecifiers(content)) {
+        if (specifier.startsWith("~/")) {
+          violations.push(`${from} -> ${specifier}`)
+          continue
+        }
+        if (specifier.startsWith(".")) {
+          const target = toRepoRelative(resolve(dirname(filePath), specifier))
+          if (!target.startsWith("packages/runtime/src/")) {
+            violations.push(`${from} -> ${specifier}`)
+          }
+        }
+      }
+    }
+    expect(violations).toEqual([])
+  })
+
+  test("desktop never imports from root src/ or root tests/ anywhere", () => {
+    const violations: Array<string> = []
+    for (const rootDir of [
+      DESKTOP_SRC_ROOT,
+      DESKTOP_SHARED_ROOT,
+      DESKTOP_ELECTRON_ROOT,
+      DESKTOP_TESTS_ROOT,
+    ]) {
       for (const filePath of collectTsFiles(rootDir)) {
         const from = toRepoRelative(filePath)
         const content = readFileSync(filePath, "utf8")
@@ -287,7 +324,7 @@ describe("architecture boundaries", () => {
           }
           if (specifier.startsWith(".")) {
             const target = toRepoRelative(resolve(dirname(filePath), specifier))
-            if (target.startsWith("src/")) {
+            if (target.startsWith("src/") || target.startsWith("tests/")) {
               violations.push(`${from} -> ${specifier}`)
             }
           }
@@ -297,24 +334,16 @@ describe("architecture boundaries", () => {
     expect(violations).toEqual([])
   })
 
-  test("desktop/electron never imports from root src/services or src/routes", () => {
+  test("desktop renderer and desktop/shared never import @copilot-api/runtime", () => {
     const violations: Array<string> = []
-    for (const filePath of collectTsFiles(DESKTOP_ELECTRON_ROOT)) {
-      const from = toRepoRelative(filePath)
-      const content = readFileSync(filePath, "utf8")
-      for (const specifier of extractImportSpecifiers(content)) {
-        if (
-          specifier.startsWith("~/services/")
-          || specifier.startsWith("~/routes/")
-        ) {
-          violations.push(`${from} -> ${specifier}`)
-          continue
-        }
-        if (specifier.startsWith(".")) {
-          const target = toRepoRelative(resolve(dirname(filePath), specifier))
+    for (const rootDir of [DESKTOP_SRC_ROOT, DESKTOP_SHARED_ROOT]) {
+      for (const filePath of collectTsFiles(rootDir)) {
+        const from = toRepoRelative(filePath)
+        const content = readFileSync(filePath, "utf8")
+        for (const specifier of extractImportSpecifiers(content)) {
           if (
-            target.startsWith("src/services/")
-            || target.startsWith("src/routes/")
+            specifier === "@copilot-api/runtime"
+            || specifier.startsWith("@copilot-api/runtime/")
           ) {
             violations.push(`${from} -> ${specifier}`)
           }

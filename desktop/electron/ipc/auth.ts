@@ -5,24 +5,24 @@ import {
   removeCopilotAccount,
   saveCopilotAccount,
   selectCopilotAccount,
-} from '../../../src/lib/auth/copilot-accounts'
-import { CodexOAuthError } from '../../../src/lib/auth/oauth/codex'
-import { readProviderOAuthRevision } from '../../../src/lib/auth/provider-oauth-revision'
+} from '@copilot-api/runtime/auth/copilot-accounts'
+import { CodexOAuthError } from '@copilot-api/runtime/auth/oauth/codex'
+import { readProviderOAuthRevision } from '@copilot-api/runtime/auth/provider-oauth-revision'
 import {
   XaiOAuthError,
   type XaiAuthInfo,
-} from '../../../src/lib/auth/oauth/xai'
+} from '@copilot-api/runtime/auth/oauth/xai'
 import {
   getXaiAccounts,
   removeXaiAccount,
   selectXaiAccount,
-} from '../../../src/lib/auth/xai-token'
-import { loadModelsDevProviderOptions } from '../../../src/lib/catalog/models-dev-cache'
-import { withConfigMutation } from '../../../src/lib/config/config-mutation'
+} from '@copilot-api/runtime/auth/xai-token'
+import { loadModelsDevProviderOptions } from '@copilot-api/runtime/catalog/models-dev-cache'
+import { withConfigMutation } from '@copilot-api/runtime/config/config-mutation'
 import {
   removeConfiguredApiKey,
   upsertConfiguredApiKey,
-} from '../../../src/lib/config/config-store'
+} from '@copilot-api/runtime/config/config-store'
 import {
   clearToken,
   getCopilotAccountType,

@@ -3,9 +3,9 @@ import {
   readAppConfigDocument,
   validateAppConfigAtRevision,
   writeAppConfigDocument,
-} from '../../src/lib/config/config-document'
+} from '@copilot-api/runtime/config/config-document'
 import { ConfigEditorError } from '@copilot-api/core/config-editor-errors'
-import { withConfigMutation } from '../../src/lib/config/config-mutation'
+import { withConfigMutation } from '@copilot-api/runtime/config/config-mutation'
 import type { AppConfigSaveResult } from '../src/types/ipc'
 import type { createConfigRefresher } from './config-refresh'
 

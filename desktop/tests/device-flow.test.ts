@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test'
 
-import type { DeviceCodeResponse } from '../../src/lib/auth/github/get-device-code'
+import type { DeviceCodeResponse } from '@copilot-api/runtime/auth/github/get-device-code'
 import {
   createDeviceFlowStarter,
   createDeviceFlowTokenHandler,
