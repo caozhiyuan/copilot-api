@@ -9,17 +9,24 @@ import {
   createOAuthLoginSessionManager,
   OAuthLoginSessionError,
 } from "~/lib/auth/oauth-login-session"
-import { GITHUB_TOKEN_ENV } from "~/lib/auth/credential-store"
+import {
+  GITHUB_TOKEN_ENV,
+  readCodexCredentials,
+} from "~/lib/auth/credential-store"
 import {
   CodexOAuthError,
   loginCodex,
   parseCodexAuthorizationInput,
 } from "~/lib/auth/oauth/codex"
+import { invalidateProviderOAuthRevision } from "~/lib/auth/provider-oauth-revision"
 import {
+  getRawProviderConfig,
   invalidateConfigCache,
   reloadConfig,
   type ProviderConfig,
 } from "~/lib/config"
+import { withConfigMutation } from "~/lib/config/config-mutation"
+import { readXaiCredentials } from "~/lib/auth/xai-token"
 import { configureProviderAuth } from "~/lib/config/provider-auth"
 import { HTTPError } from "~/lib/http/http-error"
 import { state } from "~/lib/state"
@@ -375,6 +382,123 @@ describe("Codex manual callback racing", () => {
 })
 
 describe("OAuth login session manager", () => {
+  test.each(["codex", "xai"] as const)(
+    "does not save %s credentials from a login started before deletion",
+    async (provider) => {
+      writeConfig({
+        auth: { adminApiKey: "admin-secret" },
+        providers: {
+          "github-copilot": { enabled: false },
+          // A pending xAI login can also be changing an API-key provider to OAuth.
+          [provider]: {
+            enabled: false,
+            authType: provider === "codex" ? "oauth2" : "authorization",
+          },
+          deepseek: {
+            type: "anthropic",
+            baseUrl: "https://api.deepseek.com/anthropic",
+            apiKey: "sk-ds",
+          },
+        },
+      })
+      const credentials = {
+        accountId: "fixture-account",
+        accessToken: "fixture-access",
+        refreshToken: "fixture-refresh",
+        expiresAt: Date.now() + 60_000,
+      }
+      const authorization = Promise.withResolvers<typeof credentials>()
+      const manager = createOAuthLoginSessionManager({
+        loginCodex: (options) => {
+          options.onAuth({
+            url: "https://auth.openai.com/oauth/authorize?state=fixture",
+          })
+          return authorization.promise
+        },
+        loginXai: (options) => {
+          options.onAuth({
+            url: "https://auth.x.ai/device",
+            verificationUri: "https://auth.x.ai/device",
+            userCode: "XAI1",
+            expiresAt: Date.now() + 60_000,
+          })
+          return authorization.promise
+        },
+        reloadServerConfig: () => Promise.resolve(),
+      })
+      const readCredentials =
+        provider === "codex" ? readCodexCredentials : readXaiCredentials
+      const started = await manager.start(provider)
+      expect(started.status).toBe("pending")
+      const app = createServer()
+      const removed = await app.request(`/admin/providers/${provider}`, {
+        method: "DELETE",
+        headers: { "x-api-key": "admin-secret" },
+      })
+      expect(removed.status).toBe(200)
+      authorization.resolve(credentials)
+      for (let attempt = 0; attempt < 100; attempt++) {
+        const status = manager.get(provider, started.id)?.status
+        if (status === "failed" || status === "succeeded") break
+        await Bun.sleep(10)
+      }
+      expect(manager.get(provider, started.id)).toMatchObject({
+        status: "failed",
+        error:
+          "The provider was deleted during authorization. Start a new sign-in.",
+      })
+      expect(await readCredentials()).toBeNull()
+      expect(getRawProviderConfig(provider)).toBeNull()
+
+      const next = await manager.start(provider)
+      for (let attempt = 0; attempt < 100; attempt++) {
+        if (manager.get(provider, next.id)?.status === "succeeded") break
+        await Bun.sleep(10)
+      }
+      expect(manager.get(provider, next.id)?.status).toBe("succeeded")
+      expect(await readCredentials()).toMatchObject({
+        accountId: credentials.accountId,
+      })
+      expect(getRawProviderConfig(provider)?.enabled).toBe(true)
+    },
+  )
+
+  test("replaces an invalidated pending session while leaving the current login in place", async () => {
+    const manager = createOAuthLoginSessionManager({
+      loginXai: (options) => {
+        options.onAuth({
+          url: "https://auth.x.ai/device",
+          verificationUri: "https://auth.x.ai/device",
+          userCode: "XAI1",
+          expiresAt: Date.now() + 60_000,
+        })
+        return new Promise((_resolve, reject) => {
+          options.signal?.addEventListener(
+            "abort",
+            () => {
+              reject(options.signal?.reason as Error)
+            },
+            { once: true },
+          )
+        })
+      },
+    })
+    const first = await manager.start("xai")
+    try {
+      await withConfigMutation(() => invalidateProviderOAuthRevision("xai"))
+      const next = await manager.start("xai")
+      expect(next.status).toBe("pending")
+      expect(manager.get("xai", first.id)?.status).toBe("cancelled")
+      const conflict: unknown = await manager
+        .start("xai")
+        .catch((error: unknown) => error)
+      expect(conflict).toHaveProperty("code", "in_progress")
+      expect(manager.getActive("xai")?.id).toBe(next.id)
+    } finally {
+      await manager.cancelAll()
+    }
+  })
+
   test("handles Copilot device-code flow, saving lock, concurrency guard, and TTL expiry", async () => {
     let currentTime = 1_000
     const tokenGate = Promise.withResolvers<string>()

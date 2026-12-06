@@ -9,6 +9,7 @@ import {
   writeAppConfigDocument,
   type AppConfigSaveResult,
 } from "~/lib/config/config-document"
+import { withConfigMutation } from "~/lib/config/config-mutation"
 import { reloadServerConfig } from "~/lib/config/config-reload"
 import { forwardError } from "~/lib/http/error"
 import { PATHS } from "~/lib/storage/paths"
@@ -28,7 +29,7 @@ const reloadRequestSchema = z.object({
 async function runAndReloadDocument(
   operation: () => void,
 ): Promise<AppConfigSaveResult> {
-  operation()
+  await withConfigMutation(operation)
   let applied = false
   let refreshError: string | undefined
   try {
@@ -98,8 +99,8 @@ configRoutes.post("/model-mappings", async (c) => {
       )
     }
 
-    const updatedModelMappings = setModelMappings(
-      parseResult.data.modelMappings,
+    const updatedModelMappings = await withConfigMutation(() =>
+      setModelMappings(parseResult.data.modelMappings),
     )
 
     return c.json({

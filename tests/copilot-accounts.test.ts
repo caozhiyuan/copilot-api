@@ -15,6 +15,8 @@ import {
   selectCopilotAccount,
 } from "~/lib/auth/copilot-accounts"
 import { writeGitHubToken } from "~/lib/auth/credential-store"
+import { readProviderOAuthRevision } from "~/lib/auth/provider-oauth-revision"
+import { deleteProviderManagementConfig } from "~/lib/config/provider-management"
 import { HTTPError } from "~/lib/http/http-error"
 import { PATHS } from "~/lib/storage/paths"
 import * as github from "~/services/github/get-user"
@@ -143,6 +145,44 @@ test("activates a signed-in account when no account is selected after sign-out",
   const signedIn = await saveCopilotAccount("token-2-new")
   expect(signedIn).toMatchObject({ accountId: "2", active: true })
   expect(await readSelectedGitHubToken()).toBe("token-2-new")
+})
+
+test("rejects a Copilot credential from before provider deletion", async () => {
+  await fs.writeFile(
+    PATHS.CONFIG_PATH,
+    JSON.stringify({
+      providers: {
+        "github-copilot": { enabled: false },
+        deepseek: {
+          type: "anthropic",
+          baseUrl: "https://api.deepseek.com/anthropic",
+          apiKey: "sk-ds",
+        },
+      },
+    }),
+  )
+  await saveCopilotAccount("token-1")
+  const providerRevision = readProviderOAuthRevision("github-copilot")
+  await deleteProviderManagementConfig("github-copilot", {
+    hasGitHubCopilot: true,
+  })
+  const failure: unknown = await saveCopilotAccount("token-2", {
+    providerRevision,
+  }).catch((error: unknown) => error)
+  expect(failure).toHaveProperty(
+    "message",
+    "The provider was deleted during authorization. Start a new sign-in.",
+  )
+  expect(await getCopilotAccounts()).toEqual([])
+
+  const nextRevision = readProviderOAuthRevision("github-copilot")
+  expect(nextRevision).not.toBe(providerRevision)
+  expect(
+    await saveCopilotAccount("token-2", { providerRevision: nextRevision }),
+  ).toMatchObject({
+    accountId: "2",
+    active: true,
+  })
 })
 
 test("handles an expired legacy credential and enforces unique aliases", async () => {

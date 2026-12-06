@@ -1,11 +1,19 @@
 import { z } from "zod"
 
+import {
+  invalidateProviderOAuthRevision,
+  isOAuthConfigProvider,
+  type OAuthConfigProvider,
+} from "../auth/provider-oauth-revision"
 import { GITHUB_COPILOT_PROVIDER } from "../providers/github-copilot-provider"
 
+import { configRevisionSchema, createConfigRevision } from "./config-document"
 import {
   providerAccountStrategySchema,
   providerApiKeyStrategySchema,
 } from "./config-editor"
+import { ConfigEditorError } from "./config-editor-errors"
+import { withConfigMutation } from "./config-mutation"
 import {
   invalidateConfigCache,
   readEditableConfigFromDisk,
@@ -23,6 +31,7 @@ export type {
 
 const updateSchema = z
   .object({
+    revision: configRevisionSchema.optional(),
     providers: z
       .record(
         z.string(),
@@ -41,6 +50,19 @@ const updateSchema = z
       .optional(),
   })
   .strict()
+
+function checkRevision(config: AppConfig, revision: unknown): void {
+  if (revision === undefined) return
+  if (!configRevisionSchema.safeParse(revision).success) {
+    throw new ConfigEditorError("validation", "Invalid config revision.")
+  }
+  if (revision !== createConfigRevision(JSON.stringify(config))) {
+    throw new ConfigEditorError(
+      "conflict",
+      "Provider configuration changed. Reload it before saving or deleting.",
+    )
+  }
+}
 
 function supportsApiKeyStrategy(
   name: string,
@@ -90,6 +112,7 @@ export function getProviderManagementConfig(
   }
   return {
     configPath: PATHS.CONFIG_PATH,
+    revision: createConfigRevision(JSON.stringify(config)),
     providers: Object.entries(providers)
       .filter(([name]) => name !== "copilot")
       .map(
@@ -134,30 +157,41 @@ export function applyProviderManagementUpdate(
 ): AppConfig {
   const parsed = updateSchema.safeParse(input)
   if (!parsed.success) {
-    throw new Error(
+    throw new ConfigEditorError(
+      "validation",
       parsed.error.issues[0]?.message ?? "Invalid provider update",
     )
   }
-  const { providers: updates } = parsed.data
+  const { providers: updates, revision } = parsed.data
+  checkRevision(config, revision)
   const providers = { ...config.providers }
   for (const [name, update] of Object.entries(updates ?? {})) {
     if (
       name === "copilot"
       || (name !== GITHUB_COPILOT_PROVIDER && !Object.hasOwn(providers, name))
     ) {
-      throw new Error(`Provider '${name}' is not configured`)
+      throw new ConfigEditorError(
+        "validation",
+        `Provider '${name}' is not configured`,
+      )
     }
     const provider = { ...providers[name] }
     if (update.enabled !== undefined) provider.enabled = update.enabled
     if (update.apiKeyStrategy !== undefined) {
       if (!supportsApiKeyStrategy(name, provider)) {
-        throw new Error(`Provider '${name}' does not use upstream API keys`)
+        throw new ConfigEditorError(
+          "validation",
+          `Provider '${name}' does not use upstream API keys`,
+        )
       }
       provider.apiKeyStrategy = update.apiKeyStrategy
     }
     if (update.accountStrategy !== undefined) {
       if (!supportsAccountStrategy(name, provider)) {
-        throw new Error(`Provider '${name}' does not use OAuth accounts`)
+        throw new ConfigEditorError(
+          "validation",
+          `Provider '${name}' does not use OAuth accounts`,
+        )
       }
       provider.accountStrategy = update.accountStrategy
     }
@@ -176,21 +210,22 @@ export function applyProviderManagementUpdate(
 
 export function saveProviderManagementConfig(
   input: unknown,
+  options: { invalidateCache?: boolean } = {},
 ): ProviderManagementConfig {
   const updated = applyProviderManagementUpdate(
     readEditableConfigFromDisk(),
     input,
   )
   writeConfigToDisk(updated)
-  invalidateConfigCache()
+  if (options.invalidateCache !== false) invalidateConfigCache()
   return getProviderManagementConfig(updated)
 }
-
-export type RemovedOAuthProvider = "github-copilot" | "codex" | "xai"
 
 export interface DeleteProviderManagementOptions {
   hasGitHubCopilot?: boolean
   copilotRemovable?: boolean
+  revision?: string
+  invalidateCache?: boolean
 }
 
 export function applyProviderManagementDelete(
@@ -199,11 +234,15 @@ export function applyProviderManagementDelete(
   options: DeleteProviderManagementOptions = {},
 ): {
   config: AppConfig
-  removedOAuthProvider?: RemovedOAuthProvider
+  removedOAuthProvider?: OAuthConfigProvider
 } {
+  checkRevision(config, options.revision)
   const normalized = name.trim()
   if (!normalized || normalized === "copilot") {
-    throw new Error(`Provider '${name}' is not configured`)
+    throw new ConfigEditorError(
+      "validation",
+      `Provider '${name}' is not configured`,
+    )
   }
 
   const providers = { ...config.providers }
@@ -212,20 +251,30 @@ export function applyProviderManagementDelete(
 
   if (isCopilot) {
     if (!hasGitHubCopilot) {
-      throw new Error(`Provider '${normalized}' is not configured`)
+      throw new ConfigEditorError(
+        "validation",
+        `Provider '${normalized}' is not configured`,
+      )
     }
     if (options.copilotRemovable === false) {
-      throw new Error(
+      throw new ConfigEditorError(
+        "validation",
         "GitHub Copilot is configured via --github-token or COPILOT_API_GITHUB_TOKEN and cannot be deleted here.",
       )
     }
   } else if (!Object.hasOwn(providers, normalized)) {
-    throw new Error(`Provider '${normalized}' is not configured`)
+    throw new ConfigEditorError(
+      "validation",
+      `Provider '${normalized}' is not configured`,
+    )
   }
 
   const existing = providers[normalized]
   if (existing?.enabled !== false) {
-    throw new Error(`Disable provider '${normalized}' before deleting it.`)
+    throw new ConfigEditorError(
+      "validation",
+      `Disable provider '${normalized}' before deleting it.`,
+    )
   }
 
   const configuredCount = Object.keys(providers).filter(
@@ -233,10 +282,13 @@ export function applyProviderManagementDelete(
   ).length
   const totalProviders = configuredCount + (hasGitHubCopilot ? 1 : 0)
   if (totalProviders <= 1) {
-    throw new Error("At least one provider must remain configured.")
+    throw new ConfigEditorError(
+      "validation",
+      "At least one provider must remain configured.",
+    )
   }
 
-  const removedOAuthProvider: RemovedOAuthProvider | undefined =
+  const removedOAuthProvider: OAuthConfigProvider | undefined =
     isCopilot ? "github-copilot"
     : (
       (normalized === "codex" || normalized === "xai")
@@ -255,8 +307,8 @@ export function applyProviderManagementDelete(
   }
 }
 
-export async function clearRemovedProviderCredentials(
-  provider: RemovedOAuthProvider | undefined,
+async function clearRemovedProviderCredentials(
+  provider: OAuthConfigProvider,
 ): Promise<void> {
   if (provider === "github-copilot") {
     const { clearAllCopilotAccounts } = await import("../auth/copilot-accounts")
@@ -272,12 +324,26 @@ export async function clearRemovedProviderCredentials(
 
 export async function deleteProviderManagementConfig(
   name: string,
-  options: DeleteProviderManagementOptions = {},
+  options:
+    | DeleteProviderManagementOptions
+    | (() => Promise<DeleteProviderManagementOptions>) = {},
 ): Promise<ProviderManagementConfig> {
-  const { config: updated, removedOAuthProvider } =
-    applyProviderManagementDelete(readEditableConfigFromDisk(), name, options)
-  await clearRemovedProviderCredentials(removedOAuthProvider)
-  writeConfigToDisk(updated)
-  invalidateConfigCache()
-  return getProviderManagementConfig(updated)
+  return withConfigMutation(async () => {
+    const settings = typeof options === "function" ? await options() : options
+    const currentConfig = readEditableConfigFromDisk()
+    const deletion = applyProviderManagementDelete(
+      currentConfig,
+      name,
+      settings,
+    )
+    const provider = name.trim()
+    if (isOAuthConfigProvider(provider))
+      invalidateProviderOAuthRevision(provider)
+    if (deletion.removedOAuthProvider) {
+      await clearRemovedProviderCredentials(deletion.removedOAuthProvider)
+    }
+    writeConfigToDisk(deletion.config)
+    if (settings.invalidateCache !== false) invalidateConfigCache()
+    return getProviderManagementConfig(deletion.config)
+  })
 }

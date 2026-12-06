@@ -4,8 +4,10 @@ import {
   setProviderConfig,
   type ProviderConfig,
 } from "~/lib/config"
+import { withConfigMutation } from "~/lib/config/config-mutation"
 import { withCredentialFileLock } from "~/lib/auth/credential-store"
 import { createOAuthAccountManager } from "~/lib/auth/oauth-accounts"
+import { assertProviderOAuthRevision } from "~/lib/auth/provider-oauth-revision"
 import {
   isXaiCredentialsExpired,
   refreshXaiCredentials,
@@ -55,14 +57,17 @@ export async function readXaiCredentials(
 
 export function persistXaiCredentials(
   credentials: XaiCredentials,
-  options: { alias?: string } = {},
+  options: { alias?: string; providerRevision?: string | null } = {},
 ): Promise<void> {
-  return xaiAccounts.withMutationLock(async () => {
-    await xaiAccounts.store.writeCredentials(credentials, {
-      alias: options.alias,
-    })
-    syncXaiProviderConfig(credentials.accountId, true)
-  })
+  return withConfigMutation(() =>
+    xaiAccounts.withMutationLock(async () => {
+      assertProviderOAuthRevision("xai", options.providerRevision)
+      await xaiAccounts.store.writeCredentials(credentials, {
+        alias: options.alias,
+      })
+      syncXaiProviderConfig(credentials.accountId, true)
+    }),
+  )
 }
 
 const refreshInFlight = new Map<string, Promise<string | null>>()

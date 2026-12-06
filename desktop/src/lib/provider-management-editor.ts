@@ -86,6 +86,7 @@ export function buildProviderManagementUpdate(
     if (Object.keys(update).length > 0) providers[draft.name] = update
   }
   return {
+    ...(original.revision ? { revision: original.revision } : {}),
     ...(Object.keys(providers).length > 0 ? { providers } : {}),
   }
 }

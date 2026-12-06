@@ -1,19 +1,15 @@
-import { Hono } from "hono"
+import { Hono, type Context } from "hono"
 
 import { readSelectedGitHubToken } from "~/lib/auth/copilot-accounts"
 import { readGitHubTokenFromEnv } from "~/lib/auth/credential-store"
 import { loadProviderModelOptions } from "~/lib/catalog/provider-model-options"
-import {
-  readEditableConfigFromDisk,
-  writeConfigToDisk,
-  type AppConfig,
-} from "~/lib/config"
+import { ConfigEditorError } from "~/lib/config/config-editor-errors"
+import { withConfigMutation } from "~/lib/config/config-mutation"
 import { reloadServerConfig } from "~/lib/config/config-reload"
 import {
-  applyProviderManagementDelete,
-  applyProviderManagementUpdate,
-  clearRemovedProviderCredentials,
+  deleteProviderManagementConfig,
   getProviderManagementConfig,
+  saveProviderManagementConfig,
   type ProviderManagementConfig,
 } from "~/lib/config/provider-management"
 import { forwardError } from "~/lib/http/error"
@@ -59,6 +55,16 @@ async function filterAvailableProviders(
 
 export const providersAdminRoutes = new Hono()
 
+function handleMutationError(c: Context, error: unknown) {
+  if (error instanceof ConfigEditorError) {
+    return c.json(
+      { error: { message: error.message, type: "invalid_request_error" } },
+      error.code === "conflict" ? 409 : 400,
+    )
+  }
+  return forwardError(c, error)
+}
+
 providersAdminRoutes.get("/", async (c) => {
   try {
     return c.json(await filterAvailableProviders(getProviderManagementConfig()))
@@ -83,85 +89,36 @@ providersAdminRoutes.put("/", async (c) => {
     )
   }
 
-  let currentConfig: AppConfig
   try {
-    currentConfig = readEditableConfigFromDisk()
-  } catch (error) {
-    return forwardError(c, error)
-  }
-
-  let updatedConfig: AppConfig
-  try {
-    updatedConfig = applyProviderManagementUpdate(currentConfig, body)
-  } catch (error) {
-    return c.json(
-      {
-        error: {
-          message: error instanceof Error ? error.message : String(error),
-          type: "invalid_request_error",
-        },
-      },
-      400,
+    // Let reload compare the previous in-memory config with the new disk state.
+    await withConfigMutation(() =>
+      saveProviderManagementConfig(body, { invalidateCache: false }),
     )
-  }
-
-  try {
-    // Persist without invalidating the in-memory cache first so reloadServerConfig()
-    // compares the previous cached config against the new disk state (for example,
-    // re-enabling github-copilot restarts its token and model refresh loops).
-    writeConfigToDisk(updatedConfig)
     await reloadServerConfig()
-    return c.json(
-      await filterAvailableProviders(
-        getProviderManagementConfig(updatedConfig),
-      ),
-    )
+    return c.json(await filterAvailableProviders(getProviderManagementConfig()))
   } catch (error) {
-    return forwardError(c, error)
+    return handleMutationError(c, error)
   }
 })
 
 providersAdminRoutes.delete("/:name", async (c) => {
   const name = c.req.param("name")
 
-  let currentConfig: AppConfig
-  let hasCopilotToken: boolean
   try {
-    currentConfig = readEditableConfigFromDisk()
-    hasCopilotToken = await hasAvailableGitHubCopilot()
-  } catch (error) {
-    return forwardError(c, error)
-  }
-
-  let deleted: ReturnType<typeof applyProviderManagementDelete>
-  try {
-    deleted = applyProviderManagementDelete(currentConfig, name, {
-      hasGitHubCopilot: hasCopilotToken,
-      copilotRemovable: !isCopilotManagedExternally(),
-    })
-  } catch (error) {
-    return c.json(
-      {
-        error: {
-          message: error instanceof Error ? error.message : String(error),
-          type: "invalid_request_error",
-        },
-      },
-      400,
-    )
-  }
-
-  try {
-    await clearRemovedProviderCredentials(deleted.removedOAuthProvider)
-    writeConfigToDisk(deleted.config)
-    await reloadServerConfig()
-    return c.json(
-      await filterAvailableProviders(
-        getProviderManagementConfig(deleted.config),
+    await deleteProviderManagementConfig(name, async () => ({
+      hasGitHubCopilot: Boolean(
+        (state.githubTokenSource === "cli" ? state.githubToken : undefined)
+          ?? readGitHubTokenFromEnv()
+          ?? (await readSelectedGitHubToken()),
       ),
-    )
+      copilotRemovable: !isCopilotManagedExternally(),
+      revision: c.req.query("revision"),
+      invalidateCache: false,
+    }))
+    await reloadServerConfig()
+    return c.json(await filterAvailableProviders(getProviderManagementConfig()))
   } catch (error) {
-    return forwardError(c, error)
+    return handleMutationError(c, error)
   }
 })
 

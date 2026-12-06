@@ -1,4 +1,5 @@
 import { readEditableConfigFromDisk } from "~/lib/config"
+import { withConfigMutation } from "~/lib/config/config-mutation"
 import {
   createOAuthCredentialStore,
   withCredentialFileLock,
@@ -61,11 +62,13 @@ export function createOAuthAccountManager(options: {
         )
       }),
     select: (selector: string) =>
-      withMutationLock(async () => {
-        const { account } = await findAccount(selector)
-        options.selectAccount(account.accountId)
-        return summarize(account, true)
-      }),
+      withConfigMutation(() =>
+        withMutationLock(async () => {
+          const { account } = await findAccount(selector)
+          options.selectAccount(account.accountId)
+          return summarize(account, true)
+        }),
+      ),
     remove: (selector: string) =>
       withMutationLock(async () => {
         const { account, accounts } = await findAccount(selector)

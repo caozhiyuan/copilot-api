@@ -177,10 +177,10 @@ export default function ProviderManagementPanel({
     setError('')
     setStatusMessage(null)
     try {
-      const result =
-        await window.electronAPI.deleteProviderManagementConfig(
-          confirmDeleteName,
-        )
+      const result = await window.electronAPI.deleteProviderManagementConfig(
+        confirmDeleteName,
+        config.revision,
+      )
       setConfig(result)
       setDrafts(createProviderDrafts(result))
       setActiveName(getDefaultProviderName(result.providers))

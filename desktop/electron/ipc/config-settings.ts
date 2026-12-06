@@ -1,5 +1,6 @@
 import { ipcMain } from 'electron'
 
+import { withConfigMutation } from '../../../src/lib/config/config-mutation'
 import { invalidateConfigCache } from '../../../src/lib/config/config-store'
 import {
   deleteProviderManagementConfig,
@@ -119,21 +120,31 @@ export function registerConfigAndSettingsIpcHandlers({
     return getDesktopProviderManagementConfig()
   })
   ipcMain.handle('config:save-provider-management', (_event, input: unknown) =>
-    saveAndRefreshConfig(() =>
-      getDesktopProviderManagementConfig(saveProviderManagementConfig(input)),
+    saveAndRefreshConfig(async () =>
+      getDesktopProviderManagementConfig(
+        await withConfigMutation(() => saveProviderManagementConfig(input)),
+      ),
     ),
   )
-  ipcMain.handle('config:delete-provider-management', (_event, name: unknown) =>
-    saveAndRefreshConfig(async () => {
-      if (typeof name !== 'string') {
-        throw new Error('Provider name must be a string')
-      }
-      const hasGitHubCopilot = Boolean(await readToken())
-      const updated = await deleteProviderManagementConfig(name, {
-        hasGitHubCopilot,
-      })
-      return await getDesktopProviderManagementConfig(updated)
-    }),
+  ipcMain.handle(
+    'config:delete-provider-management',
+    (_event, name: unknown, revision: unknown) =>
+      saveAndRefreshConfig(async () => {
+        if (typeof name !== 'string') {
+          throw new Error('Provider name must be a string')
+        }
+        if (revision !== undefined && typeof revision !== 'string') {
+          throw new Error('Invalid config revision.')
+        }
+        const updated = await deleteProviderManagementConfig(
+          name,
+          async () => ({
+            hasGitHubCopilot: Boolean(await readToken()),
+            revision,
+          }),
+        )
+        return await getDesktopProviderManagementConfig(updated)
+      }),
   )
   ipcMain.handle('config:get-provider-model-options', () =>
     loadProviderModelOptions(),

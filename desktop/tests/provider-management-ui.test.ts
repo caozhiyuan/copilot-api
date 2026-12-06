@@ -1538,6 +1538,7 @@ describe('provider management UI', () => {
   test('deletes a disabled provider only after second confirmation and enforces disabled/min-one guards', async () => {
     const deleteFixture: ProviderManagementConfig = {
       configPath: 'config.json',
+      revision: 'c'.repeat(64),
       providers: [
         {
           name: 'dashscope',
@@ -1654,7 +1655,7 @@ describe('provider management UI', () => {
     // Confirm delete removes the provider and shows status message.
     await act(async () => deleteButton('codex').click())
     await act(async () => button('Confirm delete').click())
-    expect(deleteConfig).toHaveBeenCalledWith('codex')
+    expect(deleteConfig).toHaveBeenCalledWith('codex', deleteFixture.revision)
     expect(dialog()).toBeNull()
     expect(container.querySelector('[role="status"]')?.textContent).toBe(
       'Deleted. The running server refreshed its configuration.',

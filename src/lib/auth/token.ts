@@ -9,12 +9,17 @@ import {
   readEditableConfigFromDisk,
   setProviderConfig,
 } from "~/lib/config"
+import { withConfigMutation } from "~/lib/config/config-mutation"
 import {
   readCodexCredentialStore,
   withCodexAccountMutationLock,
   writeCodexCredentials,
 } from "~/lib/auth/credential-store"
 import { saveCopilotAccount } from "~/lib/auth/copilot-accounts"
+import {
+  assertProviderOAuthRevision,
+  readProviderOAuthRevision,
+} from "~/lib/auth/provider-oauth-revision"
 import {
   isCodexCredentialsExpired,
   refreshCodexCredentials,
@@ -55,6 +60,7 @@ export interface PersistCodexCredentialsOptions {
   syncProvider?: boolean
   expectedRefreshToken?: string
   runtimeGeneration?: number
+  providerRevision?: string | null
 }
 
 interface CopilotUserIdentity {
@@ -206,7 +212,12 @@ export async function persistCodexCredentials(
     return
   }
 
-  await withCodexAccountMutationLock(persist)
+  await withConfigMutation(() =>
+    withCodexAccountMutationLock(async () => {
+      assertProviderOAuthRevision("codex", options.providerRevision)
+      await persist()
+    }),
+  )
 }
 
 export interface CodexRefreshDependencies {
@@ -632,6 +643,9 @@ export async function loginCopilotAccount(
   alias?: string,
 ): Promise<OAuthAccountSummary> {
   try {
+    const providerRevision = await withConfigMutation(() =>
+      readProviderOAuthRevision("github-copilot"),
+    )
     const response = await getDeviceCode()
     consola.debug("Device code response:", response)
 
@@ -640,7 +654,7 @@ export async function loginCopilotAccount(
     )
 
     const token = await pollAccessToken(response)
-    const account = await saveCopilotAccount(token, { alias })
+    const account = await saveCopilotAccount(token, { alias, providerRevision })
     if (state.showToken) {
       consola.info("GitHub token:", token)
     }

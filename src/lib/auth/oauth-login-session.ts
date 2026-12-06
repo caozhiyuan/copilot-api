@@ -6,9 +6,11 @@ import {
   parseCodexAuthorizationInput,
 } from "~/lib/auth/oauth/codex"
 import { loginXai, type XaiAuthInfo } from "~/lib/auth/oauth/xai"
+import { readProviderOAuthRevision } from "~/lib/auth/provider-oauth-revision"
 import { persistCodexCredentials } from "~/lib/auth/token"
 import { persistXaiCredentials } from "~/lib/auth/xai-token"
 import { listEnabledProviders } from "~/lib/config"
+import { withConfigMutation } from "~/lib/config/config-mutation"
 import { reloadServerConfig } from "~/lib/config/config-reload"
 import {
   getDeviceCode,
@@ -90,6 +92,7 @@ export interface OAuthLoginSessionDependencies {
 interface InternalSession {
   id: string
   provider: OAuthLoginProvider
+  providerRevision: string | null
   status: OAuthLoginSessionStatus
   controller: AbortController
   copilotAuth?: CopilotAuthSessionInfo
@@ -245,7 +248,10 @@ export function createOAuthLoginSessionManager(
 
         saving = true
         session.status = "saving"
-        const account = await persistCopilot(token, { alias })
+        const account = await persistCopilot(token, {
+          alias,
+          providerRevision: session.providerRevision,
+        })
         if (account.active) {
           await reloadConfig()
         }
@@ -291,6 +297,7 @@ export function createOAuthLoginSessionManager(
           activateAccount: true,
           alias,
           enableProvider: true,
+          providerRevision: session.providerRevision,
         })
         await reloadConfig()
         markSucceeded(session, {
@@ -314,7 +321,10 @@ export function createOAuthLoginSessionManager(
 
       saving = true
       session.status = "saving"
-      await persistXai(credentials, { alias })
+      await persistXai(credentials, {
+        alias,
+        providerRevision: session.providerRevision,
+      })
       await reloadConfig()
       markSucceeded(session, {
         success: true,
@@ -346,34 +356,52 @@ export function createOAuthLoginSessionManager(
         )
       }
 
-      const activeId = activeByProvider.get(provider)
-      const active = activeId ? sessions.get(activeId) : undefined
-      if (active && isActiveStatus(active.status)) {
-        throw new OAuthLoginSessionError(
-          "in_progress",
-          IN_PROGRESS_MESSAGES[provider],
+      const { session, ready } = await withConfigMutation(() => {
+        const providerRevision = readProviderOAuthRevision(
+          provider === "copilot" ? "github-copilot" : provider,
         )
-      }
-
-      const session: InternalSession = {
-        id: randomUUID(),
-        provider,
-        status: "starting",
-        controller: new AbortController(),
-      }
-      sessions.set(session.id, session)
-      activeByProvider.set(provider, session.id)
-
-      const alias = input.alias?.trim() || undefined
-      const ready = Promise.withResolvers<void>()
-      const previousTask = lastTaskByProvider.get(provider)
-      const task = runSession(session, alias, ready, previousTask)
-      const settledTask = task.catch(() => {})
-      lastTaskByProvider.set(provider, settledTask)
-      void settledTask.finally(() => {
-        if (lastTaskByProvider.get(provider) === settledTask) {
-          lastTaskByProvider.delete(provider)
+        const activeId = activeByProvider.get(provider)
+        const active = activeId ? sessions.get(activeId) : undefined
+        if (active && isActiveStatus(active.status)) {
+          if (
+            active.providerRevision === providerRevision
+            || active.status === "saving"
+          ) {
+            throw new OAuthLoginSessionError(
+              "in_progress",
+              IN_PROGRESS_MESSAGES[provider],
+            )
+          }
+          markCancelled(active)
+          active.controller.abort(new Error("The provider was deleted"))
         }
+
+        const session: InternalSession = {
+          id: randomUUID(),
+          provider,
+          providerRevision,
+          status: "starting",
+          controller: new AbortController(),
+        }
+        sessions.set(session.id, session)
+        activeByProvider.set(provider, session.id)
+
+        const alias = input.alias?.trim() || undefined
+        const ready = Promise.withResolvers<void>()
+        const previousTask = lastTaskByProvider.get(provider)
+        const settledTask = runSession(
+          session,
+          alias,
+          ready,
+          previousTask,
+        ).catch(() => {})
+        lastTaskByProvider.set(provider, settledTask)
+        void settledTask.finally(() => {
+          if (lastTaskByProvider.get(provider) === settledTask) {
+            lastTaskByProvider.delete(provider)
+          }
+        })
+        return { session, ready }
       })
       await ready.promise
       return toSnapshot(session)

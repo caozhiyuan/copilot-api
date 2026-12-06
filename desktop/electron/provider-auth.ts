@@ -1,11 +1,13 @@
 import { isGitHubCopilotEnabled } from '../../src/lib/providers/github-copilot-provider'
 import { listEnabledProviders } from '../../src/lib/config'
+import { withConfigMutation } from '../../src/lib/config/config-mutation'
 import {
   configureProviderAuth,
   type ProviderAuthDependencies,
 } from '../../src/lib/config/provider-auth'
 import { loginCodex } from '../../src/lib/auth/oauth/codex'
 import { loginXai, type XaiAuthInfo } from '../../src/lib/auth/oauth/xai'
+import { readProviderOAuthRevision } from '../../src/lib/auth/provider-oauth-revision'
 import { persistXaiCredentials } from '../../src/lib/auth/xai-token'
 import {
   getCodexAccounts,
@@ -121,7 +123,7 @@ export async function configureProviderWithAuthStatus(
   input: ProviderAuthInput,
   dependencies: ConfigureProviderStatusDependencies = {},
 ): Promise<AuthStatus> {
-  configureDesktopProvider(input, dependencies)
+  await withConfigMutation(() => configureDesktopProvider(input, dependencies))
   return getDesktopAuthStatus(dependencies)
 }
 
@@ -136,6 +138,9 @@ export async function loginCodexForDesktop(
   const getEnabledProviders =
     dependencies.getEnabledProviders ?? getEnabledDesktopProviders
 
+  const providerRevision = await withConfigMutation(() =>
+    readProviderOAuthRevision('codex'),
+  )
   const credentials = await login({
     signal: options.signal,
     onAuth(info) {
@@ -152,6 +157,7 @@ export async function loginCodexForDesktop(
     activateAccount: true,
     alias: options.alias?.trim() || undefined,
     enableProvider: true,
+    providerRevision,
   })
 
   return {
@@ -184,6 +190,9 @@ export async function loginXaiForDesktop(
   } = {},
 ): Promise<AuthResult> {
   options.signal?.throwIfAborted()
+  const providerRevision = await withConfigMutation(() =>
+    readProviderOAuthRevision('xai'),
+  )
   const credentials = await (dependencies.loginXai ?? loginXai)({
     onAuth: (info) => options.onAuth?.(info),
     signal: options.signal,
@@ -192,7 +201,7 @@ export async function loginXaiForDesktop(
   options.onSaving?.()
   await (dependencies.persistXaiCredentials ?? persistXaiCredentials)(
     credentials,
-    { alias: options.alias?.trim() || undefined },
+    { alias: options.alias?.trim() || undefined, providerRevision },
   )
   return {
     success: true,

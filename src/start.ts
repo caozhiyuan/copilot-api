@@ -8,6 +8,7 @@ import { serve, type ServerHandler } from "srvx"
 import { runProviderSetup } from "./auth"
 import { isGitHubCopilotEnabled } from "./lib/providers/github-copilot-provider"
 import { listEnabledProviders, mergeConfigWithDefaults } from "./lib/config"
+import { withConfigMutation } from "./lib/config/config-mutation"
 import { setupCopilotRuntime } from "~/lib/providers/copilot-runtime"
 import { readSelectedGitHubToken } from "./lib/auth/copilot-accounts"
 import {
@@ -147,7 +148,7 @@ export async function runServer(options: RunServerOptions): Promise<void> {
 
   consola.options.throttle = 0
 
-  const config = mergeConfigWithDefaults()
+  const config = await withConfigMutation(mergeConfigWithDefaults)
 
   const configuredApiKeys = getConfiguredApiKeys()
   const binding = resolveServerBinding(

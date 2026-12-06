@@ -346,10 +346,9 @@ export function createWebElectronAPI(
     WebOAuthProvider,
     {
       sessionId: string | null
-      startAbort: AbortController
       cancelled: boolean
       wake: () => void
-      abortCancelled: () => void
+      cancel: () => void
     }
   >()
   let logPollTimer: ReturnType<typeof setInterval> | null = null
@@ -362,23 +361,19 @@ export function createWebElectronAPI(
 
   const cancelAllOAuthPollers = () => {
     for (const active of activeOAuthSessions.values()) {
-      active.abortCancelled()
+      active.cancel()
     }
     activeOAuthSessions.clear()
   }
 
   const cancelServerOAuthBestEffort = (
     provider: WebOAuthProvider,
-    sessionId: string | null,
+    sessionId: string,
     adminKey: string,
   ) => {
     if (!adminKey) return Promise.resolve()
-    const path =
-      sessionId ?
-        `/admin/auth/oauth/${provider}/sessions/${encodeURIComponent(sessionId)}`
-      : `/admin/auth/oauth/${provider}/sessions/active`
     return adminFetch(
-      path,
+      `/admin/auth/oauth/${provider}/sessions/${encodeURIComponent(sessionId)}`,
       { method: 'DELETE' },
       { adminKey, notifyOn401: false },
     ).then(
@@ -430,72 +425,33 @@ export function createWebElectronAPI(
     let wakeWaiter: (() => void) | undefined
     const activeEntry = {
       sessionId: null as string | null,
-      startAbort: new AbortController(),
       cancelled: false,
       wake: () => {
         wakeWaiter?.()
       },
-      abortCancelled: () => {
+      cancel: () => {
         activeEntry.cancelled = true
-        activeEntry.startAbort.abort()
         wakeWaiter?.()
       },
     }
     activeOAuthSessions.set(provider, activeEntry)
 
-    const requestStart = async (): Promise<Response> =>
-      await adminFetch(`/admin/auth/oauth/${provider}/sessions`, {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify(input?.alias ? { alias: input.alias } : {}),
-        signal: activeEntry.startAbort.signal,
-      })
-
     let initial: OAuthSessionSnapshot
     try {
-      let startResponse = await requestStart()
-      // Recover automatically if a stale pending session from a previous page
-      // load or tab is holding the provider slot, while never interrupting a
-      // session that is already saving credentials.
-      if (
-        startResponse.status === 409
-        && !activeEntry.cancelled
-        && generation === authGeneration
-      ) {
-        const cancelResp = await adminFetch(
-          `/admin/auth/oauth/${provider}/sessions/active`,
-          { method: 'DELETE', signal: activeEntry.startAbort.signal },
-        )
-        if (cancelResp.ok) {
-          const cancelData = (await cancelResp.json()) as {
-            cancelled?: boolean
-          }
-          if (
-            cancelData.cancelled
-            && !activeEntry.cancelled
-            && generation === authGeneration
-          ) {
-            startResponse = await requestStart()
-          }
-        }
-      }
-
-      if (activeEntry.cancelled || generation !== authGeneration) {
-        if (startResponse.ok) {
-          const late = (await startResponse.json().catch(() => null)) as {
-            id?: string
-          } | null
-          if (late?.id) {
-            void cancelServerOAuthBestEffort(provider, late.id, startAdminKey)
-          }
-        }
-        return { success: false, mode: 'none', cancelled: true }
-      }
-
-      initial = (await (
-        await requireAdminResponse(startResponse)
-      ).json()) as OAuthSessionSnapshot
+      // Keep the response even after local cancellation so we can cancel
+      // the specific server session created by this request.
+      initial = await adminJson<OAuthSessionSnapshot>(
+        `/admin/auth/oauth/${provider}/sessions`,
+        {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify(input?.alias ? { alias: input.alias } : {}),
+        },
+      )
     } catch (error) {
+      if (activeOAuthSessions.get(provider) === activeEntry) {
+        activeOAuthSessions.delete(provider)
+      }
       if (activeEntry.cancelled || generation !== authGeneration) {
         return { success: false, mode: 'none', cancelled: true }
       }
@@ -505,16 +461,12 @@ export function createWebElectronAPI(
         mode: 'none',
         error: error instanceof Error ? error.message : String(error),
       }
-    } finally {
-      if (
-        (activeEntry.cancelled || generation !== authGeneration)
-        && activeOAuthSessions.get(provider) === activeEntry
-      ) {
-        activeOAuthSessions.delete(provider)
-      }
     }
 
     if (activeEntry.cancelled || generation !== authGeneration) {
+      if (activeOAuthSessions.get(provider) === activeEntry) {
+        activeOAuthSessions.delete(provider)
+      }
       void cancelServerOAuthBestEffort(provider, initial.id, startAdminKey)
       return { success: false, mode: 'none', cancelled: true }
     }
@@ -645,21 +597,9 @@ export function createWebElectronAPI(
     const active = activeOAuthSessions.get(provider)
     if (!active) return false
     const key = getStoredAdminKey()
-    if (!active.sessionId) {
-      active.abortCancelled()
-      if (activeOAuthSessions.get(provider) === active) {
-        activeOAuthSessions.delete(provider)
-      }
-      if (key) {
-        void cancelServerOAuthBestEffort(provider, null, key)
-      }
-      return true
-    }
-    if (!key) {
-      active.abortCancelled()
-      if (activeOAuthSessions.get(provider) === active) {
-        activeOAuthSessions.delete(provider)
-      }
+    if (!active.sessionId || !key) {
+      active.cancel()
+      activeOAuthSessions.delete(provider)
       return true
     }
     const response = await adminFetch(
@@ -667,14 +607,14 @@ export function createWebElectronAPI(
       { method: 'DELETE' },
     )
     if (response.status === 404) {
-      active.abortCancelled()
+      active.cancel()
       return true
     }
     const payload = (await (await requireAdminResponse(response)).json()) as {
       cancelled: boolean
     }
     if (payload.cancelled) {
-      active.abortCancelled()
+      active.cancel()
     } else {
       active.wake()
     }
@@ -905,11 +845,9 @@ export function createWebElectronAPI(
     },
     logout: async () => {
       const adminKey = getStoredAdminKey()
-      const activeEntries = [...activeOAuthSessions.entries()].map(
-        ([provider, entry]) => ({
-          provider,
-          sessionId: entry.sessionId,
-        }),
+      const activeEntries = [...activeOAuthSessions.entries()].flatMap(
+        ([provider, { sessionId }]) =>
+          sessionId ? [{ provider, sessionId }] : [],
       )
       cancelAllOAuthPollers()
       clearStoredAdminKey()
@@ -990,9 +928,9 @@ export function createWebElectronAPI(
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify(input),
       }),
-    deleteProviderManagementConfig: (name) =>
+    deleteProviderManagementConfig: (name, revision) =>
       adminJson<ProviderManagementConfig>(
-        `/admin/providers/${encodeURIComponent(name)}`,
+        `/admin/providers/${encodeURIComponent(name)}${revision ? `?revision=${encodeURIComponent(revision)}` : ''}`,
         { method: 'DELETE' },
       ),
     getProviderModelOptions: () =>

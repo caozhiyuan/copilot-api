@@ -186,6 +186,8 @@ OpenCode Go 使用已配置的 provider API key 和 base URL 查询 `GET /v1/usa
 
 刷新接口无需请求体，返回 `{ configPath, reloaded: true }`。修改 admin key 后，用修改前仍在生效的 key 发起刷新；无效 JSON 会保留上一次生效的配置。桌面端保存网关配置后会自动调用此接口。
 
+Provider 管理支持在保存和删除时校验配置版本。
+
 ### Responses WebSocket 续接
 
 内置 Codex 和 GitHub Copilot provider 的流式请求走上游 WebSocket 时，可复用同一连接上最近一次完整成功的 response，或受支持的中断检查点。优先使用不透明锚点：思考项的 `encrypted_content`，或工具调用的类型及 `call_id`。只有响应没有可用的不透明锚点，且最后一项为非空纯文本助手消息时，才使用该消息文本的 SHA-256 hash 兜底。锚点以 `response.output_item.done` 为准；终态输出只补齐缺失项。下轮请求仍从 input 尾部向前匹配不透明锚点；文本锚点只比较最后一条 `role: "assistant"` 消息，不向更早的文本查找。字符串和文本块统一为相同文本后比较，不去除空白。匹配成功后，跳过紧接着的助手内容，从下一条非助手内容（如用户消息或客户端工具结果）开始发送增量，并带上 `previous_response_id`。不保存助手文本或 item 数量，只保存 response ID、对应锚点和最新 input 压缩检查点的 hash。客户端可以使用 HTTP 接入；该优化仅作用于上游 WebSocket，走 HTTP 上游的请求保持原样。

@@ -24,11 +24,11 @@ export interface AppConfigSaveResult extends AppConfigDocument {
   refreshError?: string
 }
 
-const revisionSchema = z.string().regex(/^[a-f0-9]{64}$/)
+export const configRevisionSchema = z.string().regex(/^[a-f0-9]{64}$/)
 const updateSchema = z
   .object({
     content: z.string(),
-    revision: revisionSchema,
+    revision: configRevisionSchema,
   })
   .strict()
 
@@ -43,16 +43,20 @@ function readSource(): { raw: string; exists: boolean } {
   }
 }
 
+export function createConfigRevision(content: string, exists = true): string {
+  return createHash("sha256")
+    .update(PATHS.CONFIG_PATH)
+    .update(exists ? "\0file\0" : "\0missing\0")
+    .update(content)
+    .digest("hex")
+}
+
 export function readAppConfigDocument(): AppConfigDocument {
   const { raw, exists } = readSource()
   return {
     configPath: PATHS.CONFIG_PATH,
     content: raw.trim() ? raw : "{}\n",
-    revision: createHash("sha256")
-      .update(PATHS.CONFIG_PATH)
-      .update(exists ? "\0file\0" : "\0missing\0")
-      .update(raw)
-      .digest("hex"),
+    revision: createConfigRevision(raw, exists),
     // This getter fallback is not part of defaultConfig's persisted defaults.
     defaultContent: JSON.stringify({
       ...defaultConfig,
@@ -62,7 +66,7 @@ export function readAppConfigDocument(): AppConfigDocument {
 }
 
 export function readAppConfigAtRevision(revision: string): AppConfigDocument {
-  const parsed = revisionSchema.safeParse(revision)
+  const parsed = configRevisionSchema.safeParse(revision)
   if (!parsed.success) {
     throw new ConfigEditorError("validation", "Invalid config revision.")
   }

@@ -5,6 +5,7 @@ import {
   writeAppConfigDocument,
 } from '../../src/lib/config/config-document'
 import { ConfigEditorError } from '../../src/lib/config/config-editor-errors'
+import { withConfigMutation } from '../../src/lib/config/config-mutation'
 import type { AppConfigSaveResult } from '../src/types/ipc'
 import type { createConfigRefresher } from './config-refresh'
 
@@ -18,7 +19,7 @@ export function createAppConfigEditor(dependencies: {
   const run = async (operation: () => void): Promise<AppConfigSaveResult> => {
     let applied = false
     let refreshError: string | undefined
-    await dependencies.saveAndRefresh(operation, {
+    await dependencies.saveAndRefresh(() => withConfigMutation(operation), {
       ignoreRefreshFailure: true,
       onRefreshSuccess: () => {
         applied = true

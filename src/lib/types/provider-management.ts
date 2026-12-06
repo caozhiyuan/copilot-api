@@ -4,6 +4,7 @@ export type ProviderModelOptions = Record<string, Array<string>>
 
 export interface ProviderManagementConfig {
   configPath: string
+  revision?: string
   providers: Array<{
     name: string
     type: string
@@ -16,6 +17,7 @@ export interface ProviderManagementConfig {
 }
 
 export interface ProviderManagementUpdate {
+  revision?: string
   providers?: Record<
     string,
     {

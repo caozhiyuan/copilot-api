@@ -286,7 +286,11 @@ describe('runtime-mode and web-api bridge', () => {
         if (url === '/admin/providers/model-options') {
           return jsonResponse({ dashscope: ['qwen-plus'] })
         }
-        if (url === '/admin/providers/dashscope' && init?.method === 'DELETE') {
+        if (
+          new URL(url, 'http://localhost').pathname
+            === '/admin/providers/dashscope'
+          && init?.method === 'DELETE'
+        ) {
           return jsonResponse({ configPath: 'config.json', providers: [] })
         }
         if (url === '/admin/api-keys') return jsonResponse([])
@@ -471,7 +475,14 @@ describe('runtime-mode and web-api bridge', () => {
 
     await api.getProviderManagementConfig()
     await api.saveProviderManagementConfig({ providers: {} })
-    await api.deleteProviderManagementConfig('dashscope')
+    const providerRevision = 'a'.repeat(64)
+    await api.deleteProviderManagementConfig('dashscope', providerRevision)
+    expect(
+      calls.find(
+        ({ url }) =>
+          url === `/admin/providers/dashscope?revision=${providerRevision}`,
+      ),
+    ).toMatchObject({ method: 'DELETE' })
     expect(await api.getProviderModelOptions()).toEqual({
       dashscope: ['qwen-plus'],
     })
@@ -836,6 +847,7 @@ describe('runtime-mode and web-api bridge', () => {
 
     const inFlightStart = api.startCopilotLogin()
     expect(await api.cancelCopilotLogin()).toBe(true)
+    expect(deletedPaths).toEqual([])
     startGate.resolve(
       jsonResponse({
         id: 'late-cop-1',
@@ -853,54 +865,66 @@ describe('runtime-mode and web-api bridge', () => {
       cancelled: true,
     })
     await new Promise((resolve) => setTimeout(resolve, 10))
-    expect(
-      deletedPaths.some(
-        (entry) =>
-          entry.url.includes('/admin/auth/oauth/copilot/sessions/')
-          && entry.key === 'admin-token',
-      ),
-    ).toBe(true)
+    expect(deletedPaths).toEqual([
+      {
+        url: '/admin/auth/oauth/copilot/sessions/late-cop-1',
+        key: 'admin-token',
+      },
+    ])
 
-    // Regression: 409 orphaned session recovers via DELETE /sessions/active and retries
+    // Another console cannot cancel the current session by trying to start one.
     let startAttempts = 0
-    let activeCancelled = false
+    const conflictDeletes: string[] = []
+    const firstAuth = Promise.withResolvers<void>()
+    const stopFirstAuth = api.onXaiAuth(() => firstAuth.resolve())
     globalThis.fetch = mock(
       async (input: string | URL | Request, init?: RequestInit) => {
         const url = requestUrl(input)
         const method = init?.method ?? 'GET'
         if (url === '/admin/auth/oauth/xai/sessions' && method === 'POST') {
           startAttempts += 1
-          if (startAttempts === 1) {
+          if (startAttempts > 1) {
             return jsonResponse(
               { error: { message: 'xAI sign-in is already in progress.' } },
               409,
             )
           }
           return jsonResponse({
-            id: 'xai-fresh',
+            id: 'xai-first',
             provider: 'xai',
-            status: 'succeeded',
-            result: { success: true, mode: 'provider', providers: ['xai'] },
+            status: 'pending',
+            xaiAuth: { url: 'https://auth.x.ai/device', userCode: 'FIRST' },
           })
         }
-        if (
-          url === '/admin/auth/oauth/xai/sessions/active'
-          && method === 'DELETE'
-        ) {
-          activeCancelled = true
+        if (method === 'DELETE') {
+          conflictDeletes.push(url)
           return jsonResponse({ cancelled: true })
         }
-        return jsonResponse({})
+        return jsonResponse({
+          id: 'xai-first',
+          provider: 'xai',
+          status: 'pending',
+        })
       },
     ) as unknown as typeof fetch
 
-    expect(await api.startXaiLogin()).toEqual({
-      success: true,
-      mode: 'provider',
-      providers: ['xai'],
+    const firstLogin = api.startXaiLogin()
+    await firstAuth.promise
+    const otherConsole = createWebElectronAPI({ oauthPollIntervalMs: 1 })
+    expect(await otherConsole.startXaiLogin()).toEqual({
+      success: false,
+      mode: 'none',
+      error: 'xAI sign-in is already in progress.',
     })
-    expect(activeCancelled).toBe(true)
+    expect(await otherConsole.cancelXaiLogin()).toBe(false)
+    expect(conflictDeletes).toEqual([])
     expect(startAttempts).toBe(2)
+    expect(await api.cancelXaiLogin()).toBe(true)
+    expect(await firstLogin).toMatchObject({ cancelled: true })
+    expect(conflictDeletes).toEqual([
+      '/admin/auth/oauth/xai/sessions/xai-first',
+    ])
+    stopFirstAuth()
 
     // Regression: logout sends authenticated DELETE before clearing key, and late 401 cannot clear a newly stored key
     const logoutDeletes: Array<{ url: string; key: string | null }> = []

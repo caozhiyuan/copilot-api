@@ -8,6 +8,7 @@ import {
   saveCopilotAccount,
 } from "~/lib/auth/copilot-accounts"
 import { readGitHubTokenFromEnv } from "~/lib/auth/credential-store"
+import { readProviderOAuthRevision } from "~/lib/auth/provider-oauth-revision"
 import {
   defaultOAuthLoginSessionManager,
   OAuthLoginSessionError,
@@ -25,6 +26,7 @@ import {
 } from "~/lib/auth/xai-token"
 import { loadModelsDevProviderOptions } from "~/lib/catalog/models-dev-cache"
 import { listEnabledProviders } from "~/lib/config"
+import { withConfigMutation } from "~/lib/config/config-mutation"
 import { reloadServerConfig } from "~/lib/config/config-reload"
 import {
   configureProviderAuth,
@@ -212,7 +214,9 @@ export function createAuthAdminRoutes(
     }
 
     try {
-      const result = configureProvider(parsedBody.data as ProviderAuthInput)
+      const result = await withConfigMutation(() =>
+        configureProvider(parsedBody.data as ProviderAuthInput),
+      )
       await reloadConfig()
       return c.json(result)
     } catch (error) {
@@ -239,6 +243,7 @@ export function createAuthAdminRoutes(
     try {
       const account = await saveCopilot(parsed.data.token, {
         alias: parsed.data.alias,
+        providerRevision: readProviderOAuthRevision("github-copilot"),
       })
       if (account.active) {
         await reloadConfig()

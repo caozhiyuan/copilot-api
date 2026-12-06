@@ -427,7 +427,13 @@ describe('WebConsoleLogin and Web Console shell', () => {
     await act(async () => {
       clientsTab!.click()
     })
-    await flush()
+    for (
+      let attempt = 0;
+      attempt < 50 && !container.textContent?.includes('config.toml');
+      attempt++
+    ) {
+      await flush()
+    }
     expect(container.textContent).toContain('config.toml')
 
     // Clicking Reload config triggers POST /admin/config/reload.

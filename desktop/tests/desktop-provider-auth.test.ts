@@ -701,7 +701,10 @@ describe('desktop xAI login', () => {
       mode: 'provider',
       providers: ['xai'],
     })
-    expect(persist).toHaveBeenCalledWith(credentials, { alias: 'Work' })
+    expect(persist).toHaveBeenCalledWith(credentials, {
+      alias: 'Work',
+      providerRevision: null,
+    })
     expect(onAuth).toHaveBeenCalled()
     expect(onSaving).toHaveBeenCalled()
   })

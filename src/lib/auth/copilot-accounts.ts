@@ -5,6 +5,7 @@ import path from "node:path"
 import { z } from "zod"
 
 import { HTTPError } from "~/lib/http/http-error"
+import { assertProviderOAuthRevision } from "~/lib/auth/provider-oauth-revision"
 import {
   getEnterpriseDomain,
   isOpencodeOauthApp,
@@ -238,7 +239,15 @@ export async function getCopilotAccounts(): Promise<
 
 export async function saveCopilotAccount(
   token: string,
-  { alias, signal }: { alias?: string; signal?: AbortSignal } = {},
+  {
+    alias,
+    signal,
+    providerRevision,
+  }: {
+    alias?: string
+    signal?: AbortSignal
+    providerRevision?: string | null
+  } = {},
 ): Promise<OAuthAccountSummary & { accountType: CopilotAccountType }> {
   const normalizedToken = token.trim()
   if (!normalizedToken)
@@ -250,6 +259,7 @@ export async function saveCopilotAccount(
   return withCredentialFileLock(filePath, async () => {
     signal?.throwIfAborted()
     assertCredentialScope(filePath)
+    assertProviderOAuthRevision("github-copilot", providerRevision)
     const store = await loadAccounts(filePath, account, signal)
     const index = store.accounts.findIndex(
       (candidate) => candidate.accountId === account.accountId,

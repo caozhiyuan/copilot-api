@@ -2,6 +2,7 @@ import consola from "consola"
 
 import { syncApiKeyRateLimitKeys } from "~/lib/auth/api-key-rate-limit"
 import { normalizeApiKeyRecords } from "~/lib/config/api-key-config"
+import { withConfigMutation } from "~/lib/config/config-mutation"
 import { getConfig, reloadConfig } from "~/lib/config/config-store"
 import {
   applyCopilotRuntime,
@@ -29,9 +30,10 @@ import { stopModelsRefreshLoop } from "~/services/copilot/models-cache"
 let pendingReload: Promise<void> = Promise.resolve()
 
 async function applyConfigReload(): Promise<void> {
-  const previousConfig = getConfig()
-  const wasCopilotEnabled = isGitHubCopilotEnabled(previousConfig)
-  const config = reloadConfig()
+  const { config, wasCopilotEnabled } = await withConfigMutation(() => {
+    const wasCopilotEnabled = isGitHubCopilotEnabled(getConfig())
+    return { config: reloadConfig(), wasCopilotEnabled }
+  })
   upstreamCooldownTracker.clear()
   try {
     syncApiKeyRateLimitKeys(

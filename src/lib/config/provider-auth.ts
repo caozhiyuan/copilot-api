@@ -1,8 +1,8 @@
 import {
-  getRawProviderConfig,
   isSupportedProviderType,
   listEnabledProviders,
   normalizeProviderBaseUrl,
+  readEditableConfigFromDisk,
   setProviderConfig,
   type ProviderAuthType,
   type ProviderConfig,
@@ -176,7 +176,9 @@ export function configureProviderAuth(
   dependencies: ProviderAuthDependencies = {},
 ): ProviderAuthResult {
   const readProviderConfig =
-    dependencies.getRawProviderConfig ?? getRawProviderConfig
+    dependencies.getRawProviderConfig
+    ?? ((name: string) =>
+      readEditableConfigFromDisk().providers?.[name] ?? null)
   const writeProviderConfig =
     dependencies.setProviderConfig ?? setProviderConfig
   const getEnabledProviders =
