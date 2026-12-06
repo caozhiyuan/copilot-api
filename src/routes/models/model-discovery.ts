@@ -5,6 +5,7 @@ import {
   getBuiltinProviderModelRecords,
 } from "~/lib/catalog/builtin-provider-models"
 import {
+  getConfig,
   getModelMappings,
   getRawProviderConfig,
   listEnabledProviders,
@@ -268,6 +269,7 @@ type ProviderModelSelector = (
 
 interface ModelSelectors {
   includeImageModels?: boolean
+  includeUnlistedModelMappings?: boolean
   selectCopilotModels?: (models: Array<Model>) => Array<Model>
   selectProviderModels?: ProviderModelSelector
 }
@@ -391,6 +393,12 @@ export interface AppendMappedModelsOptions<T> {
     modelsById: ReadonlyMap<string, T>,
   ) => T | undefined
   modelMappings?: Record<string, ModelMappingValue>
+  includeUnlistedModelMappings?: boolean
+}
+
+export function getListedModelMappingIds(): ReadonlySet<string> {
+  const ids = getConfig().listedModelMappings
+  return new Set(Array.isArray(ids) ? ids : [])
 }
 
 export function appendMappedModels<T>(
@@ -399,7 +407,11 @@ export function appendMappedModels<T>(
 ): { models: Array<T>; addedIds: Array<string> } {
   const mappings = options.modelMappings ?? getModelMappings()
   const entries = Object.entries(mappings)
-  if (entries.length === 0) {
+  const listedIds =
+    options.includeUnlistedModelMappings ? undefined : (
+      getListedModelMappingIds()
+    )
+  if (entries.length === 0 || listedIds?.size === 0) {
     return { models, addedIds: [] }
   }
 
@@ -414,6 +426,7 @@ export function appendMappedModels<T>(
   const mappedModels: Array<T> = []
   const addedIds: Array<string> = []
   for (const [alias, rawTarget] of entries) {
+    if (listedIds && !listedIds.has(alias)) continue
     const targetId = resolvePrimaryMappedTarget(rawTarget)
     if (!alias || alias !== alias.trim() || !targetId || seenIds.has(alias)) {
       continue
@@ -449,6 +462,7 @@ function cloneMappedClientModel(
     ...target,
     id: alias,
     display_name: alias,
+    is_model_mapping: true,
     ...(typeof target.name === "string" ? { name: alias } : {}),
     ...(typeof target.claude_model_id === "string" ?
       { claude_model_id: alias.endsWith("[1m]") ? alias : `${alias}[1m]` }
@@ -516,6 +530,7 @@ export async function getAggregatedModels(
   return appendMappedModels(deduplicated, {
     getId: (model) => model.id,
     cloneModel: cloneMappedClientModel,
+    includeUnlistedModelMappings: selectors.includeUnlistedModelMappings,
   }).models
 }
 

@@ -8,12 +8,14 @@ export interface ModelMappingRow {
   source: string
   target: string
   strategy?: UpstreamRoutingStrategy
+  listed?: boolean
 }
 
 export type ModelMappingsValidationResult =
   | {
       modelMappings: Record<string, ModelMappingTarget>
       modelMappingStrategies?: Record<string, UpstreamRoutingStrategy>
+      listedModelMappings?: string[]
       ok: true
     }
   | {
@@ -57,10 +59,12 @@ export function createModelMappingRow(
 export function modelMappingsToRows(
   modelMappings: Record<string, ModelMappingTarget>,
   modelMappingStrategies?: Record<string, unknown>,
+  listedModelMappings?: readonly unknown[],
 ): ModelMappingRow[] {
   return Object.entries(modelMappings).map(([source, target]) => {
     const row = createModelMappingRow(source, formatModelMappingTarget(target))
     const strategy = readModelMappingStrategy(modelMappingStrategies?.[source])
+    if (listedModelMappings?.includes(source)) row.listed = true
     return strategy === undefined ? row : { ...row, strategy }
   })
 }
@@ -92,6 +96,7 @@ export function buildModelMappingsFromRows(
 ): ModelMappingsValidationResult {
   const modelMappings = new Map<string, ModelMappingTarget>()
   const modelMappingStrategies = new Map<string, UpstreamRoutingStrategy>()
+  const listedModelMappings: string[] = []
 
   for (const row of rows) {
     const source = row.source.trim()
@@ -114,6 +119,7 @@ export function buildModelMappingsFromRows(
     modelMappings.set(source, targets.length === 1 ? targets[0] : targets)
     if (row.strategy !== undefined)
       modelMappingStrategies.set(source, row.strategy)
+    if (row.listed) listedModelMappings.push(source)
   }
 
   return {
@@ -121,6 +127,7 @@ export function buildModelMappingsFromRows(
     ...(modelMappingStrategies.size ?
       { modelMappingStrategies: Object.fromEntries(modelMappingStrategies) }
     : {}),
+    ...(listedModelMappings.length > 0 ? { listedModelMappings } : {}),
     ok: true,
   }
 }

@@ -814,6 +814,7 @@ const zh: Locale = {
     quickMappingsLoadFailed: '加载一键映射失败，请重新进入此分组重试。',
     sourceModel: '请求模型',
     targetModel: '目标模型',
+    listMapping: '在模型列表显示',
     remove: '删除',
     validationIncomplete: '每一行映射都必须同时填写请求模型和目标模型。',
     validationDuplicate: '请求模型重复：{{model}}',

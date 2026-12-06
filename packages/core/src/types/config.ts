@@ -137,6 +137,7 @@ export interface AppConfig {
   }
   providers?: Record<string, ProviderConfig>
   modelMappings?: Record<string, ModelMappingTarget>
+  listedModelMappings?: Array<string>
   modelMappingStrategies?: Record<string, UpstreamRoutingStrategy>
   extraPrompts?: Record<string, string>
   smallModels?: SmallModelsConfig

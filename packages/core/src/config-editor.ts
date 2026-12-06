@@ -150,6 +150,7 @@ export const appConfigSchema = z.looseObject({
       z.union([nonEmptyString, z.array(nonEmptyString).min(1)]),
     )
     .optional(),
+  listedModelMappings: z.array(nonEmptyString).optional(),
   modelMappingStrategies: z
     .record(nonEmptyString, upstreamRoutingStrategySchema)
     .optional(),

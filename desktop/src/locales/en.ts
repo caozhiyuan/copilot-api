@@ -875,6 +875,7 @@ const en = {
       'Could not load quick mappings. Reopen this section to retry.',
     sourceModel: 'Requested model',
     targetModel: 'Target model',
+    listMapping: 'Show in model lists',
     remove: 'Remove',
     validationIncomplete:
       'Each mapping row must include both a requested model and a target model.',

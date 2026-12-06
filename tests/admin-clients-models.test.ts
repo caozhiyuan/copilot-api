@@ -446,6 +446,7 @@ describe("GET /admin/clients/models", () => {
         "team-sonnet": "claude-sonnet-4.6",
         "team-missing": "unknown/model",
       },
+      listedModelMappings: ["team-sonnet", "team-missing"],
     })
     try {
       const app = createServer()

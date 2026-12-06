@@ -85,6 +85,7 @@ function mappingRows(
   const value = config.modelMappings ?? defaults.modelMappings
   if (!isConfigObject(value)) return []
   const strategies = config.modelMappingStrategies
+  const listed = config.listedModelMappings
   return modelMappingsToRows(
     Object.fromEntries(
       Object.entries(value).filter(
@@ -95,6 +96,7 @@ function mappingRows(
       ),
     ),
     isConfigObject(strategies) ? strategies : undefined,
+    Array.isArray(listed) ? listed : undefined,
   )
 }
 
@@ -342,17 +344,21 @@ export default function AdvancedConfigPage({
       'modelMappings',
       result.modelMappings,
     )
+    const withStrategies = setFormField(
+      next,
+      'modelMappingStrategies',
+      (
+        Object.keys(strategies).length > 0
+          || equalConfigValue(baseline.config?.modelMappingStrategies, {})
+      ) ?
+        strategies
+      : undefined,
+    )
+    const listed =
+      result.listedModelMappings
+      ?? (Array.isArray(baseline.config?.listedModelMappings) ? [] : undefined)
     updateFormConfig(
-      setFormField(
-        next,
-        'modelMappingStrategies',
-        (
-          Object.keys(strategies).length > 0
-            || equalConfigValue(baseline.config?.modelMappingStrategies, {})
-        ) ?
-          strategies
-        : undefined,
-      ),
+      setFormField(withStrategies, 'listedModelMappings', listed),
     )
   }
   const resetGroup = () => {
@@ -361,6 +367,7 @@ export default function AdvancedConfigPage({
     if (section === 'mappings') {
       next = setFormField(next, 'modelMappings', undefined)
       next = setFormField(next, 'modelMappingStrategies', undefined)
+      next = setFormField(next, 'listedModelMappings', undefined)
       setRows(mappingRows(next, defaults))
       setMappingError('')
     } else {
