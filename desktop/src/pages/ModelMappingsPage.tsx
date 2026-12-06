@@ -215,43 +215,47 @@ export default function ModelMappingsPage({
           >
             {t('advancedConfig.remove')}
           </button>
-          <label className="flex items-center gap-2 text-[12px] text-ink-soft sm:col-span-2">
-            <input
-              type="checkbox"
-              checked={row.listed ?? false}
-              disabled={disabled}
-              onChange={(event) =>
-                changeRow(row.id, { listed: event.target.checked })
-              }
-              className="accent-brand"
-            />
-            {t('advancedConfig.listMapping')}
-          </label>
-          {parseModelMappingTargets(row.target).length > 1 && (
-            <label className="flex flex-wrap items-center gap-2 text-[12px] text-ink-soft sm:col-span-2 sm:justify-end">
-              {t('advancedConfig.targetStrategy')}
-              <select
-                className={`${formSelectClass} max-w-52`}
-                value={row.strategy ?? 'failover'}
+          <div className="col-span-full flex flex-wrap items-center gap-x-4 gap-y-2 text-[12px] text-ink-soft">
+            <label className="flex items-center gap-2">
+              <input
+                type="checkbox"
+                checked={row.listed ?? false}
                 disabled={disabled}
                 onChange={(event) =>
-                  changeRow(row.id, {
-                    strategy:
-                      event.target.value === 'session-balanced' ?
-                        'session-balanced'
-                      : undefined,
-                  })
+                  changeRow(row.id, { listed: event.target.checked })
                 }
-              >
-                <option value="failover">
-                  {t('routingStrategy.failover')}
-                </option>
-                <option value="session-balanced">
-                  {t('routingStrategy.sessionBalanced')}
-                </option>
-              </select>
+                className="accent-brand"
+              />
+              {t('advancedConfig.listMapping')}
             </label>
-          )}
+            {parseModelMappingTargets(row.target).length > 1 && (
+              <label className="flex min-w-0 items-center gap-2">
+                <span className="shrink-0">
+                  {t('advancedConfig.targetStrategy')}
+                </span>
+                <select
+                  className={`${formSelectClass} max-w-52`}
+                  value={row.strategy ?? 'failover'}
+                  disabled={disabled}
+                  onChange={(event) =>
+                    changeRow(row.id, {
+                      strategy:
+                        event.target.value === 'session-balanced' ?
+                          'session-balanced'
+                        : undefined,
+                    })
+                  }
+                >
+                  <option value="failover">
+                    {t('routingStrategy.failover')}
+                  </option>
+                  <option value="session-balanced">
+                    {t('routingStrategy.sessionBalanced')}
+                  </option>
+                </select>
+              </label>
+            )}
+          </div>
         </div>
       ))}
       <p className="bg-sunken px-4 py-3 text-[11px] leading-relaxed text-ink-soft">
