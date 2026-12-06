@@ -286,6 +286,7 @@ const en = {
     actionFailed: 'Could not complete the update action. Please try again.',
   },
   routingStrategy: {
+    defaultAccount: 'Selected account',
     failover: 'Ordered failover',
     sessionBalanced: 'Balance by session',
     clientKeyBalanced: 'Balance by gateway key',
@@ -310,6 +311,9 @@ const en = {
     disabled: 'Disabled',
     apiKeyStrategy: 'Upstream API key strategy',
     apiKeyStrategyHelp: 'Applies when this provider has multiple API keys.',
+    accountStrategy: 'Account strategy',
+    accountStrategyHelp:
+      'Applies when this provider has multiple saved accounts.',
     selection: 'Models shown in Coding Agent',
     auto: 'Automatic',
     selected: 'Selected models',

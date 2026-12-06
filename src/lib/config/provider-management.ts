@@ -2,7 +2,10 @@ import { z } from "zod"
 
 import { GITHUB_COPILOT_PROVIDER } from "../providers/github-copilot-provider"
 
-import { providerApiKeyStrategySchema } from "./config-editor"
+import {
+  providerAccountStrategySchema,
+  providerApiKeyStrategySchema,
+} from "./config-editor"
 import {
   invalidateConfigCache,
   readEditableConfigFromDisk,
@@ -27,6 +30,7 @@ const updateSchema = z
           .object({
             enabled: z.boolean().optional(),
             apiKeyStrategy: providerApiKeyStrategySchema.optional(),
+            accountStrategy: providerAccountStrategySchema.optional(),
             agentsModels: z
               .array(z.string().trim().min(1))
               .nullable()
@@ -45,6 +49,16 @@ function supportsApiKeyStrategy(
   return (
     name !== GITHUB_COPILOT_PROVIDER
     && isProviderApiKeyRequired(name, provider.authType)
+  )
+}
+
+function supportsAccountStrategy(
+  name: string,
+  provider: ProviderConfig,
+): boolean {
+  return (
+    name === GITHUB_COPILOT_PROVIDER
+    || ((name === "codex" || name === "xai") && provider.authType === "oauth2")
   )
 }
 
@@ -98,6 +112,17 @@ export function getProviderManagementConfig(
                 : "failover",
             }
           : {}),
+          ...(supportsAccountStrategy(name, provider) ?
+            {
+              accountStrategy:
+                (
+                  provider.accountStrategy === "session-balanced"
+                  || provider.accountStrategy === "client-key-balanced"
+                ) ?
+                  provider.accountStrategy
+                : "default",
+            }
+          : {}),
         }),
       ),
   }
@@ -129,6 +154,12 @@ export function applyProviderManagementUpdate(
         throw new Error(`Provider '${name}' does not use upstream API keys`)
       }
       provider.apiKeyStrategy = update.apiKeyStrategy
+    }
+    if (update.accountStrategy !== undefined) {
+      if (!supportsAccountStrategy(name, provider)) {
+        throw new Error(`Provider '${name}' does not use OAuth accounts`)
+      }
+      provider.accountStrategy = update.accountStrategy
     }
     if (update.agentsModels === null) {
       delete provider.agentsModels

@@ -1,4 +1,4 @@
-import type { ProviderApiKeyStrategy } from "./config"
+import type { ProviderAccountStrategy, ProviderApiKeyStrategy } from "./config"
 
 export type ProviderModelOptions = Record<string, Array<string>>
 
@@ -10,6 +10,7 @@ export interface ProviderManagementConfig {
     enabled: boolean
     agentsModels?: Array<string>
     apiKeyStrategy?: ProviderApiKeyStrategy
+    accountStrategy?: ProviderAccountStrategy
   }>
 }
 
@@ -20,6 +21,7 @@ export interface ProviderManagementUpdate {
       enabled?: boolean
       agentsModels?: Array<string> | null
       apiKeyStrategy?: ProviderApiKeyStrategy
+      accountStrategy?: ProviderAccountStrategy
     }
   >
 }

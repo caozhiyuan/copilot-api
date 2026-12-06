@@ -69,6 +69,11 @@ export const providerApiKeyStrategySchema = z.enum([
   ...upstreamRoutingStrategySchema.options,
   "client-key-balanced",
 ])
+export const providerAccountStrategySchema = z.enum([
+  "default",
+  "session-balanced",
+  "client-key-balanced",
+])
 const providerSchema = z.looseObject({
   type: z.string().optional(),
   enabled: z.boolean().optional(),
@@ -87,9 +92,7 @@ const providerSchema = z.looseObject({
     ])
     .optional(),
   accountId: z.string().optional(),
-  accountStrategy: z
-    .enum(["default", "session-balanced", "client-key-balanced"])
-    .optional(),
+  accountStrategy: providerAccountStrategySchema.optional(),
   pricingCurrency: z.string().optional(),
   agentsModels: z.array(z.string()).optional(),
   models: z.record(z.string(), modelSchema).optional(),

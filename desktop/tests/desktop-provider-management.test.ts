@@ -71,6 +71,7 @@ describe('desktop provider management', () => {
         type: 'openai-responses',
         enabled: true,
         agentsModels: undefined,
+        accountStrategy: 'default',
       },
     ])
     expect(JSON.stringify(config)).not.toContain('secret')
@@ -149,6 +150,7 @@ describe('desktop provider management', () => {
     ).toContainEqual({
       name: 'github-copilot',
       type: 'github-copilot',
+      accountStrategy: 'default',
       ...update.providers['github-copilot'],
     })
     expect(fs.readFileSync(PATHS.CONFIG_PATH, 'utf8')).toBe(stored)

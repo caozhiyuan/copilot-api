@@ -271,6 +271,7 @@ const zh: Locale = {
     actionFailed: '更新操作失败，请重试。',
   },
   routingStrategy: {
+    defaultAccount: '当前选中账号',
     failover: '顺序故障转移',
     sessionBalanced: '按会话负载均衡',
     clientKeyBalanced: '按网关 Key 负载均衡',
@@ -294,6 +295,8 @@ const zh: Locale = {
     disabled: '已停用',
     apiKeyStrategy: '上游 API Key 策略',
     apiKeyStrategyHelp: '此 Provider 配置多个 API Key 时生效。',
+    accountStrategy: '账号策略',
+    accountStrategyHelp: '此 Provider 保存多个账号时生效。',
     selection: 'Coding Agent 展示模型',
     auto: '自动',
     selected: '指定模型',

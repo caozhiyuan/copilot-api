@@ -319,12 +319,15 @@ describe("admin console APIs", () => {
     state.githubToken = "gho_test"
     const getWithCopilot = await app.request("/admin/providers", { headers })
     expect(getWithCopilot.status).toBe(200)
-    const listWithCopilot = (await getWithCopilot.json()) as {
-      providers: Array<{ name: string }>
-    }
+    const listWithCopilot =
+      (await getWithCopilot.json()) as ProviderManagementConfig
     expect(listWithCopilot.providers.map((p) => p.name)).toContain(
       "github-copilot",
     )
+    expect(
+      listWithCopilot.providers.find((p) => p.name === "github-copilot")
+        ?.accountStrategy,
+    ).toBe("default")
 
     const invalidJson = await app.request("/admin/providers", {
       method: "PUT",
@@ -345,6 +348,10 @@ describe("admin console APIs", () => {
       headers,
       body: JSON.stringify({
         providers: {
+          "github-copilot": {
+            enabled: false,
+            accountStrategy: "session-balanced",
+          },
           dashscope: {
             enabled: false,
             agentsModels: ["qwen-plus"],
@@ -355,6 +362,9 @@ describe("admin console APIs", () => {
     })
     expect(updateRes.status).toBe(200)
     const updated = (await updateRes.json()) as ProviderManagementConfig
+    const copilot = updated.providers.find((p) => p.name === "github-copilot")
+    expect(copilot?.enabled).toBe(false)
+    expect(copilot?.accountStrategy).toBe("session-balanced")
     const dash = updated.providers.find((p) => p.name === "dashscope")
     expect(dash?.enabled).toBe(false)
     expect(dash?.agentsModels).toEqual(["qwen-plus"])

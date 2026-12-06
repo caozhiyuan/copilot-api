@@ -147,6 +147,58 @@ export default function ProviderManagementPanel({
   }
 
   const current = drafts.find((draft) => draft.name === activeName)
+  const strategyControl =
+    current?.apiKeyStrategy !== undefined ?
+      {
+        label: t('providers.apiKeyStrategy'),
+        help: t('providers.apiKeyStrategyHelp'),
+        value: current.apiKeyStrategy,
+        options: [
+          { value: 'failover', label: t('routingStrategy.failover') },
+          {
+            value: 'session-balanced',
+            label: t('routingStrategy.sessionBalanced'),
+          },
+          {
+            value: 'client-key-balanced',
+            label: t('routingStrategy.clientKeyBalanced'),
+          },
+        ],
+        onChange: (value: string) => {
+          editProvider(current.name, {
+            apiKeyStrategy:
+              value === 'session-balanced' || value === 'client-key-balanced' ?
+                value
+              : 'failover',
+          })
+        },
+      }
+    : current?.accountStrategy !== undefined ?
+      {
+        label: t('providers.accountStrategy'),
+        help: t('providers.accountStrategyHelp'),
+        value: current.accountStrategy,
+        options: [
+          { value: 'default', label: t('routingStrategy.defaultAccount') },
+          {
+            value: 'session-balanced',
+            label: t('routingStrategy.sessionBalanced'),
+          },
+          {
+            value: 'client-key-balanced',
+            label: t('routingStrategy.clientKeyBalanced'),
+          },
+        ],
+        onChange: (value: string) => {
+          editProvider(current.name, {
+            accountStrategy:
+              value === 'session-balanced' || value === 'client-key-balanced' ?
+                value
+              : 'default',
+          })
+        },
+      }
+    : null
   const orderedDrafts = [...drafts].sort(
     (left, right) => Number(right.enabled) - Number(left.enabled),
   )
@@ -308,49 +360,36 @@ export default function ProviderManagementPanel({
               </label>
             </div>
             <div className="flex min-h-0 flex-1 flex-col overflow-y-auto p-5">
-              {current.apiKeyStrategy !== undefined && (
+              {strategyControl && (
                 <div className="mb-5 flex shrink-0 flex-wrap items-center justify-between gap-3 border-b border-line-soft pb-4">
                   <div className="min-w-0 flex-1 basis-44">
                     <label
                       htmlFor={`${strategyHelpId}-select`}
                       className="text-[13px] font-semibold text-ink"
                     >
-                      {t('providers.apiKeyStrategy')}
+                      {strategyControl.label}
                     </label>
                     <p
                       id={strategyHelpId}
                       className="mt-1 text-[11px] text-ink-faint"
                     >
-                      {t('providers.apiKeyStrategyHelp')}
+                      {strategyControl.help}
                     </p>
                   </div>
                   <select
                     id={`${strategyHelpId}-select`}
                     aria-describedby={strategyHelpId}
                     className={`${formSelectClass} max-w-52`}
-                    value={current.apiKeyStrategy}
-                    onChange={(event) => {
-                      const value = event.target.value
-                      editProvider(current.name, {
-                        apiKeyStrategy:
-                          (
-                            value === 'session-balanced'
-                            || value === 'client-key-balanced'
-                          ) ?
-                            value
-                          : 'failover',
-                      })
-                    }}
+                    value={strategyControl.value}
+                    onChange={(event) =>
+                      strategyControl.onChange(event.target.value)
+                    }
                   >
-                    <option value="failover">
-                      {t('routingStrategy.failover')}
-                    </option>
-                    <option value="session-balanced">
-                      {t('routingStrategy.sessionBalanced')}
-                    </option>
-                    <option value="client-key-balanced">
-                      {t('routingStrategy.clientKeyBalanced')}
-                    </option>
+                    {strategyControl.options.map((option) => (
+                      <option key={option.value} value={option.value}>
+                        {option.label}
+                      </option>
+                    ))}
                   </select>
                 </div>
               )}

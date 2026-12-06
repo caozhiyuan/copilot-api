@@ -61,8 +61,11 @@ describe("provider management", () => {
       ["codex", false],
     ])
     expect(JSON.stringify(summary)).not.toContain("secret")
+    expect(summary.providers[0]?.accountStrategy).toBe("default")
     expect(summary.providers[1]?.apiKeyStrategy).toBe("failover")
+    expect(summary.providers[1]).not.toHaveProperty("accountStrategy")
     expect(summary.providers[2]).not.toHaveProperty("apiKeyStrategy")
+    expect(summary.providers[2]?.accountStrategy).toBe("default")
     expect(
       getProviderManagementConfig({ providers: { copilot: {} } }).providers,
     ).toEqual([
@@ -71,6 +74,7 @@ describe("provider management", () => {
         type: "github-copilot",
         enabled: true,
         agentsModels: undefined,
+        accountStrategy: "default",
       },
     ])
     expect(getProviderManagementConfig({}).providers[0]?.name).toBe(
@@ -179,6 +183,77 @@ describe("provider management", () => {
     },
   )
   test.each([
+    { name: "github-copilot", provider: {} },
+    { name: "codex", provider: { authType: "oauth2" } },
+    { name: "xai", provider: { authType: "oauth2" } },
+  ] satisfies Array<{ name: string; provider: ProviderConfig }>)(
+    "reads and updates account strategy for OAuth provider $name",
+    ({ name, provider }) => {
+      const config: AppConfig = {
+        providers: name === "github-copilot" ? {} : { [name]: provider },
+      }
+      expect(
+        getProviderManagementConfig(config).providers.find(
+          (entry) => entry.name === name,
+        )?.accountStrategy,
+      ).toBe("default")
+
+      const sessionBalanced = applyProviderManagementUpdate(config, {
+        providers: { [name]: { accountStrategy: "session-balanced" } },
+      })
+      expect(sessionBalanced.providers?.[name]?.accountStrategy).toBe(
+        "session-balanced",
+      )
+      expect(
+        getProviderManagementConfig(sessionBalanced).providers.find(
+          (entry) => entry.name === name,
+        )?.accountStrategy,
+      ).toBe("session-balanced")
+
+      const keyBalanced = applyProviderManagementUpdate(sessionBalanced, {
+        providers: { [name]: { accountStrategy: "client-key-balanced" } },
+      })
+      expect(
+        getProviderManagementConfig(keyBalanced).providers.find(
+          (entry) => entry.name === name,
+        )?.accountStrategy,
+      ).toBe("client-key-balanced")
+
+      const resetDefault = applyProviderManagementUpdate(keyBalanced, {
+        providers: { [name]: { accountStrategy: "default" } },
+      })
+      expect(resetDefault.providers?.[name]?.accountStrategy).toBe("default")
+      expect(
+        getProviderManagementConfig(resetDefault).providers.find(
+          (entry) => entry.name === name,
+        )?.accountStrategy,
+      ).toBe("default")
+    },
+  )
+  test.each([
+    {
+      name: "dashscope",
+      provider: { type: "openai-compatible", apiKey: "secret" },
+    },
+    { name: "xai", provider: { type: "openai-responses", apiKey: "secret" } },
+    { name: "azure", provider: { authType: "azure-entra" } },
+  ] satisfies Array<{ name: string; provider: ProviderConfig }>)(
+    "omits and rejects an account strategy for non-OAuth provider $name",
+    ({ name, provider }) => {
+      const config = { providers: { [name]: provider } }
+      expect(
+        getProviderManagementConfig(config).providers.find(
+          (entry) => entry.name === name,
+        ),
+      ).not.toHaveProperty("accountStrategy")
+      expect(() =>
+        applyProviderManagementUpdate(config, {
+          providers: { [name]: { accountStrategy: "session-balanced" } },
+        }),
+      ).toThrow("does not use OAuth accounts")
+    },
+  )
+  test.each([
     { maxModels: 20 },
     { maxModels: 0 },
     { maxModels: "20" },
@@ -186,6 +261,8 @@ describe("provider management", () => {
     { providers: { copilot: { enabled: false } } },
     { providers: { dashscope: { apiKey: "overwrite" } } },
     { providers: { dashscope: { apiKeyStrategy: "round-robin" } } },
+    { providers: { "github-copilot": { accountStrategy: "failover" } } },
+    { providers: { codex: { accountStrategy: "round-robin" } } },
     { providers: { dashscope: { agentsModels: [""] } } },
     { providers: { dashscope: { enabled: "false" } } },
   ])("rejects invalid updates %j", (input) => {

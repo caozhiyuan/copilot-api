@@ -1435,6 +1435,96 @@ describe('provider management UI', () => {
     },
   )
 
+  test.each(['session-balanced', 'client-key-balanced'] as const)(
+    'saves the %s OAuth account strategy and retains it across provider switches',
+    async (strategy) => {
+      const oauthFixture: ProviderManagementConfig = {
+        configPath: 'config.json',
+        providers: [
+          {
+            name: 'github-copilot',
+            type: 'github-copilot',
+            enabled: true,
+            accountStrategy: 'default',
+          },
+          {
+            name: 'codex',
+            type: 'openai-responses',
+            enabled: true,
+            accountStrategy: 'default',
+          },
+          {
+            name: 'azure',
+            type: 'openai-compatible',
+            enabled: true,
+          },
+        ],
+      }
+      getConfig.mockImplementation(() =>
+        Promise.resolve(structuredClone(oauthFixture)),
+      )
+      saveConfig.mockImplementation((input) =>
+        Promise.resolve({
+          ...oauthFixture,
+          providers: oauthFixture.providers.map((provider) => ({
+            ...provider,
+            accountStrategy:
+              input.providers?.[provider.name]?.accountStrategy
+              ?? provider.accountStrategy,
+          })),
+        }),
+      )
+      await render({ serverRunning: true })
+
+      const select = () => container.querySelector<HTMLSelectElement>('select')
+      expect(select()?.value).toBe('default')
+      expect(select()?.labels?.[0]?.textContent).toBe('Account strategy')
+      expect(
+        [...(select()?.options ?? [])].map((option) => [
+          option.value,
+          option.textContent,
+        ]),
+      ).toEqual([
+        ['default', 'Selected account'],
+        ['session-balanced', 'Balance by session'],
+        ['client-key-balanced', 'Balance by gateway key'],
+      ])
+
+      await act(async () => {
+        select()!.value = strategy
+        select()!.dispatchEvent(new Event('change', { bubbles: true }))
+      })
+      await act(async () => {
+        container
+          .querySelector<HTMLButtonElement>('nav button[aria-label="azure"]')!
+          .click()
+      })
+      expect(select()).toBeNull()
+      await act(async () => {
+        container
+          .querySelector<HTMLButtonElement>(
+            'nav button[aria-label="github-copilot"]',
+          )!
+          .click()
+      })
+      expect(select()?.value).toBe(strategy)
+      await act(async () => button('Save').click())
+      expect(saveConfig).toHaveBeenNthCalledWith(1, {
+        providers: { 'github-copilot': { accountStrategy: strategy } },
+      })
+      expect(select()?.value).toBe(strategy)
+
+      await act(async () => {
+        select()!.value = 'default'
+        select()!.dispatchEvent(new Event('change', { bubbles: true }))
+      })
+      await act(async () => button('Save').click())
+      expect(saveConfig).toHaveBeenNthCalledWith(2, {
+        providers: { 'github-copilot': { accountStrategy: 'default' } },
+      })
+    },
+  )
+
   test('lists enabled providers before disabled ones', async () => {
     getConfig.mockImplementation(() =>
       Promise.resolve({
