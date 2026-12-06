@@ -5,6 +5,7 @@ import {
   readCopilotAccountById,
 } from "~/lib/auth/copilot-accounts"
 import {
+  getOAuthRequestCacheKey,
   getRequestOAuthSessionAccount,
   resolveOAuthSessionAccount,
   unavailableOAuthSessionAccount,
@@ -38,7 +39,10 @@ import {
   cacheVsCodeDeviceId,
 } from "~/services/vscode-env"
 
-const requestRuntimes = new WeakMap<RequestContext, Promise<State>>()
+const requestRuntimes = new WeakMap<
+  RequestContext,
+  { targetKey: string | undefined; pending: Promise<State> }
+>()
 const accountRuntimes = new Map<
   string,
   { token: string; refreshAt: number; ready: Promise<State> }
@@ -86,12 +90,17 @@ export async function getCopilotSessionAccount(options?: {
 export async function resolveCopilotRequestRuntime(): Promise<State> {
   const request = requestContext.getStore()
   if (!request) return state
+  const targetKey = getOAuthRequestCacheKey()
   const existing = requestRuntimes.get(request)
-  if (existing) return await existing
+  if (existing && existing.targetKey === targetKey)
+    return await existing.pending
 
   const pending = (async () => {
     const accountId = await getCopilotSessionAccount()
-    if (!accountId) return state
+    if (!accountId) {
+      request.copilotRuntime = undefined
+      return state
+    }
     try {
       const runtime = await loadCopilotAccountRuntime(accountId)
       request.copilotRuntime = runtime
@@ -102,11 +111,14 @@ export async function resolveCopilotRequestRuntime(): Promise<State> {
       throw error
     }
   })()
-  requestRuntimes.set(request, pending)
+  const entry = { targetKey, pending }
+  requestRuntimes.set(request, entry)
   try {
     return await pending
   } catch (error) {
-    requestRuntimes.delete(request)
+    if (requestRuntimes.get(request) === entry) {
+      requestRuntimes.delete(request)
+    }
     throw error
   }
 }

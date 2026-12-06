@@ -69,9 +69,9 @@ export async function recordVideoResultUsage(
         request_id: result.request_id,
         api_key_id: context.apiKey?.id ?? "",
         api_key_name: context.apiKey?.name ?? null,
-        upstream_credential: getProviderUpstreamCredential(
-          options.providerConfig,
-        ),
+        upstream_credential:
+          context.upstreamCredentials?.get(options.providerConfig.name)
+          ?? getProviderUpstreamCredential(options.providerConfig),
         oauth_account_id:
           sessionAccount === accountId ? sessionAccount : undefined,
         model: options.defaultModel,

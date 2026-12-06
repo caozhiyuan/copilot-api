@@ -9,6 +9,7 @@ import { forwardError } from "~/lib/http/error"
 import { createHandlerLogger, debugJson } from "~/lib/logger"
 import { parseProviderModelAlias } from "~/lib/catalog/provider-model"
 import { resolveProviderConfig } from "~/lib/providers/provider-resolver"
+import { selectProviderConfigByUpstreamCredential } from "~/lib/providers/upstream-credential"
 import { setRequestUpstreamQuotaTarget } from "~/lib/providers/upstream-quota-cooldown"
 import { recordVideoResultUsage } from "~/lib/token-usage/videos"
 import { getVideoUsageJob } from "~/lib/video-settlement"
@@ -100,12 +101,19 @@ async function handleVideos(
     if (videoRequest.operation === "generations") {
       setRequestUpstreamQuotaTarget(videoRequest.payload.model)
     }
-    const providerConfig =
+    const resolvedConfig =
       job?.oauth_account_id ?
         await videoRouteDependencies.resolveProviderConfig("xai", undefined, {
           oauthAccountId: job.oauth_account_id,
         })
       : await videoRouteDependencies.resolveProviderConfig("xai")
+    const providerConfig =
+      resolvedConfig ?
+        selectProviderConfigByUpstreamCredential(
+          resolvedConfig,
+          job?.upstream_credential,
+        )
+      : null
     if (!providerConfig) {
       return c.json(
         {

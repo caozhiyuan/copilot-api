@@ -12,6 +12,11 @@ import {
 import { PATHS } from "~/lib/storage/paths"
 import { requestContext } from "~/lib/http/request-context"
 import { getCredentialSlotId } from "~/lib/providers/upstream-cooldown"
+import {
+  getProviderUpstreamCredential,
+  selectProviderConfigByUpstreamCredential,
+} from "~/lib/providers/upstream-credential"
+import { observeHttpQuota } from "~/lib/providers/upstream-quota-cooldown"
 import { openSqliteDatabase } from "~/lib/storage/sqlite"
 import { state } from "~/lib/state"
 import {
@@ -30,6 +35,7 @@ import {
   startVideoUsageSettlement,
 } from "~/lib/token-usage/store"
 import { recordVideoResultUsage } from "~/lib/token-usage/videos"
+import { getVideoUsageJob } from "~/lib/video-settlement"
 import { videoRouteDependencies, videoRoutes } from "~/routes/videos/route"
 import { createServer } from "~/server"
 import {
@@ -1118,5 +1124,116 @@ describe("video routes", () => {
       await response.text()
     }
     expect(fetchMock).not.toHaveBeenCalled()
+  })
+
+  test("reuses the pooled API key that created a video job for polling, background settlement, and usage attribution", async () => {
+    const keyA = "xai-team-a-secret-1111"
+    const keyB = "xai-team-b-secret-2222"
+    providerConfig = {
+      name: "xai",
+      type: "openai-responses",
+      baseUrl: "https://api.x.ai",
+      apiKey: keyA,
+      apiKeys: [keyA, keyB],
+      apiKeyStrategy: "failover",
+      authType: "authorization",
+    }
+    const keyBCredential = getProviderUpstreamCredential({
+      ...providerConfig,
+      apiKey: keyB,
+    })
+    expect(selectProviderConfigByUpstreamCredential(providerConfig, null)).toBe(
+      providerConfig,
+    )
+    expect(
+      selectProviderConfigByUpstreamCredential(
+        { ...providerConfig, authType: "oauth2" },
+        keyBCredential,
+      ).apiKey,
+    ).toBe(keyA)
+    expect(
+      selectProviderConfigByUpstreamCredential(
+        providerConfig,
+        getProviderUpstreamCredential(providerConfig),
+      ),
+    ).toBe(providerConfig)
+
+    await observeHttpQuota(
+      {
+        provider: "xai",
+        credentialId: getCredentialSlotId(keyA),
+        target: { model: "grok-imagine-video-1.5" },
+      },
+      Response.json(
+        { error: { code: "quota_exceeded", resets_in_seconds: 3600 } },
+        { status: 402 },
+      ),
+    )
+
+    const authHeaders: Array<string | null> = []
+    fetchMock.mockImplementation((input, init) => {
+      authHeaders.push(new Headers(init?.headers).get("authorization"))
+      const url = input instanceof Request ? input.url : input.toString()
+      if (url.endsWith("/videos/generations")) {
+        return Promise.resolve(Response.json({ request_id: "pooled-job" }))
+      }
+      if (authHeaders.length === 2) {
+        return Promise.resolve(
+          Response.json({ status: "pending", progress: 25 }),
+        )
+      }
+      return Promise.resolve(Response.json(doneResult))
+    })
+
+    const app = createApp()
+    const created = await requestContext.run(
+      {
+        apiKey: { id: "video-client", name: "Video Client", key: "gw-token" },
+        traceId: "pooled-video-trace",
+        startTime: Date.now(),
+        userAgent: "fixture",
+        rootSessionId: "pooled-video-session",
+        sessionAffinity: undefined,
+        parentSessionId: undefined,
+      },
+      () =>
+        app.request("/v1/videos/generations", {
+          method: "POST",
+          body: JSON.stringify({ model, prompt: "A lighthouse" }),
+        }),
+    )
+    expect(created.status).toBe(200)
+    await created.text()
+
+    const savedJob = await getVideoUsageJob("xai", "pooled-job")
+    expect(savedJob?.upstream_credential).toBe(keyBCredential)
+
+    const polled = await requestContext.run(
+      {
+        apiKey: { id: "video-client", name: "Video Client", key: "gw-token" },
+        traceId: "pooled-video-poll",
+        startTime: Date.now(),
+        userAgent: "fixture",
+        rootSessionId: "pooled-video-session",
+        sessionAffinity: undefined,
+        parentSessionId: undefined,
+      },
+      () => app.request("/v1/videos/pooled-job"),
+    )
+    expect(polled.status).toBe(200)
+    await polled.text()
+
+    await settlePendingVideoUsage(
+      new AbortController().signal,
+      Date.now() + 10_000,
+    )
+
+    expect(authHeaders).toEqual([
+      `Bearer ${keyB}`,
+      `Bearer ${keyB}`,
+      `Bearer ${keyB}`,
+    ])
+    const usage = await events()
+    expect(usage.items[0]?.upstream_credential).toBe(keyBCredential)
   })
 })

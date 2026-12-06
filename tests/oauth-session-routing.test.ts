@@ -825,6 +825,197 @@ test("peeks OAuth accounts without caching across multi-model targets on the sam
   expect(chosenAccount).toBe("1")
 })
 
+test("re-evaluates model and tier cooldowns across fallback targets for sessionless requests while preserving bound sessions", async () => {
+  setProviders({
+    ...providers,
+    "github-copilot": { accountStrategy: "client-key-balanced" },
+    codex: { ...providers.codex, accountStrategy: "client-key-balanced" },
+    xai: { ...providers.xai, accountStrategy: "client-key-balanced" },
+  })
+  fs.writeFileSync(
+    `${PATHS.GITHUB_TOKEN_PATH}.accounts.json`,
+    JSON.stringify({
+      version: 1,
+      activeAccountId: "1",
+      accounts: ["1", "2"].map((accountId) => ({
+        accountId,
+        login: `fallback-user-${accountId}`,
+        token: `fallback-github-${accountId}`,
+      })),
+    }),
+  )
+  state.githubToken = "fallback-github-1"
+  state.githubTokenSource = "file"
+  state.copilotToken = "fallback-copilot-1"
+  state.vsCodeVersion = "1.99.0"
+  state.macMachineId = "machine-id"
+  state.vsCodeSessionId = "vscode-session"
+  state.vsCodeDeviceId = "vscode-device"
+  state.models = { object: "list", data: [] }
+
+  const key = gatewayKeyFor("2")
+  for (const [provider, target] of [
+    ["codex", { model: "model-b" }],
+    ["codex", { model: "model-a", serviceTier: "priority" }],
+    ["xai", { model: "xai-model-b" }],
+    ["github-copilot", { model: "copilot-model-b" }],
+  ] as const) {
+    await observeHttpQuota(
+      oauthQuotaCredential(provider, "2", target),
+      Response.json(
+        {
+          error: {
+            type: "usage_limit_reached",
+            model: target.model,
+            ...("serviceTier" in target ? { param: "service_tier" } : {}),
+            resets_in_seconds: 3600,
+          },
+        },
+        { status: 429 },
+      ),
+    )
+  }
+
+  mockFetch((input, init) => {
+    const url = new URL(input instanceof Request ? input.url : input.toString())
+    const auth = new Headers(init?.headers).get("authorization") ?? ""
+    const account = auth.includes("fallback-github-2") ? "2" : "1"
+    if (url.pathname === "/user" || url.pathname === "/copilot_internal/user") {
+      return Promise.resolve(
+        Response.json({
+          login: `fallback-user-${account}`,
+          endpoints: { api: `https://copilot-${account}.example` },
+        }),
+      )
+    }
+    if (url.pathname === "/copilot_internal/v2/token") {
+      return Promise.resolve(
+        Response.json({
+          token: `fallback-copilot-${account}`,
+          expires_at: Math.floor(Date.now() / 1000) + 3600,
+          refresh_in: 1800,
+        }),
+      )
+    }
+    if (url.pathname === "/models") {
+      return Promise.resolve(Response.json({ data: [] }))
+    }
+    return Promise.resolve(new Response("ok"))
+  })
+
+  // Sessionless Codex fallback: model-a uses preferred account 2, model-b re-checks cooldown and switches to account 1.
+  const codexSeen: Array<{
+    target: string
+    providerAccount?: string
+    authAccount?: string
+  }> = []
+  await inSession(
+    () =>
+      executeWithModelTargetFailover({
+        requestedModel: "dual-codex",
+        targets: ["codex/model-a", "codex/model-b"],
+        tracker: new UpstreamCooldownTracker(),
+        execute: async (target) => {
+          const config = await resolveProviderConfig("codex")
+          const auth = await getCodexRequestAuth()
+          codexSeen.push({
+            target,
+            providerAccount: config?.oauthAccountId,
+            authAccount: auth.accountId,
+          })
+          return target === "codex/model-a" ?
+              new Response(null, { status: 503 })
+            : new Response("ok")
+        },
+      }),
+    undefined,
+    undefined,
+    key,
+  )
+  expect(codexSeen).toEqual([
+    { target: "codex/model-a", providerAccount: "2", authAccount: "2" },
+    { target: "codex/model-b", providerAccount: "1", authAccount: "1" },
+  ])
+
+  // Sessionless tier change on the same model also re-checks cooldown.
+  const tierAccounts = await inSession(
+    async () => {
+      setRequestUpstreamQuotaTarget("model-a")
+      const standard = (await getCodexRequestAuth()).accountId
+      setRequestUpstreamQuotaTarget("model-a", "fast")
+      const priority = (await getCodexRequestAuth()).accountId
+      return [standard, priority]
+    },
+    undefined,
+    undefined,
+    key,
+  )
+  expect(tierAccounts).toEqual(["2", "1"])
+
+  // Sessionless xAI and Copilot fallbacks re-check cooldown too.
+  const xaiAccounts: Array<string | undefined> = []
+  await inSession(
+    () =>
+      executeWithModelTargetFailover({
+        requestedModel: "dual-xai",
+        targets: ["xai/xai-model-a", "xai/xai-model-b"],
+        tracker: new UpstreamCooldownTracker(),
+        execute: async (target) => {
+          xaiAccounts.push((await resolveProviderConfig("xai"))?.oauthAccountId)
+          return target === "xai/xai-model-a" ?
+              new Response(null, { status: 503 })
+            : new Response("ok")
+        },
+      }),
+    undefined,
+    undefined,
+    key,
+  )
+  expect(xaiAccounts).toEqual(["2", "1"])
+
+  const copilotTokens: Array<string | undefined> = []
+  await inSession(
+    () =>
+      executeWithModelTargetFailover({
+        requestedModel: "dual-copilot",
+        targets: ["copilot-model-a", "copilot-model-b"],
+        tracker: new UpstreamCooldownTracker(),
+        execute: async (target) => {
+          const runtime = await resolveCopilotRequestRuntime()
+          copilotTokens.push(runtime.githubToken)
+          return target === "copilot-model-a" ?
+              new Response(null, { status: 503 })
+            : new Response("ok")
+        },
+      }),
+    undefined,
+    undefined,
+    key,
+  )
+  expect(copilotTokens).toEqual(["fallback-github-2", "fallback-github-1"])
+
+  // Requests with a persistent session ID keep their bound account across model fallback.
+  const boundAccounts: Array<string | undefined> = []
+  await inSession(
+    () =>
+      executeWithModelTargetFailover({
+        requestedModel: "dual-codex-bound",
+        targets: ["codex/model-a", "codex/model-b"],
+        tracker: new UpstreamCooldownTracker(),
+        execute: async (target) => {
+          boundAccounts.push((await getCodexRequestAuth()).accountId)
+          return target === "codex/model-a" ?
+              new Response(null, { status: 503 })
+            : new Response("ok")
+        },
+      }),
+    "bound-root-session",
+    undefined,
+    key,
+  )
+  expect(boundAccounts).toEqual(["2", "2"])
+})
+
 test("preserves selected accounts in default mode and for requests without a stable session", async () => {
   expect(await resolveProviderConfig("xai")).toHaveProperty(
     "apiKey",

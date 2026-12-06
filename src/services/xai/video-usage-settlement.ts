@@ -1,6 +1,7 @@
 import consola from "consola"
 
 import { resolveProviderConfig } from "~/lib/providers/provider-resolver"
+import { selectProviderConfigByUpstreamCredential } from "~/lib/providers/upstream-credential"
 import {
   deferVideoUsageJob,
   getDueVideoUsageJobs,
@@ -47,8 +48,12 @@ export async function settlePendingVideoUsage(
             : videoUsageSettlementDependencies.resolveProviderConfig("xai")
           configs.set(accountId, config)
         }
-        const providerConfig = await config
-        if (!providerConfig || signal.aborted) return
+        const resolvedConfig = await config
+        if (!resolvedConfig || signal.aborted) return
+        const providerConfig = selectProviderConfigByUpstreamCredential(
+          resolvedConfig,
+          job.upstream_credential,
+        )
         const pollSignal = AbortSignal.any([
           signal,
           AbortSignal.timeout(VIDEO_USAGE_REQUEST_TIMEOUT_MS),

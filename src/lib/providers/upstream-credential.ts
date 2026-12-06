@@ -37,6 +37,31 @@ export function getProviderUpstreamCredential(
     : fingerprint
 }
 
+export function selectProviderConfigByUpstreamCredential(
+  providerConfig: ResolvedProviderConfig,
+  credential: string | null | undefined,
+): ResolvedProviderConfig {
+  if (
+    !credential
+    || providerConfig.authType === "oauth2"
+    || providerConfig.authType === "azure-entra"
+  ) {
+    return providerConfig
+  }
+  const keys = [
+    ...(providerConfig.apiKey ? [providerConfig.apiKey] : []),
+    ...(providerConfig.apiKeys ?? []),
+  ]
+  const matchedKey = keys.find(
+    (apiKey) =>
+      getProviderUpstreamCredential({ ...providerConfig, apiKey })
+      === credential,
+  )
+  return matchedKey && matchedKey !== providerConfig.apiKey ?
+      { ...providerConfig, apiKey: matchedKey }
+    : providerConfig
+}
+
 export function rememberUpstreamCredential(
   provider: string,
   credential: string | undefined,

@@ -15,13 +15,17 @@ import {
 import { PATHS } from "~/lib/storage/paths"
 
 import {
+  getOAuthRequestCacheKey,
   resolveOAuthSessionAccount,
   unavailableOAuthSessionAccount,
 } from "./oauth-session-account"
 
 const requestCredentials = new WeakMap<
   RequestContext,
-  Promise<CodexCredentials | undefined>
+  {
+    targetKey: string | undefined
+    pending: Promise<CodexCredentials | undefined>
+  }
 >()
 
 export function getCodexSessionAccount(options?: { persist?: boolean }) {
@@ -40,8 +44,9 @@ export async function getCodexSessionCredentials(): Promise<
 > {
   const request = requestContext.getStore()
   if (!request) return
+  const targetKey = getOAuthRequestCacheKey()
   const cached = requestCredentials.get(request)
-  if (cached) return await cached
+  if (cached && cached.targetKey === targetKey) return await cached.pending
 
   const pending = (async () => {
     const accountId = await getCodexSessionAccount()
@@ -61,11 +66,14 @@ export async function getCodexSessionCredentials(): Promise<
       },
     )
   })()
-  requestCredentials.set(request, pending)
+  const entry = { targetKey, pending }
+  requestCredentials.set(request, entry)
   try {
     return await pending
   } catch (error) {
-    requestCredentials.delete(request)
+    if (requestCredentials.get(request) === entry) {
+      requestCredentials.delete(request)
+    }
     throw error
   }
 }

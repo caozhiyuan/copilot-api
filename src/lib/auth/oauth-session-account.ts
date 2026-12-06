@@ -19,14 +19,25 @@ import { getUsageWorker } from "~/lib/token-usage/runtime"
 
 type OAuthProvider = "github-copilot" | "codex" | "xai"
 
+interface CachedRequestAccount {
+  targetKey: string | undefined
+  pending: Promise<string | undefined>
+}
+
 const requestAccounts = new WeakMap<
   RequestContext,
-  Map<OAuthProvider, Promise<string | undefined>>
+  Map<OAuthProvider, CachedRequestAccount>
 >()
+
+export function getOAuthRequestCacheKey(): string | undefined {
+  if (resolveActiveSessionId()) return undefined
+  const { model, serviceTier } = getRequestUpstreamQuotaTarget()
+  return `${model ?? ""}\0${serviceTier ?? ""}`
+}
 
 export function getRequestOAuthSessionAccount(provider: OAuthProvider) {
   const request = requestContext.getStore()
-  return request && requestAccounts.get(request)?.get(provider)
+  return request && requestAccounts.get(request)?.get(provider)?.pending
 }
 
 export function getXaiSessionAccount(options?: { persist?: boolean }) {
@@ -58,11 +69,12 @@ export async function resolveOAuthSessionAccount(
 ): Promise<string | undefined> {
   const request = requestContext.getStore()
   if (!request) return
+  const sessionId = resolveActiveSessionId()
+  const targetKey = sessionId ? undefined : getOAuthRequestCacheKey()
   const accounts = requestAccounts.get(request)
   const cached = accounts?.get(provider)
-  if (cached) return await cached
+  if (cached && cached.targetKey === targetKey) return await cached.pending
 
-  const sessionId = resolveActiveSessionId()
   const config = getRawProviderConfig(provider)
   const clientKeyId = request.apiKey?.id
   const affinityKey =
@@ -99,12 +111,15 @@ export async function resolveOAuthSessionAccount(
     return accountId
   })()
   if (!persist) return await pending
-  if (accounts) accounts.set(provider, pending)
-  else requestAccounts.set(request, new Map([[provider, pending]]))
+  const entry: CachedRequestAccount = { targetKey, pending }
+  if (accounts) accounts.set(provider, entry)
+  else requestAccounts.set(request, new Map([[provider, entry]]))
   try {
     return await pending
   } catch (error) {
-    requestAccounts.get(request)?.delete(provider)
+    if (requestAccounts.get(request)?.get(provider) === entry) {
+      requestAccounts.get(request)?.delete(provider)
+    }
     throw error
   }
 }
