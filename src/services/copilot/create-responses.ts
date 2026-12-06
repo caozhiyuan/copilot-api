@@ -33,7 +33,12 @@ import { HTTPError } from "~/lib/http/error"
 import { getResponsesContinuationSession } from "~/lib/responses-continuation"
 import { setPluginRequestActualModel } from "~/lib/http/request-context"
 import { state } from "~/lib/state"
-import { resolveCopilotRequestRuntime } from "~/lib/providers/copilot-runtime"
+import {
+  getCopilotQuotaCredential,
+  observeCopilotHttpQuota,
+  resolveCopilotRequestRuntime,
+} from "~/lib/providers/copilot-runtime"
+import { observeResponsesQuota } from "~/lib/providers/upstream-quota-cooldown"
 import {
   createWebSocketUrl,
   ResponsesWebSocketMessageTooLargeError,
@@ -156,7 +161,8 @@ export const createResponses = async (
           )
       : undefined,
     )
-    return stream
+    const credential = await getCopilotQuotaCredential(payload.model)
+    return credential ? observeResponsesQuota(stream, credential) : stream
   }
 
   return await createHttpResponses(
@@ -202,12 +208,17 @@ const createHttpResponses = async (
     clientSignal,
   )
   if (!response.ok) {
+    await observeCopilotHttpQuota(response, payload.model)
     consola.error("Failed to create responses", response)
     throw new HTTPError("Failed to create responses", response)
   }
 
   if (payload.stream) {
-    return createResponsesSafeStream(createResponsesHttpEventStream(response))
+    const source = createResponsesHttpEventStream(response)
+    const credential = await getCopilotQuotaCredential(payload.model)
+    return createResponsesSafeStream(
+      credential ? observeResponsesQuota(source, credential) : source,
+    )
   }
 
   return (await response.json()) as ResponsesResult
@@ -264,6 +275,7 @@ const streamOversizedCompactionOverHttp = async function* (
     return
   }
 
+  await observeCopilotHttpQuota(response, payload.model)
   const text = (await response.text()).trim()
   let error: { code?: unknown; message?: unknown } | undefined
   try {

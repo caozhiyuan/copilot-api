@@ -28,6 +28,12 @@ import {
 } from "~/lib/http/responses-stream-event"
 import { FULL_MODEL_CATALOG_HEADER } from "~/lib/http/internal-headers"
 import { getCodexSessionCredentials } from "~/lib/auth/codex-session-auth"
+import {
+  managedOAuthQuotaCredential,
+  observeHttpQuota,
+  observeResponsesQuota,
+  type UpstreamQuotaCredential,
+} from "~/lib/providers/upstream-quota-cooldown"
 import { state } from "~/lib/state"
 import {
   createWebSocketUrl,
@@ -74,6 +80,7 @@ export interface CodexAuthContext {
 
 interface CodexForwardOptions {
   auth: CodexAuthContext
+  quotaCredential?: UpstreamQuotaCredential
   clientSignal?: AbortSignal
   onResponseHeaders?: (headers: Headers) => void
 }
@@ -356,16 +363,21 @@ async function forwardCodexResponsesOverHttp(
   )
 
   if (!response.ok) {
+    if (options.quotaCredential)
+      await observeHttpQuota(options.quotaCredential, response)
     throw new HTTPError("Failed to create codex responses", response)
   }
 
   if (normalizedPayload.stream) {
+    const stream = bufferCodexHttpResponseHeaders(
+      createResponsesHttpEventStream(response),
+      response.headers,
+      options.onResponseHeaders,
+    )
     return createResponsesSafeStream(
-      bufferCodexHttpResponseHeaders(
-        createResponsesHttpEventStream(response),
-        response.headers,
-        options.onResponseHeaders,
-      ),
+      options.quotaCredential ?
+        observeResponsesQuota(stream, options.quotaCredential)
+      : stream,
       { signal: options.clientSignal },
     )
   }
@@ -411,19 +423,27 @@ export async function forwardCodexResponses(
   consola.log(`<-- model: ${payload.model}`)
   options.clientSignal?.throwIfAborted()
   setPluginRequestActualModel(payload.model, "codex")
+  const auth = options.auth ?? (await getCodexRequestAuth())
   const forwarding = {
     ...options,
-    auth: options.auth ?? (await getCodexRequestAuth()),
+    auth,
+    quotaCredential: managedOAuthQuotaCredential("codex", auth.accountId, {
+      model: payload.model,
+      serviceTier: payload.service_tier ?? undefined,
+    }),
   }
   const transport = resolveCodexResponsesTransport(options.transport)
 
   if (payload.stream && transport === "websocket") {
-    return forwardCodexResponsesOverWebSocket(
+    const stream = forwardCodexResponsesOverWebSocket(
       payload,
       requestHeaders,
       baseUrl,
       forwarding,
     )
+    return forwarding.quotaCredential ?
+        observeResponsesQuota(stream, forwarding.quotaCredential)
+      : stream
   }
 
   return await forwardCodexResponsesOverHttp(

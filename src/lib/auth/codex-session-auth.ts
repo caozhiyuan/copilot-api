@@ -61,5 +61,10 @@ export async function getCodexSessionCredentials(): Promise<
     )
   })()
   requestCredentials.set(request, pending)
-  return await pending
+  try {
+    return await pending
+  } catch (error) {
+    requestCredentials.delete(request)
+    throw error
+  }
 }

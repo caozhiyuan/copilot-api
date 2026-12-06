@@ -13,12 +13,21 @@ import {
   type AppConfig,
 } from "~/lib/config"
 import { requestContext } from "~/lib/http/request-context"
-import { resolveCopilotRequestRuntime } from "~/lib/providers/copilot-runtime"
+import {
+  getCopilotSessionAccount,
+  resolveCopilotRequestRuntime,
+} from "~/lib/providers/copilot-runtime"
 import { resolveProviderConfig } from "~/lib/providers/provider-resolver"
 import {
   hashSessionCandidate,
   UpstreamCooldownTracker,
+  upstreamClientKeyAffinity,
 } from "~/lib/providers/upstream-cooldown"
+import {
+  oauthQuotaCredential,
+  observeHttpQuota,
+  setRequestUpstreamQuotaTarget,
+} from "~/lib/providers/upstream-quota-cooldown"
 import { state, type State } from "~/lib/state"
 import { PATHS, reconfigurePaths } from "~/lib/storage/paths"
 import { recordTokenUsageEvent } from "~/lib/token-usage"
@@ -28,10 +37,12 @@ import { getVideoUsageJob } from "~/lib/video-settlement"
 import { videoRoutes } from "~/routes/videos/route"
 import {
   buildCodexRequestHeaders,
+  forwardCodexResponses,
   getCodexRequestAuth,
   prepareCodexResponsesWebSocketRequest,
 } from "~/services/codex/create-responses"
 import { createChatCompletions } from "~/services/copilot/create-chat-completions"
+import { forwardProviderResponses } from "~/services/providers/provider-proxy"
 import { executeWithModelTargetFailover } from "~/services/upstream-failover"
 import { settlePendingVideoUsage } from "~/services/xai/video-usage-settlement"
 
@@ -120,6 +131,22 @@ function rootFor(accountId: string, ids = ["1", "2"]): string {
     }
   }
   throw new Error(`No test root for account ${accountId}`)
+}
+
+function gatewayKeyFor(accountId: string): string {
+  const other = accountId === "1" ? "2" : "1"
+  for (let index = 0; index < 100; index++) {
+    const id = `gateway:${index}`
+    const affinity = upstreamClientKeyAffinity(id, undefined)
+    if (!affinity) throw new Error("Missing client key affinity")
+    if (
+      hashSessionCandidate(affinity, accountId).compare(
+        hashSessionCandidate(affinity, other),
+      ) > 0
+    )
+      return id
+  }
+  throw new Error(`No test gateway Key for account ${accountId}`)
 }
 
 function inSession<T>(
@@ -225,6 +252,183 @@ test("refreshes a bound Codex account once without activating it", async () => {
   expect(await resolveProviderConfig("codex")).toHaveProperty(
     "oauthAccountId",
     "1",
+  )
+})
+
+test("reuses the preferred Codex account across roots, then skips its exhausted quota for new bindings", async () => {
+  setProviders({
+    ...providers,
+    codex: { ...providers.codex, accountStrategy: "client-key-balanced" },
+  })
+  const gatewayKey = gatewayKeyFor("2")
+  const selected = (root?: string, client = gatewayKey) =>
+    inSession(() => resolveProviderConfig("codex"), root, undefined, client)
+  expect(await selected("root-a")).toHaveProperty("oauthAccountId", "2")
+  expect(await selected("root-b")).toHaveProperty("oauthAccountId", "2")
+  expect(await selected()).toHaveProperty("oauthAccountId", "2")
+  expect(await selected("root-a", gatewayKeyFor("1"))).toHaveProperty(
+    "oauthAccountId",
+    "1",
+  )
+
+  mockFetch(() =>
+    Promise.resolve(
+      Response.json(
+        {
+          error: { type: "usage_limit_reached", resets_in_seconds: 7200 },
+        },
+        { status: 429 },
+      ),
+    ),
+  )
+  const error = await inSession(
+    () =>
+      forwardCodexResponses(
+        { model: "gpt-fixture", input: "test" },
+        new Headers(),
+        undefined,
+        { transport: "http" },
+      ),
+    "root-a",
+    undefined,
+    gatewayKey,
+  ).catch((reason: unknown) => reason)
+  expect(error).toHaveProperty("response.status", 429)
+  await closeUsageStore()
+
+  expect(await selected("root-a")).toHaveProperty("oauthAccountId", "2")
+  expect(await selected("root-c")).toHaveProperty("oauthAccountId", "1")
+  await observeHttpQuota(
+    oauthQuotaCredential("codex", "1"),
+    Response.json(
+      {
+        error: { type: "usage_limit_reached", resets_in_seconds: 300 },
+      },
+      { status: 429 },
+    ),
+  )
+  const allCooling = await selected("root-d").catch((reason: unknown) => reason)
+  expect(allCooling).toHaveProperty("response.status", 429)
+  expect(allCooling).toHaveProperty("response.headers")
+  expect(
+    Number(
+      (allCooling as { response: Response }).response.headers.get(
+        "Retry-After",
+      ),
+    ),
+  ).toBeGreaterThan(295)
+})
+
+test("records Copilot and xAI quota responses against their selected OAuth accounts", async () => {
+  setProviders({
+    ...providers,
+    "github-copilot": { accountStrategy: "client-key-balanced" },
+    xai: { ...providers.xai, accountStrategy: "client-key-balanced" },
+  })
+  saveCopilotFixtures(["1", "2"])
+  Object.assign(state, {
+    githubToken: "fixture-github-1",
+    githubTokenSource: "file",
+    copilotToken: "fixture-copilot-1",
+    userName: "user-1",
+    copilotApiUrl: "https://copilot.invalid",
+    models: { data: [], object: "list" },
+  })
+  mockFetch(() =>
+    Promise.resolve(
+      Response.json(
+        {
+          error: { code: "quota_exceeded" },
+        },
+        { status: 402 },
+      ),
+    ),
+  )
+  const key = gatewayKeyFor("1")
+  const copilot = await inSession(
+    () =>
+      createChatCompletions(
+        { model: "copilot-model", messages: [] },
+        { requestId: "fixture" },
+      ),
+    "root-a",
+    undefined,
+    key,
+  ).catch((reason: unknown) => reason)
+  expect(copilot).toHaveProperty("response.status", 402)
+  expect(
+    await inSession(getCopilotSessionAccount, "root-b", undefined, key),
+  ).toBe("2")
+
+  const xai = await inSession(
+    async () => {
+      const config = await resolveProviderConfig("xai")
+      if (!config) throw new Error("Missing fixture provider config")
+      expect(config.oauthAccountId).toBe("1")
+      return await forwardProviderResponses(
+        config,
+        { model: "xai-model", input: "test", prompt_cache_key: "root-a" },
+        new Headers(),
+      )
+    },
+    "root-a",
+    undefined,
+    key,
+  )
+  expect(xai.status).toBe(402)
+  expect(
+    await inSession(
+      () => resolveProviderConfig("xai"),
+      "root-b",
+      undefined,
+      key,
+    ),
+  ).toHaveProperty("oauthAccountId", "2")
+})
+
+test("skips a scoped OAuth quota only for a matching new request", async () => {
+  setProviders({
+    ...providers,
+    codex: { ...providers.codex, accountStrategy: "client-key-balanced" },
+  })
+  const key = gatewayKeyFor("2")
+  await observeHttpQuota(
+    oauthQuotaCredential("codex", "2", {
+      model: "limited-model",
+      serviceTier: "priority",
+    }),
+    Response.json(
+      {
+        error: {
+          type: "usage_limit_reached",
+          model: "limited-model",
+          param: "service_tier",
+        },
+      },
+      { status: 429 },
+    ),
+  )
+  const select = (root: string, model: string, tier?: string) =>
+    inSession(
+      () => {
+        setRequestUpstreamQuotaTarget(model, tier)
+        return resolveProviderConfig("codex")
+      },
+      root,
+      undefined,
+      key,
+    )
+  expect(await select("root-1", "limited-model", "fast")).toHaveProperty(
+    "oauthAccountId",
+    "1",
+  )
+  expect(await select("root-2", "limited-model")).toHaveProperty(
+    "oauthAccountId",
+    "2",
+  )
+  expect(await select("root-3", "other-model", "fast")).toHaveProperty(
+    "oauthAccountId",
+    "2",
   )
 })
 

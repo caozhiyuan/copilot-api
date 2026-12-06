@@ -15,6 +15,7 @@ import { HTTPError } from "~/lib/http/error"
 
 import { debugJson } from "~/lib/logger"
 import { resolveProviderConfig } from "~/lib/providers/provider-resolver"
+import { setRequestUpstreamQuotaTarget } from "~/lib/providers/upstream-quota-cooldown"
 import { type TokenUsageEndpoint } from "~/lib/token-usage"
 import { setPluginRequestModel } from "~/lib/http/request-events"
 
@@ -96,6 +97,7 @@ export async function handleProviderMessagesForProvider(
     omitTrailingThinkingSignature,
     usageEndpoint,
   } = options
+  setRequestUpstreamQuotaTarget(payload.model)
   const configuredProvider =
     await providerMessagesHandlerDependencies.resolveProviderConfig(provider)
   if (!configuredProvider) {

@@ -9,6 +9,7 @@ import {
 import { createHandlerLogger } from "~/lib/logger"
 import type { ProviderModelAlias } from "~/lib/catalog/provider-model"
 import { resolveProviderConfig } from "~/lib/providers/provider-resolver"
+import { setRequestUpstreamQuotaTarget } from "~/lib/providers/upstream-quota-cooldown"
 import {
   forwardCopilotImagesWithLogging,
   forwardProviderImagesWithLogging,
@@ -83,6 +84,7 @@ export async function routeImagesRequest(
     })
   }
 
+  setRequestUpstreamQuotaTarget(alias.model)
   const providerConfig = await imageRouteDependencies.resolveProviderConfig(
     alias.provider,
   )

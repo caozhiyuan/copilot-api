@@ -3,6 +3,7 @@ import type { ConsolaInstance } from "consola"
 
 import { getRawProviderConfig, type ResolvedProviderConfig } from "~/lib/config"
 import { GITHUB_COPILOT_PROVIDER } from "~/lib/providers/github-copilot-provider"
+import { setRequestUpstreamQuotaTarget } from "~/lib/providers/upstream-quota-cooldown"
 import { debugJson, debugJsonAsync } from "~/lib/logger"
 import { prepareImageJsonRequest } from "~/lib/images/image-json-request"
 import { observeImagesResponse } from "~/lib/token-usage/images"
@@ -45,6 +46,7 @@ export async function forwardProviderImagesWithLogging(
     request = parsed.originalRequest
   }
   actualModel ??= "unknown"
+  setRequestUpstreamQuotaTarget(actualModel)
   const isCodex = providerConfig.name === "codex"
   const label =
     isCodex ? `images.${operation}.codex` : `provider.images.${operation}`

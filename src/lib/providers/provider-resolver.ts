@@ -17,6 +17,10 @@ import {
   unavailableOAuthSessionAccount,
 } from "~/lib/auth/oauth-session-account"
 import { XAI_API_BASE_URL } from "~/lib/auth/oauth/xai"
+import {
+  getRequestUpstreamQuotaTarget,
+  setRequestUpstreamQuotaTarget,
+} from "~/lib/providers/upstream-quota-cooldown"
 
 const AZURE_OPENAI_SCOPE = "https://cognitiveservices.azure.com/.default"
 
@@ -180,6 +184,10 @@ export async function ensureConfiguredProviderModelAlias(
     return null
   }
 
+  setRequestUpstreamQuotaTarget(
+    alias.model,
+    getRequestUpstreamQuotaTarget().serviceTier,
+  )
   return (await resolveConfig(alias.provider)) ? alias : null
 }
 

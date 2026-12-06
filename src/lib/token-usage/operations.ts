@@ -22,6 +22,10 @@ import {
   queryTokenUsageSessionsPage,
   queryTokenUsageSummary,
 } from "./queries"
+import {
+  readUpstreamQuotaCooldowns,
+  writeUpstreamQuotaCooldown,
+} from "./quota-cooldowns-db"
 import type { UsageDatabaseOperations } from "./worker-client"
 
 // The worker serializes these database operations. Callers use store/runtime exports.
@@ -31,25 +35,66 @@ export const usageDatabaseOperations: UsageDatabaseOperations = {
     provider,
     apiKeyId,
     sessionId,
-    preferredAccountId,
+    preferredAccountIds,
+    target,
+    now,
   ) => {
     const db = await getUsageDb()
-    const select = db.prepare<{ account_id: string }>(`
+    const select =
+      sessionId ?
+        db.prepare<{ account_id: string }>(`
       SELECT account_id FROM oauth_session_accounts
       WHERE provider = ? AND api_key_id = ? AND session_id = ?
     `)
-    const existing = select.get(provider, apiKeyId, sessionId)
-    if (existing || preferredAccountId === undefined) {
-      return existing?.account_id
+      : undefined
+    const existing =
+      sessionId ? select?.get(provider, apiKeyId, sessionId) : undefined
+    if (existing || !preferredAccountIds.length) {
+      return { accountId: existing?.account_id }
     }
+    const cooling = new Map(
+      readUpstreamQuotaCooldowns(db, provider, target, now).map(
+        ({ credentialId, retryAt }) => [credentialId, retryAt],
+      ),
+    )
+    const preferred = preferredAccountIds.find(
+      (accountId) => !cooling.has(`oauth:${accountId}`),
+    )
+    if (preferred === undefined) {
+      return {
+        retryAt: Math.min(
+          ...preferredAccountIds.map(
+            (accountId) => cooling.get(`oauth:${accountId}`) ?? Infinity,
+          ),
+        ),
+      }
+    }
+    if (!select || !sessionId) return { accountId: preferred }
     db.prepare(
       `
       INSERT INTO oauth_session_accounts (provider, api_key_id, session_id, account_id)
       VALUES (?, ?, ?, ?) ON CONFLICT DO NOTHING
     `,
-    ).run(provider, apiKeyId, sessionId, preferredAccountId)
-    return select.get(provider, apiKeyId, sessionId)?.account_id
+    ).run(provider, apiKeyId, sessionId, preferred)
+    return { accountId: select.get(provider, apiKeyId, sessionId)?.account_id }
   },
+  readUpstreamQuotaCooldowns: async (provider, target, now) =>
+    readUpstreamQuotaCooldowns(await getUsageDb(), provider, target, now),
+  writeUpstreamQuotaCooldown: async (
+    provider,
+    credentialId,
+    target,
+    retryAt,
+    now,
+  ) =>
+    writeUpstreamQuotaCooldown(
+      await getUsageDb(),
+      provider,
+      credentialId,
+      target,
+      retryAt,
+      now,
+    ),
   writeTokenUsageTiming,
   getTokenUsageSummary: queryTokenUsageSummary,
   getTokenUsageDailySummary: queryTokenUsageDailySummary,

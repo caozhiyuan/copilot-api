@@ -7,6 +7,7 @@ import {
   resolveProviderEndpointUrl,
 } from "~/services/providers/provider-proxy"
 import { fetchUpstreamWithLifecycle } from "~/services/upstream-http"
+import { executeWithProviderKeyFailover } from "~/services/upstream-failover"
 
 export class XaiVideosRequestError extends Error {
   constructor(message: string) {
@@ -49,26 +50,31 @@ export async function forwardXaiVideos(
   )
   upstreamUrl.search = new URL(request.url).search
 
-  const headers = buildProviderUpstreamHeaders(providerConfig, request.headers)
   const transport = getUpstreamTransportConfig()
-
-  return await fetchUpstreamWithLifecycle(
-    upstreamUrl,
-    {
-      method: videoRequest.operation === "generations" ? "POST" : "GET",
-      headers,
-      body:
-        videoRequest.operation === "generations" ?
-          JSON.stringify(videoRequest.payload)
-        : undefined,
-      ...(videoRequest.operation === "result" && videoRequest.signal ?
-        { signal: videoRequest.signal }
-      : {}),
-    },
-    {
-      clientSignal: request.signal,
-      headersTimeoutMs: transport.headersTimeoutMs,
-      streamInactivityTimeoutMs: transport.streamInactivityTimeoutMs,
-    },
-  )
+  const execute = (config: ResolvedProviderConfig) =>
+    fetchUpstreamWithLifecycle(
+      upstreamUrl,
+      {
+        method: videoRequest.operation === "generations" ? "POST" : "GET",
+        headers: buildProviderUpstreamHeaders(config, request.headers),
+        body:
+          videoRequest.operation === "generations" ?
+            JSON.stringify(videoRequest.payload)
+          : undefined,
+        ...(videoRequest.operation === "result" && videoRequest.signal ?
+          { signal: videoRequest.signal }
+        : {}),
+      },
+      {
+        clientSignal: request.signal,
+        headersTimeoutMs: transport.headersTimeoutMs,
+        streamInactivityTimeoutMs: transport.streamInactivityTimeoutMs,
+      },
+    )
+  if (videoRequest.operation === "result") return await execute(providerConfig)
+  return await executeWithProviderKeyFailover(providerConfig, execute, {
+    maxAttempts: 1,
+    clientSignal: request.signal,
+    quotaTarget: { model: videoRequest.payload.model },
+  })
 }

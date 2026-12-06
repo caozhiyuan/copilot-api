@@ -5,9 +5,16 @@ import {
   readCopilotAccountById,
 } from "~/lib/auth/copilot-accounts"
 import {
+  getRequestOAuthSessionAccount,
   resolveOAuthSessionAccount,
   unavailableOAuthSessionAccount,
 } from "~/lib/auth/oauth-session-account"
+import { HTTPError } from "~/lib/http/http-error"
+import {
+  getRequestUpstreamQuotaTarget,
+  observeHttpQuota,
+  oauthQuotaCredential,
+} from "~/lib/providers/upstream-quota-cooldown"
 import {
   requestContext,
   type RequestContext,
@@ -37,6 +44,26 @@ const accountRuntimes = new Map<
   { token: string; refreshAt: number; ready: Promise<State> }
 >()
 
+export async function getCopilotQuotaCredential(model?: string) {
+  const accountId = await getRequestOAuthSessionAccount("github-copilot")
+  if (accountId) {
+    const target = getRequestUpstreamQuotaTarget()
+    return oauthQuotaCredential("github-copilot", accountId, {
+      ...target,
+      model: model ?? target.model,
+    })
+  }
+}
+
+export async function observeCopilotHttpQuota(
+  response: Response,
+  model?: string,
+): Promise<void> {
+  if (response.status !== 429 && response.status !== 402) return
+  const credential = await getCopilotQuotaCredential(model)
+  if (credential) await observeHttpQuota(credential, response)
+}
+
 export async function getCopilotSessionAccount(): Promise<string | undefined> {
   if (!state.githubToken || state.githubTokenSource !== "file") return
   return await resolveOAuthSessionAccount("github-copilot", async () => {
@@ -59,12 +86,23 @@ export async function resolveCopilotRequestRuntime(): Promise<State> {
   const pending = (async () => {
     const accountId = await getCopilotSessionAccount()
     if (!accountId) return state
-    const runtime = await loadCopilotAccountRuntime(accountId)
-    request.copilotRuntime = runtime
-    return runtime
+    try {
+      const runtime = await loadCopilotAccountRuntime(accountId)
+      request.copilotRuntime = runtime
+      return runtime
+    } catch (error) {
+      if (error instanceof HTTPError)
+        await observeCopilotHttpQuota(error.response)
+      throw error
+    }
   })()
   requestRuntimes.set(request, pending)
-  return await pending
+  try {
+    return await pending
+  } catch (error) {
+    requestRuntimes.delete(request)
+    throw error
+  }
 }
 
 async function loadCopilotAccountRuntime(accountId: string): Promise<State> {

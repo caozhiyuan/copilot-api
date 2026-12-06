@@ -12,6 +12,7 @@ import { HTTPError } from "~/lib/http/error"
 import { recordResponsesFirstToken } from "~/lib/http/first-token"
 import { createHandlerLogger, debugJson } from "~/lib/logger"
 import { resolveProviderConfig } from "~/lib/providers/provider-resolver"
+import { setRequestUpstreamQuotaTarget } from "~/lib/providers/upstream-quota-cooldown"
 import { requestContext } from "~/lib/http/request-context"
 import {
   readResponsesStreamEvent,
@@ -85,6 +86,7 @@ export async function handleProviderResponsesForProvider(
     provider,
   )
   if (taskTitleModel) payload.model = taskTitleModel
+  setRequestUpstreamQuotaTarget(payload.model, payload.service_tier)
   const publicModel = taskTitleModel ?? options.publicModel ?? payload.model
 
   debugJson(logger, "Responses request payload:", {

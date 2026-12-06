@@ -26,10 +26,7 @@ import type { ChatCompletionsPayload } from "~/lib/types/chat-completions"
 import type { ResponsesPayload } from "~/lib/types/responses"
 import type { GoogleModelsResponse } from "~/lib/types/google"
 import { fetchUpstreamWithLifecycle } from "~/services/upstream-http"
-import {
-  executeWithProviderKeyFailover,
-  selectPreferredProviderConfig,
-} from "~/services/upstream-failover"
+import { executeWithProviderKeyFailover } from "~/services/upstream-failover"
 import { recordNativeAlphaSearchUsage } from "~/lib/token-usage/alpha-search"
 
 const OPENCODE_GO_PROVIDER_NAME = "opencode-go"
@@ -267,7 +264,11 @@ export async function forwardProviderMessages(
         },
       )
     },
-    { clientSignal: options.clientSignal, sessionId: session },
+    {
+      clientSignal: options.clientSignal,
+      sessionId: session,
+      quotaTarget: { model: payload.model },
+    },
   )
 }
 
@@ -305,7 +306,11 @@ export async function forwardProviderChatCompletions(
         },
       )
     },
-    { clientSignal: options.clientSignal, sessionId: session },
+    {
+      clientSignal: options.clientSignal,
+      sessionId: session,
+      quotaTarget: { model: payload.model },
+    },
   )
 }
 
@@ -344,7 +349,14 @@ export async function forwardProviderResponses(
         },
       )
     },
-    { clientSignal: options.clientSignal, sessionId: session },
+    {
+      clientSignal: options.clientSignal,
+      sessionId: session,
+      quotaTarget: {
+        model: payload.model,
+        serviceTier: payload.service_tier ?? undefined,
+      },
+    },
   )
 }
 
@@ -479,7 +491,7 @@ export async function forwardProviderAlphaSearch(
         },
       )
     },
-    { clientSignal: options.clientSignal },
+    { clientSignal: options.clientSignal, quotaTarget: { model: searchModel } },
   )
   await recordNativeAlphaSearchUsage(response, {
     providerName: providerConfig.name,
@@ -496,43 +508,47 @@ export async function forwardProviderImages(
   request: Request,
   operation: "generations" | "edits",
 ): Promise<Response> {
-  const selectedProvider = selectPreferredProviderConfig(providerConfig)
-  const headers = buildProviderUpstreamHeaders(
-    selectedProvider,
-    request.headers,
-  )
-  const contentType = request.headers.get("content-type")
-  if (contentType) {
-    headers["content-type"] = contentType
-  } else if (operation === "edits") {
-    delete headers["content-type"]
-  }
-
-  const init: RequestInit & { duplex: "half" } = {
-    method: "POST",
-    headers,
-    body: request.body,
-    duplex: "half",
-    signal: AbortSignal.any([
-      request.signal,
-      AbortSignal.timeout(PROVIDER_IMAGES_TIMEOUT_MS),
-    ]),
-  }
-
   const upstreamUrl = resolveProviderRequestUrl(
     providerConfig,
     request.url,
     `/v1/images/${operation}`,
   )
+  return await executeWithProviderKeyFailover(
+    providerConfig,
+    async (selectedProvider) => {
+      const headers = buildProviderUpstreamHeaders(
+        selectedProvider,
+        request.headers,
+      )
+      const contentType = request.headers.get("content-type")
+      if (contentType) {
+        headers["content-type"] = contentType
+      } else if (operation === "edits") {
+        delete headers["content-type"]
+      }
 
-  if (typeof Bun !== "undefined") {
-    return await fetch(upstreamUrl, init)
-  }
+      const init: RequestInit & { duplex: "half" } = {
+        method: "POST",
+        headers,
+        body: request.body,
+        duplex: "half",
+        signal: AbortSignal.any([
+          request.signal,
+          AbortSignal.timeout(PROVIDER_IMAGES_TIMEOUT_MS),
+        ]),
+      }
 
-  // Node's global fetch keeps Undici's shorter default headers/body timeouts.
-  // Use an explicit dispatcher so the documented 15-minute cap applies there.
-  return (await undiciFetch(upstreamUrl, {
-    ...init,
-    dispatcher: providerImagesDispatcher,
-  } as unknown as UndiciRequestInit)) as unknown as Response
+      if (typeof Bun !== "undefined") {
+        return await fetch(upstreamUrl, init)
+      }
+
+      // Node's global fetch keeps Undici's shorter default headers/body timeouts.
+      // Use an explicit dispatcher so the documented 15-minute cap applies there.
+      return (await undiciFetch(upstreamUrl, {
+        ...init,
+        dispatcher: providerImagesDispatcher,
+      } as unknown as UndiciRequestInit)) as unknown as Response
+    },
+    { maxAttempts: 1, clientSignal: request.signal },
+  )
 }

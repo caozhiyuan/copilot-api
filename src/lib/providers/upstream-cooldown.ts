@@ -77,6 +77,15 @@ export function hashSessionCandidate(sessionId: string, candidateId: string) {
     .digest()
 }
 
+export function upstreamClientKeyAffinity(
+  clientKeyId: string | undefined,
+  sessionId: string | undefined,
+): string | undefined {
+  if (clientKeyId) return JSON.stringify(["client-key", clientKeyId])
+  if (sessionId) return JSON.stringify(["session", sessionId])
+  return undefined
+}
+
 function clampRetryAfterMs(delayMs: number): number | undefined {
   if (!Number.isFinite(delayMs) || delayMs <= 0) {
     return undefined
