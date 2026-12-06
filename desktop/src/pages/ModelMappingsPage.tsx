@@ -215,8 +215,20 @@ export default function ModelMappingsPage({
           >
             {t('advancedConfig.remove')}
           </button>
+          <label className="flex items-center gap-2 text-[12px] text-ink-soft sm:col-span-2">
+            <input
+              type="checkbox"
+              checked={row.listed ?? false}
+              disabled={disabled}
+              onChange={(event) =>
+                changeRow(row.id, { listed: event.target.checked })
+              }
+              className="accent-brand"
+            />
+            {t('advancedConfig.listMapping')}
+          </label>
           {parseModelMappingTargets(row.target).length > 1 && (
-            <label className="flex flex-wrap items-center gap-2 text-[12px] text-ink-soft sm:col-span-4 sm:justify-end">
+            <label className="flex flex-wrap items-center gap-2 text-[12px] text-ink-soft sm:col-span-2 sm:justify-end">
               {t('advancedConfig.targetStrategy')}
               <select
                 className={`${formSelectClass} max-w-52`}

@@ -11,6 +11,7 @@ import { getProviderAgentModels } from "~/lib/config/provider-management"
 import { GITHUB_COPILOT_PROVIDER } from "~/lib/providers/github-copilot-provider"
 import type { GoogleGenerateContentRequest } from "~/lib/types/google"
 import {
+  getListedModelMappingIds,
   getModelSourceId,
   getRecordField,
   getStringField,
@@ -145,6 +146,7 @@ export function createAntigravityModelCatalog(
   getProviderConfig: (name: string) => ResolvedProviderConfig | null,
 ) {
   const modelsById = new Map(models.map((model) => [model.id, model]))
+  const listedMappings = getListedModelMappingIds()
   const listedVariantIds = new Set<string>()
   const visibleModelIds = new Set<string>()
   const attachmentModels = new Set<string>()
@@ -162,10 +164,11 @@ export function createAntigravityModelCatalog(
     const config = provider ?? getRawProviderConfig(providerName)
     const agentModels = getProviderAgentModels(config)
     if (
-      agentModels === undefined
-      || agentModels.includes(modelId)
-      || (providerName === GITHUB_COPILOT_PROVIDER
-        && agentModels.includes(sourceId))
+      (sourceId === model.id || listedMappings.has(model.id))
+      && (agentModels === undefined
+        || agentModels.includes(modelId)
+        || (providerName === GITHUB_COPILOT_PROVIDER
+          && agentModels.includes(sourceId)))
     ) {
       visibleModelIds.add(model.id)
     }
@@ -222,7 +225,7 @@ export function createAntigravityModelCatalog(
     variants,
     attachmentModels,
   )
-  // Keep all aliases routable. The provider selection controls discovery.
+  // Keep all aliases routable while applying both listing selections.
   const visibleEntries = catalog.entries.filter(({ id }) => {
     const originalId = catalog.mediaAliases.get(id) ?? id
     return visibleModelIds.has(variants.get(originalId)?.model ?? originalId)

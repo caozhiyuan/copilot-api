@@ -2660,7 +2660,10 @@ describe("model routes", () => {
     "omits a Codex alias only when its bare name maps to that same model: %j",
     async ({ source, target, expectedSlugs }) => {
       enableCodexCatalog()
-      if (target !== undefined) modelMappings[source] = target
+      if (target !== undefined) {
+        modelMappings[source] = target
+        setRouteConfig({ listedModelMappings: [source] })
+      }
       for (const fullCatalog of [false, true]) {
         const response = await createApp(false).request("/models", {
           headers: {
@@ -4553,6 +4556,8 @@ describe("model routes", () => {
       "disabled-provider": "offline/model-a",
       "claude-sonnet-4-6": "opencode-go/hy3",
     }
+    setRouteConfig({ listedModelMappings: Object.keys(modelMappings) })
+    modelMappings["unlisted-sonnet"] = "claude-sonnet-4.6"
 
     const response = await createApp().request("/v1/models", {
       headers: { "user-agent": "opencode/2.0" },
@@ -4657,6 +4662,7 @@ describe("model routes", () => {
       "my-image": "github-copilot/gpt-image-2.5-flare",
       "missing-model": "unknown/model",
     }
+    setRouteConfig({ listedModelMappings: Object.keys(modelMappings) })
 
     const response = await createApp().request("/v1/models", {
       headers: { "user-agent": "claude-cli/2.1.258 (external, cli)" },
@@ -4751,6 +4757,13 @@ describe("model routes", () => {
       "team-image": "github-copilot/gpt-image-2.5-flare",
     }
 
+    for (const userAgent of ["curl/8.0", "DeepSeek-CLI/1.0"]) {
+      const ids = await getDiscoveredModelIds("/v1/models", userAgent)
+      expect(ids).toContain("claude-sonnet-4-6")
+      expect(ids).not.toContain("team-default")
+    }
+    setRouteConfig({ listedModelMappings: Object.keys(modelMappings) })
+
     const defaultRes = await createApp().request("/v1/models", {
       headers: { "user-agent": "curl/8.0" },
     })
@@ -4767,11 +4780,13 @@ describe("model routes", () => {
       "team-unselected",
       "team-image",
     ])
+    expect(defaultBody.data[0]).not.toHaveProperty("is_model_mapping")
     expect(
       defaultBody.data.find((model) => model.id === "team-default"),
     ).toMatchObject({
       id: "team-default",
       display_name: "team-default",
+      is_model_mapping: true,
       name: "team-default",
       claude_model_id: "team-default[1m]",
       context_window: 200_000,
@@ -4881,6 +4896,14 @@ describe("model routes", () => {
       "gpt-native": "custom/qwen-plus",
     }
 
+    const defaultIds = await getDiscoveredModelIds(
+      "/v1/models",
+      "codex-tui/0.166.0",
+    )
+    expect(defaultIds).toContain("gpt-native")
+    expect(defaultIds).not.toContain("my-review")
+    setRouteConfig({ listedModelMappings: Object.keys(modelMappings) })
+
     const response = await createApp(false).request(
       "/models?client_version=0.166.0",
       {
@@ -4948,6 +4971,7 @@ describe("model routes", () => {
       },
     }
     modelMappings = { "only-when-codex-enabled": "codex/gpt-5.4" }
+    setRouteConfig({ listedModelMappings: Object.keys(modelMappings) })
     const disabledRes = await createApp(false).request(
       "/models?client_version=0.166.0",
       {
@@ -5023,6 +5047,8 @@ describe("model routes", () => {
       "team-hidden": "gpt-hidden",
       "team-missing": "unknown/model",
     }
+    setRouteConfig({ listedModelMappings: Object.keys(modelMappings) })
+    modelMappings["team-internal"] = "claude-sonnet-4.6"
 
     const app = new Hono().route("/v1beta/models", googleRoutes)
     const response = await app.request("/v1beta/models")
@@ -5088,6 +5114,7 @@ describe("model routes", () => {
         " untrimmed ": "model-a",
         "empty-target": ["", "   "],
       },
+      includeUnlistedModelMappings: true,
     })
 
     expect(result.addedIds).toEqual(["multi-target"])

@@ -1120,6 +1120,7 @@ describe("Google Gemini /v1beta/models integration via Messages API", () => {
         ...previousConfig.modelMappings,
         "team-sonnet": ["claude-sonnet-4.6", "claude-sonnet-4.5"],
       },
+      listedModelMappings: [],
       modelMappingStrategies: {
         ...previousConfig.modelMappingStrategies,
         "team-sonnet": "session-balanced",
@@ -1133,7 +1134,7 @@ describe("Google Gemini /v1beta/models integration via Messages API", () => {
       })
       expect(listResponse.status).toBe(200)
       const catalog = (await listResponse.json()) as GoogleModelsResponse
-      expect(catalog.models?.map(({ name }) => name)).toContain(
+      expect(catalog.models?.map(({ name }) => name)).not.toContain(
         "models/my-gemini-team-sonnet-high",
       )
 

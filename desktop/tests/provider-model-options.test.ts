@@ -22,7 +22,12 @@ describe('provider model options', () => {
     expect(options['github-copilot']).toEqual(['gpt-image-2.5-flare'])
     expect(
       mergeProviderModelOptions(options, {
-        data: [{ id: 'gpt-6-luna' }, { id: 'claude-sonnet-5.5' }],
+        data: [
+          { id: 'gpt-6-luna' },
+          { id: 'claude-sonnet-5.5' },
+          { id: 'team-fast', is_model_mapping: true },
+          { id: 'github-copilot/team-review', is_model_mapping: true },
+        ],
       }),
     ).toEqual({
       'github-copilot': [
@@ -257,6 +262,7 @@ describe('provider model options', () => {
         data: [
           { id: 'codex/new' },
           { id: 'codex/new' },
+          { id: 'codex/team-review', is_model_mapping: true },
           { id: 'router/anthropic/claude' },
           { id: 'copilot-model' },
           { id: 'other/model' },
