@@ -31,6 +31,7 @@ import {
 import { hasAnyToken } from "~/lib/token-usage/normalize"
 import { isResponsesStream } from "~/lib/utils"
 import { isCodexUserAgent } from "~/routes/models/codex-models"
+import { isOpencodeUserAgent } from "~/routes/models/opencode-models"
 import {
   applyDefaultReasoningSummary,
   applyResponsesApiContextManagement,
@@ -287,7 +288,8 @@ const shouldFallbackToMessages = (
     return true
   }
 
-  if (isCodexUserAgent(c.req.header("user-agent"))) {
+  const userAgent = c.req.header("user-agent")
+  if (isCodexUserAgent(userAgent) || isOpencodeUserAgent(userAgent)) {
     return !(modelId.startsWith("gpt") || modelId.startsWith("codex"))
   }
 

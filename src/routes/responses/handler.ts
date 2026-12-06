@@ -15,6 +15,7 @@ import { setPluginRequestModel } from "~/lib/http/request-events"
 import { readResponsesStreamEvent } from "~/lib/http/responses-stream-event"
 import { writeSSEIfConnected } from "~/lib/http/sse"
 import { isCodexUserAgent } from "~/routes/models/codex-models"
+import { isOpencodeUserAgent } from "~/routes/models/opencode-models"
 import {
   handleProviderResponsesForProvider,
   providerResponsesHandlerDependencies,
@@ -461,8 +462,16 @@ const shouldFallbackToMessages = (
   selectedModel: { supported_endpoints?: Array<string> } | undefined,
   responsesTransport: ResponsesTransport | null,
 ): boolean => {
-  if (isCodexUserAgent(c.req.header("user-agent"))) {
+  const userAgent = c.req.header("user-agent")
+  if (isCodexUserAgent(userAgent)) {
     return !(modelId.startsWith("gpt") || modelId.startsWith("codex"))
+  }
+
+  if (
+    isOpencodeUserAgent(userAgent)
+    && !(modelId.startsWith("gpt") || modelId.startsWith("codex"))
+  ) {
+    return true
   }
 
   if (responsesTransport) {
