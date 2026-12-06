@@ -3738,4 +3738,91 @@ describe("Google Gemini /v1beta/models integration via Messages API", () => {
       await plugins.close()
     }
   })
+
+  test("deduplicates concurrent model alias catalog refreshes and recovers after failure", async () => {
+    const app = createServer()
+    const alias = "codex/my-gemini-gpt-6.2-astra"
+    const started = Promise.withResolvers<void>()
+    const deferred =
+      Promise.withResolvers<
+        Awaited<
+          ReturnType<typeof googleHandlerDependencies.getAggregatedModels>
+        >
+      >()
+    let aggregateCalls = 0
+    googleHandlerDependencies.getAggregatedModels = mock(() => {
+      aggregateCalls += 1
+      if (aggregateCalls === 1) {
+        return Promise.reject(new Error("temporary upstream error"))
+      }
+      started.resolve()
+      return deferred.promise
+    })
+    googleHandlerDependencies.handleCompletionPayload = mock(() =>
+      Promise.resolve(
+        Response.json({
+          id: "msg_sf",
+          type: "message",
+          role: "assistant",
+          model: "codex/gpt-6.2-astra",
+          content: [{ type: "text", text: "ok" }],
+          stop_reason: "end_turn",
+          stop_sequence: null,
+          usage: { input_tokens: 2, output_tokens: 1 },
+        }),
+      ),
+    )
+
+    // Force catalog invalidation by assigning a fresh state.models reference.
+    const prevModels = state.models
+    state.models = { object: "list", data: [] }
+
+    try {
+      const requestInit = {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          contents: [{ role: "user", parts: [{ text: "hi" }] }],
+        }),
+      }
+
+      // First attempt fails and clears in-flight tracking so later callers retry.
+      const failed = await app.request(
+        `/v1beta/models/${alias}-high:generateContent`,
+        requestInit,
+      )
+      expect(failed.status).toBe(500)
+      expect(aggregateCalls).toBe(1)
+
+      // Concurrent requests share the same in-flight refresh.
+      const req1 = app.request(
+        `/v1beta/models/${alias}-high:generateContent`,
+        requestInit,
+      )
+      const req2 = app.request(
+        `/v1beta/models/${alias}-low:generateContent`,
+        requestInit,
+      )
+      await started.promise
+      expect(aggregateCalls).toBe(2)
+
+      deferred.resolve([
+        {
+          id: "codex/gpt-6.2-astra",
+          object: "model",
+          owned_by: "codex",
+          display_name: "GPT 6.2 Astra",
+          input_modalities: ["text", "image"],
+          reasoning_efforts: ["low", "high"],
+        },
+      ])
+
+      const [res1, res2] = await Promise.all([req1, req2])
+      expect(res1.status).toBe(200)
+      expect(res2.status).toBe(200)
+      expect(aggregateCalls).toBe(2)
+    } finally {
+      state.models = prevModels
+    }
+  })
 })

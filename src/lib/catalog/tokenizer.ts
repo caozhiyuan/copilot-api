@@ -7,14 +7,15 @@ import type {
 } from "~/lib/types/chat-completions"
 import type { Model } from "~/lib/types/models"
 
-// Encoder type mapping
+// Encoder type mapping (legacy GPT-3 encodings fall back to o200k_base).
 const ENCODING_MAP = {
   o200k_base: () => import("gpt-tokenizer/encoding/o200k_base"),
   cl100k_base: () => import("gpt-tokenizer/encoding/cl100k_base"),
-  p50k_base: () => import("gpt-tokenizer/encoding/p50k_base"),
-  p50k_edit: () => import("gpt-tokenizer/encoding/p50k_edit"),
-  r50k_base: () => import("gpt-tokenizer/encoding/r50k_base"),
 } as const
+
+const MAX_SCHEMA_DEPTH = 32
+const PARAM_EXCLUDED_KEYS = new Set(["type", "description", "enum", "items"])
+const SCHEMA_EXCLUDED_KEYS = new Set(["$schema", "additionalProperties"])
 
 type SupportedEncoding = keyof typeof ENCODING_MAP
 
@@ -195,6 +196,7 @@ const calculateParameterTokens = (
     encoder: Encoder
     constants: ReturnType<typeof getModelConstants>
   },
+  depth = 0,
 ): number => {
   const { encoder, constants } = context
   let tokens = constants.propKey
@@ -235,13 +237,17 @@ const calculateParameterTokens = (
   tokens += encoder.encode(line).length
 
   if (param.type === "array" && param["items"]) {
-    tokens += calculateParametersTokens(param["items"], encoder, constants)
+    tokens += calculateParametersTokens(
+      param["items"],
+      encoder,
+      constants,
+      depth + 1,
+    )
   }
 
   // Handle additional properties (excluding standard ones)
-  const excludedKeys = new Set(["type", "description", "enum", "items"])
   for (const propertyName of Object.keys(param)) {
-    if (!excludedKeys.has(propertyName)) {
+    if (!PARAM_EXCLUDED_KEYS.has(propertyName)) {
       const propertyValue = param[propertyName]
       const propertyText =
         typeof propertyValue === "string" ? propertyValue : (
@@ -261,15 +267,25 @@ const calculatePropertiesTokens = (
   properties: Record<string, unknown>,
   encoder: Encoder,
   constants: ReturnType<typeof getModelConstants>,
+  depth = 0,
 ): number => {
+  if (depth >= MAX_SCHEMA_DEPTH) {
+    return 0
+  }
+
   let tokens = 0
   if (Object.keys(properties).length > 0) {
     tokens += constants.propInit
     for (const propKey of Object.keys(properties)) {
-      tokens += calculateParameterTokens(propKey, properties[propKey], {
-        encoder,
-        constants,
-      })
+      tokens += calculateParameterTokens(
+        propKey,
+        properties[propKey],
+        {
+          encoder,
+          constants,
+        },
+        depth + 1,
+      )
     }
   }
   return tokens
@@ -282,17 +298,21 @@ const calculateParametersTokens = (
   parameters: unknown,
   encoder: Encoder,
   constants: ReturnType<typeof getModelConstants>,
+  depth = 0,
 ): number => {
-  if (!parameters || typeof parameters !== "object") {
+  if (
+    !parameters
+    || typeof parameters !== "object"
+    || depth >= MAX_SCHEMA_DEPTH
+  ) {
     return 0
   }
 
   const params = parameters as Record<string, unknown>
   let tokens = 0
 
-  const excludedKeys = new Set(["$schema", "additionalProperties"])
   for (const [key, value] of Object.entries(params)) {
-    if (excludedKeys.has(key)) {
+    if (SCHEMA_EXCLUDED_KEYS.has(key)) {
       continue
     }
     if (key === "properties") {
@@ -300,6 +320,7 @@ const calculateParametersTokens = (
         value as Record<string, unknown>,
         encoder,
         constants,
+        depth + 1,
       )
     } else {
       const paramText =

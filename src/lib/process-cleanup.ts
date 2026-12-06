@@ -1,3 +1,5 @@
+import consola from "consola"
+
 type CleanupHandler = () => void | Promise<void>
 
 const cleanupHandlers = new Set<CleanupHandler>()
@@ -41,7 +43,7 @@ function runProcessCleanupsSync(): void {
   }
 }
 
-async function runProcessCleanups(): Promise<void> {
+export async function runProcessCleanups(): Promise<void> {
   if (cleanupPromise) {
     return cleanupPromise
   }
@@ -53,10 +55,20 @@ async function runProcessCleanups(): Promise<void> {
   cleanupState = "running"
   cleanupPromise = (async () => {
     try {
-      if (drainServer) await drainServer()
+      if (drainServer) {
+        try {
+          await drainServer()
+        } catch (error) {
+          consola.warn("Process shutdown drain failed", error)
+        }
+      }
     } finally {
       for (const handler of Array.from(cleanupHandlers)) {
-        await handler()
+        try {
+          await handler()
+        } catch (error) {
+          consola.warn("Process cleanup handler failed", error)
+        }
       }
       cleanupState = "done"
     }
@@ -85,4 +97,11 @@ export function registerProcessCleanup(handler: CleanupHandler): () => void {
   return () => {
     cleanupHandlers.delete(handler)
   }
+}
+
+export function resetProcessCleanupState(): void {
+  cleanupHandlers.clear()
+  drainServer = undefined
+  cleanupPromise = null
+  cleanupState = "idle"
 }
