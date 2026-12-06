@@ -1,12 +1,13 @@
 import { describe, expect, test } from "bun:test"
 import { readdirSync, readFileSync } from "node:fs"
+import { isBuiltin } from "node:module"
 import { dirname, join, relative, resolve } from "node:path"
 
 const REPO_ROOT = resolve(import.meta.dir, "..")
 const SRC_ROOT = join(REPO_ROOT, "src")
 const CORE_ROOT = join(REPO_ROOT, "packages/core/src")
 const DESKTOP_SRC_ROOT = join(REPO_ROOT, "desktop/src")
-const DESKTOP_CORE_ROOT = join(REPO_ROOT, "desktop/shared")
+const DESKTOP_SHARED_ROOT = join(REPO_ROOT, "desktop/shared")
 const DESKTOP_ELECTRON_ROOT = join(REPO_ROOT, "desktop/electron")
 
 const IMPORT_PATTERN =
@@ -156,6 +157,31 @@ function findStronglyConnectedComponents(
   return components
 }
 
+function findCoreImportViolations(
+  filePath: string,
+  content: string,
+): Array<string> {
+  const from = toRepoRelative(filePath)
+  const violations: Array<string> = []
+  for (const specifier of extractImportSpecifiers(content)) {
+    if (
+      isBuiltin(specifier)
+      || specifier.startsWith("node:")
+      || specifier.startsWith("~/")
+    ) {
+      violations.push(`${from} -> ${specifier}`)
+      continue
+    }
+    if (specifier.startsWith(".")) {
+      const target = toRepoRelative(resolve(dirname(filePath), specifier))
+      if (!target.startsWith("packages/core/src/")) {
+        violations.push(`${from} -> ${specifier}`)
+      }
+    }
+  }
+  return violations
+}
+
 describe("architecture boundaries", () => {
   const srcGraph = buildImportGraph(SRC_ROOT, SRC_ROOT)
   const coreGraph = buildImportGraph(CORE_ROOT)
@@ -223,27 +249,34 @@ describe("architecture boundaries", () => {
   test("packages/core stays browser-safe and never imports src, desktop, or node built-ins", () => {
     const violations: Array<string> = []
     for (const filePath of collectTsFiles(CORE_ROOT)) {
-      const from = toRepoRelative(filePath)
       const content = readFileSync(filePath, "utf8")
-      for (const specifier of extractImportSpecifiers(content)) {
-        if (specifier.startsWith("node:") || specifier.startsWith("~/")) {
-          violations.push(`${from} -> ${specifier}`)
-          continue
-        }
-        if (specifier.startsWith(".")) {
-          const target = toRepoRelative(resolve(dirname(filePath), specifier))
-          if (!target.startsWith("packages/core/src/")) {
-            violations.push(`${from} -> ${specifier}`)
-          }
-        }
-      }
+      violations.push(...findCoreImportViolations(filePath, content))
     }
     expect(violations).toEqual([])
   })
 
+  test("packages/core built-in check flags both bare and node:-prefixed built-in imports", () => {
+    const sampleFile = join(CORE_ROOT, "sample.ts")
+    const violations = findCoreImportViolations(
+      sampleFile,
+      [
+        'import path from "path"',
+        'import { readFile } from "fs/promises"',
+        'import { randomUUID } from "node:crypto"',
+        'import { z } from "zod"',
+        'import { isValidCostAmount } from "./currency"',
+      ].join("\n"),
+    )
+    expect(violations).toEqual([
+      "packages/core/src/sample.ts -> path",
+      "packages/core/src/sample.ts -> fs/promises",
+      "packages/core/src/sample.ts -> node:crypto",
+    ])
+  })
+
   test("desktop renderer and desktop/shared never import root src/ directly", () => {
     const violations: Array<string> = []
-    for (const rootDir of [DESKTOP_SRC_ROOT, DESKTOP_CORE_ROOT]) {
+    for (const rootDir of [DESKTOP_SRC_ROOT, DESKTOP_SHARED_ROOT]) {
       for (const filePath of collectTsFiles(rootDir)) {
         const from = toRepoRelative(filePath)
         const content = readFileSync(filePath, "utf8")

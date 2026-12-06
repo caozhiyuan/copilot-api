@@ -12,13 +12,14 @@ import {
   isWildcardHostname,
   normalizeHostnameBase,
 } from "@copilot-api/core/server-host"
-import { translateXaiImageGeneration } from "@copilot-api/core/xai-images"
+import * as coreXaiImages from "@copilot-api/core/xai-images"
 import {
   createProviderProxyResponse,
   createProviderProxyResponseHeaders,
 } from "~/lib/http/proxy-response"
 import { CODEX_API_BASE_URL as codexAuthBaseUrl } from "~/lib/auth/oauth/codex"
 import { CODEX_API_BASE_URL as codexServiceBaseUrl } from "~/services/codex/constants"
+import * as serviceXaiImages from "~/services/xai/images"
 
 describe("@copilot-api/core workspace package", () => {
   test("exposes shared client presets and browser-safe helpers", () => {
@@ -43,11 +44,16 @@ describe("@copilot-api/core workspace package", () => {
     expect(isWildcardHostname("[::]")).toBe(true)
     expect(normalizeHostnameBase("[::1]")).toBe("::1")
     expect(
-      translateXaiImageGeneration({ prompt: "a cat" }, "grok-imagine-image"),
+      coreXaiImages.translateXaiImageGeneration(
+        { prompt: "a cat" },
+        "grok-imagine-image",
+      ),
     ).toMatchObject({
       model: "grok-imagine-image",
       prompt: "a cat",
     })
+    expect("ensureImageResponseB64Json" in coreXaiImages).toBe(false)
+    expect(typeof serviceXaiImages.ensureImageResponseB64Json).toBe("function")
   })
 
   test("keeps CODEX_API_BASE_URL aligned between lib/auth and services/codex", () => {
