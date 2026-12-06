@@ -1,1 +1,1 @@
-export * from '../../src/lib/catalog/provider-model-options'
+export * from '@copilot-api/runtime/catalog/provider-model-options'

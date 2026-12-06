@@ -1,8 +1,6 @@
 {
   "extends": "./tsconfig.base.json",
   "include": [
-    "../src/lib/**/*.ts",
-    "../tests/fixtures/models-dev-catalog.ts",
     "electron.vite.config.*",
     "vite.web.config.ts",
     "electron/**/*",
@@ -13,9 +11,6 @@
   "exclude": ["src/main.tsx", "src/vite-env.d.ts"],
   "compilerOptions": {
     "composite": true,
-    "paths": {
-      "~/*": ["../src/*"]
-    },
     "types": ["electron-vite/node", "node", "bun"]
   }
 }

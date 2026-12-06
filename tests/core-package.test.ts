@@ -13,13 +13,21 @@ import {
   normalizeHostnameBase,
 } from "@copilot-api/core/server-host"
 import * as coreXaiImages from "@copilot-api/core/xai-images"
+import { GITHUB_COPILOT_PROVIDER } from "@copilot-api/runtime/providers/github-copilot-provider"
+import { state as runtimeState } from "@copilot-api/runtime/state"
+import { PATHS as runtimePaths } from "@copilot-api/runtime/storage/paths"
+import { modelsDevCatalogFixture as runtimeCatalogFixture } from "@copilot-api/runtime/testing/models-dev-catalog"
 import {
   createProviderProxyResponse,
   createProviderProxyResponseHeaders,
 } from "~/lib/http/proxy-response"
 import { CODEX_API_BASE_URL as codexAuthBaseUrl } from "~/lib/auth/oauth/codex"
+import { GITHUB_COPILOT_PROVIDER as libCopilotProvider } from "~/lib/providers/github-copilot-provider"
+import { state as libState } from "~/lib/state"
+import { PATHS as libPaths } from "~/lib/storage/paths"
 import { CODEX_API_BASE_URL as codexServiceBaseUrl } from "~/services/codex/constants"
 import * as serviceXaiImages from "~/services/xai/images"
+import { modelsDevCatalogFixture as rootCatalogFixture } from "./fixtures/models-dev-catalog"
 
 describe("@copilot-api/core workspace package", () => {
   test("exposes shared client presets and browser-safe helpers", () => {
@@ -59,6 +67,15 @@ describe("@copilot-api/core workspace package", () => {
   test("keeps CODEX_API_BASE_URL aligned between lib/auth and services/codex", () => {
     expect(codexServiceBaseUrl).toBe(codexAuthBaseUrl)
     expect(codexAuthBaseUrl).toBe("https://chatgpt.com/backend-api")
+  })
+})
+
+describe("@copilot-api/runtime workspace package", () => {
+  test("shares canonical runtime singletons and fixtures with src/lib re-exports", () => {
+    expect(libState).toBe(runtimeState)
+    expect(libPaths).toBe(runtimePaths)
+    expect(libCopilotProvider).toBe(GITHUB_COPILOT_PROVIDER)
+    expect(rootCatalogFixture).toBe(runtimeCatalogFixture)
   })
 })
 

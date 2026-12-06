@@ -211,7 +211,9 @@ export class UsageWorker implements UsageWorkerClient {
       else pending?.reject(new Error(response.error))
       this.unrefWhenIdle()
     })
-    this.worker.on("error", (error) => this.fail(error))
+    this.worker.on("error", (error: unknown) =>
+      this.fail(error instanceof Error ? error : new Error(String(error))),
+    )
     this.worker.on("exit", (code) =>
       this.fail(new Error(`SQLite usage worker exited with code ${code}`)),
     )

@@ -11,7 +11,7 @@ import {
   selectCodexAccountForDesktop,
   shouldStartInProviderMode,
 } from '../electron/provider-auth'
-import type { ProviderConfig } from '../../src/lib/config'
+import type { ProviderConfig } from '@copilot-api/runtime/config'
 
 describe('desktop provider auth', () => {
   test.each(['__default__', 'x-goog-api-key'] as const)(

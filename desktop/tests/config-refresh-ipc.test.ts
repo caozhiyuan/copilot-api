@@ -11,16 +11,16 @@ import type { BrowserWindow } from 'electron'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { PATHS } from '../../src/lib/storage/paths'
+import { PATHS } from '@copilot-api/runtime/storage/paths'
 import { VIDEO_IMAGE_MAX_BYTES } from '../electron/compress-video-image'
 
 import * as serverAuth from '../electron/server-auth-config'
 import * as settingsStore from '../electron/settings-store'
-import * as providerManagement from '../../src/lib/config/provider-management'
-import { CodexOAuthError } from '../../src/lib/auth/oauth/codex'
-import { XaiOAuthError } from '../../src/lib/auth/oauth/xai'
-import * as xaiToken from '../../src/lib/auth/xai-token'
-import * as copilotAccounts from '../../src/lib/auth/copilot-accounts'
+import * as providerManagement from '@copilot-api/runtime/config/provider-management'
+import { CodexOAuthError } from '@copilot-api/runtime/auth/oauth/codex'
+import { XaiOAuthError } from '@copilot-api/runtime/auth/oauth/xai'
+import * as xaiToken from '@copilot-api/runtime/auth/xai-token'
+import * as copilotAccounts from '@copilot-api/runtime/auth/copilot-accounts'
 import type {
   AppConfigDocument,
   AppConfigSaveResult,

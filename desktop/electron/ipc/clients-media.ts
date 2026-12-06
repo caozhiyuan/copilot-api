@@ -21,7 +21,7 @@ import {
   isRunning,
 } from '../server-manager'
 import { readSettings } from '../settings-store'
-import { isApiKeyActive } from '../../../src/lib/config/api-key-config'
+import { isApiKeyActive } from '@copilot-api/runtime/config/api-key-config'
 import { buildServerBaseUrl } from '../../src/lib/server-url'
 import type {
   ImageCreationInput,

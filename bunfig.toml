@@ -1,2 +1,5 @@
 [test]
 preload = ["./tests/setup.ts"]
+
+[install]
+linker = "isolated"

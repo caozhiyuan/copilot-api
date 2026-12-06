@@ -1,0 +1,117 @@
+import { createHash } from "node:crypto"
+import fs from "node:fs"
+import { z } from "zod"
+
+import { PATHS } from "../storage/paths"
+import { validateConfigContent } from "@copilot-api/core/config-editor"
+import {
+  ConfigEditorError,
+  type ConfigEditorErrorCode,
+  type ConfigEditorReply,
+} from "@copilot-api/core/config-editor-errors"
+import { defaultConfig, writeConfigToDisk } from "./config-store"
+
+export interface AppConfigDocument {
+  configPath: string
+  content: string
+  revision: string
+  defaultContent: string
+}
+
+export interface AppConfigSaveResult extends AppConfigDocument {
+  saved: boolean
+  applied: boolean
+  refreshError?: string
+}
+
+export const configRevisionSchema = z.string().regex(/^[a-f0-9]{64}$/)
+const updateSchema = z
+  .object({
+    content: z.string(),
+    revision: configRevisionSchema,
+  })
+  .strict()
+
+function readSource(): { raw: string; exists: boolean } {
+  try {
+    return { raw: fs.readFileSync(PATHS.CONFIG_PATH, "utf8"), exists: true }
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") {
+      return { raw: "", exists: false }
+    }
+    throw error
+  }
+}
+
+export function createConfigRevision(content: string, exists = true): string {
+  return createHash("sha256")
+    .update(PATHS.CONFIG_PATH)
+    .update(exists ? "\0file\0" : "\0missing\0")
+    .update(content)
+    .digest("hex")
+}
+
+export function readAppConfigDocument(): AppConfigDocument {
+  const { raw, exists } = readSource()
+  return {
+    configPath: PATHS.CONFIG_PATH,
+    content: raw.trim() ? raw : "{}\n",
+    revision: createConfigRevision(raw, exists),
+    // This getter fallback is not part of defaultConfig's persisted defaults.
+    defaultContent: JSON.stringify({
+      ...defaultConfig,
+      claudeTokenMultiplier: 1.15,
+    }),
+  }
+}
+
+export function readAppConfigAtRevision(revision: string): AppConfigDocument {
+  const parsed = configRevisionSchema.safeParse(revision)
+  if (!parsed.success) {
+    throw new ConfigEditorError("validation", "Invalid config revision.")
+  }
+  const document = readAppConfigDocument()
+  if (document.revision !== parsed.data) {
+    throw new ConfigEditorError(
+      "conflict",
+      "Config changed on disk. Reload the file before saving or applying it.",
+    )
+  }
+  return document
+}
+
+export function writeAppConfigDocument(input: unknown): void {
+  const parsed = updateSchema.safeParse(input)
+  if (!parsed.success) {
+    throw new ConfigEditorError("validation", "Invalid config update.")
+  }
+  const current = readAppConfigAtRevision(parsed.data.revision)
+  const config = validateConfigContent(parsed.data.content, current.content)
+  writeConfigToDisk(config)
+}
+
+export function validateAppConfigAtRevision(revision: unknown): void {
+  if (typeof revision !== "string") {
+    throw new ConfigEditorError("validation", "Invalid config revision.")
+  }
+  const { content } = readAppConfigAtRevision(revision)
+  validateConfigContent(content, content)
+}
+
+export async function configEditorReply<T>(
+  operation: () => T | Promise<T>,
+  fallback: ConfigEditorErrorCode,
+): Promise<ConfigEditorReply<T>> {
+  try {
+    return await operation()
+  } catch (error) {
+    return {
+      error: {
+        code: error instanceof ConfigEditorError ? error.code : fallback,
+        ...(error instanceof ConfigEditorError && error.code === "validation" ?
+          { message: error.message }
+        : {}),
+      },
+    }
+  }
+}

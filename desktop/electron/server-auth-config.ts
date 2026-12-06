@@ -4,13 +4,13 @@ import {
   normalizeApiKeyRecord,
   normalizeApiKeyRecords,
   normalizeApiKeys,
-} from '../../src/lib/config/api-key-config'
+} from '@copilot-api/runtime/config/api-key-config'
 
 import {
   readEditableConfigFromDisk,
   writeConfigToDisk,
   type AppConfig,
-} from '../../src/lib/config'
+} from '@copilot-api/runtime/config'
 import type {
   ApiKeyQuotaUsage,
   ServerKeysConfig,

@@ -25,7 +25,8 @@
   "author": "caozhiyuan",
   "type": "module",
   "workspaces": [
-    "packages/*"
+    "packages/*",
+    "desktop"
   ],
   "bin": {
     "copilot-api": "./dist/main.js"
@@ -84,9 +85,10 @@
   },
   "devDependencies": {
     "@copilot-api/core": "workspace:*",
+    "@copilot-api/runtime": "workspace:*",
     "@eslint/js": "^9.37.0",
     "@opencode-ai/models": "0.0.85",
-    "@types/bun": "^1.2.23",
+    "@types/bun": "1.2.23",
     "@types/proxy-from-env": "^1.0.4",
     "@types/winreg": "^1.2.36",
     "bumpp": "^10.2.3",
@@ -98,7 +100,7 @@
     "globals": "^16.3.0",
     "happy-dom": "21.0.4",
     "lint-staged": "^16.2.3",
-    "prettier": "^3.6.2",
+    "prettier": "3.6.2",
     "prettier-plugin-packagejson": "^2.5.19",
     "simple-git-hooks": "^2.13.1",
     "tsdown": "^0.23.0",

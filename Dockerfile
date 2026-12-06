@@ -3,11 +3,11 @@ WORKDIR /app
 
 ENV NODE_ENV=production
 
-COPY package.json bun.lock ./
+COPY bunfig.toml package.json bun.lock ./
 COPY packages/core/package.json ./packages/core/
-COPY desktop/package.json desktop/bun.lock ./desktop/
-RUN bun install --frozen-lockfile && \
-    ELECTRON_SKIP_BINARY_DOWNLOAD=1 bun install --cwd desktop --frozen-lockfile
+COPY packages/runtime/package.json ./packages/runtime/
+COPY desktop/package.json ./desktop/
+RUN ELECTRON_SKIP_BINARY_DOWNLOAD=1 bun install --frozen-lockfile
 
 COPY . .
 RUN bun run build
@@ -19,9 +19,11 @@ ENV NODE_ENV=production \
     NODE_USE_SYSTEM_CA=1 \
     COPILOT_API_HOME=/data
 
-COPY package.json bun.lock ./
+COPY bunfig.toml package.json bun.lock ./
 COPY packages/core/package.json ./packages/core/
-RUN bun install --frozen-lockfile --production --ignore-scripts --no-cache
+COPY packages/runtime/package.json ./packages/runtime/
+COPY desktop/package.json ./desktop/
+RUN bun install --filter "@jeffreycao/copilot-api" --frozen-lockfile --production --ignore-scripts --no-cache
 
 COPY --from=builder /app/dist ./dist
 COPY --from=builder /app/pages ./pages

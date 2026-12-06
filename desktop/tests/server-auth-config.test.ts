@@ -3,8 +3,8 @@ import fs from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 
-import { invalidateConfigCache } from '../../src/lib/config/config-store'
-import { PATHS, reconfigurePaths } from '../../src/lib/storage/paths'
+import { invalidateConfigCache } from '@copilot-api/runtime/config/config-store'
+import { PATHS, reconfigurePaths } from '@copilot-api/runtime/storage/paths'
 import {
   parseApiKeyQuotaUsage,
   readManagedApiKeys,

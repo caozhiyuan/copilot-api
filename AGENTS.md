@@ -5,7 +5,8 @@
 - `src/`: Bun/TypeScript API gateway; `routes/` handles HTTP endpoints, `services/` integrates providers, `lib/` holds shared logic, and `lib/types/` defines OpenAI Chat Completions, OpenAI Responses, and Anthropic Messages contracts.
 - `tests/`: gateway tests named after the features they cover; `pages/`: static web assets; `docs/`: documentation and screenshots; `plugin/`: plugin scripts.
 - `packages/core/`: private `@copilot-api/core` workspace package holding browser-safe contract types, config validation, and client presets shared by the gateway and desktop app.
-- `desktop/`: Electron app with its own package, source, and checks; root ESLint excludes both `desktop/` and `plugin/`.
+- `packages/runtime/`: private `@copilot-api/runtime` workspace package holding Node-side config, auth/OAuth, catalog, storage, and host utilities shared by the gateway and Electron main process.
+- `desktop/`: Electron app workspace package (`copilot-api-desktop`, managed by the root `bun.lock` with `bunfig.toml` isolated linking) with its own ESLint/TypeScript configs; root ESLint excludes both `desktop/` and `plugin/`.
 
 ## Commands
 

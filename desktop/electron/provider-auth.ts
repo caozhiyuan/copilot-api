@@ -1,20 +1,20 @@
-import { isGitHubCopilotEnabled } from '../../src/lib/providers/github-copilot-provider'
-import { listEnabledProviders } from '../../src/lib/config'
-import { withConfigMutation } from '../../src/lib/config/config-mutation'
+import { isGitHubCopilotEnabled } from '@copilot-api/runtime/providers/github-copilot-provider'
+import { listEnabledProviders } from '@copilot-api/runtime/config'
+import { withConfigMutation } from '@copilot-api/runtime/config/config-mutation'
 import {
   configureProviderAuth,
   type ProviderAuthDependencies,
-} from '../../src/lib/config/provider-auth'
-import { loginCodex } from '../../src/lib/auth/oauth/codex'
-import { loginXai, type XaiAuthInfo } from '../../src/lib/auth/oauth/xai'
-import { readProviderOAuthRevision } from '../../src/lib/auth/provider-oauth-revision'
-import { persistXaiCredentials } from '../../src/lib/auth/xai-token'
+} from '@copilot-api/runtime/config/provider-auth'
+import { loginCodex } from '@copilot-api/runtime/auth/oauth/codex'
+import { loginXai, type XaiAuthInfo } from '@copilot-api/runtime/auth/oauth/xai'
+import { readProviderOAuthRevision } from '@copilot-api/runtime/auth/provider-oauth-revision'
+import { persistXaiCredentials } from '@copilot-api/runtime/auth/xai-token'
 import {
   getCodexAccounts,
   persistCodexCredentials,
   removeCodexAccount,
   selectCodexAccount,
-} from '../../src/lib/auth/token'
+} from '@copilot-api/runtime/auth/token'
 import type {
   AuthResult,
   AuthStatus,

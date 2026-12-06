@@ -1,6 +1,6 @@
 import { ipcMain } from 'electron'
 
-import { invalidateConfigCache } from '../../../src/lib/config/config-store'
+import { invalidateConfigCache } from '@copilot-api/runtime/config/config-store'
 import { setTokenUsageQueryFilters } from '../../shared/token-usage-filters'
 import { readToken } from '../auth'
 import { tMain } from '../i18n'

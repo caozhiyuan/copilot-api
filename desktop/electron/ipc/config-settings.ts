@@ -1,11 +1,11 @@
 import { ipcMain } from 'electron'
 
-import { withConfigMutation } from '../../../src/lib/config/config-mutation'
-import { invalidateConfigCache } from '../../../src/lib/config/config-store'
+import { withConfigMutation } from '@copilot-api/runtime/config/config-mutation'
+import { invalidateConfigCache } from '@copilot-api/runtime/config/config-store'
 import {
   deleteProviderManagementConfig,
   saveProviderManagementConfig,
-} from '../../../src/lib/config/provider-management'
+} from '@copilot-api/runtime/config/provider-management'
 import { readToken } from '../auth'
 import { detectBunRuntime } from '../bun-runtime'
 import { configEditorReply } from '../config-editor'
