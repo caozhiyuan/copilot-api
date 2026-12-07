@@ -202,9 +202,14 @@ export const handleWithChatCompletions = async (
       requestId,
       sessionId,
       compactType,
-      applyResponsesBodyLimit:
-        options.usageEndpoint === "responses"
-        && isCodexUserAgent(c.req.header("user-agent")),
+      bodyLimit:
+        options.usageEndpoint === "generate_content" ? "gemini"
+        : (
+          options.usageEndpoint === "responses"
+          && isCodexUserAgent(c.req.header("user-agent"))
+        ) ?
+          "codex-responses"
+        : undefined,
     },
   )
 

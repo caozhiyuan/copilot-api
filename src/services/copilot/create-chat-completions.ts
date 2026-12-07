@@ -39,16 +39,22 @@ export const createChatCompletions = async (
     requestId: string
     sessionId?: string
     compactType?: CompactType
-    applyResponsesBodyLimit?: boolean
+    bodyLimit?: "codex-responses" | "gemini"
   },
 ) => {
   const runtime = await resolveCopilotRequestRuntime()
   if (!runtime.copilotToken) throw new Error("Copilot token not found")
 
   const body = JSON.stringify(payload)
-  if (options.applyResponsesBodyLimit) {
-    // Leave room for the client's compaction request without changing its history.
-    const limitMiB = options.compactType === COMPACT_REQUEST ? 5 : 4
+  if (options.bodyLimit) {
+    // Leave room for Codex compaction without changing conversation history.
+    const limitMiB =
+      (
+        options.bodyLimit === "codex-responses"
+        && options.compactType === COMPACT_REQUEST
+      ) ?
+        5
+      : 4
     if (Buffer.byteLength(body) > limitMiB * MIB) {
       throw new CopilotChatCompletionsContextLengthError(
         `The GitHub Copilot Chat Completions request exceeds ${limitMiB} MiB. Compact the conversation or start a new one with fewer images.`,

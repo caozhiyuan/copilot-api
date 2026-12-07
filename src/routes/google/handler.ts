@@ -51,6 +51,7 @@ import type {
 } from "~/lib/types/google"
 import { translateGoogleUsage } from "~/routes/messages/google-translation"
 import { handleCompletionPayload } from "~/routes/messages/handler"
+import { CopilotChatCompletionsContextLengthError } from "~/services/copilot/create-chat-completions"
 import {
   isWebSearchOnlyRequest,
   resolveWebSearchRoute,
@@ -365,6 +366,10 @@ export async function handleGoogleGenerateContent(
     })
     return response
   } catch (error) {
+    if (error instanceof CopilotChatCompletionsContextLengthError) {
+      clearStreamSSEHeaders(c)
+      return c.json(createGoogleErrorPayload(413, error.message), 413)
+    }
     if (error instanceof GoogleMessagesTranslationError) {
       return c.json(
         createGoogleErrorPayload(error.status, error.message),

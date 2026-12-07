@@ -1,4 +1,12 @@
-import { afterEach, beforeEach, describe, expect, mock, test } from "bun:test"
+import {
+  afterEach,
+  beforeEach,
+  describe,
+  expect,
+  mock,
+  spyOn,
+  test,
+} from "bun:test"
 import type { ServerSentEventMessage } from "fetch-event-stream"
 import type { Context } from "hono"
 import { streamSSE } from "hono/streaming"
@@ -228,6 +236,90 @@ describe("parseGoogleModelActionPath", () => {
 })
 
 describe("Google Gemini /v1beta/models integration via Messages API", () => {
+  test.each([
+    { action: "generateContent", bodyMiB: 3, status: 200 },
+    { action: "generateContent", bodyMiB: 4, status: 413 },
+    { action: "streamGenerateContent?alt=sse", bodyMiB: 4, status: 413 },
+  ])(
+    "checks serialized Copilot body for $action ($bodyMiB MiB inline data)",
+    async ({ action, bodyMiB, status }) => {
+      const originalToken = state.copilotToken
+      state.copilotToken = "test-token"
+      messagesApiFlowDependencies.createChatCompletions =
+        originalCreateChatCompletions
+      state.models = {
+        object: "list",
+        data: [
+          {
+            capabilities: { limits: {}, supports: {} },
+            id: "gemini-4-neon",
+            supported_endpoints: ["/chat/completions"],
+          },
+        ],
+      } as typeof state.models
+      const upstream = spyOn(globalThis, "fetch").mockResolvedValue(
+        Response.json({
+          id: "chatcmpl-google-test",
+          model: "gemini-4-neon",
+          choices: [
+            {
+              message: { content: "Image summary", role: "assistant" },
+              finish_reason: "stop",
+            },
+          ],
+          usage: { prompt_tokens: 10, completion_tokens: 1 },
+        }),
+      )
+      try {
+        const response = await createServer().request(
+          `/v1beta/models/gemini-4-neon:${action}`,
+          {
+            method: "POST",
+            headers: {
+              "content-type": "application/json",
+              ...antigravityHeaders,
+            },
+            body: JSON.stringify({
+              contents: [
+                {
+                  role: "user",
+                  parts: [
+                    {
+                      inlineData: {
+                        mimeType: "image/png",
+                        data: "A".repeat(bodyMiB * 1024 * 1024),
+                      },
+                    },
+                  ],
+                },
+              ],
+            }),
+          },
+        )
+        expect(response.status).toBe(status)
+        if (status === 413) {
+          expect(upstream).not.toHaveBeenCalled()
+          expect(response.headers.get("content-type")).toContain(
+            "application/json",
+          )
+          const { error } = (await response.json()) as {
+            error: { code: number; status: string; message: string }
+          }
+          expect(error).toMatchObject({ code: 413, status: "INVALID_ARGUMENT" })
+          expect(error.message).toContain("4 MiB")
+        } else {
+          expect(upstream).toHaveBeenCalledTimes(1)
+          expect(await response.json()).toMatchObject({
+            candidates: [{ content: { parts: [{ text: "Image summary" }] } }],
+          })
+        }
+      } finally {
+        upstream.mockRestore()
+        state.copilotToken = originalToken
+      }
+    },
+  )
+
   test("returns 404 for a Vertex inference path", async () => {
     const response = await createServer().request(
       "/v1beta1/projects/demo/locations/global/publishers/google/models/gemini-4-neon:generateContent",
@@ -1446,7 +1538,7 @@ describe("Google Gemini /v1beta/models integration via Messages API", () => {
     expect(postErr.status).toBe(500)
   })
 
-  test("forwards native Google provider HTTP errors", async () => {
+  test("forwards an oversized request to a native Google provider and preserves its HTTP error", async () => {
     const app = createServer()
     const googleProvider: ResolvedProviderConfig = {
       name: "mygoogle",
@@ -1478,11 +1570,26 @@ describe("Google Gemini /v1beta/models integration via Messages API", () => {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({
-          contents: [{ role: "user", parts: [{ text: "hi" }] }],
+          contents: [
+            {
+              role: "user",
+              parts: [
+                {
+                  inlineData: {
+                    mimeType: "image/png",
+                    data: "A".repeat(4 * 1024 * 1024),
+                  },
+                },
+              ],
+            },
+          ],
         }),
       },
     )
     expect(errRes.status).toBe(503)
+    expect(
+      googleHandlerDependencies.forwardGoogleGenerateContent,
+    ).toHaveBeenCalledTimes(1)
   })
 
   test("returns non-2xx and records error outcome on mid-stream failure in buffered JSON array mode", async () => {
