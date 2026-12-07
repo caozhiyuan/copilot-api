@@ -14,8 +14,8 @@ import path from "node:path"
 
 import { runAuthKeys } from "~/auth"
 import { getMissingApiKeysMessage } from "~/lib/auth/request-auth"
-import { invalidateConfigCache } from "~/lib/config"
-import { PATHS, reconfigurePaths } from "~/lib/storage/paths"
+import { invalidateConfigCache } from "@copilot-api/runtime/config"
+import { PATHS, reconfigurePaths } from "@copilot-api/runtime/storage/paths"
 
 interface ConfigFileShape {
   auth?: {

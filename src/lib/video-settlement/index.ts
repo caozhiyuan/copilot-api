@@ -5,7 +5,7 @@ import {
   isTokenUsageStorageEnabled,
   registerUsageStoreShutdownHook,
 } from "~/lib/token-usage/runtime"
-import type { VideoUsageJob } from "~/lib/types/token-usage"
+import type { VideoUsageJob } from "@copilot-api/core/types/token-usage"
 
 import { VIDEO_USAGE_POLL_INTERVAL_MS } from "./db"
 

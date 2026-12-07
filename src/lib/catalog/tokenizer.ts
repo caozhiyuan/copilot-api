@@ -5,7 +5,7 @@ import type {
   Tool,
   ToolCall,
 } from "~/lib/types/chat-completions"
-import type { Model } from "~/lib/types/models"
+import type { Model } from "@copilot-api/core/types/models"
 
 // Encoder type mapping (legacy GPT-3 encodings fall back to o200k_base).
 const ENCODING_MAP = {

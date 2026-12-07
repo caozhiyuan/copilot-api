@@ -1,8 +1,8 @@
 import type {
   CalculatedTokenUsageCost,
   TokenUsageCostInput,
-} from "../types/pricing"
-import type { ImageTokenDetails } from "../types/token-usage"
+} from "@copilot-api/core/types/pricing"
+import type { ImageTokenDetails } from "@copilot-api/core/types/token-usage"
 import { normalizeToken } from "./normalize"
 
 // USD per million tokens, checked 2026-10-30. These are API price estimates

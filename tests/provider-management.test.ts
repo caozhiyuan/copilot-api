@@ -8,8 +8,8 @@ import {
   invalidateConfigCache,
   type AppConfig,
   type ProviderConfig,
-} from "~/lib/config/config-store"
-import { PATHS } from "~/lib/storage/paths"
+} from "@copilot-api/runtime/config/config-store"
+import { PATHS } from "@copilot-api/runtime/storage/paths"
 import {
   applyProviderManagementDelete,
   applyProviderManagementUpdate,
@@ -18,7 +18,7 @@ import {
   getProviderManagementConfig,
   isProviderAgentModelVisible,
   saveProviderManagementConfig,
-} from "~/lib/config/provider-management"
+} from "@copilot-api/runtime/config/provider-management"
 
 const originalPaths = {
   CONFIG_PATH: PATHS.CONFIG_PATH,

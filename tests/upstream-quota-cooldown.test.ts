@@ -3,13 +3,13 @@ import fs from "node:fs"
 import os from "node:os"
 import path from "node:path"
 
-import type { ResolvedProviderConfig } from "~/lib/config"
+import type { ResolvedProviderConfig } from "@copilot-api/runtime/config"
 import { requestContext } from "~/lib/http/request-context"
 import {
   getCredentialSlotId,
   UpstreamCooldownTracker,
   upstreamClientKeyAffinity,
-} from "~/lib/providers/upstream-cooldown"
+} from "@copilot-api/runtime/providers/upstream-cooldown"
 import {
   observeHttpQuota,
   observeProviderResponsesQuota,

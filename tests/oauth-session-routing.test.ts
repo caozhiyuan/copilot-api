@@ -4,15 +4,15 @@ import fs from "node:fs"
 import os from "node:os"
 import path from "node:path"
 
-import * as codexOAuth from "~/lib/auth/oauth/codex"
-import { invalidateCodexRuntime } from "~/lib/auth/token"
+import * as codexOAuth from "@copilot-api/runtime/auth/oauth/codex"
+import { invalidateCodexRuntime } from "@copilot-api/runtime/auth/token"
 import { findEndpointModel } from "~/lib/catalog/models"
-import { installModelsDevCatalog } from "~/lib/catalog/models-dev-cache"
+import { installModelsDevCatalog } from "@copilot-api/runtime/catalog/models-dev-cache"
 import {
   invalidateConfigCache,
   writeConfigToDisk,
   type AppConfig,
-} from "~/lib/config"
+} from "@copilot-api/runtime/config"
 import { requestContext } from "~/lib/http/request-context"
 import {
   getCopilotSessionAccount,
@@ -23,15 +23,15 @@ import {
   hashSessionCandidate,
   UpstreamCooldownTracker,
   upstreamClientKeyAffinity,
-} from "~/lib/providers/upstream-cooldown"
+} from "@copilot-api/runtime/providers/upstream-cooldown"
 import {
   oauthQuotaCredential,
   observeHttpQuota,
   readQuotaCooldowns,
   setRequestUpstreamQuotaTarget,
 } from "~/lib/providers/upstream-quota-cooldown"
-import { state, type State } from "~/lib/state"
-import { PATHS, reconfigurePaths } from "~/lib/storage/paths"
+import { state, type State } from "@copilot-api/runtime/state"
+import { PATHS, reconfigurePaths } from "@copilot-api/runtime/storage/paths"
 import { recordTokenUsageEvent } from "~/lib/token-usage"
 import { closeUsageStore } from "~/lib/token-usage/runtime"
 import { getTokenUsageEventsPage } from "~/lib/token-usage/store"
@@ -56,7 +56,7 @@ import { forwardProviderResponses } from "~/services/providers/provider-proxy"
 import { executeWithModelTargetFailover } from "~/services/upstream-failover"
 import { settlePendingVideoUsage } from "~/services/xai/video-usage-settlement"
 
-import { modelsDevProviderCatalogFixture } from "./fixtures/models-dev-catalog"
+import { modelsDevProviderCatalogFixture } from "@copilot-api/runtime/testing/models-dev-catalog"
 
 const originalPaths = { ...PATHS }
 const originalDbPath = process.env.COPILOT_API_SQLITE_DB_PATH

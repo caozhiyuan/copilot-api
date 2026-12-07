@@ -1,4 +1,4 @@
-import type { Model } from "~/lib/types/models"
+import type { Model } from "@copilot-api/core/types/models"
 
 import {
   COMPACT_AUTO_CONTINUE,
@@ -9,9 +9,9 @@ import {
   compactSystemPromptStarts,
   compactTextOnlyGuard,
   type CompactType,
-} from "~/lib/http/compact"
+} from "@copilot-api/runtime/http/compact"
 import { isClaudeUserAgent } from "~/lib/catalog/claude-models"
-import { getReasoningEffortForModel } from "~/lib/config"
+import { getReasoningEffortForModel } from "@copilot-api/runtime/config"
 import { normalizeSdkModelId } from "~/lib/catalog/models"
 
 import type {

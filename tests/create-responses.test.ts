@@ -10,11 +10,11 @@ import {
   copilotWebSocketHeaders,
   prepareForCompact,
   prepareInteractionHeaders,
-} from "~/lib/providers/api-config"
-import { COMPACT_REQUEST } from "~/lib/http/compact"
-import { getConfig, invalidateConfigCache } from "~/lib/config"
-import { PATHS } from "~/lib/storage/paths"
-import { state } from "~/lib/state"
+} from "@copilot-api/runtime/providers/api-config"
+import { COMPACT_REQUEST } from "@copilot-api/runtime/http/compact"
+import { getConfig, invalidateConfigCache } from "@copilot-api/runtime/config"
+import { PATHS } from "@copilot-api/runtime/storage/paths"
+import { state } from "@copilot-api/runtime/state"
 import { translateAnthropicMessagesToResponsesPayload } from "~/routes/messages/responses-translation"
 import {
   buildResponsesWebSocketPoolKey,

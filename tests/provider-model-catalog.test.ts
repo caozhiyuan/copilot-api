@@ -3,19 +3,19 @@ import { beforeEach, describe, expect, test } from "bun:test"
 import {
   getModelsDevProviderModelRecords,
   installModelsDevCatalog,
-} from "~/lib/catalog/models-dev-cache"
-import { resolveProviderConfigForModel } from "~/lib/config/provider-config"
+} from "@copilot-api/runtime/catalog/models-dev-cache"
+import { resolveProviderConfigForModel } from "@copilot-api/runtime/config/provider-config"
 import { resolveProviderEndpointUrl } from "~/services/providers/provider-proxy"
 import {
   getLocalProviderModelRecords,
   getProviderModelConfig,
   resolveProviderModelsDevId,
-} from "~/lib/catalog/provider-model-catalog"
+} from "@copilot-api/runtime/catalog/provider-model-catalog"
 
 import {
   modelsDevReleaseModelsFixture,
   modelsDevProviderCatalogFixture,
-} from "./fixtures/models-dev-catalog"
+} from "@copilot-api/runtime/testing/models-dev-catalog"
 
 beforeEach(() => installModelsDevCatalog(modelsDevProviderCatalogFixture))
 

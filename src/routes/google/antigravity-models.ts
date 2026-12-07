@@ -1,4 +1,4 @@
-import { builtinProviderModelRegistry } from "~/lib/catalog/builtin-provider-models"
+import { builtinProviderModelRegistry } from "@copilot-api/runtime/catalog/builtin-provider-models"
 import { resolveModelPdfSupport } from "~/lib/catalog/model-pdf-support"
 import { findEndpointModel } from "~/lib/catalog/models"
 import { parseProviderModelAlias } from "~/lib/catalog/provider-model"
@@ -6,9 +6,9 @@ import {
   getRawProviderConfig,
   resolveEffectiveProviderType,
   type ResolvedProviderConfig,
-} from "~/lib/config"
-import { getProviderAgentModels } from "~/lib/config/provider-management"
-import { GITHUB_COPILOT_PROVIDER } from "~/lib/providers/github-copilot-provider"
+} from "@copilot-api/runtime/config"
+import { getProviderAgentModels } from "@copilot-api/runtime/config/provider-management"
+import { GITHUB_COPILOT_PROVIDER } from "@copilot-api/runtime/providers/github-copilot-provider"
 import type { GoogleGenerateContentRequest } from "~/lib/types/google"
 import {
   getListedModelMappingIds,

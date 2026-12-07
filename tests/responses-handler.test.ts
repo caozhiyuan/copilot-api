@@ -94,7 +94,7 @@ const createMessagesResponse = (
     usage: { input_tokens: 8, output_tokens: 2 },
   })
 
-const { state } = await import("~/lib/state")
+const { state } = await import("@copilot-api/runtime/state")
 const { closeUsageStore } = await import("~/lib/token-usage")
 const { traceIdMiddleware } = await import("~/lib/http/trace")
 const { tokenUsageRoute } = await import("~/routes/token-usage/route")

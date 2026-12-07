@@ -1,11 +1,11 @@
-import type { ResolvedProviderConfig } from "~/lib/config"
+import type { ResolvedProviderConfig } from "@copilot-api/runtime/config"
 import { getRequestOAuthSessionAccount } from "~/lib/auth/oauth-session-account"
 import { requestContext } from "~/lib/http/request-context"
-import { getProviderUpstreamCredential } from "~/lib/providers/upstream-credential"
+import { getProviderUpstreamCredential } from "@copilot-api/runtime/providers/upstream-credential"
 
 import { recordTokenUsageEvent, resolveTokenUsageSessionId } from "./index"
 import { xaiUsdTicksToCost } from "./pricing"
-import type { VideoUsageJob } from "~/lib/types/token-usage"
+import type { VideoUsageJob } from "@copilot-api/core/types/token-usage"
 import {
   saveVideoUsageJob,
   stopPollingVideoUsageJob,

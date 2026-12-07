@@ -5,7 +5,7 @@ import type {
   AnthropicTextBlock,
 } from "~/lib/types/anthropic"
 
-const actualConfigModule = await import("~/lib/config")
+const actualConfigModule = await import("@copilot-api/runtime/config")
 
 let mockedReasoningEffort:
   | "none"
@@ -15,7 +15,7 @@ let mockedReasoningEffort:
   | "high"
   | "xhigh" = "xhigh"
 
-await mock.module("~/lib/config", () => ({
+await mock.module("@copilot-api/runtime/config", () => ({
   ...actualConfigModule,
   getReasoningEffortForModel: () => mockedReasoningEffort,
 }))

@@ -3,9 +3,12 @@ import fs from "node:fs"
 import os from "node:os"
 import path from "node:path"
 
-import { invalidateConfigCache, reloadConfig } from "~/lib/config"
-import { state } from "~/lib/state"
-import { PATHS } from "~/lib/storage/paths"
+import {
+  invalidateConfigCache,
+  reloadConfig,
+} from "@copilot-api/runtime/config"
+import { state } from "@copilot-api/runtime/state"
+import { PATHS } from "@copilot-api/runtime/storage/paths"
 import {
   createSanitizedClientModelsRequest,
   extractAdminClientModels,
@@ -397,7 +400,7 @@ describe("GET /admin/clients/models", () => {
   })
 
   test("exposes custom mapped models for Claude and Codex clients and enforces apiKeyId allowedModels", async () => {
-    const { state } = await import("~/lib/state")
+    const { state } = await import("@copilot-api/runtime/state")
     const originalModels = state.models
     state.models = {
       object: "list",

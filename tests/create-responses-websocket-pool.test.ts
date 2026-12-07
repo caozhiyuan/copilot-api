@@ -212,9 +212,11 @@ await mock.module("undici", () => ({
   WebSocket: MockWebSocket,
 }))
 
-const { state } = await import("~/lib/state")
-const { getConfig, invalidateConfigCache } = await import("~/lib/config")
-const { PATHS } = await import("~/lib/storage/paths")
+const { state } = await import("@copilot-api/runtime/state")
+const { getConfig, invalidateConfigCache } = await import(
+  "@copilot-api/runtime/config"
+)
+const { PATHS } = await import("@copilot-api/runtime/storage/paths")
 const { createResponses, COPILOT_RESPONSES_WEBSOCKET_MAX_MESSAGE_BYTES } =
   await import("~/services/copilot/create-responses")
 const {

@@ -9,19 +9,19 @@ import {
 } from "bun:test"
 import { Hono } from "hono"
 
-import type { ResolvedProviderConfig } from "~/lib/config"
+import type { ResolvedProviderConfig } from "@copilot-api/runtime/config"
 import type {
   ChatCompletionsPayload,
   FilePart,
 } from "~/lib/types/chat-completions"
 
-import { installModelsDevCatalog } from "~/lib/catalog/models-dev-cache"
+import { installModelsDevCatalog } from "@copilot-api/runtime/catalog/models-dev-cache"
 import { createFallbackModel } from "~/lib/catalog/provider-model"
 import { RICH_TOOL_RESULT_MOVED_TEXT } from "~/routes/messages/completions-translation"
 
-import { modelsDevCatalogFixture } from "./fixtures/models-dev-catalog"
+import { modelsDevCatalogFixture } from "@copilot-api/runtime/testing/models-dev-catalog"
 
-const actualConfigModule = await import("~/lib/config")
+const actualConfigModule = await import("@copilot-api/runtime/config")
 const actualTokenUsageModule = await import("~/lib/token-usage")
 const actualTokenizerModule = await import("~/lib/catalog/tokenizer")
 
@@ -45,7 +45,7 @@ const noopTokenUsageRecorder = () => {}
 let restoreTokenUsageRecorder = () => {}
 let restoreTokenizer = () => {}
 
-await mock.module("~/lib/config", () => ({
+await mock.module("@copilot-api/runtime/config", () => ({
   ...actualConfigModule,
   getProviderConfig: (name: string) =>
     providerConfig && name === providerConfig.name ? providerConfig : null,
@@ -61,7 +61,7 @@ const { providerMessageRoutes } = await import(
 )
 const { responsesRoutes } = await import("~/routes/responses/route")
 const { messagesFlowHandlers } = await import("~/routes/messages/handler")
-const { state } = await import("~/lib/state")
+const { state } = await import("@copilot-api/runtime/state")
 const { resolveCountTokensModel } = await import(
   "~/routes/messages/count-tokens-handler"
 )

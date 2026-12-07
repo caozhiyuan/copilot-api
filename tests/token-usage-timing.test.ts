@@ -21,7 +21,7 @@ import {
 import { requestContext, type RequestTiming } from "~/lib/http/request-context"
 import { requestEventsMiddleware } from "~/lib/http/request-events"
 import { writeSSEIfConnected } from "~/lib/http/sse"
-import { state } from "~/lib/state"
+import { state } from "@copilot-api/runtime/state"
 import { openSqliteDatabase } from "~/lib/storage/sqlite"
 import {
   closeUsageStore,

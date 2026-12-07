@@ -3,7 +3,7 @@ import type { SqliteDatabase } from "~/lib/storage/sqlite"
 import type {
   PersistedTokenUsageEvent,
   RequestTiming,
-} from "~/lib/types/token-usage"
+} from "@copilot-api/core/types/token-usage"
 import { readVideoUsageJob } from "~/lib/video-settlement/db"
 
 import { getUsageDb } from "./db"

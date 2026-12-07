@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, mock, test } from "bun:test"
-import { state } from "~/lib/state"
+import { state } from "@copilot-api/runtime/state"
 const originalFetch = globalThis.fetch
 const originalCopilotToken = state.copilotToken
 const originalCodexToken = state.codexAccessToken

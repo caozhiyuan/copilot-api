@@ -5,7 +5,7 @@ import { streamSSE } from "hono/streaming"
 import {
   isResponsesApiWebSearchEnabled as isConfiguredResponsesApiWebSearchEnabled,
   resolveMappedModelTargets,
-} from "~/lib/config"
+} from "@copilot-api/runtime/config"
 import { createHandlerLogger, debugJson, debugJsonTail } from "~/lib/logger"
 import { recordResponsesFirstToken } from "~/lib/http/first-token"
 import { findEndpointModel } from "~/lib/catalog/models"

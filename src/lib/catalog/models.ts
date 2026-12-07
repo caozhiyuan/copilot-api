@@ -1,6 +1,6 @@
-import type { Model } from "~/lib/types/models"
+import type { Model } from "@copilot-api/core/types/models"
 
-import { getRequestCopilotRuntime } from "~/lib/providers/github-copilot-provider"
+import { getRequestCopilotRuntime } from "@copilot-api/runtime/providers/github-copilot-provider"
 
 /**
  * Converts a Copilot upstream model ID to a client-friendly ID that Claude Code

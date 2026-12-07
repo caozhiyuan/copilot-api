@@ -3,7 +3,7 @@ import { createHash, randomUUID } from "node:crypto"
 import { networkInterfaces } from "node:os"
 
 import { getVSCodeDeviceId } from "~/lib/providers/deviceid"
-import { state } from "~/lib/state"
+import { state } from "@copilot-api/runtime/state"
 import { getVSCodeVersion } from "~/services/get-vscode-version"
 
 export const cacheVSCodeVersion = async () => {

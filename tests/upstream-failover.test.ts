@@ -12,7 +12,7 @@ import fs from "node:fs"
 import os from "node:os"
 import path from "node:path"
 
-import { invalidateCodexRuntime } from "~/lib/auth/token"
+import { invalidateCodexRuntime } from "@copilot-api/runtime/auth/token"
 import { createFallbackModel } from "~/lib/catalog/provider-model"
 import {
   getModelMappings,
@@ -24,17 +24,20 @@ import {
   resolveSecretValue,
   setModelMappings,
   type ResolvedProviderConfig,
-} from "~/lib/config"
-import { validateConfigContent } from "~/lib/config/config-editor"
-import { HTTPError, UpstreamHeadersTimeoutError } from "~/lib/http/http-error"
+} from "@copilot-api/runtime/config"
+import { validateConfigContent } from "@copilot-api/core/config-editor"
+import {
+  HTTPError,
+  UpstreamHeadersTimeoutError,
+} from "@copilot-api/runtime/http/http-error"
 import { resolveProviderConfig } from "~/lib/providers/provider-resolver"
 import {
   getCredentialSlotId,
   upstreamCooldownTracker,
   UpstreamCooldownTracker,
-} from "~/lib/providers/upstream-cooldown"
-import { state } from "~/lib/state"
-import { PATHS } from "~/lib/storage/paths"
+} from "@copilot-api/runtime/providers/upstream-cooldown"
+import { state } from "@copilot-api/runtime/state"
+import { PATHS } from "@copilot-api/runtime/storage/paths"
 import { closeUsageStore, getTokenUsageEventsPage } from "~/lib/token-usage"
 import type { ResponseStreamEvent } from "~/lib/types/responses"
 import { messagesApiFlowDependencies } from "~/routes/messages/api-flows"
@@ -1575,7 +1578,7 @@ describe("modelMappings cross-provider failover across HTTP routes", () => {
   })
 
   test("filters modelMappings candidates by API key allowedModels and quota before cooldown ordering", async () => {
-    const { state } = await import("~/lib/state")
+    const { state } = await import("@copilot-api/runtime/state")
     const originalModels = state.models
     writeTempConfig({
       auth: {

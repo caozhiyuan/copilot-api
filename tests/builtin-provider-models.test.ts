@@ -3,10 +3,10 @@ import { beforeAll, describe, expect, test } from "bun:test"
 import {
   builtinProviderModelRegistry,
   BuiltinProviderModelRegistry,
-} from "~/lib/catalog/builtin-provider-models"
-import { installModelsDevCatalog } from "~/lib/catalog/models-dev-cache"
+} from "@copilot-api/runtime/catalog/builtin-provider-models"
+import { installModelsDevCatalog } from "@copilot-api/runtime/catalog/models-dev-cache"
 
-import { modelsDevCatalogFixture } from "./fixtures/models-dev-catalog"
+import { modelsDevCatalogFixture } from "@copilot-api/runtime/testing/models-dev-catalog"
 
 beforeAll(() => {
   installModelsDevCatalog(modelsDevCatalogFixture)

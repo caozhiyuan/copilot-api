@@ -9,7 +9,7 @@ import type {
   AnthropicStreamEventData,
 } from "~/lib/types/anthropic"
 
-import { type ModelConfig } from "~/lib/config"
+import { type ModelConfig } from "@copilot-api/runtime/config"
 import { recordAnthropicFirstToken } from "~/lib/http/first-token"
 import { debugJson } from "~/lib/logger"
 import { writeSSEIfConnected } from "~/lib/http/sse"

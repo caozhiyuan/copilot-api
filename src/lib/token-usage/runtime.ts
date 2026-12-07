@@ -2,7 +2,7 @@ import consola from "consola"
 import path from "node:path"
 
 import { registerProcessCleanup } from "~/lib/process-cleanup"
-import { PATHS } from "~/lib/storage/paths"
+import { PATHS } from "@copilot-api/runtime/storage/paths"
 import { isSqliteRuntimeSupported } from "~/lib/storage/sqlite"
 
 import { setInlineUsageDbPath } from "./db"

@@ -1,8 +1,11 @@
 import consola from "consola"
 import { events } from "fetch-event-stream"
 
-import { COMPACT_REQUEST, type CompactType } from "~/lib/http/compact"
-import type { SubagentMarker } from "~/lib/http/subagent"
+import {
+  COMPACT_REQUEST,
+  type CompactType,
+} from "@copilot-api/runtime/http/compact"
+import type { SubagentMarker } from "@copilot-api/runtime/http/subagent"
 import type {
   ChatCompletionResponse,
   ChatCompletionsPayload,
@@ -13,9 +16,9 @@ import {
   copilotHeaders,
   prepareForCompact,
   prepareInteractionHeaders,
-} from "~/lib/providers/api-config"
-import { getUpstreamTransportConfig } from "~/lib/config"
-import { logCopilotRateLimits } from "~/lib/providers/copilot-rate-limit"
+} from "@copilot-api/runtime/providers/api-config"
+import { getUpstreamTransportConfig } from "@copilot-api/runtime/config"
+import { logCopilotRateLimits } from "@copilot-api/runtime/providers/copilot-rate-limit"
 import { HTTPError } from "~/lib/http/error"
 import { setPluginRequestActualModel } from "~/lib/http/request-context"
 import {

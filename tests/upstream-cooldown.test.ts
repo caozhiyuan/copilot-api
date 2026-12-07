@@ -4,8 +4,8 @@ import {
   HTTPError,
   UpstreamHeadersTimeoutError,
   UpstreamStreamInactivityTimeoutError,
-} from "~/lib/http/http-error"
-import { requestContext } from "~/lib/http/request-context-store"
+} from "@copilot-api/runtime/http/http-error"
+import { requestContext } from "@copilot-api/runtime/http/request-context-store"
 import {
   classifyUpstreamError,
   classifyUpstreamResponse,
@@ -13,7 +13,7 @@ import {
   parseRetryAfterMs,
   resolveActiveSessionId,
   UpstreamCooldownTracker,
-} from "~/lib/providers/upstream-cooldown"
+} from "@copilot-api/runtime/providers/upstream-cooldown"
 
 describe("getCredentialSlotId", () => {
   test("returns explicit id when provided and opaque hash otherwise", () => {

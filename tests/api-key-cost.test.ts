@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test"
-import { resolveUsdRate, toUsdCostNanos } from "~/lib/token-usage/currency"
+import { resolveUsdRate, toUsdCostNanos } from "@copilot-api/core/currency"
 import {
   getTokenUsagePricingCurrency,
   resolveTokenUsageCost,

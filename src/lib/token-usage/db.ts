@@ -5,7 +5,7 @@ import {
   persistApiKeyQuotaLedger,
 } from "~/lib/auth/api-key-quota-store"
 import { SqliteDbStore, type SqliteDatabase } from "~/lib/storage/sqlite"
-import type { TokenUsageFilter } from "~/lib/types/token-usage"
+import type { TokenUsageFilter } from "@copilot-api/core/types/token-usage"
 import { initializeVideoUsageJobs } from "~/lib/video-settlement/db"
 
 let inlineUsageDbPath: string | null = null

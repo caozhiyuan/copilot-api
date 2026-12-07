@@ -12,12 +12,12 @@ import {
   writeConfigToDisk,
   type AppConfig,
   type ProviderConfig,
-} from "~/lib/config/config-store"
-import { PATHS } from "~/lib/storage/paths"
+} from "@copilot-api/runtime/config/config-store"
+import { PATHS } from "@copilot-api/runtime/storage/paths"
 import {
   getProviderManagementConfig,
   saveProviderManagementConfig,
-} from "~/lib/config/provider-management"
+} from "@copilot-api/runtime/config/provider-management"
 
 type LegacyProviderConfig = ProviderConfig & { codexModels?: Array<string> }
 const originalConfigPath = PATHS.CONFIG_PATH

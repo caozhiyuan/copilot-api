@@ -6,8 +6,8 @@ import {
   logUser,
   setupCopilotToken,
   stopCopilotRefreshLoop,
-} from "~/lib/auth/token"
-import { state } from "~/lib/state"
+} from "@copilot-api/runtime/auth/token"
+import { state } from "@copilot-api/runtime/state"
 
 type TokenResponse = {
   token: string

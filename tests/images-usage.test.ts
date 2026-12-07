@@ -1,10 +1,10 @@
 import { afterEach, beforeEach, describe, expect, mock, test } from "bun:test"
 import consola from "consola"
 
-import type { ResolvedProviderConfig } from "~/lib/config"
+import type { ResolvedProviderConfig } from "@copilot-api/runtime/config"
 import { ImageJsonMetadataReader } from "~/lib/images/image-json-metadata"
 import { requestContext } from "~/lib/http/request-context"
-import { state } from "~/lib/state"
+import { state } from "@copilot-api/runtime/state"
 import {
   closeUsageStore,
   getTokenUsageDailySummary,

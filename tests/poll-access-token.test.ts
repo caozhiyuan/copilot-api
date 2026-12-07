@@ -1,12 +1,15 @@
 import { afterEach, beforeEach, expect, test } from "bun:test"
 import consola from "consola"
 
-import { getOauthAppConfig, getOauthUrls } from "~/lib/providers/api-config"
-import type { DeviceCodeResponse } from "~/lib/auth/github/get-device-code"
+import {
+  getOauthAppConfig,
+  getOauthUrls,
+} from "@copilot-api/runtime/providers/api-config"
+import type { DeviceCodeResponse } from "@copilot-api/runtime/auth/github/get-device-code"
 import {
   pollAccessToken,
   type PollAccessTokenDependencies,
-} from "~/lib/auth/github/poll-access-token"
+} from "@copilot-api/runtime/auth/github/poll-access-token"
 
 const originalFetch = globalThis.fetch
 const originalDebug = consola.debug

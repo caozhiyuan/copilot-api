@@ -1,10 +1,10 @@
 import type { Cost, CostTier, Limit, ModelCost } from "@opencode-ai/models"
 import type { Context } from "hono"
 
-import { builtinProviderModelRegistry } from "~/lib/catalog/builtin-provider-models"
-import { getRawProviderConfig } from "~/lib/config"
-import { getOpencodeModelContextWindow } from "~/lib/config/config-store"
-import { GITHUB_COPILOT_PROVIDER } from "~/lib/providers/github-copilot-provider"
+import { builtinProviderModelRegistry } from "@copilot-api/runtime/catalog/builtin-provider-models"
+import { getRawProviderConfig } from "@copilot-api/runtime/config"
+import { getOpencodeModelContextWindow } from "@copilot-api/runtime/config/config-store"
+import { GITHUB_COPILOT_PROVIDER } from "@copilot-api/runtime/providers/github-copilot-provider"
 import { stripInternalRequestHeaders } from "~/lib/http/internal-headers"
 import { resolveModelPdfSupport } from "~/lib/catalog/model-pdf-support"
 import { findEndpointModel } from "~/lib/catalog/models"
@@ -23,7 +23,7 @@ import {
   type ClientModel,
 } from "~/routes/models/model-discovery"
 import { getModelMetadata } from "~/routes/models/model-metadata"
-import { resolveUsdRate } from "~/lib/token-usage/currency"
+import { resolveUsdRate } from "@copilot-api/core/currency"
 
 const RESPONSES_PACKAGE = "@opencode/ai/providers/openai/responses"
 const IMAGES_PACKAGE = "@opencode/ai/providers/openai/images"

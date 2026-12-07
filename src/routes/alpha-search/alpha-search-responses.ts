@@ -6,7 +6,7 @@ import {
   resolveMappedModel,
   resolveProviderConfigForModel,
   type ResolvedProviderConfig,
-} from "~/lib/config"
+} from "@copilot-api/runtime/config"
 import { HTTPError } from "~/lib/http/error"
 import { debugJson, createHandlerLogger } from "~/lib/logger"
 import { findEndpointModel } from "~/lib/catalog/models"

@@ -55,7 +55,7 @@ import {
 import type {
   PersistedTokenUsageEvent,
   TokenUsagePeriod,
-} from "~/lib/types/token-usage"
+} from "@copilot-api/core/types/token-usage"
 import {
   clearVideoUsageJobPollRow,
   initializeVideoUsageJobs,

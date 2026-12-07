@@ -14,12 +14,12 @@ import type { AnthropicMessagesPayload } from "~/lib/types/anthropic"
 import {
   compactSummaryPromptStart,
   compactTextOnlyGuard,
-} from "~/lib/http/compact"
+} from "@copilot-api/runtime/http/compact"
 import { createFallbackModel } from "~/lib/catalog/provider-model"
 import { traceIdMiddleware } from "~/lib/http/trace"
 
-const actualStateModule = await import("~/lib/state")
-const actualConfigModule = await import("~/lib/config")
+const actualStateModule = await import("@copilot-api/runtime/state")
+const actualConfigModule = await import("@copilot-api/runtime/config")
 const actualModelsModule = await import("~/lib/catalog/models")
 const actualUtilsModule = await import("~/lib/utils")
 const { responsesUtilsDependencies } = await import("~/routes/responses/utils")
@@ -82,11 +82,11 @@ const handleWithChatCompletions = mock(
   ) => Promise.resolve(new Response("chat")),
 )
 
-await mock.module("~/lib/state", () => ({
+await mock.module("@copilot-api/runtime/state", () => ({
   ...actualStateModule,
   state,
 }))
-await mock.module("~/lib/config", () => ({
+await mock.module("@copilot-api/runtime/config", () => ({
   ...actualConfigModule,
   isMessagesApiEnabled: () => messagesApiEnabled,
   isResponsesApiWebSocketEnabled: () => responsesApiWebSocketEnabled,

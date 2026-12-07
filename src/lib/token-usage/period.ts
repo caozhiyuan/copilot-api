@@ -7,9 +7,9 @@ import type {
   TokenUsagePeriod,
   TokenUsageSummary,
   TokenUsageTotals,
-} from "~/lib/types/token-usage"
+} from "@copilot-api/core/types/token-usage"
 
-import { COST_NANOS_PER_UNIT } from "./currency"
+import { COST_NANOS_PER_UNIT } from "@copilot-api/core/currency"
 import { tokenUsageTable } from "./db"
 
 export interface UsageTimeRange extends TokenUsageFilter {

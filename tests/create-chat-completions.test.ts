@@ -2,7 +2,7 @@ import { afterEach, beforeEach, expect, mock, test } from "bun:test"
 
 import type { ChatCompletionsPayload } from "~/lib/types/chat-completions"
 
-import { state } from "~/lib/state"
+import { state } from "@copilot-api/runtime/state"
 import { createChatCompletions } from "~/services/copilot/create-chat-completions"
 
 const originalFetch = globalThis.fetch

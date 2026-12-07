@@ -14,11 +14,11 @@ import type {
 } from "~/lib/types/responses"
 
 import { isAntigravityUserAgent } from "~/lib/cli/antigravity"
-import { rememberUpstreamCredential } from "~/lib/providers/upstream-credential"
+import { rememberUpstreamCredential } from "@copilot-api/runtime/providers/upstream-credential"
 import {
   getUpstreamTransportConfig,
   isResponsesApiWebSocketEnabled as isConfiguredResponsesApiWebSocketEnabled,
-} from "~/lib/config"
+} from "@copilot-api/runtime/config"
 import { HTTPError } from "~/lib/http/error"
 import { getResponsesContinuationSession } from "~/lib/responses-continuation"
 import {
@@ -34,7 +34,7 @@ import {
   observeResponsesQuota,
   type UpstreamQuotaCredential,
 } from "~/lib/providers/upstream-quota-cooldown"
-import { state } from "~/lib/state"
+import { state } from "@copilot-api/runtime/state"
 import {
   createWebSocketUrl,
   type PooledWebSocketRequest,

@@ -4,7 +4,7 @@ import fs from "node:fs/promises"
 import os from "node:os"
 import path from "node:path"
 
-import { builtinProviderModelRegistry } from "~/lib/catalog/builtin-provider-models"
+import { builtinProviderModelRegistry } from "@copilot-api/runtime/catalog/builtin-provider-models"
 import { resolveTokenUsageCost } from "~/lib/token-usage/pricing"
 import {
   getModelsDevModelApi,
@@ -24,12 +24,12 @@ import {
   loadModelsDevProviderOptions,
   startModelsDevCache,
   stopModelsDevRefreshLoop,
-} from "~/lib/catalog/models-dev-cache"
+} from "@copilot-api/runtime/catalog/models-dev-cache"
 
 import {
   modelsDevCatalogFixture,
   modelsDevReleaseModelsFixture,
-} from "./fixtures/models-dev-catalog"
+} from "@copilot-api/runtime/testing/models-dev-catalog"
 
 let tempDir: string | undefined
 

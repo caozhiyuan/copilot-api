@@ -41,7 +41,7 @@ export const PROVIDER_COLORS: Record<QuickProviderName, string> = {
   openrouter: 'bg-violet-500',
 }
 
-// Renderer cannot import main-process config. Keep this in sync with src/lib/config/quick-providers.ts.
+// Renderer cannot import main-process config. Keep this in sync with packages/runtime/src/config/quick-providers.ts.
 export const QUICK_PROVIDER_DEFAULTS: Record<
   QuickProviderName,
   { baseUrl: string; editableType: boolean; type: ProviderType }

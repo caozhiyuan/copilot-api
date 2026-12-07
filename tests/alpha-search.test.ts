@@ -9,7 +9,7 @@ import {
 } from "bun:test"
 import { Hono } from "hono"
 
-import type { ResolvedProviderConfig } from "~/lib/config"
+import type { ResolvedProviderConfig } from "@copilot-api/runtime/config"
 import type { ResponsesPayload, ResponsesResult } from "~/lib/types/responses"
 import { supportsNativeDeepSeekAlphaSearch } from "~/services/providers/provider-proxy"
 import { traceIdMiddleware } from "~/lib/http/trace"
@@ -23,7 +23,7 @@ let googleProviderConfig: ResolvedProviderConfig | null = null
 let alphaSearchCodexPriorityEnabled = true
 let modelMappings: Record<string, string> = {}
 
-const { state } = await import("~/lib/state")
+const { state } = await import("@copilot-api/runtime/state")
 const { HTTPError } = await import("~/lib/http/error")
 const { closeUsageStore, getTokenUsageEventsPage } = await import(
   "~/lib/token-usage"

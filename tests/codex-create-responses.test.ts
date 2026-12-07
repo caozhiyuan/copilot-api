@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, test } from "bun:test"
 
 import { requestContext } from "~/lib/http/request-context"
-import { state } from "~/lib/state"
+import { state } from "@copilot-api/runtime/state"
 import { getModels } from "~/services/codex/get-models"
 import {
   buildCodexResponsesWebSocketPayload,

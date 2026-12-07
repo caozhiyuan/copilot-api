@@ -3,14 +3,14 @@ import consola from "consola"
 import {
   getCopilotAccounts,
   readCopilotAccountById,
-} from "~/lib/auth/copilot-accounts"
+} from "@copilot-api/runtime/auth/copilot-accounts"
 import {
   getOAuthRequestCacheKey,
   getRequestOAuthSessionAccount,
   resolveOAuthSessionAccount,
   unavailableOAuthSessionAccount,
 } from "~/lib/auth/oauth-session-account"
-import { HTTPError } from "~/lib/http/http-error"
+import { HTTPError } from "@copilot-api/runtime/http/http-error"
 import {
   getRequestUpstreamQuotaTarget,
   observeHttpQuota,
@@ -19,14 +19,14 @@ import {
 import {
   requestContext,
   type RequestContext,
-} from "~/lib/http/request-context-store"
-import { state, type State } from "~/lib/state"
+} from "@copilot-api/runtime/http/request-context-store"
+import { state, type State } from "@copilot-api/runtime/state"
 import {
   getRefreshDeadlineMs,
   logUser,
   setupCopilotToken,
   startCopilotRefreshLoop,
-} from "~/lib/auth/token"
+} from "@copilot-api/runtime/auth/token"
 import { getModels } from "~/services/copilot/get-models"
 import {
   cacheModels,

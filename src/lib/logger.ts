@@ -3,10 +3,10 @@ import fs from "node:fs"
 import path from "node:path"
 import util from "node:util"
 
-import { PATHS } from "./storage/paths"
+import { PATHS } from "@copilot-api/runtime/storage/paths"
 import { registerProcessCleanup } from "./process-cleanup"
 import { requestContext } from "./http/request-context"
-import { state } from "./state"
+import { state } from "@copilot-api/runtime/state"
 
 const LOG_RETENTION_DAYS = 7
 const LOG_RETENTION_MS = LOG_RETENTION_DAYS * 24 * 60 * 60 * 1000

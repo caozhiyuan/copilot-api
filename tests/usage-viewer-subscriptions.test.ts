@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test"
 import { readFile } from "node:fs/promises"
 import { runInNewContext } from "node:vm"
 import { Window } from "happy-dom"
-import type { SubscriptionUsage } from "~/lib/types/subscription-usage"
+import type { SubscriptionUsage } from "@copilot-api/core/types/subscription-usage"
 
 const html = await readFile(
   new URL("../pages/index.html", import.meta.url),

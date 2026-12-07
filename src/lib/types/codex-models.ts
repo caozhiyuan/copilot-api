@@ -1,6 +1,6 @@
-import type { CodexReasoningEffort } from "./config"
+import type { CodexReasoningEffort } from "@copilot-api/core/types/config"
 
-export type { CodexReasoningEffort } from "./config"
+export type { CodexReasoningEffort } from "@copilot-api/core/types/config"
 
 export interface CodexModelsResponse {
   models: Array<CodexModel>

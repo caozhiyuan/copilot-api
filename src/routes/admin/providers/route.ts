@@ -1,20 +1,20 @@
 import { Hono, type Context } from "hono"
 
-import { readSelectedGitHubToken } from "~/lib/auth/copilot-accounts"
-import { readGitHubTokenFromEnv } from "~/lib/auth/credential-store"
-import { loadProviderModelOptions } from "~/lib/catalog/provider-model-options"
-import { ConfigEditorError } from "~/lib/config/config-editor-errors"
-import { withConfigMutation } from "~/lib/config/config-mutation"
+import { readSelectedGitHubToken } from "@copilot-api/runtime/auth/copilot-accounts"
+import { readGitHubTokenFromEnv } from "@copilot-api/runtime/auth/credential-store"
+import { loadProviderModelOptions } from "@copilot-api/runtime/catalog/provider-model-options"
+import { ConfigEditorError } from "@copilot-api/core/config-editor-errors"
+import { withConfigMutation } from "@copilot-api/runtime/config/config-mutation"
 import { reloadServerConfig } from "~/services/config-reload"
 import {
   deleteProviderManagementConfig,
   getProviderManagementConfig,
   saveProviderManagementConfig,
   type ProviderManagementConfig,
-} from "~/lib/config/provider-management"
+} from "@copilot-api/runtime/config/provider-management"
 import { forwardError } from "~/lib/http/error"
-import { GITHUB_COPILOT_PROVIDER } from "~/lib/providers/github-copilot-provider"
-import { state } from "~/lib/state"
+import { GITHUB_COPILOT_PROVIDER } from "@copilot-api/runtime/providers/github-copilot-provider"
+import { state } from "@copilot-api/runtime/state"
 
 function isCopilotManagedExternally(): boolean {
   return state.githubTokenSource === "cli" || Boolean(readGitHubTokenFromEnv())

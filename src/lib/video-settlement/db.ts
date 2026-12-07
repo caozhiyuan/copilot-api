@@ -1,5 +1,5 @@
 import type { SqliteDatabase } from "~/lib/storage/sqlite"
-import type { VideoUsageJob } from "~/lib/types/token-usage"
+import type { VideoUsageJob } from "@copilot-api/core/types/token-usage"
 
 export const VIDEO_USAGE_POLL_INTERVAL_MS = 5000
 

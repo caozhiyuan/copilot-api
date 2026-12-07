@@ -1,4 +1,4 @@
-import type { UpstreamQuotaTarget } from "~/lib/http/request-context-store"
+import type { UpstreamQuotaTarget } from "@copilot-api/runtime/http/request-context-store"
 import type { SqliteDatabase } from "~/lib/storage/sqlite"
 
 export interface UpstreamQuotaCooldown {

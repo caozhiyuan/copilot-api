@@ -2,7 +2,7 @@
 
 import type { events } from "fetch-event-stream"
 
-import type { CopilotQuotaSnapshot } from "./copilot-rate-limit"
+import type { CopilotQuotaSnapshot } from "@copilot-api/core/types/copilot-rate-limit"
 
 export interface ResponsesPayload {
   model: string

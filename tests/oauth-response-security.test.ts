@@ -1,8 +1,8 @@
 import { afterEach, expect, test } from "bun:test"
 import consola from "consola"
 
-import { refreshCodexCredentials } from "~/lib/auth/oauth/codex"
-import { pollAccessToken } from "~/lib/auth/github/poll-access-token"
+import { refreshCodexCredentials } from "@copilot-api/runtime/auth/oauth/codex"
+import { pollAccessToken } from "@copilot-api/runtime/auth/github/poll-access-token"
 
 const originalDebug = consola.debug
 const originalFetch = globalThis.fetch

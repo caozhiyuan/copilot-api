@@ -8,9 +8,9 @@ import type {
   AnthropicResponse,
 } from "~/lib/types/anthropic"
 
-import { COMPACT_REQUEST } from "~/lib/http/compact"
+import { COMPACT_REQUEST } from "@copilot-api/runtime/http/compact"
 import { HTTPError } from "~/lib/http/error"
-import { state } from "~/lib/state"
+import { state } from "@copilot-api/runtime/state"
 import { requestContext } from "~/lib/http/request-context"
 import { isAsyncIterable } from "~/lib/utils"
 import { createMessages } from "~/services/copilot/create-messages"

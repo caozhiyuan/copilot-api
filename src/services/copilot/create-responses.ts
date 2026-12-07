@@ -1,7 +1,7 @@
 import consola from "consola"
 import { createHash } from "node:crypto"
 
-import type { SubagentMarker } from "~/lib/http/subagent"
+import type { SubagentMarker } from "@copilot-api/runtime/http/subagent"
 import type { ResponsesStreamChunk } from "~/lib/http/responses-stream-event"
 import type {
   CreateResponsesReturn,
@@ -19,20 +19,23 @@ import {
   copilotWebSocketHeaders,
   prepareForCompact,
   prepareInteractionHeaders,
-} from "~/lib/providers/api-config"
-import { COMPACT_REQUEST, type CompactType } from "~/lib/http/compact"
+} from "@copilot-api/runtime/providers/api-config"
+import {
+  COMPACT_REQUEST,
+  type CompactType,
+} from "@copilot-api/runtime/http/compact"
 import {
   getUpstreamTransportConfig,
   isOutputEncryptedContentDisabled,
-} from "~/lib/config"
+} from "@copilot-api/runtime/config"
 import {
   logCopilotQuotaSnapshots,
   logCopilotRateLimits,
-} from "~/lib/providers/copilot-rate-limit"
+} from "@copilot-api/runtime/providers/copilot-rate-limit"
 import { HTTPError } from "~/lib/http/error"
 import { getResponsesContinuationSession } from "~/lib/responses-continuation"
 import { setPluginRequestActualModel } from "~/lib/http/request-context"
-import { state } from "~/lib/state"
+import { state } from "@copilot-api/runtime/state"
 import {
   getCopilotQuotaCredential,
   observeCopilotHttpQuota,

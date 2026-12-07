@@ -7,13 +7,13 @@ import {
 import {
   copilotBaseUrl,
   getCopilotBaseUrlOverride,
-} from "~/lib/providers/api-config"
-import { logCopilotRateLimits } from "~/lib/providers/copilot-rate-limit"
-import { rememberCopilotCredential } from "~/lib/providers/upstream-credential"
+} from "@copilot-api/runtime/providers/api-config"
+import { logCopilotRateLimits } from "@copilot-api/runtime/providers/copilot-rate-limit"
+import { rememberCopilotCredential } from "@copilot-api/runtime/providers/upstream-credential"
 import { HTTPError } from "~/lib/http/error"
-import { assertGitHubCopilotEnabled } from "~/lib/providers/github-copilot-provider"
-import { DEFAULT_IMAGE_MODELS } from "~/lib/catalog/image-models"
-import { state, type State } from "~/lib/state"
+import { assertGitHubCopilotEnabled } from "@copilot-api/runtime/providers/github-copilot-provider"
+import { DEFAULT_IMAGE_MODELS } from "@copilot-api/core/image-models"
+import { state, type State } from "@copilot-api/runtime/state"
 import {
   observeCopilotHttpQuota,
   resolveCopilotRequestRuntime,

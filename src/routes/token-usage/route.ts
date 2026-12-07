@@ -1,6 +1,6 @@
 import { getIsolatedApiKeyId } from "~/lib/auth/request-auth"
 import { Hono, type Context } from "hono"
-import type { TokenUsageQuery } from "~/lib/types/token-usage"
+import type { TokenUsageQuery } from "@copilot-api/core/types/token-usage"
 
 import {
   getTokenUsageDailySummary,

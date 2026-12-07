@@ -3,8 +3,11 @@ import fs from "node:fs"
 import os from "node:os"
 import path from "node:path"
 
-import { invalidateConfigCache, reloadConfig } from "~/lib/config"
-import { PATHS } from "~/lib/storage/paths"
+import {
+  invalidateConfigCache,
+  reloadConfig,
+} from "@copilot-api/runtime/config"
+import { PATHS } from "@copilot-api/runtime/storage/paths"
 import { createServer } from "~/server"
 
 const originalConfigPath = PATHS.CONFIG_PATH

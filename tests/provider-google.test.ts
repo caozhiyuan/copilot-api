@@ -8,19 +8,19 @@ import {
   test,
 } from "bun:test"
 import { Hono } from "hono"
-import { modelsDevCatalogFixture } from "./fixtures/models-dev-catalog"
+import { modelsDevCatalogFixture } from "@copilot-api/runtime/testing/models-dev-catalog"
 
 import {
   resolveProviderAuthType,
   resolveProviderConfigForModel,
   type ResolvedProviderConfig,
-} from "~/lib/config"
+} from "@copilot-api/runtime/config"
 import { forwardError } from "~/lib/http/error"
 import {
   getModelsDevProviderOptions,
   installModelsDevCatalog,
-} from "~/lib/catalog/models-dev-cache"
-import { QUICK_PROVIDER_CONFIGS } from "~/lib/config/quick-providers"
+} from "@copilot-api/runtime/catalog/models-dev-cache"
+import { QUICK_PROVIDER_CONFIGS } from "@copilot-api/runtime/config/quick-providers"
 import { requestContext } from "~/lib/http/request-context"
 import * as tokenUsage from "~/lib/token-usage"
 import type {

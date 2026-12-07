@@ -3,8 +3,11 @@ import fs from "node:fs"
 import os from "node:os"
 import path from "node:path"
 
-import { invalidateConfigCache, mergeConfigWithDefaults } from "~/lib/config"
-import { PATHS, reconfigurePaths } from "~/lib/storage/paths"
+import {
+  invalidateConfigCache,
+  mergeConfigWithDefaults,
+} from "@copilot-api/runtime/config"
+import { PATHS, reconfigurePaths } from "@copilot-api/runtime/storage/paths"
 
 interface StoredConfig {
   responsesTransport?: Record<string, number>

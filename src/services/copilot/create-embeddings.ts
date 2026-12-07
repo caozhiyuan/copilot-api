@@ -1,5 +1,8 @@
 import { setPluginRequestActualModel } from "~/lib/http/request-context"
-import { copilotHeaders, copilotBaseUrl } from "~/lib/providers/api-config"
+import {
+  copilotHeaders,
+  copilotBaseUrl,
+} from "@copilot-api/runtime/providers/api-config"
 import { HTTPError } from "~/lib/http/error"
 import {
   observeCopilotHttpQuota,

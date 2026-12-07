@@ -6,7 +6,7 @@ import {
   forwardError,
 } from "~/lib/http/error"
 import { writeSSEIfConnected } from "~/lib/http/sse"
-import { state } from "~/lib/state"
+import { state } from "@copilot-api/runtime/state"
 const originalFetch = globalThis.fetch
 const originalCopilotToken = state.copilotToken
 const originalCodexToken = state.codexAccessToken

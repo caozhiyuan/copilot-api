@@ -3,7 +3,7 @@ import consola from "consola"
 import {
   getTokenUsageRetentionDays,
   resolveTokenUsageRetentionDays,
-} from "~/lib/config/config-store"
+} from "@copilot-api/runtime/config/config-store"
 
 import {
   getUsageWorker,

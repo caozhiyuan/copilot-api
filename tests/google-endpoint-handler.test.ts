@@ -6,7 +6,7 @@ import { mkdtempSync } from "node:fs"
 import { tmpdir } from "node:os"
 import path from "node:path"
 
-import type { ResolvedProviderConfig } from "~/lib/config"
+import type { ResolvedProviderConfig } from "@copilot-api/runtime/config"
 import type { RequestContext } from "~/lib/http/request-context"
 import type { ChatCompletionChunk } from "~/lib/types/chat-completions"
 import type {
@@ -29,7 +29,7 @@ process.env.COPILOT_API_HOME = mkdtempSync(
 process.env.COPILOT_API_SQLITE_DB_PATH = ":memory:"
 
 const { createServer } = await import("~/server")
-const { state } = await import("~/lib/state")
+const { state } = await import("@copilot-api/runtime/state")
 const { requestContext } = await import("~/lib/http/request-context")
 const { GatewayPlugins } = await import("~/lib/plugins/gateway-plugins")
 const { messagesApiFlowDependencies } = await import(
@@ -1059,7 +1059,7 @@ describe("Google Gemini /v1beta/models integration via Messages API", () => {
       invalidateConfigCache,
       readEditableConfigFromDisk,
       writeConfigToDisk,
-    } = await import("~/lib/config")
+    } = await import("@copilot-api/runtime/config")
     const previousConfig = readEditableConfigFromDisk()
     state.models = {
       object: "list",

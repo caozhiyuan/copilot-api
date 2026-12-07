@@ -14,8 +14,8 @@ import {
   isContextManagementEnabledForResponses,
   isGpt56OrAbove,
   mergeConfigWithDefaults,
-} from "~/lib/config"
-import { PATHS, reconfigurePaths } from "~/lib/storage/paths"
+} from "@copilot-api/runtime/config"
+import { PATHS, reconfigurePaths } from "@copilot-api/runtime/storage/paths"
 
 interface ConfigFileShape {
   alphaSearchCodexPriority?: boolean

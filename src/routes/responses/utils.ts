@@ -11,7 +11,10 @@ import type {
   ResponsesTransport,
 } from "~/lib/types/responses"
 
-import { COMPACT_REQUEST, type CompactType } from "~/lib/http/compact"
+import {
+  COMPACT_REQUEST,
+  type CompactType,
+} from "@copilot-api/runtime/http/compact"
 import {
   getModelResponsesApiCompactThreshold as getConfiguredModelResponsesApiCompactThreshold,
   isContextManagementEnabledForMessages as isConfiguredContextManagementEnabledForMessages,
@@ -19,7 +22,7 @@ import {
   isGpt56OrAbove,
   isResponsesApiWebSocketEnabled as isConfiguredResponsesApiWebSocketEnabled,
   supportsAllTurnsReasoningContext,
-} from "~/lib/config"
+} from "@copilot-api/runtime/config"
 import {
   resolveSupportedReasoningEffort,
   type ResponsesReasoningEffort,

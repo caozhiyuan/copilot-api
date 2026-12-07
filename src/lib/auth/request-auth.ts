@@ -1,11 +1,11 @@
 import type { Context, MiddlewareHandler } from "hono"
 
-import { getConfig } from "../config"
+import { getConfig } from "@copilot-api/runtime/config"
 import {
   isApiKeyActive,
   normalizeApiKeyRecords,
   normalizeApiKeys,
-} from "../config/api-key-config"
+} from "@copilot-api/runtime/config/api-key-config"
 import { requestContext } from "../http/request-context"
 
 export { normalizeApiKeys }

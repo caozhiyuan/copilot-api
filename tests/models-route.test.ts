@@ -12,13 +12,16 @@ import fs from "node:fs"
 import os from "node:os"
 import path from "node:path"
 
-import type { ResolvedProviderConfig } from "~/lib/config"
+import type { ResolvedProviderConfig } from "@copilot-api/runtime/config"
 import { fromClaudeDiscoveryModelId } from "~/lib/catalog/claude-models"
 import { CODEX_MODEL_CATALOG_MAX_BYTES } from "~/lib/catalog/codex-model-catalog"
-import { installModelsDevCatalog } from "~/lib/catalog/models-dev-cache"
-import { PATHS } from "~/lib/storage/paths"
-import { defaultConfig, invalidateConfigCache } from "~/lib/config/config-store"
-import type { ModelsResponse } from "~/lib/types/models"
+import { installModelsDevCatalog } from "@copilot-api/runtime/catalog/models-dev-cache"
+import { PATHS } from "@copilot-api/runtime/storage/paths"
+import {
+  defaultConfig,
+  invalidateConfigCache,
+} from "@copilot-api/runtime/config/config-store"
+import type { ModelsResponse } from "@copilot-api/core/types/models"
 import type { CodexModelsResponse } from "~/lib/types/codex-models"
 import {
   isOpencodeUserAgent,
@@ -30,10 +33,10 @@ import {
   modelsDevReleaseModelsFixture,
   modelsDevCatalogFixture,
   modelsDevProviderCatalogFixture,
-} from "./fixtures/models-dev-catalog"
+} from "@copilot-api/runtime/testing/models-dev-catalog"
 
-const actualConfigModule = await import("~/lib/config")
-const actualTokenModule = await import("~/lib/auth/token")
+const actualConfigModule = await import("@copilot-api/runtime/config")
+const actualTokenModule = await import("@copilot-api/runtime/auth/token")
 
 let enabledProviders: Array<string> = []
 let providerConfigs: Record<
@@ -74,7 +77,7 @@ function enableCodexCatalog() {
   state.codexAccountId = "account-123"
 }
 
-await mock.module("~/lib/config", () => ({
+await mock.module("@copilot-api/runtime/config", () => ({
   ...actualConfigModule,
   getProviderConfig: (provider: string) => providerConfigs[provider] ?? null,
   getRawProviderConfig: (provider: string) => providerConfigs[provider] ?? null,
@@ -82,7 +85,7 @@ await mock.module("~/lib/config", () => ({
   listEnabledProviders: () => enabledProviders,
 }))
 
-await mock.module("~/lib/auth/token", () => ({
+await mock.module("@copilot-api/runtime/auth/token", () => ({
   ...actualTokenModule,
   setupCodexToken: () => {
     if (codexSetupError) return Promise.reject(codexSetupError)
@@ -90,7 +93,7 @@ await mock.module("~/lib/auth/token", () => ({
   },
 }))
 
-const { state } = await import("~/lib/state")
+const { state } = await import("@copilot-api/runtime/state")
 const { googleRoutes } = await import("~/routes/google/route")
 const { modelRoutes } = await import("~/routes/models/route")
 const { providerModelRoutes } = await import("~/routes/provider/models/route")

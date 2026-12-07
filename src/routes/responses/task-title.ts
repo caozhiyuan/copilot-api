@@ -1,4 +1,4 @@
-import { getSmallModelForProvider } from "~/lib/config"
+import { getSmallModelForProvider } from "@copilot-api/runtime/config"
 import type {
   ResponseInputMessage,
   ResponsesPayload,

@@ -7,13 +7,13 @@ import type {
   GatewayPluginApi,
   GatewayPluginEvents,
   GatewayPluginSetup,
-} from "../types/gateway-plugins"
+} from "@copilot-api/core/types/gateway-plugins"
 export type {
   GatewayPluginApi,
   GatewayPluginEvents,
   GatewayPluginSetup,
   PluginRequest,
-} from "../types/gateway-plugins"
+} from "@copilot-api/core/types/gateway-plugins"
 
 const MAX_PENDING_EVENTS = 1024
 

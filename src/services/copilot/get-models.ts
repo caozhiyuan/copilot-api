@@ -3,11 +3,11 @@ import consola from "consola"
 import {
   copilotBaseUrl,
   copilotModelsHeaders,
-} from "~/lib/providers/api-config"
+} from "@copilot-api/runtime/providers/api-config"
 
 import { HTTPError } from "~/lib/http/error"
-import { state, type State } from "~/lib/state"
-import type { ModelsResponse } from "~/lib/types/models"
+import { state, type State } from "@copilot-api/runtime/state"
+import type { ModelsResponse } from "@copilot-api/core/types/models"
 
 export const getModels = async (
   runtime: State = state,

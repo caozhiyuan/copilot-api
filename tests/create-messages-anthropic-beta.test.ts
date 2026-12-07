@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, mock, test } from "bun:test"
 
 import type { AnthropicMessagesPayload } from "~/lib/types/anthropic"
 
-import { state } from "~/lib/state"
+import { state } from "@copilot-api/runtime/state"
 import {
   buildAnthropicBetaHeader,
   createMessages,

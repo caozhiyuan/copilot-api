@@ -1,7 +1,7 @@
 import consola from "consola"
 import { Hono } from "hono"
 
-import { getCopilotUsage } from "~/lib/auth/github/get-copilot-usage"
+import { getCopilotUsage } from "@copilot-api/runtime/auth/github/get-copilot-usage"
 import { getSubscriptionUsage } from "~/services/subscription-usage"
 
 export const usageRoute = new Hono()

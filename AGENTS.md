@@ -17,7 +17,7 @@ Run from the repository root unless noted:
 - `bun run typecheck` / `bun run lint`: gateway TypeScript / ESLint checks.
 - `bun run typecheck:all` / `bun run lint:all`: gateway and desktop checks.
 - Run a specific test file with `bun test --isolate tests/provider-resolver.test.ts`. Use an explicit path for tests that read changed files at runtime or launch them as subprocesses.
-- Run tests affected by uncommitted changes with `bun run test:changed`. Changes in `packages/runtime/` run the full suite because Bun's changed-test selection can miss imports through the workspace package.
+- Run tests affected by uncommitted changes with `bun run test:changed`. Changes in `packages/` run the full suite because Bun's changed-test selection can miss imports through workspace packages.
 - Run the full gateway, desktop, and plugin test suite with `bun run test:full`.
 - `bun run --cwd desktop test`: desktop tests; `bun run --cwd desktop build`: Electron app build.
 
@@ -42,7 +42,7 @@ When adding new features or modifying existing ones, make only the changes neces
 
 ## Security
 
-Never commit tokens, local credentials, or generated secrets; carefully check auth, proxy, TLS, and token refresh changes, especially in `src/lib/`, `src/auth.ts`, and `src/lib/auth/github/`.
+Never commit tokens, local credentials, or generated secrets; carefully check auth, proxy, TLS, and token refresh changes, especially in `src/lib/`, `src/auth.ts`, and `packages/runtime/src/auth/github/`.
 
 ## Commits and Pull Requests
 

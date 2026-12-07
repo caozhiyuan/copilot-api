@@ -6,9 +6,9 @@ import {
   readSelectedGitHubToken,
   removeCopilotAccount,
   saveCopilotAccount,
-} from "~/lib/auth/copilot-accounts"
-import { readGitHubTokenFromEnv } from "~/lib/auth/credential-store"
-import { readProviderOAuthRevision } from "~/lib/auth/provider-oauth-revision"
+} from "@copilot-api/runtime/auth/copilot-accounts"
+import { readGitHubTokenFromEnv } from "@copilot-api/runtime/auth/credential-store"
+import { readProviderOAuthRevision } from "@copilot-api/runtime/auth/provider-oauth-revision"
 import {
   defaultOAuthLoginSessionManager,
   OAuthLoginSessionError,
@@ -18,23 +18,23 @@ import {
   getCodexAccounts,
   removeCodexAccount,
   selectCodexAccount,
-} from "~/lib/auth/token"
+} from "@copilot-api/runtime/auth/token"
 import {
   getXaiAccounts,
   removeXaiAccount,
   selectXaiAccount,
-} from "~/lib/auth/xai-token"
-import { loadModelsDevProviderOptions } from "~/lib/catalog/models-dev-cache"
-import { listEnabledProviders } from "~/lib/config"
-import { withConfigMutation } from "~/lib/config/config-mutation"
+} from "@copilot-api/runtime/auth/xai-token"
+import { loadModelsDevProviderOptions } from "@copilot-api/runtime/catalog/models-dev-cache"
+import { listEnabledProviders } from "@copilot-api/runtime/config"
+import { withConfigMutation } from "@copilot-api/runtime/config/config-mutation"
 import { reloadServerConfig } from "~/services/config-reload"
 import {
   configureProviderAuth,
   type ProviderAuthInput,
-} from "~/lib/config/provider-auth"
-import { HTTPError } from "~/lib/http/http-error"
-import { isGitHubCopilotEnabled } from "~/lib/providers/github-copilot-provider"
-import { state } from "~/lib/state"
+} from "@copilot-api/runtime/config/provider-auth"
+import { HTTPError } from "@copilot-api/runtime/http/http-error"
+import { isGitHubCopilotEnabled } from "@copilot-api/runtime/providers/github-copilot-provider"
+import { state } from "@copilot-api/runtime/state"
 
 const OAUTH_PROVIDERS = new Set<OAuthLoginProvider>(["copilot", "codex", "xai"])
 

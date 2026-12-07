@@ -1,9 +1,12 @@
 import consola from "consola"
 
 import { syncApiKeyRateLimitKeys } from "~/lib/auth/api-key-rate-limit"
-import { normalizeApiKeyRecords } from "~/lib/config/api-key-config"
-import { withConfigMutation } from "~/lib/config/config-mutation"
-import { getConfig, reloadConfig } from "~/lib/config/config-store"
+import { normalizeApiKeyRecords } from "@copilot-api/runtime/config/api-key-config"
+import { withConfigMutation } from "@copilot-api/runtime/config/config-mutation"
+import {
+  getConfig,
+  reloadConfig,
+} from "@copilot-api/runtime/config/config-store"
 import {
   applyCopilotRuntime,
   prepareCopilotRuntime,
@@ -13,18 +16,18 @@ import {
   readCopilotAccount,
   readSelectedGitHubToken,
   selectCopilotAccount,
-} from "~/lib/auth/copilot-accounts"
+} from "@copilot-api/runtime/auth/copilot-accounts"
 import {
   GITHUB_TOKEN_ENV,
   readGitHubTokenFromEnv,
-} from "~/lib/auth/credential-store"
-import { isGitHubCopilotEnabled } from "~/lib/providers/github-copilot-provider"
-import { upstreamCooldownTracker } from "~/lib/providers/upstream-cooldown"
-import { state } from "~/lib/state"
+} from "@copilot-api/runtime/auth/credential-store"
+import { isGitHubCopilotEnabled } from "@copilot-api/runtime/providers/github-copilot-provider"
+import { upstreamCooldownTracker } from "@copilot-api/runtime/providers/upstream-cooldown"
+import { state } from "@copilot-api/runtime/state"
 import {
   invalidateCodexRuntime,
   stopCopilotRefreshLoop,
-} from "~/lib/auth/token"
+} from "@copilot-api/runtime/auth/token"
 import { stopModelsRefreshLoop } from "~/services/copilot/models-cache"
 
 let pendingReload: Promise<void> = Promise.resolve()

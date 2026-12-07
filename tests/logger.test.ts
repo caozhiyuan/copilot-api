@@ -10,7 +10,7 @@ import {
   debugJsonTail,
   shutdownLoggerRuntime,
 } from "~/lib/logger"
-import { state } from "~/lib/state"
+import { state } from "@copilot-api/runtime/state"
 
 const LOG_DIR_ENV = "COPILOT_API_LOG_DIR"
 const originalLogDir = process.env[LOG_DIR_ENV]

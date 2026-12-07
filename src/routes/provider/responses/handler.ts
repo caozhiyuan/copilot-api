@@ -7,7 +7,7 @@ import {
   type ModelConfig,
   type ProviderType,
   resolveProviderConfigForModel,
-} from "~/lib/config"
+} from "@copilot-api/runtime/config"
 import { HTTPError } from "~/lib/http/error"
 import { recordResponsesFirstToken } from "~/lib/http/first-token"
 import { createHandlerLogger, debugJson } from "~/lib/logger"

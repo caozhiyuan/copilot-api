@@ -1,10 +1,10 @@
 import {
   getProviderModelConfig,
   resolveProviderModelsDevId,
-} from "~/lib/catalog/provider-model-catalog"
+} from "@copilot-api/runtime/catalog/provider-model-catalog"
 import { findEndpointModel } from "~/lib/catalog/models"
-import { getModelsDevModelMaxOutputTokens } from "~/lib/catalog/models-dev-cache"
-import { getRawProviderConfig } from "~/lib/config/provider-config"
+import { getModelsDevModelMaxOutputTokens } from "@copilot-api/runtime/catalog/models-dev-cache"
+import { getRawProviderConfig } from "@copilot-api/runtime/config/provider-config"
 import { parseProviderModelAlias } from "~/lib/catalog/provider-model"
 import type {
   AnthropicAssistantContentBlock,

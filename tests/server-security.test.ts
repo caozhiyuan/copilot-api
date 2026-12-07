@@ -1,7 +1,7 @@
 import { describe, expect, spyOn, test } from "bun:test"
 import fsPromises from "node:fs/promises"
 
-import * as config from "~/lib/config"
+import * as config from "@copilot-api/runtime/config"
 
 import {
   DEFAULT_SERVER_HOST,
@@ -11,7 +11,7 @@ import {
   resolveClientHostname,
   resolveClientHostnameOrDefault,
   resolveServerBinding,
-} from "~/lib/http/server-host"
+} from "@copilot-api/runtime/http/server-host"
 import { createServer } from "~/server"
 import * as subscriptions from "~/services/subscription-usage"
 

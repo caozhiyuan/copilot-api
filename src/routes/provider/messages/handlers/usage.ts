@@ -1,6 +1,6 @@
 import type { AnthropicMessagesPayload } from "~/lib/types/anthropic"
 
-import { type ModelConfig } from "~/lib/config"
+import { type ModelConfig } from "@copilot-api/runtime/config"
 
 import {
   createProviderTokenUsageRecorder,

@@ -1,7 +1,7 @@
 import { defineCommand } from "citty"
 
-import { withConfigMutation } from "./lib/config/config-mutation"
-import { saveProviderManagementConfig } from "./lib/config/provider-management"
+import { withConfigMutation } from "@copilot-api/runtime/config/config-mutation"
+import { saveProviderManagementConfig } from "@copilot-api/runtime/config/provider-management"
 
 function providerStateCommand(enabled: boolean) {
   return defineCommand({

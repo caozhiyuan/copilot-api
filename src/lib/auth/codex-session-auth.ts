@@ -2,17 +2,17 @@ import {
   readCodexCredentialStore,
   readCodexCredentials,
   withCredentialFileLock,
-} from "~/lib/auth/credential-store"
+} from "@copilot-api/runtime/auth/credential-store"
 import {
   isCodexCredentialsExpired,
   type CodexCredentials,
-} from "~/lib/auth/oauth/codex"
-import { refreshCodexCredentialsOnce } from "~/lib/auth/token"
+} from "@copilot-api/runtime/auth/oauth/codex"
+import { refreshCodexCredentialsOnce } from "@copilot-api/runtime/auth/token"
 import {
   requestContext,
   type RequestContext,
-} from "~/lib/http/request-context-store"
-import { PATHS } from "~/lib/storage/paths"
+} from "@copilot-api/runtime/http/request-context-store"
+import { PATHS } from "@copilot-api/runtime/storage/paths"
 
 import {
   getOAuthRequestCacheKey,

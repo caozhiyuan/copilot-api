@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, test } from "bun:test"
 
 import type { ResponsesPayload } from "~/lib/types/responses"
 
-import { state } from "~/lib/state"
+import { state } from "@copilot-api/runtime/state"
 import {
   buildCodexResponsesHeaders,
   buildCodexResponsesWebSocketHeaders,

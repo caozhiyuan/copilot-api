@@ -10,19 +10,19 @@ import {
   isReservedProviderName,
   resolveProviderConfigForModel,
   type ResolvedProviderConfig,
-} from "~/lib/config"
-import { HTTPError } from "~/lib/http/http-error"
+} from "@copilot-api/runtime/config"
+import { HTTPError } from "@copilot-api/runtime/http/http-error"
 import {
   getApiKeyModelAccessError,
   requestContext,
 } from "~/lib/http/request-context"
-import type { UpstreamQuotaTarget } from "~/lib/http/request-context-store"
+import type { UpstreamQuotaTarget } from "@copilot-api/runtime/http/request-context-store"
 import {
   decodedResponsesEvent,
   readResponsesStreamEvent,
   type ResponsesStreamChunk,
 } from "~/lib/http/responses-stream-event"
-import { GITHUB_COPILOT_PROVIDER } from "~/lib/providers/github-copilot-provider"
+import { GITHUB_COPILOT_PROVIDER } from "@copilot-api/runtime/providers/github-copilot-provider"
 import { getCopilotSessionAccount } from "~/services/copilot/runtime"
 import {
   classifyUpstreamError,
@@ -34,7 +34,7 @@ import {
   upstreamClientKeyAffinity,
   type FailoverCandidate,
   type UpstreamCooldownTracker,
-} from "~/lib/providers/upstream-cooldown"
+} from "@copilot-api/runtime/providers/upstream-cooldown"
 import {
   attachResponseQuotaCredential,
   getRequestUpstreamQuotaTarget,
@@ -44,8 +44,8 @@ import {
   readQuotaCooldowns,
   setRequestUpstreamQuotaTarget,
 } from "~/lib/providers/upstream-quota-cooldown"
-import { state } from "~/lib/state"
-import type { ProviderApiKeyStrategy } from "~/lib/types/config"
+import { state } from "@copilot-api/runtime/state"
+import type { ProviderApiKeyStrategy } from "@copilot-api/core/types/config"
 import type {
   ResponseErrorEvent,
   ResponseStreamEvent,

@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, expect, mock, test } from "bun:test"
 
-import { state } from "~/lib/state"
+import { state } from "@copilot-api/runtime/state"
 import { sleep } from "~/lib/utils"
 import {
   cacheModels,

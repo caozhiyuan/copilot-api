@@ -3,17 +3,20 @@ import fs from "node:fs"
 import os from "node:os"
 import path from "node:path"
 
-import * as credentialStore from "~/lib/auth/credential-store"
-import { invalidateCodexRuntime, stopCodexRefreshLoop } from "~/lib/auth/token"
+import * as credentialStore from "@copilot-api/runtime/auth/credential-store"
+import {
+  invalidateCodexRuntime,
+  stopCodexRefreshLoop,
+} from "@copilot-api/runtime/auth/token"
 import { reloadServerConfig } from "~/services/config-reload"
 import {
   invalidateConfigCache,
   reloadConfig,
   writeConfigToDisk,
-} from "~/lib/config/config-store"
+} from "@copilot-api/runtime/config/config-store"
 import { resolveProviderConfig } from "~/lib/providers/provider-resolver"
-import { state } from "~/lib/state"
-import { PATHS, reconfigurePaths } from "~/lib/storage/paths"
+import { state } from "@copilot-api/runtime/state"
+import { PATHS, reconfigurePaths } from "@copilot-api/runtime/storage/paths"
 import { buildCodexRequestHeaders } from "~/services/codex/create-responses"
 
 const originalPaths = { ...PATHS }

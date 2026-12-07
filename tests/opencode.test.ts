@@ -3,7 +3,7 @@ import fs from "node:fs"
 import os from "node:os"
 import path from "node:path"
 
-import { resolveOpencodeVersionFromNpmRoot } from "~/lib/providers/opencode"
+import { resolveOpencodeVersionFromNpmRoot } from "@copilot-api/runtime/providers/opencode"
 
 const tempDirs: Array<string> = []
 

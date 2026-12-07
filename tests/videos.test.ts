@@ -8,17 +8,17 @@ import path from "node:path"
 import {
   invalidateConfigCache,
   type ResolvedProviderConfig,
-} from "~/lib/config"
-import { PATHS } from "~/lib/storage/paths"
+} from "@copilot-api/runtime/config"
+import { PATHS } from "@copilot-api/runtime/storage/paths"
 import { requestContext } from "~/lib/http/request-context"
-import { getCredentialSlotId } from "~/lib/providers/upstream-cooldown"
+import { getCredentialSlotId } from "@copilot-api/runtime/providers/upstream-cooldown"
 import {
   getProviderUpstreamCredential,
   selectProviderConfigByUpstreamCredential,
-} from "~/lib/providers/upstream-credential"
+} from "@copilot-api/runtime/providers/upstream-credential"
 import { observeHttpQuota } from "~/lib/providers/upstream-quota-cooldown"
 import { openSqliteDatabase } from "~/lib/storage/sqlite"
-import { state } from "~/lib/state"
+import { state } from "@copilot-api/runtime/state"
 import {
   closeUsageStore,
   getTokenUsageDailySummary,

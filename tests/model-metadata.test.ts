@@ -1,11 +1,11 @@
 import { beforeEach, expect, test } from "bun:test"
 
-import { installModelsDevCatalog } from "~/lib/catalog/models-dev-cache"
+import { installModelsDevCatalog } from "@copilot-api/runtime/catalog/models-dev-cache"
 import { createFallbackModel } from "~/lib/catalog/provider-model"
 import { normalizeCopilotModel } from "~/routes/models/model-discovery"
 import { getModelMetadata } from "~/routes/models/model-metadata"
 
-import { modelsDevProviderCatalogFixture } from "./fixtures/models-dev-catalog"
+import { modelsDevProviderCatalogFixture } from "@copilot-api/runtime/testing/models-dev-catalog"
 
 beforeEach(() => installModelsDevCatalog(modelsDevProviderCatalogFixture))
 
