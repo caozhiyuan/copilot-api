@@ -20,17 +20,15 @@ import {
 import { reloadServerConfig } from "~/services/config-reload"
 import { forwardError } from "~/lib/http/error"
 import type {
+  ServerKeysConfig,
+  ServerKeysConfigUpdate,
+} from "@copilot-api/core/types/admin"
+import type {
   ApiKeyQuotaUsage,
   GatewayApiKeyConfig,
 } from "@copilot-api/core/types/api-key"
 
-interface ServerKeysConfig {
-  apiKeys: Array<string>
-  adminApiKey: string
-  isolateApiKeyUsage?: boolean
-}
-
-const serverKeysUpdateSchema = z
+const serverKeysUpdateSchema: z.ZodType<ServerKeysConfigUpdate> = z
   .object({
     apiKeys: z.array(z.string()).optional(),
     adminApiKey: z.string().nullable().optional(),

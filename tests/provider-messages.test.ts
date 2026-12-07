@@ -33,13 +33,11 @@ await mock.module("@copilot-api/runtime/config", () => ({
   getProviderConfig: () => providerConfig,
 }))
 
-const { providerMessageRoutes } = await import(
-  "~/routes/provider/messages/route"
-)
+const { providerMessageRoutes } =
+  await import("~/routes/provider/messages/route")
 
-const { providerMessagesHandlerDependencies } = await import(
-  "~/routes/provider/messages/handler"
-)
+const { providerMessagesHandlerDependencies } =
+  await import("~/routes/provider/messages/handler")
 
 const originalFetch = globalThis.fetch
 const fetchMock = mock((_input: string | URL | Request, _init?: RequestInit) =>
@@ -988,7 +986,7 @@ describe("provider Messages per-model type override auth", () => {
             (event as { content_block?: { type?: string } }).content_block
               ?.type,
         )
-      expect(blockTypes).toEqual(expectedBlocks)
+      expect(blockTypes).toEqual([...expectedBlocks])
       expect(events.at(-1)).toEqual({ type: "message_stop" })
     },
   )

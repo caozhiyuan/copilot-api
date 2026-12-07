@@ -31,9 +31,7 @@ export interface PooledWebSocketRequest<TPayload> {
 // "continue": not a terminal chunk. "reuse": terminal, the socket may return to
 // the pool. "discard": terminal, the socket must be closed instead of pooled.
 export type PooledWebSocketTerminalDisposition =
-  | "continue"
-  | "discard"
-  | "reuse"
+  "continue" | "discard" | "reuse"
 
 export interface PooledWebSocketStreamOptions<TChunk> {
   createChunk: (data: string) => TChunk
@@ -836,17 +834,17 @@ const isTextReadable = (
 ): value is { text: () => Promise<string> } =>
   Boolean(
     value
-      && typeof value === "object"
-      && "text" in value
-      && typeof (value as { text?: unknown }).text === "function",
+    && typeof value === "object"
+    && "text" in value
+    && typeof (value as { text?: unknown }).text === "function",
   )
 
 const isSized = (value: unknown): value is { size: number } =>
   Boolean(
     value
-      && typeof value === "object"
-      && "size" in value
-      && typeof (value as { size?: unknown }).size === "number",
+    && typeof value === "object"
+    && "size" in value
+    && typeof (value as { size?: unknown }).size === "number",
   )
 
 const toAbortReason = (reason: unknown): Error => {

@@ -35,28 +35,22 @@ await mock.module("@copilot-api/runtime/auth/token", () => ({
 }))
 
 const { state } = await import("@copilot-api/runtime/state")
-const { forwardCodexImages, resolveCodexImagesUrl } = await import(
-  "~/services/codex/images"
-)
-const { imageRouteDependencies, imageRoutes } = await import(
-  "~/routes/images/route"
-)
-const { imageForwardDependencies } = await import(
-  "~/routes/images/forward-provider-images"
-)
+const { forwardCodexImages, resolveCodexImagesUrl } =
+  await import("~/services/codex/images")
+const { imageRouteDependencies, imageRoutes } =
+  await import("~/routes/images/route")
+const { imageForwardDependencies } =
+  await import("~/routes/images/forward-provider-images")
 const { providerImageRoutes } = await import("~/routes/provider/images/route")
-const { multipartEditDependencies } = await import(
-  "~/routes/images/multipart-edits"
-)
+const { multipartEditDependencies } =
+  await import("~/routes/images/multipart-edits")
 const { createServer } = await import("~/server")
 const server = createServer()
-const { closeUsageStore, getTokenUsageEventsPage } = await import(
-  "~/lib/token-usage"
-)
+const { closeUsageStore, getTokenUsageEventsPage } =
+  await import("~/lib/token-usage")
 const { GatewayPlugins } = await import("~/lib/plugins/gateway-plugins")
-const { CODEX_CLI_VERSION, createMediaStudioClient } = await import(
-  "../desktop/electron/media-studio"
-)
+const { CODEX_CLI_VERSION, createMediaStudioClient } =
+  await import("../desktop/electron/media-studio")
 const escapedCodexCliVersion = CODEX_CLI_VERSION.replaceAll(".", "\\.")
 const codexCliUserAgentPattern = new RegExp(
   `^codex_cli_rs/${escapedCodexCliVersion} \\(.+; .+\\) unknown$`,

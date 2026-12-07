@@ -23,8 +23,8 @@ function isCopilotManagedExternally(): boolean {
 async function hasAvailableGitHubCopilot(): Promise<boolean> {
   return Boolean(
     state.githubToken
-      ?? readGitHubTokenFromEnv()
-      ?? (await readSelectedGitHubToken()),
+    ?? readGitHubTokenFromEnv()
+    ?? (await readSelectedGitHubToken()),
   )
 }
 
@@ -108,8 +108,8 @@ providersAdminRoutes.delete("/:name", async (c) => {
     await deleteProviderManagementConfig(name, async () => ({
       hasGitHubCopilot: Boolean(
         (state.githubTokenSource === "cli" ? state.githubToken : undefined)
-          ?? readGitHubTokenFromEnv()
-          ?? (await readSelectedGitHubToken()),
+        ?? readGitHubTokenFromEnv()
+        ?? (await readSelectedGitHubToken()),
       ),
       copilotRemovable: !isCopilotManagedExternally(),
       revision: c.req.query("revision"),

@@ -50,9 +50,9 @@ export function hasApiKeyRateLimit(
 ): rateLimit is ApiKeyRateLimitConfig {
   return Boolean(
     rateLimit
-      && (rateLimit.rpm !== undefined
-        || rateLimit.tpm !== undefined
-        || rateLimit.maxConcurrency !== undefined),
+    && (rateLimit.rpm !== undefined
+      || rateLimit.tpm !== undefined
+      || rateLimit.maxConcurrency !== undefined),
   )
 }
 

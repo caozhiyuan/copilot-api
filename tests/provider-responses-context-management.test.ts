@@ -17,21 +17,16 @@ let providerConfig: ResolvedProviderConfig | null = null
 
 const { closeUsageStore } = await import("~/lib/token-usage")
 const { responsesRoutes } = await import("~/routes/responses/route")
-const { providerResponsesRoutes } = await import(
-  "~/routes/provider/responses/route"
-)
-const { providerMessagesHandlerDependencies } = await import(
-  "~/routes/provider/messages/handler"
-)
-const { providerResponsesHandlerDependencies } = await import(
-  "~/routes/provider/responses/handler"
-)
-const { responsesHandlerDependencies } = await import(
-  "~/routes/responses/handler"
-)
-const { responsesMessagesDependencies } = await import(
-  "~/routes/responses/messages-handler"
-)
+const { providerResponsesRoutes } =
+  await import("~/routes/provider/responses/route")
+const { providerMessagesHandlerDependencies } =
+  await import("~/routes/provider/messages/handler")
+const { providerResponsesHandlerDependencies } =
+  await import("~/routes/provider/responses/handler")
+const { responsesHandlerDependencies } =
+  await import("~/routes/responses/handler")
+const { responsesMessagesDependencies } =
+  await import("~/routes/responses/messages-handler")
 const { responsesUtilsDependencies } = await import("~/routes/responses/utils")
 const { taskTitleDependencies } = await import("~/routes/responses/task-title")
 

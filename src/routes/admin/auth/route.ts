@@ -1,6 +1,7 @@
 import { Hono, type Context } from "hono"
 import { z } from "zod"
 
+import type { AuthResult, AuthStatus } from "@copilot-api/core/types/admin"
 import {
   getCopilotAccounts,
   readSelectedGitHubToken,
@@ -167,20 +168,21 @@ export function createAuthAdminRoutes(
       : undefined
     const hasCopilotToken = Boolean(
       state.githubToken
-        ?? readGitHubTokenFromEnv()
-        ?? (await readSelectedGitHubToken().catch(() => null)),
+      ?? readGitHubTokenFromEnv()
+      ?? (await readSelectedGitHubToken().catch(() => null)),
     )
     const mode =
       hasCopilotToken && isGitHubCopilotEnabled() ? "copilot"
       : providers.length > 0 ? "provider"
       : "none"
 
-    return c.json({
+    const payload: AuthStatus = {
       success: mode !== "none",
       mode,
       providers,
       ...(externalSource ? { copilotExternalSource: externalSource } : {}),
-    })
+    }
+    return c.json(payload)
   })
 
   routes.get("/models-dev-providers", async (c) => {
@@ -214,7 +216,7 @@ export function createAuthAdminRoutes(
     }
 
     try {
-      const result = await withConfigMutation(() =>
+      const result: AuthResult = await withConfigMutation(() =>
         configureProvider(parsedBody.data as ProviderAuthInput),
       )
       await reloadConfig()
@@ -248,10 +250,11 @@ export function createAuthAdminRoutes(
       if (account.active) {
         await reloadConfig()
       }
-      return c.json({
+      const payload: AuthResult = {
         success: true,
         mode: account.active ? "copilot" : "none",
-      })
+      }
+      return c.json(payload)
     } catch (error) {
       // Never propagate an upstream GitHub 401 as an admin 401, which would
       // sign the user out of the Web Console.

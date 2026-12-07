@@ -75,8 +75,9 @@ describe("native chat completion stream completion checks", () => {
   test.each([{ chunks: [] }, { chunks: [{ data: '{"choices":[]}' }] }])(
     "reports clean EOF without DONE: %j",
     async ({ chunks }) => {
-      const result = await collect(chunks)
-      expect(result.slice(0, -1)).toEqual(chunks)
+      const expectedChunks = [...chunks]
+      const result = await collect(expectedChunks)
+      expect(result.slice(0, -1)).toEqual(expectedChunks)
       expect(result.at(-1)?.event).toBe("error")
       expect(JSON.parse(result.at(-1)?.data ?? "")).toMatchObject({
         error: { type: "api_error", code: "incomplete_stream" },

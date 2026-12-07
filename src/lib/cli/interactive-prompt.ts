@@ -61,10 +61,10 @@ export function shouldUseClackPrompt(
 ): boolean {
   return Boolean(
     runtime.platform === "win32"
-      && runtime.bunVersion
-      && runtime.stdinIsTTY
-      && runtime.stdoutIsTTY
-      && runtime.stdoutIsTTYStream,
+    && runtime.bunVersion
+    && runtime.stdinIsTTY
+    && runtime.stdoutIsTTY
+    && runtime.stdoutIsTTYStream,
   )
 }
 

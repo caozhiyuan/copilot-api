@@ -175,7 +175,7 @@ describe("createResponses", () => {
   ])(
     "preserves HTTP output token replay include for unlisted models with config %j",
     async ({ models }) => {
-      getConfig().noEncryptedOutputModels = models
+      getConfig().noEncryptedOutputModels = models ? [...models] : undefined
       const payload: ResponsesPayload = {
         include: ["reasoning.encrypted_content", "output.encrypted_content"],
         input: "hello",

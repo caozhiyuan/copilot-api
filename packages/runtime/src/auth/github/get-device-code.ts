@@ -1,5 +1,9 @@
+import type { DeviceCodeInfo } from "@copilot-api/core/types/admin"
+
 import { getOauthAppConfig, getOauthUrls } from "../../providers/api-config"
 import { HTTPError } from "../../http/http-error"
+
+export type DeviceCodeResponse = DeviceCodeInfo
 
 export async function getDeviceCode(
   signal?: AbortSignal,
@@ -21,12 +25,4 @@ export async function getDeviceCode(
   if (!response.ok) throw new HTTPError("Failed to get device code", response)
 
   return (await response.json()) as DeviceCodeResponse
-}
-
-export interface DeviceCodeResponse {
-  device_code: string
-  user_code: string
-  verification_uri: string
-  expires_in: number
-  interval: number
 }

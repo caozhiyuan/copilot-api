@@ -111,8 +111,7 @@ export type UsageWorkerResponse<Name extends UsageOperation = UsageOperation> =
   {
     id: number
   } & (
-    | { ok: true; value: OperationResult[Name] }
-    | { ok: false; error: string }
+    { ok: true; value: OperationResult[Name] } | { ok: false; error: string }
   )
 
 interface PendingOperation {

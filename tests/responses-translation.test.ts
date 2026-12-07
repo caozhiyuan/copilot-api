@@ -291,7 +291,7 @@ describe("translateAnthropicMessagesToResponsesPayload", () => {
       const result = translateAnthropicMessagesToResponsesPayload({
         model: "grok-4",
         max_tokens: 1024,
-        system,
+        system: typeof system === "string" ? system : [...system],
         messages: [{ role: "user", content: "First request" }],
       })
 
@@ -745,7 +745,7 @@ describe("translateAnthropicMessagesToResponsesPayload", () => {
         metadata: {
           user_id: jsonStyleUserId,
         },
-        tools,
+        tools: tools ? [...tools] : undefined,
       })
 
       expect(result).not.toHaveProperty("prompt_cache_key")

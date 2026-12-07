@@ -70,8 +70,7 @@ const fixStreamIds = (
     case "response.output_item.added":
     case "response.output_item.done": {
       const itemEvent = normalized as
-        | ResponseOutputItemAddedEvent
-        | ResponseOutputItemDoneEvent
+        ResponseOutputItemAddedEvent | ResponseOutputItemDoneEvent
       const item = synchronizeOutputItem(
         itemEvent.item,
         itemEvent.output_index,

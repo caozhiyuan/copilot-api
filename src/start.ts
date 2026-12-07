@@ -144,9 +144,8 @@ export async function runServer(options: RunServerOptions): Promise<void> {
   const tlsModule = await import("./lib/http/tls")
   tlsModule.enableSystemCACompat()
 
-  const { attachConsolaLogBuffer } = await import(
-    "./lib/logs/server-log-buffer"
-  )
+  const { attachConsolaLogBuffer } =
+    await import("./lib/logs/server-log-buffer")
   attachConsolaLogBuffer()
 
   consola.options.throttle = 0
@@ -219,16 +218,13 @@ export async function runServer(options: RunServerOptions): Promise<void> {
     plugins,
   })
 
-  const { initializeApiKeyQuotas } = await import(
-    "./lib/auth/api-key-quota-runtime"
-  )
-  const { startTokenUsageRetention } = await import(
-    "./lib/token-usage/retention"
-  )
+  const { initializeApiKeyQuotas } =
+    await import("./lib/auth/api-key-quota-runtime")
+  const { startTokenUsageRetention } =
+    await import("./lib/token-usage/retention")
   const { startVideoUsageSettlement } = await import("./lib/video-settlement")
-  const { settlePendingVideoUsage } = await import(
-    "./services/xai/video-usage-settlement"
-  )
+  const { settlePendingVideoUsage } =
+    await import("./services/xai/video-usage-settlement")
   await startTokenUsageRetention()
   if (config.auth?.apiKeyConfigs?.some((key) => key.quota)) {
     try {

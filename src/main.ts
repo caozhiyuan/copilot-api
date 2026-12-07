@@ -47,9 +47,8 @@ if (isMcpFastPath(process.argv)) {
     process.env.WT_SESSION = "copilot-api"
   }
 
-  const { bindElectronFetch } = await import(
-    "@copilot-api/runtime/http/electron-fetch"
-  )
+  const { bindElectronFetch } =
+    await import("@copilot-api/runtime/http/electron-fetch")
   bindElectronFetch()
 
   // Dynamically import other modules to ensure environment variables are set

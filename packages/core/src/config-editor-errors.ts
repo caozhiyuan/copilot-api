@@ -1,9 +1,5 @@
 export type ConfigEditorErrorCode =
-  | "conflict"
-  | "validation"
-  | "readFailed"
-  | "saveFailed"
-  | "applyFailed"
+  "conflict" | "validation" | "readFailed" | "saveFailed" | "applyFailed"
 
 export class ConfigEditorError extends Error {
   readonly code: ConfigEditorErrorCode
@@ -16,8 +12,7 @@ export class ConfigEditorError extends Error {
 }
 
 export type ConfigEditorReply<T> =
-  | T
-  | { error: { code: ConfigEditorErrorCode; message?: string } }
+  T | { error: { code: ConfigEditorErrorCode; message?: string } }
 
 export function unwrapConfigEditorReply<T extends object>(
   reply: ConfigEditorReply<T>,

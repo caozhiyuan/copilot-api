@@ -1,11 +1,59 @@
+import type { ConfigEditorReply } from '@copilot-api/core/config-editor-errors'
+import type {
+  AdminAuthMode,
+  AdminStatusResponse,
+  AppConfigDocument,
+  AppConfigSaveResult,
+  AppConfigUpdate,
+  AuthResult,
+  AuthStatus,
+  ClearLogsResponse,
+  CodexAccountSummary,
+  CodexLoginInput,
+  CopilotDeviceCodeInfo,
+  CopilotLoginInput,
+  CustomProviderAuthType,
+  DeviceCodeInfo,
+  ModelMappingsConfig,
+  ModelsDevProviderOption,
+  OAuthLoginProvider,
+  OAuthLoginSessionSnapshot,
+  ProviderAuthInput,
+  ProviderAuthTypeInput,
+  QuickProviderName,
+  ServerAuthInfo,
+  ServerKeysConfig,
+  ServerKeysConfigUpdate,
+  ServerLogRecord,
+  XaiLoginInput,
+} from '@copilot-api/core/types/admin'
 import type {
   ApiKeyQuotaUsage,
   GatewayApiKeyConfig,
 } from '@copilot-api/core/types/api-key'
-export type {
-  ApiKeyQuotaUsage,
-  GatewayApiKeyConfig,
-} from '@copilot-api/core/types/api-key'
+import type {
+  ModelMappingTarget,
+  ProviderType,
+} from '@copilot-api/core/types/config'
+import type {
+  OAuthAccountSummary,
+  XaiAuthInfo,
+} from '@copilot-api/core/types/oauth'
+import type {
+  ProviderManagementConfig,
+  ProviderManagementUpdate,
+  ProviderModelOptions,
+} from '@copilot-api/core/types/provider-management'
+import type {
+  SubscriptionProvider,
+  SubscriptionUsage,
+} from '@copilot-api/core/types/subscription-usage'
+import type {
+  TokenUsageCost,
+  TokenUsageEventCost,
+  TokenUsagePeriod,
+  TokenUsageUpstreamCredential,
+} from '@copilot-api/core/types/token-usage'
 import type { LangPreference } from '../locales'
 import type {
   ClientAgent,
@@ -16,13 +64,6 @@ import type {
   ClientSetupInput,
   ClientSetupResult,
 } from '../../shared/client-integrations'
-
-export type ClientIntegrationReply<T> = { data: T } | { error: string }
-import type {
-  SubscriptionProvider,
-  SubscriptionUsage,
-} from '@copilot-api/core/types/subscription-usage'
-export type { SubscriptionProvider, SubscriptionUsage }
 import type {
   CreatedImage,
   ImageCreationInput,
@@ -30,98 +71,51 @@ import type {
   VideoCreationInput,
   VideoCreationResult,
 } from './media'
-import type { ConfigEditorReply } from '@copilot-api/core/config-editor-errors'
-import type {
-  XaiAuthInfo,
-  OAuthAccountSummary,
-} from '@copilot-api/core/types/oauth'
-export type { XaiAuthInfo }
-import type { TokenUsageUpstreamCredential } from '@copilot-api/core/types/token-usage'
-export type { TokenUsageUpstreamCredential }
-import type {
-  ProviderManagementConfig,
-  ProviderManagementUpdate,
-  ProviderModelOptions,
-} from '@copilot-api/core/types/provider-management'
 
 export type {
+  AdminStatusResponse,
+  ApiKeyQuotaUsage,
+  AppConfigDocument,
+  AppConfigSaveResult,
+  AppConfigUpdate,
+  AuthResult,
+  AuthStatus,
+  ClearLogsResponse,
+  CodexAccountSummary,
+  CodexLoginInput,
+  CopilotDeviceCodeInfo,
+  CopilotLoginInput,
+  DeviceCodeInfo,
+  GatewayApiKeyConfig,
+  ModelMappingsConfig,
+  ModelsDevProviderOption,
+  OAuthLoginProvider,
+  OAuthLoginSessionSnapshot,
+  ProviderAuthInput,
+  ProviderAuthTypeInput,
   ProviderManagementConfig,
   ProviderManagementUpdate,
   ProviderModelOptions,
+  ProviderType,
+  QuickProviderName,
+  ServerAuthInfo,
+  ServerKeysConfig,
+  ServerKeysConfigUpdate,
+  ServerLogRecord,
+  SubscriptionProvider,
+  SubscriptionUsage,
+  TokenUsageCost,
+  TokenUsageEventCost,
+  TokenUsagePeriod,
+  TokenUsageUpstreamCredential,
+  XaiAuthInfo,
+  XaiLoginInput,
 }
 
-export interface DeviceCodeInfo {
-  user_code: string
-  verification_uri: string
-  device_code: string
-  interval: number
-  expires_in: number
-}
-
-export type CopilotDeviceCodeInfo = Pick<
-  DeviceCodeInfo,
-  'user_code' | 'verification_uri'
->
-
-export type DesktopAuthMode = 'copilot' | 'provider' | 'none'
-
-export interface AuthResult {
-  success: boolean
-  mode?: DesktopAuthMode
-  providers?: string[]
-  error?: string
-  cancelled?: boolean
-}
-
-export interface AuthStatus extends AuthResult {
-  mode: DesktopAuthMode
-  copilotExternalSource?: 'cli' | 'env'
-}
-
-export type CodexAccountSummary = OAuthAccountSummary
-
-export interface CodexLoginInput {
-  alias?: string
-  callbackUrlOrCode?: string
-}
-
-export interface XaiLoginInput {
-  alias?: string
-}
-
-export interface CopilotLoginInput {
-  alias?: string
-}
-
-export type ProviderType =
-  'anthropic' | 'openai-compatible' | 'openai-responses' | 'google'
-export type ProviderAuthType = 'authorization' | 'x-api-key' | 'x-goog-api-key'
-export type ProviderAuthTypeInput = ProviderAuthType | '__default__'
-export interface ModelsDevProviderOption {
-  id: string
-  name: string
-  api: string
-  type: ProviderType
-}
-export type QuickProviderName =
-  'opencode-go' | 'kimi' | 'deepseek' | 'dashscope' | 'openrouter'
-
-export type ProviderAuthInput =
-  | {
-      apiKey: string
-      baseUrl?: string
-      provider: QuickProviderName
-      type?: ProviderType
-    }
-  | {
-      apiKey: string
-      authType?: ProviderAuthTypeInput
-      baseUrl: string
-      name: string
-      provider: 'custom'
-      type: ProviderType
-      modelsDevProviderId?: string
-    }
+export type ClientIntegrationReply<T> = { data: T } | { error: string }
+export type DesktopAuthMode = AdminAuthMode
+export type ProviderAuthType = CustomProviderAuthType
+export type ModelMappingValue = ModelMappingTarget
 
 export interface ServerStatus {
   running: boolean
@@ -130,73 +124,6 @@ export interface ServerStatus {
   port?: number
   host?: string
   error?: string
-}
-
-export interface ServerLogRecord {
-  sequence: number
-  text: string
-}
-
-export interface ServerAuthInfo {
-  enabled: boolean
-  headerName?: string
-  headerValue?: string
-}
-
-export interface ServerKeysConfig {
-  apiKeys: string[]
-  adminApiKey: string
-  isolateApiKeyUsage?: boolean
-}
-
-export interface ServerKeysConfigUpdate {
-  apiKeys?: string[]
-  isolateApiKeyUsage?: boolean
-  // undefined = leave the field untouched, '' or null = remove the admin key
-  adminApiKey?: string | null
-}
-
-export type ModelMappingValue = string | string[]
-
-export interface ModelMappingsConfig {
-  configPath: string
-  modelMappings: Record<string, ModelMappingValue>
-}
-
-export interface AppConfigDocument {
-  configPath: string
-  content: string
-  revision: string
-  defaultContent: string
-}
-
-export interface AppConfigUpdate {
-  content: string
-  revision: string
-}
-
-export interface AppConfigSaveResult extends AppConfigDocument {
-  saved: true
-  applied: boolean
-  refreshError?: string
-}
-
-export type TokenUsagePeriod =
-  | 'today'
-  | 'this_week'
-  | 'last_7_days'
-  | 'this_month'
-  | 'last_30_days'
-  | 'lifetime'
-
-export interface TokenUsageCost {
-  amount: number
-  currency: string
-  total_cost_nanos: number
-}
-
-export interface TokenUsageEventCost extends TokenUsageCost {
-  source: string
 }
 
 export interface TokenUsageTotals {

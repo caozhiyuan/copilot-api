@@ -4,27 +4,13 @@ import type { TokenUsagePricingConfig } from "./pricing"
 export type ModelReasoningField = "reasoning" | "reasoning_content"
 
 export type CodexReasoningEffort =
-  | "none"
-  | "minimal"
-  | "low"
-  | "medium"
-  | "high"
-  | "xhigh"
-  | "max"
-  | "ultra"
+  "none" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max" | "ultra"
 
 export type ProviderAuthType =
-  | "authorization"
-  | "azure-entra"
-  | "oauth2"
-  | "x-api-key"
-  | "x-goog-api-key"
+  "authorization" | "azure-entra" | "oauth2" | "x-api-key" | "x-goog-api-key"
 
 export type ProviderType =
-  | "anthropic"
-  | "openai-compatible"
-  | "openai-responses"
-  | "google"
+  "anthropic" | "openai-compatible" | "openai-responses" | "google"
 
 export type ToolContentSupportType = "array" | "image" | "pdf"
 
@@ -71,12 +57,9 @@ export interface ModelConfig {
 export type ModelMappingTarget = string | Array<string>
 export type UpstreamRoutingStrategy = "failover" | "session-balanced"
 export type ProviderApiKeyStrategy =
-  | UpstreamRoutingStrategy
-  | "client-key-balanced"
+  UpstreamRoutingStrategy | "client-key-balanced"
 export type ProviderAccountStrategy =
-  | "default"
-  | "session-balanced"
-  | "client-key-balanced"
+  "default" | "session-balanced" | "client-key-balanced"
 
 export interface ProviderConfig {
   type?: string

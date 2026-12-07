@@ -14,12 +14,10 @@ process.env.COPILOT_API_HOME = mkdtempSync(
 )
 process.env.COPILOT_API_SQLITE_DB_PATH = ":memory:"
 
-const { chatCompletionsHandlerDependencies, handleCompletion } = await import(
-  "~/routes/chat-completions/handler"
-)
-const { closeUsageStore, getTokenUsageEventsPage } = await import(
-  "~/lib/token-usage"
-)
+const { chatCompletionsHandlerDependencies, handleCompletion } =
+  await import("~/routes/chat-completions/handler")
+const { closeUsageStore, getTokenUsageEventsPage } =
+  await import("~/lib/token-usage")
 
 const originalCreateChatCompletions =
   chatCompletionsHandlerDependencies.createChatCompletions

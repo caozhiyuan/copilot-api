@@ -40,8 +40,7 @@ export async function* createContinuableResponsesWebSocketStream<
   let forceFull = false
   for (let attemptIndex = 0; attemptIndex < 2; attemptIndex++) {
     let attempt:
-      | ReturnType<typeof prepareResponsesContinuation<TPayload>>
-      | undefined
+      ReturnType<typeof prepareResponsesContinuation<TPayload>> | undefined
     let responseStarted = false
     let retry = false
     const source = createPooledWebSocketStream(

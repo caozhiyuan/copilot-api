@@ -1,13 +1,12 @@
 import consola, { type ConsolaReporter } from "consola"
 import crypto from "node:crypto"
 
+import type { ServerLogRecord } from "@copilot-api/core/types/admin"
+
 export const MAX_GATEWAY_LOG_ENTRIES = 2_000
 export const GATEWAY_INSTANCE_HEADER = "X-Gateway-Instance-Id"
 
-export interface GatewayLogRecord {
-  sequence: number
-  text: string
-}
+export type GatewayLogRecord = ServerLogRecord
 
 let instanceId: string = crypto.randomUUID()
 let nextSequence = 0

@@ -9,8 +9,8 @@ export function isClaudeUserAgent(userAgent: string | undefined): boolean {
 export function isClaudePrintUserAgent(userAgent: string | undefined): boolean {
   return Boolean(
     userAgent
-      && isClaudeUserAgent(userAgent)
-      && CLAUDE_PRINT_ENTRYPOINT_PATTERN.test(userAgent),
+    && isClaudeUserAgent(userAgent)
+    && CLAUDE_PRINT_ENTRYPOINT_PATTERN.test(userAgent),
   )
 }
 

@@ -32,20 +32,16 @@ const { createServer } = await import("~/server")
 const { state } = await import("@copilot-api/runtime/state")
 const { requestContext } = await import("~/lib/http/request-context")
 const { GatewayPlugins } = await import("~/lib/plugins/gateway-plugins")
-const { messagesApiFlowDependencies } = await import(
-  "~/routes/messages/api-flows"
-)
-const { webSearchFlowDependencies } = await import(
-  "~/routes/messages/web-search/fulfill"
-)
+const { messagesApiFlowDependencies } =
+  await import("~/routes/messages/api-flows")
+const { webSearchFlowDependencies } =
+  await import("~/routes/messages/web-search/fulfill")
 const { encodeAntigravitySignatures, encodeAntigravityToolCallSignature } =
   await import("~/routes/google/antigravity-signatures")
-const { googleHandlerDependencies, parseGoogleModelActionPath } = await import(
-  "~/routes/google/handler"
-)
-const { closeUsageStore, getTokenUsageEventsPage } = await import(
-  "~/lib/token-usage"
-)
+const { googleHandlerDependencies, parseGoogleModelActionPath } =
+  await import("~/routes/google/handler")
+const { closeUsageStore, getTokenUsageEventsPage } =
+  await import("~/lib/token-usage")
 
 const originalCreateChatCompletions =
   messagesApiFlowDependencies.createChatCompletions
@@ -2795,8 +2791,7 @@ describe("Google Gemini /v1beta/models integration via Messages API", () => {
       })
       expect(turn1.status).toBe(200)
       const turn1Body = (await turn1.json()) as
-        | GoogleGenerateContentResponse
-        | Array<GoogleGenerateContentResponse>
+        GoogleGenerateContentResponse | Array<GoogleGenerateContentResponse>
       const responseItems = Array.isArray(turn1Body) ? turn1Body : [turn1Body]
       const parts = responseItems.flatMap(
         (chunk) => chunk.candidates?.[0]?.content?.parts ?? [],

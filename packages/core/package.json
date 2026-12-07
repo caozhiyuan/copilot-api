@@ -10,6 +10,7 @@
     "./currency": "./src/currency.ts",
     "./image-models": "./src/image-models.ts",
     "./server-host": "./src/server-host.ts",
+    "./types/admin": "./src/types/admin.ts",
     "./types/api-key": "./src/types/api-key.ts",
     "./types/config": "./src/types/config.ts",
     "./types/copilot-rate-limit": "./src/types/copilot-rate-limit.ts",
