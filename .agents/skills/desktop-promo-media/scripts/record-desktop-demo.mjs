@@ -174,7 +174,7 @@ export async function collectSanitizedSnapshot(opts, deps = {}) {
 
   const normalizeApiKeyRecords =
     deps.normalizeApiKeyRecords
-    ?? (await importRepoModule(repoRoot, "src/lib/config/api-key-config.ts"))
+    ?? (await import("@copilot-api/runtime/config/api-key-config"))
       .normalizeApiKeyRecords
   const getDesktopProviderManagementConfig =
     deps.getDesktopProviderManagementConfig
@@ -186,12 +186,8 @@ export async function collectSanitizedSnapshot(opts, deps = {}) {
     ).getDesktopProviderManagementConfig
   const loadProviderModelOptions =
     deps.loadProviderModelOptions
-    ?? (
-      await importRepoModule(
-        repoRoot,
-        "desktop/electron/provider-model-options.ts",
-      )
-    ).loadProviderModelOptions
+    ?? (await import("@copilot-api/runtime/catalog/provider-model-options"))
+      .loadProviderModelOptions
   const createClientIntegrations =
     deps.createClientIntegrations
     ?? (
