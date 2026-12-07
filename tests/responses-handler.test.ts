@@ -66,11 +66,10 @@ const createReasoningResult = (
 const getMessageBlocks = (
   payload: AnthropicMessagesPayload | undefined,
 ): Array<Record<string, unknown>> =>
-  payload?.messages.flatMap(
-    (message): Array<Record<string, unknown>> =>
-      Array.isArray(message.content) ?
-        (message.content as unknown as Array<Record<string, unknown>>)
-      : [],
+  payload?.messages.flatMap((message): Array<Record<string, unknown>> =>
+    Array.isArray(message.content) ?
+      (message.content as unknown as Array<Record<string, unknown>>)
+    : [],
   ) ?? []
 
 const getThinkingSignatures = (
@@ -98,12 +97,10 @@ const { state } = await import("@copilot-api/runtime/state")
 const { closeUsageStore } = await import("~/lib/token-usage")
 const { traceIdMiddleware } = await import("~/lib/http/trace")
 const { tokenUsageRoute } = await import("~/routes/token-usage/route")
-const { responsesHandlerDependencies } = await import(
-  "~/routes/responses/handler"
-)
-const { responsesMessagesDependencies } = await import(
-  "~/routes/responses/messages-handler"
-)
+const { responsesHandlerDependencies } =
+  await import("~/routes/responses/handler")
+const { responsesMessagesDependencies } =
+  await import("~/routes/responses/messages-handler")
 const { responsesRoutes } = await import("~/routes/responses/route")
 const { taskTitleDependencies } = await import("~/routes/responses/task-title")
 const { normalizeResponsesReasoningContext, responsesUtilsDependencies } =
@@ -1988,9 +1985,7 @@ describe("responses handler token usage", () => {
       expect(createResponses).toHaveBeenCalledTimes(1)
       expect(
         createResponses.mock.calls[0][0].reasoning as
-          | { effort?: string; summary?: string | null }
-          | null
-          | undefined,
+          { effort?: string; summary?: string | null } | null | undefined,
       ).toEqual({
         effort: expectedEffort,
         summary: "auto",

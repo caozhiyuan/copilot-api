@@ -1,11 +1,20 @@
 import { randomUUID } from "node:crypto"
 
+import type {
+  AuthResult,
+  CodexAuthSessionInfo,
+  CopilotDeviceCodeInfo,
+  OAuthLoginProvider,
+  OAuthLoginSessionSnapshot,
+  OAuthLoginSessionStatus,
+} from "@copilot-api/core/types/admin"
+import type { XaiAuthInfo } from "@copilot-api/core/types/oauth"
 import { saveCopilotAccount } from "@copilot-api/runtime/auth/copilot-accounts"
 import {
   loginCodex,
   parseCodexAuthorizationInput,
 } from "@copilot-api/runtime/auth/oauth/codex"
-import { loginXai, type XaiAuthInfo } from "@copilot-api/runtime/auth/oauth/xai"
+import { loginXai } from "@copilot-api/runtime/auth/oauth/xai"
 import { readProviderOAuthRevision } from "@copilot-api/runtime/auth/provider-oauth-revision"
 import { persistCodexCredentials } from "@copilot-api/runtime/auth/token"
 import { persistXaiCredentials } from "@copilot-api/runtime/auth/xai-token"
@@ -18,44 +27,14 @@ import {
 } from "@copilot-api/runtime/auth/github/get-device-code"
 import { pollAccessToken } from "@copilot-api/runtime/auth/github/poll-access-token"
 
-export type OAuthLoginProvider = "copilot" | "codex" | "xai"
-
-export type OAuthLoginSessionStatus =
-  | "starting"
-  | "pending"
-  | "saving"
-  | "succeeded"
-  | "failed"
-  | "cancelled"
-
-export interface OAuthLoginResult {
-  success: boolean
-  mode?: "copilot" | "provider" | "none"
-  providers?: Array<string>
-  error?: string
-  cancelled?: boolean
+export type {
+  CodexAuthSessionInfo,
+  OAuthLoginProvider,
+  OAuthLoginSessionSnapshot,
+  OAuthLoginSessionStatus,
 }
-
-export interface CopilotAuthSessionInfo {
-  user_code: string
-  verification_uri: string
-}
-
-export interface CodexAuthSessionInfo {
-  url: string
-  callbackMode: "local-or-manual" | "manual-only"
-}
-
-export interface OAuthLoginSessionSnapshot {
-  id: string
-  provider: OAuthLoginProvider
-  status: OAuthLoginSessionStatus
-  copilotAuth?: CopilotAuthSessionInfo
-  codexAuth?: CodexAuthSessionInfo
-  xaiAuth?: XaiAuthInfo
-  result?: OAuthLoginResult
-  error?: string
-}
+export type OAuthLoginResult = AuthResult
+export type CopilotAuthSessionInfo = CopilotDeviceCodeInfo
 
 export type OAuthLoginSessionErrorCode =
   | "in_progress"

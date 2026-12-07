@@ -37,9 +37,7 @@ export interface ResponsesTextConfig {
 }
 
 export type ResponsesTextFormat =
-  | { type: "text" }
-  | { type: "json_object" }
-  | ResponsesTextFormatJSONSchema
+  { type: "text" } | { type: "json_object" } | ResponsesTextFormatJSONSchema
 
 export interface ResponsesTextFormatJSONSchema {
   type: "json_schema"
@@ -116,14 +114,7 @@ export type ResponseIncludable =
 
 export interface Reasoning {
   effort?:
-    | "none"
-    | "minimal"
-    | "low"
-    | "medium"
-    | "high"
-    | "xhigh"
-    | "max"
-    | null
+    "none" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max" | null
   summary?: "auto" | "concise" | "detailed" | null
   context?: "auto" | "current_turn" | "all_turns" | null
 }
@@ -401,9 +392,7 @@ export interface ResponseOutputCompaction {
 }
 
 export type ResponseOutputContentBlock =
-  | ResponseOutputText
-  | ResponseOutputRefusal
-  | Record<string, unknown>
+  ResponseOutputText | ResponseOutputRefusal | Record<string, unknown>
 
 export interface ResponseOutputText {
   type: "output_text"

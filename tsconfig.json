@@ -26,6 +26,7 @@
     "packages/*/src/**/*",
     "src/**/*",
     "tests/**/*",
+    "bump.config.ts",
     "eslint.config.js",
     "tsdown.config.ts",
     "tsdown.desktop.config.ts"

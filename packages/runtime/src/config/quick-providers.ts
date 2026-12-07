@@ -1,4 +1,8 @@
+import type { QuickProviderName } from "@copilot-api/core/types/admin"
+
 import type { ProviderType } from "./index"
+
+export type { QuickProviderName }
 
 interface QuickProviderConfig {
   type: ProviderType
@@ -38,6 +42,4 @@ export const QUICK_PROVIDER_CONFIGS = {
     pricingCurrency: "USD",
     editableType: false,
   },
-} satisfies Record<string, QuickProviderConfig>
-
-export type QuickProviderName = keyof typeof QUICK_PROVIDER_CONFIGS
+} satisfies Record<QuickProviderName, QuickProviderConfig>

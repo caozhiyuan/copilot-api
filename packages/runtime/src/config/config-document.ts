@@ -9,20 +9,14 @@ import {
   type ConfigEditorErrorCode,
   type ConfigEditorReply,
 } from "@copilot-api/core/config-editor-errors"
+import type {
+  AppConfigDocument,
+  AppConfigSaveResult,
+  AppConfigUpdate,
+} from "@copilot-api/core/types/admin"
 import { defaultConfig, writeConfigToDisk } from "./config-store"
 
-export interface AppConfigDocument {
-  configPath: string
-  content: string
-  revision: string
-  defaultContent: string
-}
-
-export interface AppConfigSaveResult extends AppConfigDocument {
-  saved: boolean
-  applied: boolean
-  refreshError?: string
-}
+export type { AppConfigDocument, AppConfigSaveResult, AppConfigUpdate }
 
 export const configRevisionSchema = z.string().regex(/^[a-f0-9]{64}$/)
 const updateSchema = z

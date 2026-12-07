@@ -23,9 +23,8 @@ const actualConfigModule = await import("@copilot-api/runtime/config")
 const actualModelsModule = await import("~/lib/catalog/models")
 const actualUtilsModule = await import("~/lib/utils")
 const { responsesUtilsDependencies } = await import("~/routes/responses/utils")
-const actualProviderMessagesModule = await import(
-  "~/routes/provider/messages/handler"
-)
+const actualProviderMessagesModule =
+  await import("~/routes/provider/messages/handler")
 
 const state = {
   ...actualStateModule.state,

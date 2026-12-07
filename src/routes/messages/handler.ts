@@ -129,8 +129,8 @@ export async function handleCompletionPayload(
   const claudeAutoModel = getClaudeAutoModel(true)
   const shouldUseClaudeAutoModel = Boolean(
     !dispatchOptions.skipClaudeAutoModel
-      && claudeAutoModel
-      && isClaudeAutoModelRequest(anthropicPayload),
+    && claudeAutoModel
+    && isClaudeAutoModelRequest(anthropicPayload),
   )
   const isClaudeAutoModel = Boolean(
     dispatchOptions.isClaudeAutoModel || shouldUseClaudeAutoModel,

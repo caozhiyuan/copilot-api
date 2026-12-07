@@ -57,13 +57,11 @@ await mock.module("@copilot-api/runtime/auth/token", () => ({
   setupCodexToken: async () => {},
 }))
 
-const { providerMessageRoutes } = await import(
-  "~/routes/provider/messages/route"
-)
+const { providerMessageRoutes } =
+  await import("~/routes/provider/messages/route")
 const { messageRoutes } = await import("~/routes/messages/route")
-const { webSearchFlowDependencies } = await import(
-  "~/routes/messages/web-search/fulfill"
-)
+const { webSearchFlowDependencies } =
+  await import("~/routes/messages/web-search/fulfill")
 const { state } = await import("@copilot-api/runtime/state")
 const { responsesUtilsDependencies } = await import("~/routes/responses/utils")
 

@@ -3,6 +3,13 @@ import { readdirSync, readFileSync } from "node:fs"
 import { isBuiltin } from "node:module"
 import { dirname, join, relative, resolve } from "node:path"
 
+import bumpConfig, {
+  createBumpConfig,
+  RELEASE_VERSION_FILES,
+  runBunLockfileSync,
+  syncWorkspaceLockfile,
+} from "../bump.config"
+
 const REPO_ROOT = resolve(import.meta.dir, "..")
 const SRC_ROOT = join(REPO_ROOT, "src")
 const TESTS_ROOT = join(REPO_ROOT, "tests")
@@ -380,5 +387,88 @@ describe("architecture boundaries", () => {
       }
     }
     expect(violations).toEqual([])
+  })
+
+  test("root and desktop packages stay version-aligned and share unified tooling pins", () => {
+    const readPackageJson = (relPath: string) =>
+      JSON.parse(readFileSync(join(REPO_ROOT, relPath), "utf8")) as {
+        version?: string
+        private?: boolean
+        devDependencies?: Record<string, string>
+      }
+
+    const rootPkg = readPackageJson("package.json")
+    const desktopPkg = readPackageJson("desktop/package.json")
+    const corePkg = readPackageJson("packages/core/package.json")
+    const runtimePkg = readPackageJson("packages/runtime/package.json")
+
+    expect(rootPkg.version).toBeTruthy()
+    expect(desktopPkg.version).toBe(rootPkg.version)
+    expect(corePkg.private).toBe(true)
+    expect(runtimePkg.private).toBe(true)
+    expect(rootPkg.devDependencies?.prettier).toBe(
+      desktopPkg.devDependencies?.prettier,
+    )
+    expect(rootPkg.devDependencies?.["@types/bun"]).toBe(
+      desktopPkg.devDependencies?.["@types/bun"],
+    )
+  })
+
+  test("bump.config targets root and desktop package.json and adds bun.lock to updatedFiles", () => {
+    expect(bumpConfig.files).toEqual([...RELEASE_VERSION_FILES])
+    expect(typeof bumpConfig.execute).toBe("function")
+
+    const execCalls: Array<{
+      command: string
+      args: Array<string>
+      cwd: string
+    }> = []
+    runBunLockfileSync(REPO_ROOT, ((
+      command: string,
+      args: Array<string>,
+      options: { cwd: string },
+    ) => {
+      execCalls.push({ command, args, cwd: options.cwd })
+      return ""
+    }) as unknown as typeof import("node:child_process").execFileSync)
+    expect(execCalls).toEqual([
+      {
+        command: "bun",
+        args: ["install", "--lockfile-only"],
+        cwd: REPO_ROOT,
+      },
+    ])
+
+    const invokedCwds: Array<string> = []
+    const updates: Array<Array<string>> = []
+    const state = { updatedFiles: ["package.json", "desktop/package.json"] }
+    const operation = {
+      options: { cwd: REPO_ROOT },
+      state,
+      update: (next: { updatedFiles: Array<string> }) => {
+        state.updatedFiles = next.updatedFiles
+        updates.push(next.updatedFiles)
+      },
+    }
+
+    const customConfig = createBumpConfig((cwd) => invokedCwds.push(cwd))
+    expect(typeof customConfig.execute).toBe("function")
+    if (typeof customConfig.execute === "function") {
+      void customConfig.execute(
+        operation as unknown as Parameters<typeof customConfig.execute>[0],
+      )
+    }
+    expect(invokedCwds).toEqual([REPO_ROOT])
+    expect(state.updatedFiles).toEqual([
+      "package.json",
+      "desktop/package.json",
+      "bun.lock",
+    ])
+    expect(updates).toHaveLength(1)
+
+    // Calling again when bun.lock is already tracked does not duplicate it.
+    syncWorkspaceLockfile(operation, (cwd) => invokedCwds.push(cwd))
+    expect(invokedCwds).toEqual([REPO_ROOT, REPO_ROOT])
+    expect(updates).toHaveLength(1)
   })
 })

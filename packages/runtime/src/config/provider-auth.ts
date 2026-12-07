@@ -1,3 +1,9 @@
+import type {
+  CustomProviderAuthType,
+  ProviderAuthInput,
+  ProviderAuthTypeInput,
+} from "@copilot-api/core/types/admin"
+
 import {
   isSupportedProviderType,
   listEnabledProviders,
@@ -13,32 +19,13 @@ import {
   type QuickProviderName,
 } from "./quick-providers"
 
-const CUSTOM_PROVIDER_AUTH_TYPES = [
+export type { ProviderAuthInput, ProviderAuthTypeInput }
+
+const CUSTOM_PROVIDER_AUTH_TYPES: ReadonlyArray<CustomProviderAuthType> = [
   "x-api-key",
   "x-goog-api-key",
   "authorization",
-] as const
-
-export type ProviderAuthTypeInput =
-  | (typeof CUSTOM_PROVIDER_AUTH_TYPES)[number]
-  | "__default__"
-
-export type ProviderAuthInput =
-  | {
-      apiKey: string
-      baseUrl?: string
-      provider: QuickProviderName
-      type?: ProviderType
-    }
-  | {
-      apiKey: string
-      authType?: ProviderAuthTypeInput
-      baseUrl: string
-      name: string
-      provider: "custom"
-      type: ProviderType
-      modelsDevProviderId?: string
-    }
+]
 
 export interface ProviderAuthResult {
   success: true

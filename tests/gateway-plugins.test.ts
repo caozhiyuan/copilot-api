@@ -937,9 +937,8 @@ describe("request event lifecycle", () => {
       })
     })
     const { createServer } = await import("~/server")
-    const { providerResponsesHandlerDependencies } = await import(
-      "~/routes/provider/responses/handler"
-    )
+    const { providerResponsesHandlerDependencies } =
+      await import("~/routes/provider/responses/handler")
     const original = providerResponsesHandlerDependencies.resolveProviderConfig
     providerResponsesHandlerDependencies.resolveProviderConfig = () =>
       Promise.resolve(null)
@@ -965,9 +964,8 @@ describe("request event lifecycle", () => {
 
   test("captures TTFT through the actual Responses stream parser", async () => {
     const { app, plugins, tokens, ends } = await appWithEvents()
-    const { handleResponses, responsesHandlerDependencies } = await import(
-      "~/routes/responses/handler"
-    )
+    const { handleResponses, responsesHandlerDependencies } =
+      await import("~/routes/responses/handler")
     const original = { ...responsesHandlerDependencies }
     responsesHandlerDependencies.resolveMappedModelTargets = (model) => [model]
     responsesHandlerDependencies.findEndpointModel = (id) => ({

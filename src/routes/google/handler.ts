@@ -699,8 +699,7 @@ async function* readNativeGoogleStream(
   }
 
   const body = (await response.json()) as
-    | GoogleGenerateContentResponse
-    | Array<GoogleGenerateContentResponse>
+    GoogleGenerateContentResponse | Array<GoogleGenerateContentResponse>
   yield* Array.isArray(body) ? body : [body]
 }
 

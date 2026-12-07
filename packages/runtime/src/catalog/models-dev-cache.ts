@@ -11,6 +11,7 @@ import type {
 import consola from "consola"
 
 import { PATHS } from "../storage/paths"
+import type { ModelsDevProviderOption } from "@copilot-api/core/types/admin"
 import type {
   BuiltinProviderInputModality,
   BuiltinProviderModelConfig,
@@ -22,6 +23,8 @@ import type {
   TokenUsagePricingConfig,
   TokenUsagePricingTier,
 } from "@copilot-api/core/types/pricing"
+
+export type { ModelsDevProviderOption } from "@copilot-api/core/types/admin"
 
 const MODELS_DEV_URL = "https://models.dev/api.json"
 const REFRESH_INTERVAL_MS = 5 * 60 * 1000
@@ -71,13 +74,6 @@ interface CatalogSnapshot {
   selectableProviders: Array<ModelsDevProviderOption>
   selectableProviderModelTypes: Record<string, Record<string, ProviderType>>
   selectableProviderModelApis: Record<string, Record<string, string>>
-}
-
-export interface ModelsDevProviderOption {
-  id: string
-  name: string
-  api: string
-  type: ProviderType
 }
 
 interface ResponseValidator {

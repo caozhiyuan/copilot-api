@@ -1,5 +1,6 @@
 import { Hono } from "hono"
 
+import type { ClearLogsResponse } from "@copilot-api/core/types/admin"
 import {
   clearGatewayLogs,
   GATEWAY_INSTANCE_HEADER,
@@ -21,5 +22,6 @@ logsAdminRoutes.get("/", (c) => {
 
 logsAdminRoutes.delete("/", (c) => {
   c.header(GATEWAY_INSTANCE_HEADER, getGatewayLogInstanceId())
-  return c.json({ watermark: clearGatewayLogs() })
+  const payload: ClearLogsResponse = { watermark: clearGatewayLogs() }
+  return c.json(payload)
 })

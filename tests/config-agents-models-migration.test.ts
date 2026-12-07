@@ -64,9 +64,13 @@ describe("agentsModels configuration migration", () => {
   test.each([{ codexModels: ["model", "other"] }, { codexModels: [] }])(
     "migrates legacy selections on startup: %j",
     ({ codexModels }) => {
-      const original = seedConfig({ codexModels, enabled: false })
+      const expectedModels = [...codexModels]
+      const original = seedConfig({
+        codexModels: expectedModels,
+        enabled: false,
+      })
       const config = mergeConfigWithDefaults()
-      expect(config.providers?.custom.agentsModels).toEqual(codexModels)
+      expect(config.providers?.custom.agentsModels).toEqual(expectedModels)
       expect(config.providers?.custom).not.toHaveProperty("codexModels")
       const stored = readStoredConfig()
       expect(stored.providers?.custom).toEqual({
@@ -75,7 +79,7 @@ describe("agentsModels configuration migration", () => {
         type: "openai-compatible",
         models: { model: { temperature: 0.2 } },
         enabled: false,
-        agentsModels: codexModels,
+        agentsModels: expectedModels,
       })
       expect(stored.auth).toEqual(original.auth)
       expect(stored.modelMappings).toEqual(original.modelMappings)
@@ -90,9 +94,10 @@ describe("agentsModels configuration migration", () => {
   test.each([{ agentsModels: ["new-model"] }, { agentsModels: [] }])(
     "prefers the new field when both keys exist: %j",
     ({ agentsModels }) => {
-      seedConfig({ codexModels: ["old-model"], agentsModels })
+      const expectedModels = [...agentsModels]
+      seedConfig({ codexModels: ["old-model"], agentsModels: expectedModels })
       const config = mergeConfigWithDefaults()
-      expect(config.providers?.custom.agentsModels).toEqual(agentsModels)
+      expect(config.providers?.custom.agentsModels).toEqual(expectedModels)
       expect(readStoredConfig().providers?.custom).not.toHaveProperty(
         "codexModels",
       )

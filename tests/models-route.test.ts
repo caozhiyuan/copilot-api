@@ -1922,7 +1922,7 @@ describe("model routes", () => {
       state.models = createCopilotModels(["claude-sonnet-4.6"])
       state.models.data[0].capabilities.supports.vision = false
       state.models.data[0].capabilities.limits.vision = {
-        supported_media_types: mediaTypes,
+        supported_media_types: [...mediaTypes],
       }
       providerConfigs["github-copilot"] = {
         ...createProviderConfig("github-copilot", "https://copilot.example"),
@@ -2211,7 +2211,9 @@ describe("model routes", () => {
       })
       const { data } = (await response.json()) as { data: Array<OpencodeModel> }
       expect(data[0].id).toBe(`dashscope/${modelId}`)
-      expect(data[0].variants.map((variant) => variant.id)).toEqual(efforts)
+      expect(data[0].variants.map((variant) => variant.id)).toEqual([
+        ...efforts,
+      ])
       expect(data[0].variants.at(-1)?.body).toEqual({
         reasoning: { effort: efforts.at(-1) },
       })
@@ -2664,7 +2666,8 @@ describe("model routes", () => {
     async ({ source, target, expectedSlugs }) => {
       enableCodexCatalog()
       if (target !== undefined) {
-        modelMappings[source] = target
+        modelMappings[source] =
+          typeof target === "string" ? target : [...target]
         setRouteConfig({ listedModelMappings: [source] })
       }
       for (const fullCatalog of [false, true]) {
@@ -2676,7 +2679,9 @@ describe("model routes", () => {
         })
         expect(response.status).toBe(200)
         const body = (await response.json()) as CodexModelsResponse
-        expect(body.models.map((model) => model.slug)).toEqual(expectedSlugs)
+        expect(body.models.map((model) => model.slug)).toEqual([
+          ...expectedSlugs,
+        ])
         expect(body.models[0]).toMatchObject({
           display_name: "GPT Native",
           model_messages: { instructions_template: "Native instructions" },
@@ -5083,9 +5088,8 @@ describe("model routes", () => {
   })
 
   test("appendMappedModels selects the first target from multi-target arrays and enforces single-hop deduplication", async () => {
-    const { appendMappedModels } = await import(
-      "~/routes/models/model-discovery"
-    )
+    const { appendMappedModels } =
+      await import("~/routes/models/model-discovery")
     const base = [
       { id: "model-a", label: "Model A", tokens: 128_000 },
       { id: "model-b", label: "Model B", tokens: 64_000 },

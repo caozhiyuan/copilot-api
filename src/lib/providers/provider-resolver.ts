@@ -38,9 +38,8 @@ let cachedAzureAccessTokenProvider: Promise<AzureAccessTokenProvider> | null =
 async function getAzureAccessTokenProvider(): Promise<AzureAccessTokenProvider> {
   cachedAzureAccessTokenProvider ??= (async () => {
     try {
-      const { DefaultAzureCredential, getBearerTokenProvider } = await import(
-        "@azure/identity"
-      )
+      const { DefaultAzureCredential, getBearerTokenProvider } =
+        await import("@azure/identity")
       return getBearerTokenProvider(
         new DefaultAzureCredential(),
         AZURE_OPENAI_SCOPE,

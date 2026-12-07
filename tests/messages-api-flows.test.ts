@@ -1036,17 +1036,16 @@ test("messages Messages flow forwards an upstream error event without appending 
     error: { message: "overloaded", type: "overloaded_error" },
     type: "error",
   })
-  createMessages.mockImplementationOnce(
-    (): Promise<CreateMessagesReturn> =>
-      Promise.resolve(
-        createMessagesStream([
-          {
-            event: "error",
-            data: upstreamError,
-          },
-          // The stream ends here without message_stop.
-        ]) as unknown as CreateMessagesReturn,
-      ),
+  createMessages.mockImplementationOnce((): Promise<CreateMessagesReturn> =>
+    Promise.resolve(
+      createMessagesStream([
+        {
+          event: "error",
+          data: upstreamError,
+        },
+        // The stream ends here without message_stop.
+      ]) as unknown as CreateMessagesReturn,
+    ),
   )
 
   const payload: AnthropicMessagesPayload = {

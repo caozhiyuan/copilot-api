@@ -14,15 +14,12 @@ import {
   normalizeApiKeyRecords,
 } from "@copilot-api/runtime/config/api-key-config"
 import { forwardError } from "~/lib/http/error"
+import type { AdminClientModelOption } from "@copilot-api/core/types/admin"
 import type { GatewayApiKeyConfig } from "@copilot-api/core/types/api-key"
 import { handleClaudeModels } from "~/routes/models/claude-models"
 import { handleCodexModels } from "~/routes/models/codex-models"
 
-export interface AdminClientModelOption {
-  id: string
-  name: string
-  reasoningEfforts?: Array<string>
-}
+export type { AdminClientModelOption }
 
 const VALID_CODEX_REASONING_EFFORTS = new Set([
   "none",

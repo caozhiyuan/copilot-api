@@ -8,12 +8,7 @@ import type {
 const actualConfigModule = await import("@copilot-api/runtime/config")
 
 let mockedReasoningEffort:
-  | "none"
-  | "minimal"
-  | "low"
-  | "medium"
-  | "high"
-  | "xhigh" = "xhigh"
+  "none" | "minimal" | "low" | "medium" | "high" | "xhigh" = "xhigh"
 
 await mock.module("@copilot-api/runtime/config", () => ({
   ...actualConfigModule,

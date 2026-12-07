@@ -29,15 +29,12 @@ await mock.module("@copilot-api/runtime/config", () => ({
   getProviderConfig: () => providerConfig,
 }))
 
-const { providerMessageRoutes } = await import(
-  "~/routes/provider/messages/route"
-)
-const { createOpenAICompatiblePayload } = await import(
-  "~/routes/provider/messages/handlers/openai-compatible"
-)
-const { translateResponsesToMessages } = await import(
-  "~/routes/responses/messages-translation"
-)
+const { providerMessageRoutes } =
+  await import("~/routes/provider/messages/route")
+const { createOpenAICompatiblePayload } =
+  await import("~/routes/provider/messages/handlers/openai-compatible")
+const { translateResponsesToMessages } =
+  await import("~/routes/responses/messages-translation")
 
 const originalFetch = globalThis.fetch
 

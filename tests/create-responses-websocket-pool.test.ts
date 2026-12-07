@@ -213,9 +213,8 @@ await mock.module("undici", () => ({
 }))
 
 const { state } = await import("@copilot-api/runtime/state")
-const { getConfig, invalidateConfigCache } = await import(
-  "@copilot-api/runtime/config"
-)
+const { getConfig, invalidateConfigCache } =
+  await import("@copilot-api/runtime/config")
 const { PATHS } = await import("@copilot-api/runtime/storage/paths")
 const { createResponses, COPILOT_RESPONSES_WEBSOCKET_MAX_MESSAGE_BYTES } =
   await import("~/services/copilot/create-responses")
@@ -232,9 +231,8 @@ const {
   decodeResponsesWebSocketChunk,
   getResponsesStreamTerminalDisposition,
 } = await import("~/services/responses-websocket-helpers")
-const { createContinuableResponsesWebSocketStream } = await import(
-  "~/services/responses-websocket-continuation"
-)
+const { createContinuableResponsesWebSocketStream } =
+  await import("~/services/responses-websocket-continuation")
 
 const originalState = {
   accountType: state.accountType,
@@ -337,7 +335,7 @@ test.each([
 ])(
   "Responses websocket preserves output token replay include for unlisted models with config %j",
   async ({ models }) => {
-    getConfig().noEncryptedOutputModels = models
+    getConfig().noEncryptedOutputModels = models ? [...models] : undefined
     const payload: ResponsesPayload = {
       include: ["reasoning.encrypted_content", "output.encrypted_content"],
       input: "hello",
