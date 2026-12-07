@@ -14,9 +14,11 @@ import type {
   GatewayApiKeyConfig,
 } from '@copilot-api/core/types/api-key'
 import type {
+  ModelsDevPricingTemplatesResponse,
   ProviderManagementConfig,
   ProviderManagementUpdate,
   ProviderModelOptions,
+  ProviderPricingSnapshot,
 } from '@copilot-api/core/types/provider-management'
 import { adminJson, adminNullableJson } from './client'
 
@@ -70,6 +72,14 @@ export function createWebConfigAndProvidersAPI() {
       ),
     getProviderModelOptions: () =>
       adminJson<ProviderModelOptions>('/admin/providers/model-options'),
+    getProviderPricing: (provider?: string) =>
+      adminJson<ProviderPricingSnapshot>(
+        `/admin/providers/pricing${provider ? `?provider=${encodeURIComponent(provider)}` : ''}`,
+      ),
+    getModelsDevPricingTemplates: (providerId?: string) =>
+      adminJson<ModelsDevPricingTemplatesResponse>(
+        `/admin/providers/pricing/templates${providerId ? `?provider=${encodeURIComponent(providerId)}` : ''}`,
+      ),
 
     getServerAuthInfo: async (): Promise<ServerAuthInfo> => {
       try {

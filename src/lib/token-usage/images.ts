@@ -75,6 +75,8 @@ export function observeImagesResponse(
     endpoint:
       options.operation === "edits" ? "images_edits" : "images_generations",
     model: options.model,
+    baseUrl: provider.baseUrl,
+    modelsDevProviderId: provider.modelsDevProviderId,
     pricing: provider.models?.[options.model]?.pricing,
     pricingCurrency: provider.pricingCurrency,
     providerName: provider.name,

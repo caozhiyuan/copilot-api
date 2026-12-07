@@ -32,6 +32,12 @@ export interface TokenUsagePricingConfig extends TokenUsagePricingTier {
   tiers?: Array<TokenUsagePricingTier>
 }
 
+export interface BuiltinImagePricingSummary {
+  imageInput: number
+  imageOutput: number
+  textInput: number
+}
+
 export interface CalculatedTokenUsageCost {
   currency: string
   source: string
@@ -39,8 +45,10 @@ export interface CalculatedTokenUsageCost {
 }
 
 export interface TokenUsageCostInput extends UsageTokens {
+  baseUrl?: string | null
   codexPlanType?: string
   endpoint?: TokenUsageEndpoint
+  modelsDevProviderId?: string | null
   serviceTier?: string | null
   // Timestamp used to pick peak or off-peak prices; defaults to the current
   // time when omitted.

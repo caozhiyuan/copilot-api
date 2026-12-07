@@ -1,25 +1,13 @@
+import {
+  CODEX_BUILTIN_IMAGE_PRICING,
+  hasBuiltinCodexImagePricing,
+} from "@copilot-api/core/pricing"
 import type {
   CalculatedTokenUsageCost,
   TokenUsageCostInput,
 } from "@copilot-api/core/types/pricing"
 import type { ImageTokenDetails } from "@copilot-api/core/types/token-usage"
 import { normalizeToken } from "./normalize"
-
-// USD per million tokens, checked 2026-10-30. These are API price estimates
-// for Codex subscription usage, not charges to the subscription account.
-// https://developers.openai.com/api/docs/pricing
-// https://developers.openai.com/api/docs/guides/image-generation
-const IMAGE_PRICES = {
-  textInput: 5,
-  imageInput: 8,
-  imageOutput: 30,
-}
-const IMAGE_MODELS = new Set([
-  "gpt-image-2",
-  "gpt-image-2.5",
-  "gpt-image-2.5-sunburst",
-  "gpt-image-2.5-flare",
-])
 
 function splitTokens(
   total: number | null | undefined,
@@ -41,12 +29,7 @@ function splitTokens(
 }
 
 export function hasBuiltinImagePricing(model: string): boolean {
-  return IMAGE_MODELS.has(
-    model
-      .trim()
-      .toLowerCase()
-      .replace(/-\d{4}-\d{2}-\d{2}$/u, ""),
-  )
+  return hasBuiltinCodexImagePricing(model)
 }
 
 export function resolveBuiltinImageCost(
@@ -65,9 +48,9 @@ export function resolveBuiltinImageCost(
     "image",
   )
   const totalCostNanos = Math.round(
-    (prompt.text * IMAGE_PRICES.textInput
-      + prompt.image * IMAGE_PRICES.imageInput
-      + output.image * IMAGE_PRICES.imageOutput)
+    (prompt.text * CODEX_BUILTIN_IMAGE_PRICING.textInput
+      + prompt.image * CODEX_BUILTIN_IMAGE_PRICING.imageInput
+      + output.image * CODEX_BUILTIN_IMAGE_PRICING.imageOutput)
       * 1_000,
   )
   return totalCostNanos > 0 ?

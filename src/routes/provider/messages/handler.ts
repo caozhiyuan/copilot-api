@@ -205,8 +205,10 @@ export async function handleProviderMessagesForProvider(
 
     if (isStreamingResponse) {
       return streamProviderMessages({
+        baseUrl: providerConfig.baseUrl,
         c,
         modelConfig,
+        modelsDevProviderId: providerConfig.modelsDevProviderId,
         payload,
         pricingCurrency: providerConfig.pricingCurrency,
         provider,
@@ -217,8 +219,10 @@ export async function handleProviderMessagesForProvider(
 
     const jsonBody = (await upstreamResponse.json()) as AnthropicResponse
     return respondProviderMessagesJson(c, {
+      baseUrl: providerConfig.baseUrl,
       body: jsonBody,
       modelConfig,
+      modelsDevProviderId: providerConfig.modelsDevProviderId,
       payload,
       pricingCurrency: providerConfig.pricingCurrency,
       provider,

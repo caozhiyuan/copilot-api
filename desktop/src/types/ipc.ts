@@ -40,9 +40,16 @@ import type {
   XaiAuthInfo,
 } from '@copilot-api/core/types/oauth'
 import type {
+  ModelsDevPricingTemplateModel,
+  ModelsDevPricingTemplateProvider,
+  ModelsDevPricingTemplatesResponse,
   ProviderManagementConfig,
   ProviderManagementUpdate,
   ProviderModelOptions,
+  ProviderModelPricingEntry,
+  ProviderPricingInfo,
+  ProviderPricingSnapshot,
+  ProviderPricingSource,
 } from '@copilot-api/core/types/provider-management'
 import type {
   SubscriptionProvider,
@@ -88,6 +95,9 @@ export type {
   DeviceCodeInfo,
   GatewayApiKeyConfig,
   ModelMappingsConfig,
+  ModelsDevPricingTemplateModel,
+  ModelsDevPricingTemplateProvider,
+  ModelsDevPricingTemplatesResponse,
   ModelsDevProviderOption,
   OAuthLoginProvider,
   OAuthLoginSessionSnapshot,
@@ -96,6 +106,10 @@ export type {
   ProviderManagementConfig,
   ProviderManagementUpdate,
   ProviderModelOptions,
+  ProviderModelPricingEntry,
+  ProviderPricingInfo,
+  ProviderPricingSnapshot,
+  ProviderPricingSource,
   ProviderType,
   QuickProviderName,
   ServerAuthInfo,
@@ -402,6 +416,12 @@ declare global {
       cancelMediaRequest: (id: string) => Promise<void>
       saveMedia: (input: SaveMediaInput) => Promise<boolean>
       getProviderModelOptions: () => Promise<ProviderModelOptions>
+      getProviderPricing: (
+        provider?: string,
+      ) => Promise<ProviderPricingSnapshot>
+      getModelsDevPricingTemplates: (
+        providerId?: string,
+      ) => Promise<ModelsDevPricingTemplatesResponse>
       fetchTokenUsage: (
         period: TokenUsagePeriod,
         apiKeyId?: string,

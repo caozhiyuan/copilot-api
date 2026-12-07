@@ -104,7 +104,7 @@ export async function handleProviderChatCompletionsForProvider(
     payload,
     provider,
     modelConfig,
-    providerConfig.pricingCurrency,
+    providerConfig,
   )
   const contentType = upstreamResponse.headers.get("content-type") ?? ""
   const isStreamingResponse =
@@ -153,13 +153,18 @@ const createProviderChatCompletionsUsageRecorder = (
   payload: ChatCompletionsPayload,
   provider: string,
   modelConfig: ModelConfig | undefined,
-  pricingCurrency: string | undefined,
+  providerConfig: Pick<
+    ResolvedProviderConfig,
+    "baseUrl" | "modelsDevProviderId" | "pricingCurrency"
+  >,
 ) =>
   createProviderTokenUsageRecorder({
+    baseUrl: providerConfig.baseUrl,
     endpoint: "chat_completions",
     model: payload.model,
+    modelsDevProviderId: providerConfig.modelsDevProviderId,
     pricing: modelConfig?.pricing,
-    pricingCurrency,
+    pricingCurrency: providerConfig.pricingCurrency,
     providerName: provider,
   })
 

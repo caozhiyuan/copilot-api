@@ -286,6 +286,18 @@ describe('runtime-mode and web-api bridge', () => {
         if (url === '/admin/providers/model-options') {
           return jsonResponse({ dashscope: ['qwen-plus'] })
         }
+        if (url === '/admin/providers/pricing') {
+          return jsonResponse({ catalogLoaded: true, providers: {} })
+        }
+        if (url === '/admin/providers/pricing?provider=codex') {
+          return jsonResponse({ catalogLoaded: true, providers: {} })
+        }
+        if (url === '/admin/providers/pricing/templates') {
+          return jsonResponse({ catalogLoaded: true, providers: [] })
+        }
+        if (url === '/admin/providers/pricing/templates?provider=openai') {
+          return jsonResponse({ catalogLoaded: true, providers: [] })
+        }
         if (
           new URL(url, 'http://localhost').pathname
             === '/admin/providers/dashscope'
@@ -485,6 +497,22 @@ describe('runtime-mode and web-api bridge', () => {
     ).toMatchObject({ method: 'DELETE' })
     expect(await api.getProviderModelOptions()).toEqual({
       dashscope: ['qwen-plus'],
+    })
+    expect(await api.getProviderPricing()).toEqual({
+      catalogLoaded: true,
+      providers: {},
+    })
+    expect(await api.getProviderPricing('codex')).toEqual({
+      catalogLoaded: true,
+      providers: {},
+    })
+    expect(await api.getModelsDevPricingTemplates()).toEqual({
+      catalogLoaded: true,
+      providers: [],
+    })
+    expect(await api.getModelsDevPricingTemplates('openai')).toEqual({
+      catalogLoaded: true,
+      providers: [],
     })
 
     await api.getManagedApiKeys()

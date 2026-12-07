@@ -1,9 +1,13 @@
-import { useEffect, useId, useState } from 'react'
+import { useCallback, useEffect, useId, useRef, useState } from 'react'
+import { isPricingManagedProvider } from '@copilot-api/core/pricing'
+import type { TokenUsagePricingConfig } from '@copilot-api/core/types/pricing'
 import { useLanguage } from '../contexts/LanguageContext'
 import { primaryButtonClass } from '../lib/button-styles'
 import type {
+  ModelsDevPricingTemplateModel,
   ProviderManagementConfig,
   ProviderModelOptions,
+  ProviderPricingSnapshot,
 } from '../types/ipc'
 import {
   buildProviderManagementUpdate,
@@ -12,11 +16,20 @@ import {
   type ProviderDraft,
 } from '../lib/provider-management-editor'
 import {
+  applyModelsDevTemplateImport,
+  applyPricingDraftCurrencyUpdate,
+  applyPricingDraftModelUpdate,
+  buildEffectiveProviderPricing,
+  hasPricingDraftChanges,
+  type ProviderPricingDraft,
+} from '../lib/provider-pricing-editor'
+import {
   mergeProviderModelOptions,
   parseModelSelection,
 } from '../lib/provider-model-options'
 import { getProviderTypeLabel } from '../lib/provider-type-labels'
 import ProviderModelPicker from './ProviderModelPicker'
+import ProviderPricingTab from './providers/ProviderPricingTab'
 import {
   CheckboxSwitch,
   formSelectClass,
@@ -50,9 +63,24 @@ export default function ProviderManagementPanel({
   const [config, setConfig] = useState<ProviderManagementConfig | null>(null)
   const [drafts, setDrafts] = useState<ProviderDraft[]>([])
   const [activeName, setActiveName] = useState('')
+  const [activeDetailTab, setActiveDetailTab] = useState<'models' | 'pricing'>(
+    'models',
+  )
   const [modelOptions, setModelOptions] = useState<ProviderModelOptions>({})
   const [modelsLoading, setModelsLoading] = useState(false)
   const [modelsError, setModelsError] = useState(false)
+  const [pricingSnapshot, setPricingSnapshot] =
+    useState<ProviderPricingSnapshot | null>(null)
+  const [pricingDrafts, setPricingDrafts] = useState<
+    Record<string, ProviderPricingDraft>
+  >({})
+  const [pricingLoading, setPricingLoading] = useState(false)
+  const [pricingError, setPricingError] = useState(false)
+  const mountedRef = useRef(true)
+  const pricingLoadSeqRef = useRef(0)
+  const lastLoadedPricingConfigRef = useRef<ProviderManagementConfig | null>(
+    null,
+  )
   const [error, setError] = useState('')
   const [statusMessage, setStatusMessage] = useState<
     'saved' | 'deleted' | null
@@ -120,6 +148,49 @@ export default function ProviderManagementPanel({
   }, [config, serverRunning])
 
   useEffect(() => {
+    mountedRef.current = true
+    return () => {
+      mountedRef.current = false
+    }
+  }, [])
+
+  const reloadPricingSnapshot = useCallback(
+    async (targetConfig?: ProviderManagementConfig | null) => {
+      const loadPricing = window.electronAPI.getProviderPricing
+      if (!loadPricing) return
+      if (targetConfig !== undefined) {
+        lastLoadedPricingConfigRef.current = targetConfig
+      }
+      const requestSeq = ++pricingLoadSeqRef.current
+      setPricingLoading(true)
+      setPricingError(false)
+      try {
+        const snapshot = await loadPricing()
+        if (!mountedRef.current || pricingLoadSeqRef.current !== requestSeq) {
+          return
+        }
+        setPricingSnapshot(snapshot)
+      } catch {
+        if (!mountedRef.current || pricingLoadSeqRef.current !== requestSeq) {
+          return
+        }
+        setPricingSnapshot(null)
+        setPricingError(true)
+      } finally {
+        if (mountedRef.current && pricingLoadSeqRef.current === requestSeq) {
+          setPricingLoading(false)
+        }
+      }
+    },
+    [],
+  )
+
+  useEffect(() => {
+    if (!config || lastLoadedPricingConfigRef.current === config) return
+    void reloadPricingSnapshot(config)
+  }, [config, reloadPricingSnapshot])
+
+  useEffect(() => {
     if (!confirmDeleteName) return
     const handleKeyDown = (event: KeyboardEvent) => {
       if (event.key === 'Escape' && !deleting) {
@@ -140,6 +211,57 @@ export default function ProviderManagementPanel({
     setDirty(true)
   }
 
+  const updatePricingDraft = (
+    name: string,
+    updater: (
+      previous: ProviderPricingDraft | undefined,
+    ) => ProviderPricingDraft,
+  ) => {
+    setPricingDrafts((previous) => {
+      const nextDraft = updater(previous[name])
+      const updated = { ...previous }
+      if (hasPricingDraftChanges(nextDraft)) {
+        updated[name] = nextDraft
+      } else {
+        delete updated[name]
+      }
+      return updated
+    })
+    setStatusMessage(null)
+    setDirty(true)
+  }
+
+  const editProviderCurrency = (name: string, currency: string | null) => {
+    const baseInfo = pricingSnapshot?.providers[name]
+    updatePricingDraft(name, (prev) =>
+      applyPricingDraftCurrencyUpdate(baseInfo, prev, currency),
+    )
+  }
+
+  const editProviderModelPricing = (
+    name: string,
+    modelId: string,
+    pricing: TokenUsagePricingConfig | null,
+  ) => {
+    const baseInfo = pricingSnapshot?.providers[name]
+    updatePricingDraft(name, (prev) =>
+      applyPricingDraftModelUpdate(baseInfo, prev, modelId, pricing),
+    )
+  }
+
+  const importProviderPricingTemplates = (
+    name: string,
+    models: ModelsDevPricingTemplateModel[],
+    options: { multiplier: number; mode: 'fill-missing' | 'overwrite' },
+  ) => {
+    const baseInfo = pricingSnapshot?.providers[name]
+    updatePricingDraft(
+      name,
+      (prev) =>
+        applyModelsDevTemplateImport(baseInfo, prev, models, options).draft,
+    )
+  }
+
   const save = async () => {
     if (!config) return
     setSaving(true)
@@ -148,10 +270,12 @@ export default function ProviderManagementPanel({
     setStatusMessage(null)
     try {
       const result = await window.electronAPI.saveProviderManagementConfig(
-        buildProviderManagementUpdate(drafts, config),
+        buildProviderManagementUpdate(drafts, config, pricingDrafts),
       )
+      await reloadPricingSnapshot(result)
       setConfig(result)
       setDrafts(createProviderDrafts(result))
+      setPricingDrafts({})
       setActiveName((name) => {
         const previous = result.providers.find(
           (provider) => provider.name === name,
@@ -181,8 +305,10 @@ export default function ProviderManagementPanel({
         confirmDeleteName,
         config.revision,
       )
+      await reloadPricingSnapshot(result)
       setConfig(result)
       setDrafts(createProviderDrafts(result))
+      setPricingDrafts({})
       setActiveName(getDefaultProviderName(result.providers))
       setConfirmDeleteName(null)
       setDirty(false)
@@ -269,6 +395,17 @@ export default function ProviderManagementPanel({
   const orderedDrafts = [...drafts].sort(
     (left, right) => Number(right.enabled) - Number(left.enabled),
   )
+  const canManagePricing =
+    current !== undefined && isPricingManagedProvider(current.name)
+  const effectiveDetailTab = canManagePricing ? activeDetailTab : 'models'
+  const currentCustomPricingCount =
+    current && canManagePricing ?
+      buildEffectiveProviderPricing(
+        pricingSnapshot?.providers[current.name],
+        pricingDrafts[current.name],
+        modelOptions[current.name] ?? [],
+      ).customCount
+    : 0
   const modeDescriptions: Record<ModelSelectionMode, string> = {
     auto: t('providers.autoDescription'),
     selected: t('providers.selectedDescription'),
@@ -446,97 +583,169 @@ export default function ProviderManagementPanel({
                 </button>
               </div>
             </div>
-            <div className="flex min-h-0 flex-1 flex-col overflow-y-auto p-5">
-              {strategyControl && (
-                <div className="mb-5 flex shrink-0 flex-wrap items-center justify-between gap-3 border-b border-line-soft pb-4">
-                  <div className="min-w-0 flex-1 basis-44">
-                    <label
-                      htmlFor={`${strategyHelpId}-select`}
-                      className="text-[13px] font-semibold text-ink"
-                    >
-                      {strategyControl.label}
-                    </label>
-                    <p
-                      id={strategyHelpId}
-                      className="mt-1 text-[11px] text-ink-faint"
-                    >
-                      {strategyControl.help}
-                    </p>
-                  </div>
-                  <select
-                    id={`${strategyHelpId}-select`}
-                    aria-describedby={strategyHelpId}
-                    className={`${formSelectClass} max-w-52`}
-                    value={strategyControl.value}
-                    onChange={(event) =>
-                      strategyControl.onChange(event.target.value)
-                    }
-                  >
-                    {strategyControl.options.map((option) => (
-                      <option key={option.value} value={option.value}>
-                        {option.label}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-              )}
-              <div className="mb-3 flex shrink-0 items-center justify-between gap-3">
-                <h4 className="text-[13px] font-semibold text-ink">
-                  {t('providers.selection')}
-                </h4>
-              </div>
+            {canManagePricing && (
               <div
-                role="radiogroup"
-                aria-label={t('providers.selection')}
-                className="grid shrink-0 grid-cols-3 gap-2"
+                role="tablist"
+                aria-label={current.name}
+                className="flex shrink-0 items-center gap-1 border-b border-line-soft bg-canvas/50 px-5 pt-2"
               >
-                {(['auto', 'selected', 'none'] as const).map((mode) => (
-                  <button
-                    key={mode}
-                    type="button"
-                    role="radio"
-                    aria-checked={current.mode === mode}
-                    onClick={() => editProvider(current.name, { mode })}
-                    className={`rounded-xl border px-3 py-3 text-left transition-colors ${current.mode === mode ? 'border-blue-300 bg-blue-50/70 ring-1 ring-blue-300/30 dark:border-blue-500/50 dark:bg-blue-500/10' : 'border-line bg-canvas hover:border-line-soft hover:bg-sunken'}`}
-                  >
-                    <span
-                      className={`block text-[12px] font-semibold ${current.mode === mode ? 'text-blue-700 dark:text-blue-300' : 'text-ink'}`}
-                    >
-                      {modeLabel(mode)}
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={effectiveDetailTab === 'models'}
+                  onClick={() => setActiveDetailTab('models')}
+                  className={`border-b-2 px-3 pb-2.5 pt-1 text-[12px] font-medium transition-colors ${
+                    effectiveDetailTab === 'models' ?
+                      'border-blue-500 text-ink'
+                    : 'border-transparent text-ink-faint hover:text-ink-soft'
+                  }`}
+                >
+                  {t('providers.tabModels')}
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={effectiveDetailTab === 'pricing'}
+                  onClick={() => setActiveDetailTab('pricing')}
+                  className={`inline-flex items-center gap-1.5 border-b-2 px-3 pb-2.5 pt-1 text-[12px] font-medium transition-colors ${
+                    effectiveDetailTab === 'pricing' ?
+                      'border-blue-500 text-ink'
+                    : 'border-transparent text-ink-faint hover:text-ink-soft'
+                  }`}
+                >
+                  <span>{t('providers.tabPricing')}</span>
+                  {currentCustomPricingCount > 0 && (
+                    <span className="rounded-full bg-blue-100 px-1.5 py-0.5 text-[10px] font-semibold leading-none text-blue-700 dark:bg-blue-500/20 dark:text-blue-300">
+                      {currentCustomPricingCount}
                     </span>
-                    <span className="mt-1 block text-[11px] leading-4 text-ink-faint">
-                      {modeDescriptions[mode]}
-                    </span>
-                  </button>
-                ))}
+                  )}
+                </button>
               </div>
-              {current.mode !== 'none' ?
-                <ProviderModelPicker
+            )}
+            <div className="flex min-h-0 flex-1 flex-col overflow-y-auto p-5">
+              {effectiveDetailTab === 'pricing' ?
+                <ProviderPricingTab
                   key={current.name}
-                  provider={current.name}
-                  options={modelOptions[current.name] ?? []}
-                  value={current.models}
-                  readOnly={current.mode === 'auto'}
-                  loading={modelsLoading}
-                  onChange={(models) => editProvider(current.name, { models })}
+                  providerName={current.name}
+                  pricingInfo={pricingSnapshot?.providers[current.name]}
+                  catalogLoaded={pricingSnapshot?.catalogLoaded ?? false}
+                  loading={pricingLoading}
+                  loadError={pricingError}
+                  draft={pricingDrafts[current.name]}
+                  discoveredModels={modelOptions[current.name] ?? []}
+                  onRetryLoad={() => void reloadPricingSnapshot(config)}
+                  onCurrencyChange={(currency) =>
+                    editProviderCurrency(current.name, currency)
+                  }
+                  onModelPricingChange={(modelId, pricing) =>
+                    editProviderModelPricing(current.name, modelId, pricing)
+                  }
+                  onTemplateImport={(models, options) =>
+                    importProviderPricingTemplates(
+                      current.name,
+                      models,
+                      options,
+                    )
+                  }
                 />
-              : <div className="mt-5 rounded-xl border border-dashed border-line bg-canvas px-4 py-12 text-center">
-                  <p className="text-[13px] font-medium text-ink-soft">
-                    {t('providers.hiddenTitle')}
-                  </p>
-                  <p className="mt-1 text-xs text-ink-faint">
-                    {t('providers.hiddenDescription')}
-                  </p>
-                </div>
+              : <>
+                  {strategyControl && (
+                    <div className="mb-5 flex shrink-0 flex-wrap items-center justify-between gap-3 border-b border-line-soft pb-4">
+                      <div className="min-w-0 flex-1 basis-44">
+                        <label
+                          htmlFor={`${strategyHelpId}-select`}
+                          className="text-[13px] font-semibold text-ink"
+                        >
+                          {strategyControl.label}
+                        </label>
+                        <p
+                          id={strategyHelpId}
+                          className="mt-1 text-[11px] text-ink-faint"
+                        >
+                          {strategyControl.help}
+                        </p>
+                      </div>
+                      <select
+                        id={`${strategyHelpId}-select`}
+                        aria-describedby={strategyHelpId}
+                        className={`${formSelectClass} max-w-52`}
+                        value={strategyControl.value}
+                        onChange={(event) =>
+                          strategyControl.onChange(event.target.value)
+                        }
+                      >
+                        {strategyControl.options.map((option) => (
+                          <option key={option.value} value={option.value}>
+                            {option.label}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  )}
+                  <div className="mb-3 flex shrink-0 items-center justify-between gap-3">
+                    <h4 className="text-[13px] font-semibold text-ink">
+                      {t('providers.selection')}
+                    </h4>
+                  </div>
+                  <div
+                    role="radiogroup"
+                    aria-label={t('providers.selection')}
+                    className="grid shrink-0 grid-cols-3 gap-2"
+                  >
+                    {(['auto', 'selected', 'none'] as const).map((mode) => (
+                      <button
+                        key={mode}
+                        type="button"
+                        role="radio"
+                        aria-checked={current.mode === mode}
+                        onClick={() => editProvider(current.name, { mode })}
+                        className={`rounded-xl border px-3 py-3 text-left transition-colors ${current.mode === mode ? 'border-blue-300 bg-blue-50/70 ring-1 ring-blue-300/30 dark:border-blue-500/50 dark:bg-blue-500/10' : 'border-line bg-canvas hover:border-line-soft hover:bg-sunken'}`}
+                      >
+                        <span
+                          className={`block text-[12px] font-semibold ${current.mode === mode ? 'text-blue-700 dark:text-blue-300' : 'text-ink'}`}
+                        >
+                          {modeLabel(mode)}
+                        </span>
+                        <span className="mt-1 block text-[11px] leading-4 text-ink-faint">
+                          {modeDescriptions[mode]}
+                        </span>
+                      </button>
+                    ))}
+                  </div>
+                  {current.mode !== 'none' ?
+                    <ProviderModelPicker
+                      key={current.name}
+                      provider={current.name}
+                      options={modelOptions[current.name] ?? []}
+                      value={current.models}
+                      readOnly={current.mode === 'auto'}
+                      loading={modelsLoading}
+                      onChange={(models) =>
+                        editProvider(current.name, { models })
+                      }
+                    />
+                  : <div className="mt-5 rounded-xl border border-dashed border-line bg-canvas px-4 py-12 text-center">
+                      <p className="text-[13px] font-medium text-ink-soft">
+                        {t('providers.hiddenTitle')}
+                      </p>
+                      <p className="mt-1 text-xs text-ink-faint">
+                        {t('providers.hiddenDescription')}
+                      </p>
+                    </div>
+                  }
+                </>
               }
             </div>
             <div className="shrink-0 border-t border-line-soft bg-canvas/60 px-5 py-3">
               <p className="text-[11px] leading-5 text-ink-faint">
-                {t(
-                  modelsError ?
-                    'providers.modelsError'
-                  : 'providers.modelSourceHint',
-                )}
+                {effectiveDetailTab === 'pricing' ?
+                  t('providerPricing.effectiveScopeHint')
+                : t(
+                    modelsError ?
+                      'providers.modelsError'
+                    : 'providers.modelSourceHint',
+                  )
+                }
               </p>
             </div>
           </div>

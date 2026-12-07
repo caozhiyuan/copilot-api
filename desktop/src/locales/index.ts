@@ -77,7 +77,7 @@ function interpolate(template: string, vars?: LocaleVars): string {
   let result = template
   for (const [key, value] of Object.entries(vars)) {
     // A function replacer keeps $&, $$, $` and $' literal in the value.
-    result = result.replace(`{{${key}}}`, () => String(value))
+    result = result.replaceAll(`{{${key}}}`, () => String(value))
   }
   return result
 }

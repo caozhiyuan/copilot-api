@@ -9,6 +9,7 @@
     "./config-editor-errors": "./src/config-editor-errors.ts",
     "./currency": "./src/currency.ts",
     "./image-models": "./src/image-models.ts",
+    "./pricing": "./src/pricing.ts",
     "./server-host": "./src/server-host.ts",
     "./types/admin": "./src/types/admin.ts",
     "./types/api-key": "./src/types/api-key.ts",

@@ -64,6 +64,7 @@ export function getApiKeyModelAccessError(
       pricing: config?.models?.[model]?.pricing,
       pricingCurrency: config?.pricingCurrency,
       baseUrl: config?.baseUrl,
+      modelsDevProviderId: config?.modelsDevProviderId,
     })
     if (resolveUsdRate(currency) === undefined) {
       return new HTTPError(

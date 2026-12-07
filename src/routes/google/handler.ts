@@ -739,8 +739,10 @@ async function handleNativeGoogleProviderPassthrough(
   }
 
   const recordUsage = createProviderTokenUsageRecorder({
+    baseUrl: providerConfig.baseUrl,
     endpoint: "generate_content",
     model,
+    modelsDevProviderId: providerConfig.modelsDevProviderId,
     pricing: modelConfig?.pricing,
     pricingCurrency: providerConfig.pricingCurrency,
     providerName: providerConfig.name,

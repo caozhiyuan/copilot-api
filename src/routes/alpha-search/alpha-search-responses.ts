@@ -725,9 +725,11 @@ async function requestProviderSearch(
     result,
   })
   createProviderTokenUsageRecorder({
+    baseUrl: providerConfig.baseUrl,
     endpoint: "responses",
     fallbackSessionId: sessionId,
     model,
+    modelsDevProviderId: providerConfig.modelsDevProviderId,
     pricing: providerConfig.models?.[model]?.pricing,
     pricingCurrency: providerConfig.pricingCurrency,
     providerName: providerConfig.name,

@@ -143,8 +143,10 @@ export const handleOpenAICompatibleProviderMessages = async (
 
   if (isStreamingResponse) {
     return streamOpenAICompatibleProviderMessages({
+      baseUrl: providerConfig.baseUrl,
       c,
       modelConfig,
+      modelsDevProviderId: providerConfig.modelsDevProviderId,
       omitTrailingThinkingSignature,
       payload,
       pricingCurrency: providerConfig.pricingCurrency,
@@ -156,8 +158,10 @@ export const handleOpenAICompatibleProviderMessages = async (
 
   const jsonBody = (await upstreamResponse.json()) as ChatCompletionResponse
   return respondOpenAICompatibleProviderMessagesJson(c, {
+    baseUrl: providerConfig.baseUrl,
     body: jsonBody,
     modelConfig,
+    modelsDevProviderId: providerConfig.modelsDevProviderId,
     payload,
     pricingCurrency: providerConfig.pricingCurrency,
     provider,
@@ -324,8 +328,10 @@ export const applyOpenAICompatibleRequestOverrides = (
 }
 
 export const streamOpenAICompatibleProviderMessages = ({
+  baseUrl,
   c,
   modelConfig,
+  modelsDevProviderId,
   omitTrailingThinkingSignature,
   payload,
   pricingCurrency,
@@ -333,8 +339,10 @@ export const streamOpenAICompatibleProviderMessages = ({
   upstreamResponse,
   usageEndpoint,
 }: {
+  baseUrl?: string
   c: Context
   modelConfig: ModelConfig | undefined
+  modelsDevProviderId?: string
   omitTrailingThinkingSignature?: boolean
   payload: AnthropicMessagesPayload
   pricingCurrency: string | undefined
@@ -354,6 +362,7 @@ export const streamOpenAICompatibleProviderMessages = ({
     modelConfig,
     pricingCurrency,
     usageEndpoint,
+    { baseUrl, modelsDevProviderId },
   )
   return streamSSE(c, async (stream) => {
     let usage: UsageTokens = {}
@@ -464,8 +473,10 @@ export const parseOpenAICompatibleStreamChunk = (
 export const respondOpenAICompatibleProviderMessagesJson = (
   c: Context,
   options: {
+    baseUrl?: string
     body: ChatCompletionResponse
     modelConfig: ModelConfig | undefined
+    modelsDevProviderId?: string
     payload: AnthropicMessagesPayload
     pricingCurrency: string | undefined
     provider: string
@@ -473,8 +484,10 @@ export const respondOpenAICompatibleProviderMessagesJson = (
   },
 ): Response => {
   const {
+    baseUrl,
     body,
     modelConfig,
+    modelsDevProviderId,
     payload,
     pricingCurrency,
     provider,
@@ -486,6 +499,7 @@ export const respondOpenAICompatibleProviderMessagesJson = (
     modelConfig,
     pricingCurrency,
     usageEndpoint,
+    { baseUrl, modelsDevProviderId },
   )
   recordUsage(normalizeOpenAIUsage(body.usage))
 

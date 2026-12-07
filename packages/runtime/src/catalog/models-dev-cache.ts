@@ -11,6 +11,7 @@ import type {
 import consola from "consola"
 
 import { PATHS } from "../storage/paths"
+import { hasPricingRate } from "@copilot-api/core/pricing"
 import type { ModelsDevProviderOption } from "@copilot-api/core/types/admin"
 import type {
   BuiltinProviderInputModality,
@@ -23,6 +24,10 @@ import type {
   TokenUsagePricingConfig,
   TokenUsagePricingTier,
 } from "@copilot-api/core/types/pricing"
+import type {
+  ModelsDevPricingTemplateModel,
+  ModelsDevPricingTemplateProvider,
+} from "@copilot-api/core/types/provider-management"
 
 export type { ModelsDevProviderOption } from "@copilot-api/core/types/admin"
 
@@ -563,6 +568,96 @@ export function getModelsDevModelApi(
   modelId: string,
 ): string | undefined {
   return snapshot?.selectableProviderModelApis[providerId]?.[modelId]
+}
+
+export function hasModelsDevCatalog(): boolean {
+  return snapshot !== null
+}
+
+function hasUsablePricing(
+  pricing: TokenUsagePricingConfig | undefined,
+): pricing is TokenUsagePricingConfig {
+  if (!pricing) return false
+  return (
+    hasPricingRate(pricing)
+    || Boolean(pricing.tiers?.some((tier) => hasPricingRate(tier)))
+  )
+}
+
+export function getModelsDevPricingTemplateProviders(): Array<ModelsDevPricingTemplateProvider> {
+  const catalog = snapshot?.catalog
+  if (!catalog) return []
+
+  const providers: Array<ModelsDevPricingTemplateProvider> = []
+  for (const [id, provider] of Object.entries(catalog)) {
+    if (!id.trim() || !isRecord(provider) || !isRecord(provider.models)) {
+      continue
+    }
+    let modelCount = 0
+    for (const [modelId, model] of Object.entries(provider.models)) {
+      if (!modelId.trim() || !isVisibleModel(model) || model.id !== modelId) {
+        continue
+      }
+      if (hasUsablePricing(mapPricing(model.cost))) {
+        modelCount += 1
+      }
+    }
+    if (modelCount === 0) continue
+    providers.push({
+      id,
+      name:
+        typeof provider.name === "string" && provider.name.trim() ?
+          provider.name.trim()
+        : id,
+      modelCount,
+    })
+  }
+
+  return providers.sort(
+    (left, right) =>
+      left.name.localeCompare(right.name, "en")
+      || left.id.localeCompare(right.id, "en"),
+  )
+}
+
+export function getModelsDevPricingTemplateModels(providerId: string):
+  | {
+      id: string
+      name: string
+      models: Array<ModelsDevPricingTemplateModel>
+    }
+  | undefined {
+  const provider = snapshot?.catalog[providerId]
+  if (!isRecord(provider) || !isRecord(provider.models)) return undefined
+
+  const models: Array<ModelsDevPricingTemplateModel> = []
+  for (const modelId of Object.keys(provider.models).sort((a, b) =>
+    a.localeCompare(b, "en"),
+  )) {
+    const model = provider.models[modelId]
+    if (!modelId.trim() || !isVisibleModel(model) || model.id !== modelId) {
+      continue
+    }
+    const pricing = mapPricing(model.cost)
+    if (!hasUsablePricing(pricing)) continue
+    models.push({
+      id: modelId,
+      name:
+        typeof model.name === "string" && model.name.trim() ?
+          model.name.trim()
+        : modelId,
+      pricing,
+    })
+  }
+
+  return {
+    id: providerId,
+    name:
+      typeof provider.name === "string" && provider.name.trim() ?
+        provider.name.trim()
+      : providerId,
+    models,
+  }
 }
 
 export function getModelsDevModelPricing(

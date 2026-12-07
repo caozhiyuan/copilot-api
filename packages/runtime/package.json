@@ -22,6 +22,7 @@
     "./catalog/models-dev-cache": "./src/catalog/models-dev-cache.ts",
     "./catalog/provider-model-catalog": "./src/catalog/provider-model-catalog.ts",
     "./catalog/provider-model-options": "./src/catalog/provider-model-options.ts",
+    "./catalog/provider-pricing": "./src/catalog/provider-pricing.ts",
     "./config": "./src/config/index.ts",
     "./config/api-key-config": "./src/config/api-key-config.ts",
     "./config/config-document": "./src/config/config-document.ts",

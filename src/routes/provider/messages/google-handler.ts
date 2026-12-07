@@ -72,8 +72,10 @@ export async function handleGoogleProviderMessages(
   if (!upstream.ok)
     throw new HTTPError("Failed to create Google response", upstream)
   const recordUsage = createProviderTokenUsageRecorder({
+    baseUrl: provider.baseUrl,
     endpoint: usageEndpoint ?? "provider_messages",
     model: payload.model,
+    modelsDevProviderId: provider.modelsDevProviderId,
     providerName: provider.name,
     pricing: modelConfig?.pricing,
     pricingCurrency: provider.pricingCurrency,

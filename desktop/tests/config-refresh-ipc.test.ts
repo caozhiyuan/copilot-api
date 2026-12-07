@@ -16,6 +16,8 @@ import { VIDEO_IMAGE_MAX_BYTES } from '../electron/compress-video-image'
 
 import * as serverAuth from '../electron/server-auth-config'
 import * as settingsStore from '../electron/settings-store'
+import * as configStore from '@copilot-api/runtime/config/config-store'
+import * as providerPricing from '@copilot-api/runtime/catalog/provider-pricing'
 import * as providerManagement from '@copilot-api/runtime/config/provider-management'
 import { CodexOAuthError } from '@copilot-api/runtime/auth/oauth/codex'
 import { XaiOAuthError } from '@copilot-api/runtime/auth/oauth/xai'
@@ -1950,5 +1952,81 @@ describe('IPC submodules: shared, server-usage and window-shell', () => {
       'settings:preview-theme',
       'auto',
     )
+  })
+
+  test('wires provider pricing snapshot and template IPC handlers and preload methods', async () => {
+    const pricingSnapshot = {
+      catalogLoaded: true,
+      providers: {
+        codex: {
+          name: 'codex',
+          editable: true,
+          defaultCurrency: 'USD',
+          catalogSource: { kind: 'builtin' as const, providerId: 'codex' },
+          models: [],
+        },
+      },
+    }
+    const templateResponse = {
+      catalogLoaded: true,
+      providers: [{ id: 'openai', name: 'OpenAI', modelCount: 1 }],
+    }
+    const invalidateSpy = spyOn(configStore, 'invalidateConfigCache')
+    const snapshotSpy = spyOn(
+      providerPricing,
+      'loadProviderPricingSnapshot',
+    ).mockResolvedValue(pricingSnapshot)
+    const templateSpy = spyOn(
+      providerPricing,
+      'loadModelsDevPricingTemplates',
+    ).mockResolvedValue(templateResponse)
+
+    expect(await invoke('config:get-provider-pricing')).toEqual(pricingSnapshot)
+    expect(await invoke('config:get-provider-pricing', 'codex')).toEqual(
+      pricingSnapshot,
+    )
+    expect(await invoke('config:get-provider-pricing', 123)).toEqual(
+      pricingSnapshot,
+    )
+    expect(invalidateSpy).toHaveBeenCalledTimes(3)
+    expect(snapshotSpy.mock.calls).toEqual([
+      [undefined],
+      ['codex'],
+      [undefined],
+    ])
+
+    expect(await invoke('config:get-models-dev-pricing-templates')).toEqual(
+      templateResponse,
+    )
+    expect(
+      await invoke('config:get-models-dev-pricing-templates', 'openai'),
+    ).toEqual(templateResponse)
+    expect(await invoke('config:get-models-dev-pricing-templates', 42)).toEqual(
+      templateResponse,
+    )
+    expect(templateSpy.mock.calls).toEqual([
+      [undefined],
+      ['openai'],
+      [undefined],
+    ])
+
+    if (!preloadApi) await import('../electron/preload')
+    if (
+      !preloadApi?.getProviderPricing
+      || !preloadApi?.getModelsDevPricingTemplates
+    ) {
+      throw new Error('Preload pricing bridge methods were not exposed')
+    }
+    rendererInvoke.mockClear()
+    await preloadApi.getProviderPricing()
+    await preloadApi.getProviderPricing('codex')
+    await preloadApi.getModelsDevPricingTemplates()
+    await preloadApi.getModelsDevPricingTemplates('openai')
+    expect(rendererInvoke.mock.calls).toEqual([
+      ['config:get-provider-pricing', undefined],
+      ['config:get-provider-pricing', 'codex'],
+      ['config:get-models-dev-pricing-templates', undefined],
+      ['config:get-models-dev-pricing-templates', 'openai'],
+    ])
   })
 })
