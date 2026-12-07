@@ -38,7 +38,9 @@ export const usageDatabaseOperations: UsageDatabaseOperations = {
         `
       SELECT image_sha256 AS hash, attachment_url AS url
       FROM copilot_chat_attachments
-      WHERE account_key = ? AND image_sha256 IN (SELECT value FROM json_each(?))
+      WHERE account_key = ?
+        AND attachment_url IS NOT NULL
+        AND image_sha256 IN (SELECT value FROM json_each(?))
     `,
       )
       .all(accountKey, JSON.stringify(hashes))
@@ -48,7 +50,9 @@ export const usageDatabaseOperations: UsageDatabaseOperations = {
     const upsert = db.prepare(`
       INSERT INTO copilot_chat_attachments (account_key, image_sha256, attachment_url, updated_at_ms)
       VALUES (?, ?, ?, ?)
-      ON CONFLICT (account_key, image_sha256) DO NOTHING
+      ON CONFLICT (account_key, image_sha256) DO UPDATE SET
+        attachment_url = excluded.attachment_url, updated_at_ms = excluded.updated_at_ms
+      WHERE copilot_chat_attachments.attachment_url IS NULL
     `)
     const now = Date.now()
     for (const { hash, url } of attachments)

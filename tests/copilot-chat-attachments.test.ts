@@ -36,6 +36,7 @@ const envKeys = [
 ] as const
 const originalEnv = envKeys.map((key) => process.env[key])
 const uploads: Array<{
+  rawUrl: string
   url: URL
   headers: Headers
   byteLength: number
@@ -51,19 +52,30 @@ let dbDir: string
 
 const fetchMock = mock(
   async (input: string | URL | Request, init?: RequestInit) => {
-    const url = new URL(input instanceof Request ? input.url : input)
-    if (url.hostname === "uploads.github.com") {
+    const rawUrl =
+      input instanceof Request ? input.url
+      : input instanceof URL ? input.toString()
+      : input
+    const url = new URL(rawUrl)
+    if (url.hostname.startsWith("uploads.")) {
       onUpload?.()
       if (uploadGate) await uploadGate
-      const attachment = `https://github.com/github-copilot/chat/attachments/${uploads.length + 1}`
+      const targetHost = url.hostname.slice("uploads.".length)
+      const attachment = `https://${targetHost}/github-copilot/chat/attachments/${uploads.length + 1}`
       uploads.push({
+        rawUrl,
         url,
         headers: new Headers(init?.headers),
         byteLength: Buffer.byteLength(init?.body as Uint8Array),
         attachment,
       })
       return rejectUploads ?
-          new Response(null, { status: 403 })
+          new Response(
+            JSON.stringify({
+              message: "Resource not accessible by integration",
+            }),
+            { status: 403 },
+          )
         : Response.json({ url: attachment })
     }
 
@@ -199,11 +211,27 @@ test.each(["individual", "business", "enterprise"])(
   },
 )
 
-test("keeps images inline for a GitHub Enterprise Cloud tenant domain", async () => {
+test("uploads attachments to uploads.<tenant>.ghe.com with isolated cache", async () => {
+  const picture = image(3 * MIB)
+  const request = payload({ role: "user", content: [picture] })
+  await createChatCompletions(request, { requestId: "dotcom" })
+
   process.env.COPILOT_API_ENTERPRISE_URL = "tenant.ghe.com"
+  await createChatCompletions(request, { requestId: "ghe-tenant" })
+
+  expect(uploads).toHaveLength(2)
+  expect(uploads[0].url.hostname).toBe("uploads.github.com")
+  expect(uploads[1].url.hostname).toBe("uploads.tenant.ghe.com")
+  expect(uploads[1].url.pathname).toBe("/copilot/chat/attachments")
+  expect(imageUrls(chats[0].messages[0])).toEqual([uploads[0].attachment])
+  expect(imageUrls(chats[1].messages[0])).toEqual([uploads[1].attachment])
+})
+
+test("keeps images inline for a non-ghe.com enterprise host", async () => {
+  process.env.COPILOT_API_ENTERPRISE_URL = "github.enterprise.internal"
   const picture = image(3 * MIB)
   await createChatCompletions(payload({ role: "user", content: [picture] }), {
-    requestId: "enterprise-domain",
+    requestId: "ghes-domain",
   })
 
   expect(uploads).toHaveLength(0)
@@ -229,8 +257,10 @@ test("uploads only images from the latest user message and keeps the input intac
 
   expect(uploads).toHaveLength(1)
   expect(uploads[0].url.pathname).toBe("/copilot/chat/attachments")
+  expect(uploads[0].rawUrl).toEndWith("?name=image.png&content_type=image/png")
   expect(uploads[0].url.searchParams.get("name")).toBe("image.png")
   expect(uploads[0].url.searchParams.get("content_type")).toBe("image/png")
+  expect(uploads[0].headers.get("accept")).toBe("application/json")
   expect(uploads[0].headers.get("authorization")).toBe(
     "Bearer github-oauth-test",
   )
@@ -239,6 +269,7 @@ test("uploads only images from the latest user message and keeps the input intac
   )
   expect(uploads[0].headers.get("user-agent")).toMatch(/^GitHubCopilotChat\//u)
   expect([...uploads[0].headers.keys()]).toEqual([
+    "accept",
     "authorization",
     "content-type",
     "user-agent",
@@ -405,15 +436,66 @@ test("leaves the image inline for a custom Copilot upstream", async () => {
   expect(imageUrls(chats[0].messages[0])).toEqual([picture.image_url.url])
 })
 
-test("leaves the image inline when using the OpenCode OAuth app", async () => {
+test("uploads images with OpenCode headers when using the OpenCode OAuth app", async () => {
   process.env.COPILOT_API_OAUTH_APP = "opencode"
   const picture = image(3 * MIB)
   await createChatCompletions(payload({ role: "user", content: [picture] }), {
     requestId: "opencode",
   })
 
+  expect(uploads).toHaveLength(1)
+  expect(uploads[0].url.hostname).toBe("uploads.github.com")
+  expect(uploads[0].headers.get("accept")).toBe("application/json")
+  expect(uploads[0].headers.get("authorization")).toBe(
+    "Bearer github-oauth-test",
+  )
+  expect(uploads[0].headers.get("content-type")).toBe(
+    "application/octet-stream",
+  )
+  expect(uploads[0].headers.get("user-agent")).toMatch(/^opencode\//u)
+  expect(
+    uploads[0].headers.get("x-vscode-user-agent-library-version"),
+  ).toBeNull()
+  expect(imageUrls(chats[0].messages[0])).toEqual([uploads[0].attachment])
+})
+
+test("skips uploads for legacy GitHub App ghu_ tokens without failing the request", async () => {
+  state.githubToken = "ghu_legacy_github_app_token"
+  const picture = image(1024)
+  await createChatCompletions(payload({ role: "user", content: [picture] }), {
+    requestId: "legacy-ghu",
+  })
+
   expect(uploads).toHaveLength(0)
   expect(imageUrls(chats[0].messages[0])).toEqual([picture.image_url.url])
+})
+
+test("backs off after a 403 upload rejection and resumes immediately after re-authenticating", async () => {
+  rejectUploads = true
+  const picture = image(1024)
+  const request = payload({ role: "user", content: [picture] })
+
+  await createChatCompletions(request, { requestId: "first-403" })
+  await createChatCompletions(request, { requestId: "backed-off" })
+  expect(uploads).toHaveLength(1)
+  expect(imageUrls(chats[0].messages[0])).toEqual([picture.image_url.url])
+  expect(imageUrls(chats[1].messages[0])).toEqual([picture.image_url.url])
+
+  rejectUploads = false
+  state.githubToken = "gho_fresh_oauth_token"
+  await createChatCompletions(request, { requestId: "reauthenticated" })
+  expect(uploads).toHaveLength(2)
+  expect(imageUrls(chats[2].messages[0])).toEqual([uploads[1].attachment])
+})
+
+test("keeps a single image exceeding 15 MiB inline", async () => {
+  const oversized = image(15 * MIB)
+  await createChatCompletions(payload({ role: "user", content: [oversized] }), {
+    requestId: "too-large",
+  })
+
+  expect(uploads).toHaveLength(0)
+  expect(imageUrls(chats[0].messages[0])).toEqual([oversized.image_url.url])
 })
 
 test("refreshes a rejected cached attachment on oversized history without applyResponsesBodyLimit", async () => {
