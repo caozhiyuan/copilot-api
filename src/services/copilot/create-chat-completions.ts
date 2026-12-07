@@ -65,7 +65,8 @@ export const createChatCompletions = async (
       4
     : 5
   const bodyLimitBytes = limitMiB * MIB
-  const originalBody = JSON.stringify(payload)
+  let originalBody: string | undefined
+  const getOriginalBody = () => (originalBody ??= JSON.stringify(payload))
   const prepareAttachments = () =>
     prepareCopilotChatAttachments(payload, {
       baseUrl,
@@ -77,7 +78,7 @@ export const createChatCompletions = async (
     enableVision && getConfig().useCopilotChatImageUploads === true ?
       await prepareAttachments()
     : undefined
-  const body = prepared?.body ?? originalBody
+  const body = prepared?.body ?? getOriginalBody()
   if (
     options.applyResponsesBodyLimit
     && Buffer.byteLength(body) > bodyLimitBytes
@@ -131,8 +132,12 @@ export const createChatCompletions = async (
     )
   let response = await send(body)
   if (await discardRejectedCopilotChatAttachments(response, prepared)) {
-    const retryBody = (await prepareAttachments())?.body ?? originalBody
-    if (retryBody !== body && Buffer.byteLength(retryBody) <= bodyLimitBytes) {
+    const retryBody = (await prepareAttachments())?.body ?? getOriginalBody()
+    if (
+      retryBody !== body
+      && (!options.applyResponsesBodyLimit
+        || Buffer.byteLength(retryBody) <= bodyLimitBytes)
+    ) {
       await response.body?.cancel().catch(() => {})
       response = await send(retryBody)
     }

@@ -34,7 +34,7 @@ export const usageDatabaseOperations: UsageDatabaseOperations = {
   readCopilotChatAttachments: async (accountKey, hashes) => {
     const db = await getUsageDb()
     return db
-      .prepare<{ hash: string; url: string | null }>(
+      .prepare<{ hash: string; url: string }>(
         `
       SELECT image_sha256 AS hash, attachment_url AS url
       FROM copilot_chat_attachments
@@ -48,9 +48,7 @@ export const usageDatabaseOperations: UsageDatabaseOperations = {
     const upsert = db.prepare(`
       INSERT INTO copilot_chat_attachments (account_key, image_sha256, attachment_url, updated_at_ms)
       VALUES (?, ?, ?, ?)
-      ON CONFLICT (account_key, image_sha256) DO UPDATE SET
-        attachment_url = excluded.attachment_url, updated_at_ms = excluded.updated_at_ms
-      WHERE copilot_chat_attachments.attachment_url IS NULL AND excluded.attachment_url IS NOT NULL
+      ON CONFLICT (account_key, image_sha256) DO NOTHING
     `)
     const now = Date.now()
     for (const { hash, url } of attachments)

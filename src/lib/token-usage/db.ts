@@ -71,7 +71,7 @@ export function initializeTokenUsageDb(db: SqliteDatabase): void {
     CREATE TABLE IF NOT EXISTS copilot_chat_attachments (
       account_key TEXT NOT NULL,
       image_sha256 TEXT NOT NULL,
-      attachment_url TEXT,
+      attachment_url TEXT NOT NULL,
       updated_at_ms INTEGER NOT NULL,
       PRIMARY KEY (account_key, image_sha256)
     )

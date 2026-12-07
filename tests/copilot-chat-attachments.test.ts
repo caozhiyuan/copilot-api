@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, mock, test } from "bun:test"
-import { mkdtemp, rm } from "node:fs/promises"
+import { mkdtemp, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import path from "node:path"
 
@@ -9,6 +9,8 @@ import {
 } from "@copilot-api/runtime/config/config-store"
 import { state } from "@copilot-api/runtime/state"
 import { PATHS } from "@copilot-api/runtime/storage/paths"
+import { HTTPError } from "~/lib/http/error"
+import { requestContext } from "~/lib/http/request-context"
 import { closeUsageStore } from "~/lib/token-usage/runtime"
 import type {
   ChatCompletionsPayload,
@@ -24,10 +26,12 @@ const MIB = 1024 * 1024
 const originalFetch = globalThis.fetch
 const originalState = { ...state }
 const originalConfigPath = PATHS.CONFIG_PATH
+const originalGithubTokenPath = PATHS.GITHUB_TOKEN_PATH
 const envKeys = [
   "COPILOT_API_SQLITE_DB_PATH",
   "COPILOT_API_SQLITE_INLINE",
   "COPILOT_API_ENTERPRISE_URL",
+  "COPILOT_API_OAUTH_APP",
   "GITHUB_COPILOT_PROVIDER_BASE_URL",
 ] as const
 const originalEnv = envKeys.map((key) => process.env[key])
@@ -42,58 +46,62 @@ const chatAuthorizations: Array<string | null> = []
 let rejectUploads = false
 let rejectedAttachment: string | undefined
 let onUpload: (() => void) | undefined
+let uploadGate: Promise<void> | undefined
 let dbDir: string
 
-const fetchMock = mock((input: string | URL | Request, init?: RequestInit) => {
-  const url = new URL(input instanceof Request ? input.url : input)
-  if (url.hostname === "uploads.github.com") {
-    onUpload?.()
-    const attachment = `https://github.com/github-copilot/chat/attachments/${uploads.length + 1}`
-    uploads.push({
-      url,
-      headers: new Headers(init?.headers),
-      byteLength: Buffer.byteLength(init?.body as Uint8Array),
-      attachment,
-    })
-    return Promise.resolve(
-      rejectUploads ?
-        new Response(null, { status: 403 })
-      : Response.json({ url: attachment }),
-    )
-  }
+const fetchMock = mock(
+  async (input: string | URL | Request, init?: RequestInit) => {
+    const url = new URL(input instanceof Request ? input.url : input)
+    if (url.hostname === "uploads.github.com") {
+      onUpload?.()
+      if (uploadGate) await uploadGate
+      const attachment = `https://github.com/github-copilot/chat/attachments/${uploads.length + 1}`
+      uploads.push({
+        url,
+        headers: new Headers(init?.headers),
+        byteLength: Buffer.byteLength(init?.body as Uint8Array),
+        attachment,
+      })
+      return rejectUploads ?
+          new Response(null, { status: 403 })
+        : Response.json({ url: attachment })
+    }
 
-  const chat = JSON.parse(init?.body as string) as ChatCompletionsPayload
-  chats.push(chat)
-  chatAuthorizations.push(new Headers(init?.headers).get("authorization"))
-  const rejected = rejectedAttachment
-  if (
-    rejected
-    && chat.messages.some((message) => imageUrls(message).includes(rejected))
-  ) {
-    return Promise.resolve(
-      Response.json(
+    const chat = JSON.parse(init?.body as string) as ChatCompletionsPayload
+    chats.push(chat)
+    chatAuthorizations.push(new Headers(init?.headers).get("authorization"))
+    const rejected = rejectedAttachment
+    if (
+      rejected
+      && chat.messages.some((message) => imageUrls(message).includes(rejected))
+    ) {
+      return Response.json(
         { error: { code: "vision_attachment_not_accessible" } },
         { status: 400 },
-      ),
-    )
-  }
-  return Promise.resolve(Response.json({ id: "chat-test", choices: [] }))
-})
+      )
+    }
+    return Response.json({ id: "chat-test", choices: [] })
+  },
+)
 
 beforeEach(async () => {
   dbDir = await mkdtemp(path.join(tmpdir(), "copilot-chat-attachments-"))
   PATHS.CONFIG_PATH = path.join(dbDir, "config.json")
+  PATHS.GITHUB_TOKEN_PATH = path.join(dbDir, "github_token")
   configureImageUploads(true)
   process.env.COPILOT_API_SQLITE_DB_PATH = path.join(dbDir, "usage.sqlite")
   process.env.COPILOT_API_SQLITE_INLINE = "1"
   delete process.env.COPILOT_API_ENTERPRISE_URL
+  delete process.env.COPILOT_API_OAUTH_APP
   delete process.env.GITHUB_COPILOT_PROVIDER_BASE_URL
   Object.assign(state, {
     githubToken: "github-oauth-test",
+    githubTokenSource: originalState.githubTokenSource,
     copilotToken: "copilot-test",
     copilotApiUrl: "https://api.githubcopilot.com",
     accountType: "individual",
     vsCodeVersion: "1.0.0",
+    models: originalState.models,
   })
   uploads.length = 0
   chats.length = 0
@@ -101,6 +109,7 @@ beforeEach(async () => {
   rejectUploads = false
   rejectedAttachment = undefined
   onUpload = undefined
+  uploadGate = undefined
   globalThis.fetch = fetchMock as unknown as typeof fetch
 })
 
@@ -108,13 +117,16 @@ afterEach(async () => {
   globalThis.fetch = originalFetch
   Object.assign(state, {
     githubToken: originalState.githubToken,
+    githubTokenSource: originalState.githubTokenSource,
     copilotToken: originalState.copilotToken,
     copilotApiUrl: originalState.copilotApiUrl,
     accountType: originalState.accountType,
     vsCodeVersion: originalState.vsCodeVersion,
+    models: originalState.models,
   })
   await closeUsageStore()
   PATHS.CONFIG_PATH = originalConfigPath
+  PATHS.GITHUB_TOKEN_PATH = originalGithubTokenPath
   invalidateConfigCache()
   for (const [index, key] of envKeys.entries()) {
     const value = originalEnv[index]
@@ -391,4 +403,128 @@ test("leaves the image inline for a custom Copilot upstream", async () => {
 
   expect(uploads).toHaveLength(0)
   expect(imageUrls(chats[0].messages[0])).toEqual([picture.image_url.url])
+})
+
+test("leaves the image inline when using the OpenCode OAuth app", async () => {
+  process.env.COPILOT_API_OAUTH_APP = "opencode"
+  const picture = image(3 * MIB)
+  await createChatCompletions(payload({ role: "user", content: [picture] }), {
+    requestId: "opencode",
+  })
+
+  expect(uploads).toHaveLength(0)
+  expect(imageUrls(chats[0].messages[0])).toEqual([picture.image_url.url])
+})
+
+test("refreshes a rejected cached attachment on oversized history without applyResponsesBodyLimit", async () => {
+  const earlier = image(4 * MIB, 2)
+  const latest = image(512 * 1024)
+  const request = payload(
+    { role: "user", content: [earlier] },
+    { role: "assistant", content: "Previous turn" },
+    { role: "user", content: [latest] },
+  )
+  await createChatCompletions(request, { requestId: "initial-oversized" })
+  rejectedAttachment = uploads[0].attachment
+  await createChatCompletions(request, { requestId: "retry-oversized" })
+
+  expect(uploads).toHaveLength(2)
+  expect(chats).toHaveLength(3)
+  expect(imageUrls(chats[1].messages[2])).toEqual([uploads[0].attachment])
+  expect(imageUrls(chats[2].messages[2])).toEqual([uploads[1].attachment])
+})
+
+test("does not retry with an oversized inline fallback when applyResponsesBodyLimit is set", async () => {
+  const request = payload({ role: "user", content: [image(3.5 * MIB)] })
+  await createChatCompletions(request, {
+    requestId: "initial-limit",
+    applyResponsesBodyLimit: true,
+  })
+  rejectedAttachment = uploads[0].attachment
+  rejectUploads = true
+
+  const error = await createChatCompletions(request, {
+    requestId: "retry-limit",
+    applyResponsesBodyLimit: true,
+  }).catch((reason: unknown) => reason)
+
+  expect(error).toBeInstanceOf(HTTPError)
+  expect(uploads).toHaveLength(2)
+  expect(chats).toHaveLength(2)
+})
+
+test("aborts an awaiting caller immediately on clientSignal without canceling a shared upload", async () => {
+  const gate = Promise.withResolvers<void>()
+  const started = Promise.withResolvers<void>()
+  uploadGate = gate.promise
+  onUpload = () => started.resolve()
+
+  const controller = new AbortController()
+  const request = payload({ role: "user", content: [image(1024)] })
+  const first = createChatCompletions(request, {
+    requestId: "aborted",
+    clientSignal: controller.signal,
+  })
+  const second = createChatCompletions(request, { requestId: "shared" })
+
+  await started.promise
+  controller.abort(new Error("client disconnected"))
+  const error = await first.catch((reason: unknown) => reason)
+  expect(error).toBeInstanceOf(Error)
+  expect((error as Error).message).toBe("client disconnected")
+
+  gate.resolve()
+  await second
+  expect(uploads).toHaveLength(1)
+  expect(chats).toHaveLength(1)
+  expect(imageUrls(chats[0].messages[0])).toEqual([uploads[0].attachment])
+})
+
+test("scopes cached attachments by balanced OAuth account across token rotation", async () => {
+  writeConfigToDisk({
+    useCopilotChatImageUploads: true,
+    providers: { "github-copilot": { accountStrategy: "session-balanced" } },
+  })
+  invalidateConfigCache()
+  state.githubTokenSource = "file"
+  state.models = { data: [], object: "list" }
+
+  const saveAccount = async (accountId: string, token: string) => {
+    state.githubToken = token
+    await writeFile(
+      `${PATHS.GITHUB_TOKEN_PATH}.accounts.json`,
+      JSON.stringify({
+        version: 1,
+        activeAccountId: accountId,
+        accounts: [{ accountId, login: `user-${accountId}`, token }],
+      }),
+    )
+  }
+  const runInSession = (sessionId: string, request: ChatCompletionsPayload) =>
+    requestContext.run(
+      {
+        traceId: `trace-${sessionId}`,
+        startTime: Date.now(),
+        userAgent: "test",
+        rootSessionId: sessionId,
+        sessionAffinity: undefined,
+        parentSessionId: undefined,
+      },
+      () => createChatCompletions(request, { requestId: sessionId }),
+    )
+
+  const request = payload({ role: "user", content: [image(1024)] })
+  await saveAccount("101", "github-token-a")
+  await runInSession("session-1", request)
+
+  await saveAccount("101", "github-token-b")
+  await runInSession("session-2", request)
+
+  await saveAccount("202", "github-token-c")
+  await runInSession("session-3", request)
+
+  expect(uploads).toHaveLength(2)
+  expect(imageUrls(chats[0].messages[0])).toEqual([uploads[0].attachment])
+  expect(imageUrls(chats[1].messages[0])).toEqual([uploads[0].attachment])
+  expect(imageUrls(chats[2].messages[0])).toEqual([uploads[1].attachment])
 })

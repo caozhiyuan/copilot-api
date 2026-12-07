@@ -18,7 +18,7 @@ import type { UpstreamQuotaCooldown } from "./quota-cooldowns-db"
 
 export interface CopilotChatAttachment {
   hash: string
-  url: string | null
+  url: string
 }
 
 export interface UsageDatabaseOperations {

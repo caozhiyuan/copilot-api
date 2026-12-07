@@ -1,7 +1,10 @@
 import consola from "consola"
 import { createHash } from "node:crypto"
 
-import { githubCopilotChatAttachmentHeaders } from "@copilot-api/runtime/providers/api-config"
+import {
+  githubCopilotChatAttachmentHeaders,
+  isOpencodeOauthApp,
+} from "@copilot-api/runtime/providers/api-config"
 import type { State } from "@copilot-api/runtime/state"
 import { getRequestOAuthSessionAccount } from "~/lib/auth/oauth-session-account"
 import {
@@ -52,6 +55,7 @@ export async function prepareCopilotChatAttachments(
   const upstream = URL.parse(options.baseUrl)
   if (
     !githubToken
+    || isOpencodeOauthApp()
     || upstream?.protocol !== "https:"
     || !/^api\.(?:(?:individual|business|enterprise)\.)?githubcopilot\.com$/iu.test(
       upstream.hostname,
@@ -86,8 +90,9 @@ export async function prepareCopilotChatAttachments(
     for (let i = 0; i < pending.length; i += MAX_CONCURRENT_UPLOADS) {
       options.clientSignal?.throwIfAborted()
       const batch = pending.slice(i, i + MAX_CONCURRENT_UPLOADS)
-      const urls = await Promise.all(
-        batch.map((image) => getOrUploadAttachment(image, upload)),
+      const urls = await waitWithSignal(
+        Promise.all(batch.map((image) => getOrUploadAttachment(image, upload))),
+        options.clientSignal,
       )
       options.clientSignal?.throwIfAborted()
       for (const [index, url] of urls.entries()) {
@@ -104,6 +109,28 @@ export async function prepareCopilotChatAttachments(
     options.clientSignal?.throwIfAborted()
     consola.debug("Could not prepare Copilot Chat Completions attachments")
   }
+}
+
+function waitWithSignal<T>(
+  promise: Promise<T>,
+  signal?: AbortSignal,
+): Promise<T> {
+  if (!signal) return promise
+  signal.throwIfAborted()
+  return new Promise<T>((resolve, reject) => {
+    const onAbort = () => reject(new Error("Aborted"))
+    signal.addEventListener("abort", onAbort, { once: true })
+    promise.then(
+      (value) => {
+        signal.removeEventListener("abort", onAbort)
+        resolve(value)
+      },
+      (error: unknown) => {
+        signal.removeEventListener("abort", onAbort)
+        reject(error instanceof Error ? error : new Error(String(error)))
+      },
+    )
+  })
 }
 
 function copyLatestUserImages(payload: ChatCompletionsPayload) {
