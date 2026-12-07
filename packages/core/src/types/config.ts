@@ -133,6 +133,7 @@ export interface AppConfig {
   >
   useMessagesApi?: boolean
   useResponsesApiWebSocket?: boolean
+  useCopilotChatImageUploads?: boolean
   codexMultiAgentV1?: boolean
   // Copilot model IDs that must not request output.encrypted_content.
   noEncryptedOutputModels?: Array<string>

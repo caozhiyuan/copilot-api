@@ -33,6 +33,7 @@ Most settings can keep their defaults. Change only the fields you need. A provid
     },
     "useMessagesApi": true,
     "useResponsesApiWebSocket": true,
+    "useCopilotChatImageUploads": false,
     "codexMultiAgentV1": false,
     "noEncryptedOutputModels": [],
     "upstreamTransport": {
@@ -157,6 +158,8 @@ Most settings can keep their defaults. Change only the fields you need. A provid
 - **noEncryptedOutputModels:** Copilot model IDs for which the gateway removes `output.encrypted_content` from Responses request `include`. Defaults to `[]`; an empty or omitted list leaves the field unchanged for all models. Entries match the final upstream model ID exactly after model mapping, for both HTTP and WebSocket requests. Other include values, including `reasoning.encrypted_content`, are preserved. This setting applies only to GitHub Copilot, not the built-in `codex` or third-party providers.
 
 - **useMessagesApi:** When `true`, models that advertise Copilot's native `/v1/messages` endpoint use the Messages API. If Messages is disabled or unavailable for the selected model, the gateway uses Responses when that model advertises a Responses endpoint, then falls back to Chat Completions when supported. Set this to `false` to skip native Messages routing. Defaults to `true`.
+
+- **`useCopilotChatImageUploads`** defaults to `false`. Enable **Upload Copilot chat images** in the desktop app under **Advanced configuration → Request settings** to upload images from the latest user message when a GitHub Copilot Chat Completions request exceeds 4 MiB. The request uses the resulting GitHub attachment URLs.
 
 - **useResponsesApiWebSocket:** When `true`, Copilot Responses requests use WebSocket for models that advertise `ws:/responses`; models that advertise only `/responses` use HTTP. Streamed Responses requests for the built-in `codex` provider use WebSocket whenever this setting is enabled, while non-streaming Codex requests always use HTTP. Set this to `false` to make Copilot use HTTP `/responses` where the selected model advertises it and to send streamed Codex Responses requests over HTTP. A Copilot request ending in `compaction_trigger` can fall back to HTTP before any WebSocket message is sent if the prepared message exceeds 16 MiB, the model supports HTTP, and the full body is at most 32 MiB. Defaults to `true`. If a proxy, VPN, or network blocks or destabilizes WebSocket traffic, disable this setting or switch networks.
 

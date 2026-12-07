@@ -21,6 +21,12 @@ export const configFields = [
     type: 'boolean',
   },
   {
+    id: 'useCopilotChatImageUploads',
+    path: 'useCopilotChatImageUploads',
+    section: 'general',
+    type: 'boolean',
+  },
+  {
     id: 'opencodeModelContextWindow',
     path: 'opencodeModelContextWindow',
     section: 'general',

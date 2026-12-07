@@ -920,6 +920,11 @@ const en = {
         description:
           'Use WebSocket for supported streaming Responses requests.',
       },
+      useCopilotChatImageUploads: {
+        label: 'Upload Copilot chat images',
+        description:
+          'For large Copilot Chat Completions requests, upload images from the latest user message to GitHub and send attachment links.',
+      },
       opencodeModelContextWindow: {
         label: 'OpenCode context limit',
         description:

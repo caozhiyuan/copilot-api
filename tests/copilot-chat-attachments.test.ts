@@ -3,7 +3,12 @@ import { mkdtemp, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import path from "node:path"
 
+import {
+  invalidateConfigCache,
+  writeConfigToDisk,
+} from "@copilot-api/runtime/config/config-store"
 import { state } from "@copilot-api/runtime/state"
+import { PATHS } from "@copilot-api/runtime/storage/paths"
 import { closeUsageStore } from "~/lib/token-usage/runtime"
 import type {
   ChatCompletionsPayload,
@@ -18,9 +23,11 @@ import {
 const MIB = 1024 * 1024
 const originalFetch = globalThis.fetch
 const originalState = { ...state }
+const originalConfigPath = PATHS.CONFIG_PATH
 const envKeys = [
   "COPILOT_API_SQLITE_DB_PATH",
   "COPILOT_API_SQLITE_INLINE",
+  "COPILOT_API_ENTERPRISE_URL",
   "GITHUB_COPILOT_PROVIDER_BASE_URL",
 ] as const
 const originalEnv = envKeys.map((key) => process.env[key])
@@ -75,8 +82,11 @@ const fetchMock = mock((input: string | URL | Request, init?: RequestInit) => {
 
 beforeEach(async () => {
   dbDir = await mkdtemp(path.join(tmpdir(), "copilot-chat-attachments-"))
+  PATHS.CONFIG_PATH = path.join(dbDir, "config.json")
+  configureImageUploads(true)
   process.env.COPILOT_API_SQLITE_DB_PATH = path.join(dbDir, "usage.sqlite")
   process.env.COPILOT_API_SQLITE_INLINE = "1"
+  delete process.env.COPILOT_API_ENTERPRISE_URL
   delete process.env.GITHUB_COPILOT_PROVIDER_BASE_URL
   Object.assign(state, {
     githubToken: "github-oauth-test",
@@ -104,6 +114,8 @@ afterEach(async () => {
     vsCodeVersion: originalState.vsCodeVersion,
   })
   await closeUsageStore()
+  PATHS.CONFIG_PATH = originalConfigPath
+  invalidateConfigCache()
   for (const [index, key] of envKeys.entries()) {
     const value = originalEnv[index]
     if (value === undefined) Reflect.deleteProperty(process.env, key)
@@ -111,6 +123,11 @@ afterEach(async () => {
   }
   await rm(dbDir, { recursive: true, force: true })
 })
+
+function configureImageUploads(enabled: boolean | undefined): void {
+  writeConfigToDisk({ useCopilotChatImageUploads: enabled })
+  invalidateConfigCache()
+}
 
 function image(size: number, seed = 1): ImagePart {
   return {
@@ -133,6 +150,52 @@ function imageUrls(message: Message): Array<string> {
 const payload = (...messages: Array<Message>): ChatCompletionsPayload => ({
   model: "gemini-4-neon",
   messages,
+})
+
+test("requires opt-in and bypasses a stored attachment after disabling uploads", async () => {
+  const picture = image(3 * MIB)
+  const request = payload({ role: "user", content: [picture] })
+
+  configureImageUploads(undefined)
+  await createChatCompletions(request, { requestId: "default" })
+  expect(uploads).toHaveLength(0)
+  expect(imageUrls(chats[0].messages[0])).toEqual([picture.image_url.url])
+
+  configureImageUploads(true)
+  await createChatCompletions(request, { requestId: "enabled" })
+  expect(uploads).toHaveLength(1)
+  expect(imageUrls(chats[1].messages[0])).toEqual([uploads[0].attachment])
+
+  configureImageUploads(false)
+  await createChatCompletions(request, { requestId: "disabled" })
+  expect(uploads).toHaveLength(1)
+  expect(imageUrls(chats[2].messages[0])).toEqual([picture.image_url.url])
+})
+
+test.each(["individual", "business", "enterprise"])(
+  "uploads attachments on the GitHub.com %s Copilot host",
+  async (accountType) => {
+    state.accountType = accountType
+    state.copilotApiUrl = `https://api.${accountType}.githubcopilot.com`
+    await createChatCompletions(
+      payload({ role: "user", content: [image(3 * MIB)] }),
+      { requestId: "plan-host" },
+    )
+
+    expect(uploads).toHaveLength(1)
+    expect(imageUrls(chats[0].messages[0])).toEqual([uploads[0].attachment])
+  },
+)
+
+test("keeps images inline for a GitHub Enterprise Cloud tenant domain", async () => {
+  process.env.COPILOT_API_ENTERPRISE_URL = "tenant.ghe.com"
+  const picture = image(3 * MIB)
+  await createChatCompletions(payload({ role: "user", content: [picture] }), {
+    requestId: "enterprise-domain",
+  })
+
+  expect(uploads).toHaveLength(0)
+  expect(imageUrls(chats[0].messages[0])).toEqual([picture.image_url.url])
 })
 
 test("uploads only images from the latest user message and keeps the input intact", async () => {

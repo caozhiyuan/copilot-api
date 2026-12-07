@@ -865,6 +865,11 @@ const zh: Locale = {
         label: 'Responses WebSocket',
         description: '为支持的 Responses 流式请求使用 WebSocket。',
       },
+      useCopilotChatImageUploads: {
+        label: 'Copilot 图片附件上传',
+        description:
+          'Copilot Chat Completions 请求较大时，将最后一条用户消息中的图片上传到 GitHub，以附件链接发送。',
+      },
       opencodeModelContextWindow: {
         label: 'OpenCode 上下文上限',
         description: '限制 OpenCode 模型目录展示的上下文 Token 数。',

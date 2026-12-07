@@ -17,7 +17,10 @@ import {
   prepareForCompact,
   prepareInteractionHeaders,
 } from "@copilot-api/runtime/providers/api-config"
-import { getUpstreamTransportConfig } from "@copilot-api/runtime/config"
+import {
+  getConfig,
+  getUpstreamTransportConfig,
+} from "@copilot-api/runtime/config"
 import { logCopilotRateLimits } from "@copilot-api/runtime/providers/copilot-rate-limit"
 import { HTTPError } from "~/lib/http/error"
 import { setPluginRequestActualModel } from "~/lib/http/request-context"
@@ -71,7 +74,10 @@ export const createChatCompletions = async (
       timeoutMs: transportConfig.headersTimeoutMs,
       clientSignal: options.clientSignal,
     })
-  const prepared = enableVision ? await prepareAttachments() : undefined
+  const prepared =
+    enableVision && getConfig().useCopilotChatImageUploads === true ?
+      await prepareAttachments()
+    : undefined
   const body = prepared?.body ?? originalBody
   if (
     options.applyResponsesBodyLimit
