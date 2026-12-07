@@ -153,6 +153,7 @@ const OPENCODE_LLM_USER_AGENT =
 const COPILOT_VERSION = "0.72.0"
 const EDITOR_PLUGIN_VERSION = `copilot-chat/${COPILOT_VERSION}`
 const USER_AGENT = `GitHubCopilotChat/${COPILOT_VERSION}`
+const VS_CODE_FETCHER = "electron-fetch"
 const CLAUDE_CODE_VERSION = "2.1.304"
 const CLAUDE_AGENT_SDK_VERSION = "0.3.304"
 const CLAUDE_AGENT_USER_AGENT = `vscode_claude_code/${CLAUDE_CODE_VERSION} (external, sdk-ts, agent-sdk/${CLAUDE_AGENT_SDK_VERSION})`
@@ -252,7 +253,7 @@ export const githubUserHeaders = (state: State): Record<string, string> => {
     authorization: `token ${state.githubToken}`,
     "user-agent": USER_AGENT,
     "x-github-api-version": "2022-11-28",
-    "x-vscode-user-agent-library-version": "electron-fetch",
+    "x-vscode-user-agent-library-version": VS_CODE_FETCHER,
   }
 }
 
@@ -447,6 +448,13 @@ const githubCopilotHeaders = (
 }
 
 export const GITHUB_API_BASE_URL = "https://api.github.com"
+export const githubCopilotChatAttachmentHeaders = (githubToken: string) => ({
+  Authorization: `Bearer ${githubToken}`,
+  "Content-Type": "application/octet-stream",
+  "User-Agent": USER_AGENT,
+  "X-VSCode-User-Agent-Library-Version": VS_CODE_FETCHER,
+})
+
 export const githubHeaders = (state: State): Record<string, string> => {
   if (isOpencodeOauthApp()) {
     return {
@@ -458,7 +466,7 @@ export const githubHeaders = (state: State): Record<string, string> => {
     authorization: `token ${state.githubToken}`,
     "user-agent": USER_AGENT,
     "x-github-api-version": "2025-04-01",
-    "x-vscode-user-agent-library-version": "electron-fetch",
+    "x-vscode-user-agent-library-version": VS_CODE_FETCHER,
   }
 }
 
