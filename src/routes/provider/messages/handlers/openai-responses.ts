@@ -117,6 +117,8 @@ export const handleOpenAIResponsesProviderWebSearchMessages = async (
       return respondWebSearchProviderMessagesJson(c, {
         body,
         modelConfig,
+        baseUrl: providerConfig.baseUrl,
+        modelsDevProviderId: providerConfig.modelsDevProviderId,
         payload,
         pricingCurrency: providerConfig.pricingCurrency,
         provider,
@@ -125,8 +127,10 @@ export const handleOpenAIResponsesProviderWebSearchMessages = async (
     }
 
     return respondWebSearchProviderMessagesJson(c, {
+      baseUrl: providerConfig.baseUrl,
       body: upstreamResponse,
       modelConfig,
+      modelsDevProviderId: providerConfig.modelsDevProviderId,
       payload,
       pricingCurrency: providerConfig.pricingCurrency,
       provider,
@@ -165,8 +169,10 @@ export const handleOpenAIResponsesProviderWebSearchMessages = async (
       logger,
     })
     return respondWebSearchProviderMessagesJson(c, {
+      baseUrl: providerConfig.baseUrl,
       body,
       modelConfig,
+      modelsDevProviderId: providerConfig.modelsDevProviderId,
       payload,
       pricingCurrency: providerConfig.pricingCurrency,
       provider,
@@ -176,8 +182,10 @@ export const handleOpenAIResponsesProviderWebSearchMessages = async (
 
   const jsonBody = (await upstreamResponse.json()) as ResponsesResult
   return respondWebSearchProviderMessagesJson(c, {
+    baseUrl: providerConfig.baseUrl,
     body: jsonBody,
     modelConfig,
+    modelsDevProviderId: providerConfig.modelsDevProviderId,
     payload,
     pricingCurrency: providerConfig.pricingCurrency,
     provider,
@@ -405,6 +413,10 @@ export const streamResponsesProviderMessages = async ({
     modelConfig,
     pricingCurrency,
     usageEndpoint,
+    {
+      baseUrl: providerConfig.baseUrl,
+      modelsDevProviderId: providerConfig.modelsDevProviderId,
+    },
   )
   return streamSSE(c, async (stream) => {
     let usage: UsageTokens = {}
@@ -538,6 +550,10 @@ export const respondResponsesProviderMessagesJson = (
     modelConfig,
     pricingCurrency,
     usageEndpoint,
+    {
+      baseUrl: providerConfig.baseUrl,
+      modelsDevProviderId: providerConfig.modelsDevProviderId,
+    },
   )
   recordUsage(normalizeResponsesUsage(body.usage))
 
@@ -562,8 +578,10 @@ export const respondResponsesProviderMessagesJson = (
 export const respondWebSearchProviderMessagesJson = (
   c: Context,
   options: {
+    baseUrl?: string
     body: ResponsesResult
     modelConfig: ModelConfig | undefined
+    modelsDevProviderId?: string
     payload: AnthropicMessagesPayload
     pricingCurrency: string | undefined
     provider: string
@@ -571,8 +589,10 @@ export const respondWebSearchProviderMessagesJson = (
   },
 ): Response => {
   const {
+    baseUrl,
     body,
     modelConfig,
+    modelsDevProviderId,
     payload,
     pricingCurrency,
     provider,
@@ -584,6 +604,7 @@ export const respondWebSearchProviderMessagesJson = (
     modelConfig,
     pricingCurrency,
     usageEndpoint,
+    { baseUrl, modelsDevProviderId },
   )
   recordUsage(normalizeResponsesUsage(body.usage))
 

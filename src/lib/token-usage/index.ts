@@ -56,6 +56,7 @@ export type {
 
 export interface TokenUsageEventInput extends UsageTokens {
   apiKey?: Pick<GatewayApiKeyConfig, "id" | "name">
+  baseUrl?: string | null
   codexPlanType?: string
   upstreamCredential?: string | null
   upstreamRequestId?: string | null
@@ -63,6 +64,7 @@ export interface TokenUsageEventInput extends UsageTokens {
   endpoint: TokenUsageEndpoint
   fallbackSessionId?: string | null
   model: string
+  modelsDevProviderId?: string | null
   pricing?: TokenUsagePricingConfig | null
   pricingCurrency?: string | null
   providerName?: string | null
@@ -73,10 +75,12 @@ export interface TokenUsageEventInput extends UsageTokens {
 }
 
 interface TokenUsageRecorderOptions {
+  baseUrl?: string | null
   serviceTier?: string | null
   endpoint: TokenUsageEndpoint
   fallbackSessionId?: string | null
   model: string
+  modelsDevProviderId?: string | null
   pricing?: TokenUsagePricingConfig | null
   pricingCurrency?: string | null
   providerName?: string | null

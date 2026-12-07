@@ -1,9 +1,14 @@
+import {
+  BUILTIN_PROVIDER_CURRENCIES,
+  resolveProviderDefaultCurrency,
+} from "@copilot-api/core/pricing"
 import { builtinProviderModelRegistry } from "@copilot-api/runtime/catalog/builtin-provider-models"
 import { getModelsDevModelPricing } from "@copilot-api/runtime/catalog/models-dev-cache"
 import {
   resolveProviderModelsDevId,
   usesModelsDevModelCatalog,
 } from "@copilot-api/runtime/catalog/provider-model-catalog"
+import { resolveBuiltinCodexPricingModelId } from "@copilot-api/runtime/catalog/provider-pricing"
 import type {
   CalculatedTokenUsageCost,
   TokenUsageCostInput,
@@ -39,13 +44,6 @@ const COPILOT_NANO_AIU_TO_COST_NANOS =
   COST_NANOS_PER_UNIT / COPILOT_NANO_AIU_PER_USD
 // The GPT-6.2 Ultrafast promotion ends at midnight Pacific time on March 1.
 const CODEX_GPT_62_ULTRAFAST_PROMOTION_END = Date.UTC(2027, 2, 1, 8)
-const BUILTIN_PROVIDER_CURRENCIES: Record<string, string> = {
-  codex: "USD",
-  dashscope: "CNY",
-  deepseek: "CNY",
-  kimi: "USD",
-  "opencode-go": "USD",
-}
 
 export function resolveTokenUsageCost(
   input: TokenUsageCostInput,
@@ -88,6 +86,10 @@ export function resolveTokenUsageCost(
     providerName,
     input.model,
     input.pricing,
+    {
+      baseUrl: input.baseUrl ?? undefined,
+      modelsDevProviderId: input.modelsDevProviderId ?? undefined,
+    },
   )
   if (!resolvedPricing) {
     return null
@@ -193,13 +195,15 @@ export function xaiUsdTicksToCost(value: unknown): number | undefined {
 export function getTokenUsagePricingCurrency(
   input: Pick<
     TokenUsageCostInput,
+    | "baseUrl"
     | "model"
+    | "modelsDevProviderId"
     | "source"
     | "providerName"
     | "pricing"
     | "pricingCurrency"
     | "endpoint"
-  > & { baseUrl?: string },
+  >,
 ): string | null {
   const provider = input.providerName ?? "github-copilot"
   // Embeddings currently report tokens but no Copilot AIU charge.
@@ -233,7 +237,15 @@ export function getTokenUsagePricingCurrency(
     )
       return "USD"
   }
-  const resolved = resolveProviderPricing(provider, input.model, input.pricing)
+  const resolved = resolveProviderPricing(
+    provider,
+    input.model,
+    input.pricing,
+    {
+      baseUrl: input.baseUrl ?? undefined,
+      modelsDevProviderId: input.modelsDevProviderId ?? undefined,
+    },
+  )
   if (!resolved) return null
   const tiers =
     resolved.pricing.tiers?.length ? resolved.pricing.tiers : [resolved.pricing]
@@ -279,6 +291,7 @@ function resolveProviderPricing(
   providerName: string,
   model: string,
   configuredPricing: TokenUsagePricingConfig | null | undefined,
+  catalogRef?: { baseUrl?: string; modelsDevProviderId?: string },
 ): ResolvedPricing | null {
   if (configuredPricing) {
     return {
@@ -287,20 +300,20 @@ function resolveProviderPricing(
     }
   }
 
-  if (usesModelsDevModelCatalog(providerName)) {
+  if (
+    catalogRef?.modelsDevProviderId
+    || usesModelsDevModelCatalog(providerName)
+  ) {
     const pricing = getModelsDevModelPricing(
-      resolveProviderModelsDevId(providerName),
+      resolveProviderModelsDevId(providerName, catalogRef),
       model,
     )
     if (pricing) return { pricing, source: "models.dev", currency: "USD" }
   }
 
   const pricingModel =
-    (
-      providerName.toLowerCase() === "codex"
-      && model.trim().toLowerCase() === "gpt-5.6"
-    ) ?
-      "gpt-5.6-sol"
+    providerName.toLowerCase() === "codex" ?
+      resolveBuiltinCodexPricingModelId(model)
     : model
   const builtinPricing = builtinProviderModelRegistry.getModelConfig(
     providerName,
@@ -313,6 +326,7 @@ function resolveProviderPricing(
   return {
     pricing: builtinPricing,
     source: "builtin",
+    currency: resolveProviderDefaultCurrency(providerName) ?? "USD",
   }
 }
 

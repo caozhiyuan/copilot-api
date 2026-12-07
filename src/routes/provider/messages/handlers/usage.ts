@@ -13,10 +13,16 @@ export const createProviderMessagesUsageRecorder = (
   modelConfig: ModelConfig | undefined,
   pricingCurrency: string | undefined,
   endpoint: TokenUsageEndpoint = "provider_messages",
+  catalogRef?: {
+    baseUrl?: string
+    modelsDevProviderId?: string
+  },
 ) =>
   createProviderTokenUsageRecorder({
+    baseUrl: catalogRef?.baseUrl,
     endpoint,
     model: payload.model,
+    modelsDevProviderId: catalogRef?.modelsDevProviderId,
     pricing: modelConfig?.pricing,
     pricingCurrency,
     providerName: provider,

@@ -12,6 +12,10 @@ import { configEditorReply } from '../config-editor'
 import { tMain } from '../i18n'
 import { getDesktopProviderManagementConfig } from '../provider-management'
 import { loadProviderModelOptions } from '@copilot-api/runtime/catalog/provider-model-options'
+import {
+  loadModelsDevPricingTemplates,
+  loadProviderPricingSnapshot,
+} from '@copilot-api/runtime/catalog/provider-pricing'
 import { readServerKeysConfig } from '../server-auth-config'
 import { getHost, getPort, isRunning, startServer } from '../server-manager'
 import { shouldRestartServerForSettings } from '../settings-runtime'
@@ -148,6 +152,19 @@ export function registerConfigAndSettingsIpcHandlers({
   )
   ipcMain.handle('config:get-provider-model-options', () =>
     loadProviderModelOptions(),
+  )
+  ipcMain.handle('config:get-provider-pricing', (_event, provider: unknown) => {
+    invalidateConfigCache()
+    return loadProviderPricingSnapshot(
+      typeof provider === 'string' ? provider : undefined,
+    )
+  })
+  ipcMain.handle(
+    'config:get-models-dev-pricing-templates',
+    (_event, providerId: unknown) =>
+      loadModelsDevPricingTemplates(
+        typeof providerId === 'string' ? providerId : undefined,
+      ),
   )
   ipcMain.handle(
     'config:save-model-mappings',

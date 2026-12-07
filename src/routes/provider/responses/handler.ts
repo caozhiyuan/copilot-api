@@ -6,6 +6,7 @@ import { logCodexRateLimitsEvent } from "~/lib/providers/codex-rate-limit"
 import {
   type ModelConfig,
   type ProviderType,
+  type ResolvedProviderConfig,
   resolveProviderConfigForModel,
 } from "@copilot-api/runtime/config"
 import { HTTPError } from "~/lib/http/error"
@@ -218,7 +219,7 @@ export async function handleProviderResponsesForProvider(
       payload,
       provider,
       modelConfig,
-      providerConfig.pricingCurrency,
+      providerConfig,
       planType,
     )
 
@@ -255,7 +256,7 @@ export async function handleProviderResponsesForProvider(
     payload,
     provider,
     modelConfig,
-    providerConfig.pricingCurrency,
+    providerConfig,
   )
 
   if (payload.stream) {
@@ -300,17 +301,22 @@ const createProviderResponsesUsageRecorder = (
   payload: ResponsesPayload,
   provider: string,
   modelConfig: ModelConfig | undefined,
-  pricingCurrency: string | undefined,
+  providerConfig: Pick<
+    ResolvedProviderConfig,
+    "baseUrl" | "modelsDevProviderId" | "pricingCurrency"
+  >,
   codexPlanType?: Promise<string | undefined>,
 ): ((usage: UsageTokens) => void | Promise<void>) => {
   const sessionAffinity =
     requestContext.getStore()?.sessionAffinity?.trim() || null
 
   const options = {
+    baseUrl: providerConfig.baseUrl,
     endpoint: "responses" as const,
     model: payload.model,
+    modelsDevProviderId: providerConfig.modelsDevProviderId,
     pricing: modelConfig?.pricing,
-    pricingCurrency,
+    pricingCurrency: providerConfig.pricingCurrency,
     providerName: provider,
     serviceTier: payload.service_tier,
     sessionId: sessionAffinity ?? "",

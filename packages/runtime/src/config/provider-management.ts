@@ -9,6 +9,15 @@ import { GITHUB_COPILOT_PROVIDER } from "../providers/github-copilot-provider"
 
 import { configRevisionSchema, createConfigRevision } from "./config-document"
 import {
+  isForbiddenModelKey,
+  isPricingManagedProvider,
+  managedTokenUsagePricingSchema,
+  normalizePricingCurrency,
+  pricingCurrencySchema,
+  resolveProviderDefaultCurrency,
+  stripEmptyPricingFields,
+} from "@copilot-api/core/pricing"
+import {
   providerAccountStrategySchema,
   providerApiKeyStrategySchema,
 } from "@copilot-api/core/config-editor"
@@ -19,6 +28,7 @@ import {
   readEditableConfigFromDisk,
   writeConfigToDisk,
   type AppConfig,
+  type ModelConfig,
   type ProviderConfig,
 } from "./config-store"
 import { isProviderApiKeyRequired } from "./provider-config"
@@ -28,6 +38,42 @@ export type {
   ProviderManagementConfig,
   ProviderManagementUpdate,
 } from "@copilot-api/core/types/provider-management"
+
+function assertNoForbiddenModelPricingKeys(input: unknown): void {
+  if (!input || typeof input !== "object" || Array.isArray(input)) return
+  const providers = (input as Record<string, unknown>).providers
+  if (!providers || typeof providers !== "object" || Array.isArray(providers)) {
+    return
+  }
+  for (const providerUpdate of Object.values(
+    providers as Record<string, unknown>,
+  )) {
+    if (
+      !providerUpdate
+      || typeof providerUpdate !== "object"
+      || Array.isArray(providerUpdate)
+    ) {
+      continue
+    }
+    const modelPricing = (providerUpdate as Record<string, unknown>)
+      .modelPricing
+    if (
+      !modelPricing
+      || typeof modelPricing !== "object"
+      || Array.isArray(modelPricing)
+    ) {
+      continue
+    }
+    for (const rawKey of Object.keys(modelPricing)) {
+      if (!rawKey.trim() || isForbiddenModelKey(rawKey)) {
+        throw new ConfigEditorError(
+          "validation",
+          `Invalid model ID '${rawKey}'.`,
+        )
+      }
+    }
+  }
+}
 
 const updateSchema = z
   .object({
@@ -43,6 +89,10 @@ const updateSchema = z
             agentsModels: z
               .array(z.string().trim().min(1))
               .nullable()
+              .optional(),
+            pricingCurrency: pricingCurrencySchema.nullable().optional(),
+            modelPricing: z
+              .record(z.string(), managedTokenUsagePricingSchema.nullable())
               .optional(),
           })
           .strict(),
@@ -155,6 +205,7 @@ export function applyProviderManagementUpdate(
   config: AppConfig,
   input: unknown,
 ): AppConfig {
+  assertNoForbiddenModelPricingKeys(input)
   const parsed = updateSchema.safeParse(input)
   if (!parsed.success) {
     throw new ConfigEditorError(
@@ -199,6 +250,69 @@ export function applyProviderManagementUpdate(
       delete provider.agentsModels
     } else if (update.agentsModels !== undefined) {
       provider.agentsModels = [...new Set(update.agentsModels)]
+    }
+    const touchesPricing =
+      update.pricingCurrency !== undefined || update.modelPricing !== undefined
+    if (touchesPricing) {
+      if (!isPricingManagedProvider(name)) {
+        throw new ConfigEditorError(
+          "validation",
+          `Provider '${name}' uses upstream-reported pricing and cannot be configured here.`,
+        )
+      }
+      if (update.pricingCurrency === null) {
+        delete provider.pricingCurrency
+      } else if (update.pricingCurrency !== undefined) {
+        provider.pricingCurrency = update.pricingCurrency
+      }
+      if (update.modelPricing !== undefined) {
+        const models: Record<string, ModelConfig> = { ...provider.models }
+        for (const [rawModelId, nextPricing] of Object.entries(
+          update.modelPricing,
+        )) {
+          const modelId = rawModelId.trim()
+          if (!modelId || isForbiddenModelKey(modelId)) {
+            throw new ConfigEditorError(
+              "validation",
+              `Invalid model ID '${rawModelId}'.`,
+            )
+          }
+          if (nextPricing === null) {
+            if (Object.hasOwn(models, modelId)) {
+              const { pricing: _removed, ...rest } = models[modelId]
+              if (Object.keys(rest).length === 0) {
+                delete models[modelId]
+              } else {
+                models[modelId] = rest
+              }
+            }
+          } else {
+            const existingModel =
+              Object.hasOwn(models, modelId) ? models[modelId] : undefined
+            models[modelId] = {
+              ...existingModel,
+              pricing: stripEmptyPricingFields(nextPricing),
+            }
+          }
+        }
+        if (Object.keys(models).length === 0) {
+          delete provider.models
+        } else {
+          provider.models = models
+        }
+      }
+      const hasCustomModelPricing = Object.values(provider.models ?? {}).some(
+        (modelConfig) => modelConfig.pricing !== undefined,
+      )
+      const effectiveCurrency =
+        normalizePricingCurrency(provider.pricingCurrency)
+        ?? resolveProviderDefaultCurrency(name)
+      if (hasCustomModelPricing && !effectiveCurrency) {
+        throw new ConfigEditorError(
+          "validation",
+          `Set a pricing currency (such as USD or CNY) for provider '${name}' before saving custom model prices.`,
+        )
+      }
     }
     providers[name] = provider
   }
