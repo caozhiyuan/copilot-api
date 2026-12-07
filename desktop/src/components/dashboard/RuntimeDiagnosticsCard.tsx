@@ -47,9 +47,11 @@ function getCooldownReasonLabel(
 
 export function RuntimeDiagnosticsCard({
   diagnostics,
+  onClose,
   t,
 }: {
   diagnostics: AdminDiagnosticsResponse
+  onClose?: () => void
   t: DashboardTranslateFn
 }) {
   const isHealthy = diagnostics.status === 'ok'
@@ -69,7 +71,7 @@ export function RuntimeDiagnosticsCard({
       data-testid="runtime-diagnostics-card"
       className="shrink-0 rounded-xl border border-line bg-surface p-3"
     >
-      <div className="flex items-center justify-between gap-2">
+      <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex min-w-0 items-center gap-2">
           <h3 className="text-[13px] font-semibold uppercase tracking-wide text-ink-faint">
             {t('dashboard.diagnosticsTitle')}
@@ -91,11 +93,23 @@ export function RuntimeDiagnosticsCard({
             : t('dashboard.diagnosticsDegraded')}
           </span>
         </div>
-        <span className="shrink-0 text-[12px] text-ink-faint tabular-nums">
-          {t('dashboard.diagnosticsUptime', {
-            duration: formatDiagnosticDuration(diagnostics.uptimeSeconds),
-          })}
-        </span>
+        <div className="ml-auto flex shrink-0 items-center gap-2">
+          <span className="text-[12px] text-ink-faint tabular-nums">
+            {t('dashboard.diagnosticsUptime', {
+              duration: formatDiagnosticDuration(diagnostics.uptimeSeconds),
+            })}
+          </span>
+          {onClose && (
+            <button
+              type="button"
+              onClick={onClose}
+              aria-label={t('providers.close')}
+              className="flex h-7 w-7 items-center justify-center rounded-lg text-ink-faint transition hover:bg-sunken hover:text-ink"
+            >
+              ×
+            </button>
+          )}
+        </div>
       </div>
 
       <div className="mt-2 grid grid-cols-3 gap-2">

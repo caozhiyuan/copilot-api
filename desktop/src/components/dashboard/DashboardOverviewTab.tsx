@@ -1,3 +1,5 @@
+import { useRef } from 'react'
+
 import { getProviderTypeLabel } from '../../lib/provider-type-labels'
 import {
   formatCacheHitRate,
@@ -137,6 +139,7 @@ export function DashboardOverviewTab({
   tokenUsagePeriod: TokenUsagePeriod
   tokenUsageSettled: boolean
 }) {
+  const diagnosticsDialog = useRef<HTMLDialogElement>(null)
   const providers = providerConfig?.providers ?? []
   const providerHealthByName = new Map<string, ProviderHealthSummary>(
     (diagnostics?.providers ?? []).map((item) => [item.name, item]),
@@ -173,11 +176,14 @@ export function DashboardOverviewTab({
   const dashboardOverviewItems: Array<{
     label: string
     loading?: boolean
+    onClick?: () => void
     tone: 'blue' | 'green' | 'slate'
     value: string
   }> = [
     {
       label: t('dashboard.overviewStatus'),
+      onClick:
+        diagnostics ? () => diagnosticsDialog.current?.showModal() : undefined,
       tone: 'green',
       value:
         restarting ? t('header.restarting') : t('dashboard.overviewRunning'),
@@ -204,31 +210,69 @@ export function DashboardOverviewTab({
   return (
     <div className="flex h-full min-h-0 flex-col p-4">
       <div className="mb-2 grid shrink-0 grid-cols-2 gap-2 md:grid-cols-4">
-        {dashboardOverviewItems.map((item) => (
-          <div
-            key={item.label}
-            className="rounded-lg border border-line bg-sunken px-3 py-2"
-          >
-            <div className="text-[11px] font-medium leading-4 text-ink-faint">
-              {item.label}
-            </div>
-            <div
-              className={`mt-1 flex min-w-0 items-center gap-1.5 text-[14px] font-semibold leading-4 tabular-nums ${
-                item.tone === 'green' ? 'text-green-600 dark:text-green-400'
-                : item.tone === 'blue' ? 'text-accent'
-                : 'text-ink'
-              } ${item.loading ? 'animate-pulse opacity-50' : ''}`}
+        {dashboardOverviewItems.map((item) => {
+          const OverviewItem = item.onClick ? 'button' : 'div'
+          return (
+            <OverviewItem
+              key={item.label}
+              type={item.onClick ? 'button' : undefined}
+              aria-haspopup={item.onClick ? 'dialog' : undefined}
+              title={item.onClick ? t('dashboard.diagnosticsTitle') : undefined}
+              onClick={item.onClick}
+              className={`rounded-lg border border-line bg-sunken px-3 py-2 ${item.onClick ? 'cursor-pointer text-left transition-colors hover:border-accent' : ''}`}
             >
-              {item.tone === 'green' && (
-                <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-green-500" />
-              )}
-              <span className="truncate">
-                {item.loading ? '…' : item.value}
+              <span className="block text-[11px] font-medium leading-4 text-ink-faint">
+                {item.label}
               </span>
-            </div>
-          </div>
-        ))}
+              <span
+                className={`mt-1 flex min-w-0 items-center gap-1.5 text-[14px] font-semibold leading-4 tabular-nums ${
+                  item.tone === 'green' ? 'text-green-600 dark:text-green-400'
+                  : item.tone === 'blue' ? 'text-accent'
+                  : 'text-ink'
+                } ${item.loading ? 'animate-pulse opacity-50' : ''}`}
+              >
+                {item.tone === 'green' && (
+                  <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-green-500" />
+                )}
+                <span className="truncate">
+                  {item.loading ? '…' : item.value}
+                </span>
+                {item.onClick && (
+                  <svg
+                    aria-hidden="true"
+                    className="ml-auto h-3.5 w-3.5 shrink-0 text-ink-faint"
+                    viewBox="0 0 16 16"
+                    fill="none"
+                    stroke="currentColor"
+                    strokeWidth="1.5"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                  >
+                    <path d="m6 4 4 4-4 4" />
+                  </svg>
+                )}
+              </span>
+            </OverviewItem>
+          )
+        })}
       </div>
+      {diagnostics && (
+        <dialog
+          ref={diagnosticsDialog}
+          aria-label={t('dashboard.diagnosticsTitle')}
+          className="m-auto max-h-[calc(100%_-_2rem)] w-[calc(100%_-_2rem)] max-w-lg rounded-xl bg-transparent p-0 shadow-2xl backdrop:bg-black/45"
+          onClick={(event) => {
+            if (event.target === event.currentTarget)
+              event.currentTarget.close()
+          }}
+        >
+          <RuntimeDiagnosticsCard
+            diagnostics={diagnostics}
+            onClose={() => diagnosticsDialog.current?.close()}
+            t={t}
+          />
+        </dialog>
+      )}
       <div className="grid min-h-0 flex-1 items-start gap-3 md:grid-cols-[minmax(0,1fr)_340px] md:grid-rows-[minmax(0,1fr)]">
         <div className="flex min-h-0 min-w-0 flex-col gap-3 overflow-y-auto md:h-full">
           {/* Usage snapshot */}
@@ -322,14 +366,9 @@ export function DashboardOverviewTab({
             </div>
           </div>
 
-          {/* Runtime health & upstream diagnostics */}
-          {diagnostics && (
-            <RuntimeDiagnosticsCard diagnostics={diagnostics} t={t} />
-          )}
-
           {/* Provider overview */}
           {shouldShowProviderOverview && (
-            <div className="shrink-0 bg-surface border border-line rounded-xl p-3">
+            <div className="flex min-h-20 flex-col rounded-xl border border-line bg-surface px-3 py-2">
               <div className="mb-2 flex shrink-0 items-center justify-between gap-2">
                 <h3 className="text-[13px] font-semibold text-ink-faint uppercase tracking-wide">
                   {t('dashboard.providerOverview')}
@@ -352,7 +391,7 @@ export function DashboardOverviewTab({
                 </div>
               </div>
               <div
-                className="h-[140px] space-y-1 overflow-y-auto"
+                className="h-[140px] min-h-8 space-y-1 overflow-y-auto"
                 aria-label={
                   providerConfig === null ? t('dashboard.loading') : undefined
                 }

@@ -195,7 +195,7 @@ describe('RuntimeDiagnosticsCard formatting and rendering', () => {
     expect(container.textContent).toContain('Disabled')
   })
 
-  test('DashboardPage loads fetchDiagnostics and shows provider cooling badges', async () => {
+  test('DashboardPage opens diagnostics from the status tile and shows provider cooling badges', async () => {
     const providerConfig: ProviderManagementConfig = {
       configPath: 'config.json',
       providers: [
@@ -349,12 +349,28 @@ describe('RuntimeDiagnosticsCard formatting and rendering', () => {
     })
 
     expect(fetchDiagnostics).toHaveBeenCalledTimes(1)
-    expect(
-      container.querySelector('[data-testid="runtime-diagnostics-card"]'),
-    ).not.toBeNull()
+    const dialog = container.querySelector('dialog')
+    const statusButton = container.querySelector<HTMLButtonElement>(
+      'button[aria-haspopup="dialog"]',
+    )
+    expect(dialog?.open).toBe(false)
+    expect(statusButton?.textContent).toContain('Running')
     expect(container.textContent).toContain('1/2 cooling')
     expect(container.textContent).toContain('Cooling · 1m')
     expect(container.textContent).toContain('Cooling · 20s')
+
+    await act(async () => {
+      statusButton?.click()
+    })
+    expect(dialog?.open).toBe(true)
+    expect(dialog?.textContent).toContain('Runtime health')
+
+    await act(async () => {
+      dialog
+        ?.querySelector<HTMLButtonElement>('button[aria-label="Close"]')
+        ?.click()
+    })
+    expect(dialog?.open).toBe(false)
   })
 
   test('web-api fetchDiagnostics queries /admin/diagnostics and handles failure gracefully', async () => {
