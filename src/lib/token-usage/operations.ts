@@ -31,6 +31,41 @@ import type { UsageDatabaseOperations } from "./worker-client"
 // The worker serializes these database operations. Callers use store/runtime exports.
 export const usageDatabaseOperations: UsageDatabaseOperations = {
   writeTokenUsageEvent,
+  readCopilotChatAttachments: async (accountKey, hashes) => {
+    const db = await getUsageDb()
+    return db
+      .prepare<{ hash: string; url: string }>(
+        `
+      SELECT image_sha256 AS hash, attachment_url AS url
+      FROM copilot_chat_attachments
+      WHERE account_key = ?
+        AND attachment_url IS NOT NULL
+        AND image_sha256 IN (SELECT value FROM json_each(?))
+    `,
+      )
+      .all(accountKey, JSON.stringify(hashes))
+  },
+  saveCopilotChatAttachments: async (accountKey, attachments) => {
+    const db = await getUsageDb()
+    const upsert = db.prepare(`
+      INSERT INTO copilot_chat_attachments (account_key, image_sha256, attachment_url, updated_at_ms)
+      VALUES (?, ?, ?, ?)
+      ON CONFLICT (account_key, image_sha256) DO UPDATE SET
+        attachment_url = excluded.attachment_url, updated_at_ms = excluded.updated_at_ms
+      WHERE copilot_chat_attachments.attachment_url IS NULL
+    `)
+    const now = Date.now()
+    for (const { hash, url } of attachments)
+      upsert.run(accountKey, hash, url, now)
+  },
+  deleteCopilotChatAttachments: async (accountKey, attachments) => {
+    const db = await getUsageDb()
+    const remove = db.prepare(`
+      DELETE FROM copilot_chat_attachments
+      WHERE account_key = ? AND image_sha256 = ? AND attachment_url = ?
+    `)
+    for (const { hash, url } of attachments) remove.run(accountKey, hash, url)
+  },
   resolveOAuthSessionAccount: async (
     provider,
     apiKeyId,
@@ -101,7 +136,13 @@ export const usageDatabaseOperations: UsageDatabaseOperations = {
   getTokenUsageDailySummary: queryTokenUsageDailySummary,
   getTokenUsageEventsPage: queryTokenUsageEventsPage,
   getTokenUsageSessionsPage: queryTokenUsageSessionsPage,
-  pruneTokenUsageEvents: deleteExpiredUsageEvents,
+  pruneTokenUsageEvents: async (cutoffMs) => {
+    const db = await getUsageDb()
+    db.prepare(
+      "DELETE FROM copilot_chat_attachments WHERE updated_at_ms < ?",
+    ).run(cutoffMs)
+    return deleteExpiredUsageEvents(cutoffMs)
+  },
   closeUsageDatabase,
   flushApiKeyQuotas: async () => {
     persistApiKeyQuotaLedger(await getUsageDb())

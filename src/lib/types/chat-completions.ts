@@ -206,6 +206,7 @@ export interface ImagePart {
   image_url: {
     url: string
     detail?: "low" | "high" | "auto"
+    media_type?: string
   }
   cache_control?: CacheControl
 }

@@ -159,6 +159,44 @@ async function reveal() {
 }
 
 describe('Desktop config editor', () => {
+  for (const { language, section, label, saveLabel } of [
+    {
+      language: 'en',
+      section: 'Request settings',
+      label: 'Upload Copilot chat images',
+      saveLabel: 'Save configuration',
+    },
+    {
+      language: 'zh',
+      section: '请求设置',
+      label: 'Copilot 图片附件上传',
+      saveLabel: '保存配置',
+    },
+  ]) {
+    test(`persists the opt-in Copilot image switch in ${language}`, async () => {
+      win.localStorage.setItem('copilot-api-lang-pref', language)
+      win.document.documentElement.classList.toggle('dark', language === 'zh')
+      await render()
+      await click(section)
+      expect(container.textContent).toContain(label)
+      expect(field('useCopilotChatImageUploads').checked).toBe(false)
+
+      await act(async () => field('useCopilotChatImageUploads').click())
+      await click(saveLabel)
+      expect(JSON.parse(save.mock.calls[0][0].content)).toHaveProperty(
+        'useCopilotChatImageUploads',
+        true,
+      )
+
+      await act(async () => field('useCopilotChatImageUploads').click())
+      await click(saveLabel)
+      expect(JSON.parse(save.mock.calls[1][0].content)).toHaveProperty(
+        'useCopilotChatImageUploads',
+        false,
+      )
+    })
+  }
+
   test('saves while offline, preserving hidden credentials and unknown fields without displaying the config path', async () => {
     await render()
     await click('Request settings')

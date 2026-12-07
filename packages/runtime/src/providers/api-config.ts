@@ -153,6 +153,7 @@ const OPENCODE_LLM_USER_AGENT =
 const COPILOT_VERSION = "0.72.0"
 const EDITOR_PLUGIN_VERSION = `copilot-chat/${COPILOT_VERSION}`
 const USER_AGENT = `GitHubCopilotChat/${COPILOT_VERSION}`
+const VS_CODE_FETCHER = "electron-fetch"
 const CLAUDE_CODE_VERSION = "2.1.304"
 const CLAUDE_AGENT_SDK_VERSION = "0.3.304"
 const CLAUDE_AGENT_USER_AGENT = `vscode_claude_code/${CLAUDE_CODE_VERSION} (external, sdk-ts, agent-sdk/${CLAUDE_AGENT_SDK_VERSION})`
@@ -252,7 +253,7 @@ export const githubUserHeaders = (state: State): Record<string, string> => {
     authorization: `token ${state.githubToken}`,
     "user-agent": USER_AGENT,
     "x-github-api-version": "2022-11-28",
-    "x-vscode-user-agent-library-version": "electron-fetch",
+    "x-vscode-user-agent-library-version": VS_CODE_FETCHER,
   }
 }
 
@@ -447,6 +448,26 @@ const githubCopilotHeaders = (
 }
 
 export const GITHUB_API_BASE_URL = "https://api.github.com"
+export const githubCopilotChatAttachmentHeaders = (
+  githubToken: string,
+): Record<string, string> => {
+  if (isOpencodeOauthApp()) {
+    return {
+      Authorization: `Bearer ${githubToken}`,
+      "Content-Type": "application/octet-stream",
+      Accept: "application/json",
+      "User-Agent": getOpencodeVersion(),
+    }
+  }
+  return {
+    Authorization: `Bearer ${githubToken}`,
+    "Content-Type": "application/octet-stream",
+    Accept: "application/json",
+    "User-Agent": USER_AGENT,
+    "X-VSCode-User-Agent-Library-Version": VS_CODE_FETCHER,
+  }
+}
+
 export const githubHeaders = (state: State): Record<string, string> => {
   if (isOpencodeOauthApp()) {
     return {
@@ -458,11 +479,11 @@ export const githubHeaders = (state: State): Record<string, string> => {
     authorization: `token ${state.githubToken}`,
     "user-agent": USER_AGENT,
     "x-github-api-version": "2025-04-01",
-    "x-vscode-user-agent-library-version": "electron-fetch",
+    "x-vscode-user-agent-library-version": VS_CODE_FETCHER,
   }
 }
 
 export const GITHUB_BASE_URL = "https://github.com"
-export const GITHUB_CLIENT_ID = "Iv1.b507a08c87ecfe98"
+export const GITHUB_CLIENT_ID = "01ab8ac9400c4e429b23"
 export const GITHUB_APP_SCOPES = ["read:user"].join(" ")
 export const OPENCODE_GITHUB_CLIENT_ID = "Ov23li8tweQw6odWQebz"
