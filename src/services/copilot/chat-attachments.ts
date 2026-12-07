@@ -16,14 +16,12 @@ import type {
 
 const ATTACHMENT_UPLOAD_URL =
   "https://uploads.github.com/copilot/chat/attachments"
-const INLINE_IMAGE_BUDGET_BYTES = 4 * 1024 * 1024
 const MAX_CONCURRENT_UPLOADS = 3
 
 interface InlineImage {
   hash: string
   mediaType: string
   bytes: Buffer<ArrayBuffer>
-  inlineSize: number
   parts: Array<ImagePart["image_url"]>
 }
 
@@ -43,11 +41,9 @@ const pendingUploads = new Map<string, Promise<string | null>>()
 
 export async function prepareCopilotChatAttachments(
   payload: ChatCompletionsPayload,
-  body: string,
   options: {
     baseUrl: string
     runtime: State
-    bodyLimitBytes: number
     timeoutMs: number
     clientSignal?: AbortSignal
   },
@@ -85,51 +81,22 @@ export async function prepareCopilotChatAttachments(
       if (url) useAttachment(image, url, attachments)
     }
 
-    const newImages = images.filter((image) => !known.has(image.hash))
-    const inlinedImages = images
-      .filter(({ hash }) => known.get(hash) === null)
-      .reverse()
+    const pending = images.filter(({ hash }) => !attachments.has(hash))
     const upload = { accountKey, githubToken, timeoutMs: options.timeoutMs }
-    const fit = (
-      candidates: Array<InlineImage>,
-      limit: number,
-      currentBody: string,
-    ) =>
-      uploadUntilFits(
-        candidates,
-        limit,
-        currentBody,
-        outgoing,
-        attachments,
-        upload,
-        options.clientSignal,
+    for (let i = 0; i < pending.length; i += MAX_CONCURRENT_UPLOADS) {
+      options.clientSignal?.throwIfAborted()
+      const batch = pending.slice(i, i + MAX_CONCURRENT_UPLOADS)
+      const urls = await Promise.all(
+        batch.map((image) => getOrUploadAttachment(image, upload)),
       )
-    if (attachments.size) body = JSON.stringify(outgoing)
-    const replaceableBytes = [...newImages, ...inlinedImages].reduce(
-      (total, image) => total + image.inlineSize,
-      0,
-    )
-    // Attachments cannot help when the rest of the request already exceeds the limit.
-    if (Buffer.byteLength(body) - replaceableBytes < options.bodyLimitBytes) {
-      body = await fit(
-        newImages.toSorted((a, b) => b.inlineSize - a.inlineSize),
-        INLINE_IMAGE_BUDGET_BYTES,
-        body,
-      )
-      // Keep previously inlined images as they were unless needed to fit the request.
-      body = await fit(inlinedImages, options.bodyLimitBytes, body)
+      options.clientSignal?.throwIfAborted()
+      for (const [index, url] of urls.entries()) {
+        if (url) useAttachment(batch[index], url, attachments)
+      }
     }
-
-    const inline = newImages.filter(({ hash }) => !attachments.has(hash))
-    if (inline.length) {
-      await worker.execute(
-        "saveCopilotChatAttachments",
-        accountKey,
-        inline.map(({ hash }) => ({ hash, url: null })),
-      )
-    }
+    if (!attachments.size) return
     return {
-      body,
+      body: JSON.stringify(outgoing),
       accountKey,
       attachments: Array.from(attachments, ([hash, url]) => ({ hash, url })),
     }
@@ -161,7 +128,6 @@ function copyLatestUserImages(payload: ChatCompletionsPayload) {
     const imageUrl = { ...part.image_url }
     const existing = images.get(hash)
     if (existing) {
-      existing.inlineSize += url.length
       existing.parts.push(imageUrl)
     } else {
       const mediaType = header[1].toLowerCase()
@@ -169,7 +135,6 @@ function copyLatestUserImages(payload: ChatCompletionsPayload) {
         hash,
         mediaType: mediaType === "image/jpg" ? "image/jpeg" : mediaType,
         bytes,
-        inlineSize: url.length,
         parts: [imageUrl],
       })
     }
@@ -193,41 +158,6 @@ function useAttachment(
     part.media_type = image.mediaType
   }
   attachments.set(image.hash, url)
-}
-
-async function uploadUntilFits(
-  candidates: Array<InlineImage>,
-  limit: number,
-  body: string,
-  outgoing: ChatCompletionsPayload,
-  attachments: Map<string, string>,
-  upload: AttachmentUpload,
-  clientSignal?: AbortSignal,
-): Promise<string> {
-  let index = 0
-  while (index < candidates.length && Buffer.byteLength(body) > limit) {
-    clientSignal?.throwIfAborted()
-    let remaining = Buffer.byteLength(body) - limit
-    const batch: Array<InlineImage> = []
-    while (
-      index < candidates.length
-      && batch.length < MAX_CONCURRENT_UPLOADS
-      && remaining > 0
-    ) {
-      const image = candidates[index++]
-      batch.push(image)
-      remaining -= image.inlineSize
-    }
-    const urls = await Promise.all(
-      batch.map((image) => getOrUploadAttachment(image, upload)),
-    )
-    clientSignal?.throwIfAborted()
-    for (const [i, url] of urls.entries()) {
-      if (url) useAttachment(batch[i], url, attachments)
-    }
-    if (urls.some(Boolean)) body = JSON.stringify(outgoing)
-  }
-  return body
 }
 
 function getOrUploadAttachment(

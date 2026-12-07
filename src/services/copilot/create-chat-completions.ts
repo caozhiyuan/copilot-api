@@ -67,10 +67,9 @@ export const createChatCompletions = async (
   const bodyLimitBytes = limitMiB * MIB
   const originalBody = JSON.stringify(payload)
   const prepareAttachments = () =>
-    prepareCopilotChatAttachments(payload, originalBody, {
+    prepareCopilotChatAttachments(payload, {
       baseUrl,
       runtime,
-      bodyLimitBytes,
       timeoutMs: transportConfig.headersTimeoutMs,
       clientSignal: options.clientSignal,
     })

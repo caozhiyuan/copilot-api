@@ -923,7 +923,7 @@ const en = {
       useCopilotChatImageUploads: {
         label: 'Upload Copilot chat images',
         description:
-          'For large Copilot Chat Completions requests, upload images from the latest user message to GitHub and send attachment links.',
+          'Upload Base64 images from the latest user message to GitHub and send them as attachment links in supported Copilot Chat Completions requests, regardless of request size.',
       },
       opencodeModelContextWindow: {
         label: 'OpenCode context limit',

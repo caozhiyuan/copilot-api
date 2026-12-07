@@ -868,7 +868,7 @@ const zh: Locale = {
       useCopilotChatImageUploads: {
         label: 'Copilot 图片附件上传',
         description:
-          'Copilot Chat Completions 请求较大时，将最后一条用户消息中的图片上传到 GitHub，以附件链接发送。',
+          '不论请求大小，受支持的 Copilot Chat Completions 请求都会尝试将最后一条用户消息中的 Base64 图片上传到 GitHub，并以附件链接发送。',
       },
       opencodeModelContextWindow: {
         label: 'OpenCode 上下文上限',

@@ -153,7 +153,7 @@ const payload = (...messages: Array<Message>): ChatCompletionsPayload => ({
 })
 
 test("requires opt-in and bypasses a stored attachment after disabling uploads", async () => {
-  const picture = image(3 * MIB)
+  const picture = image(1024)
   const request = payload({ role: "user", content: [picture] })
 
   configureImageUploads(undefined)
@@ -267,7 +267,7 @@ test("does not select a previous user image when the latest user message is text
   expect(chats[0].messages[0].content).toEqual([earlier])
 })
 
-test("does not upload the latest image if the earlier conversation alone exceeds the limit", async () => {
+test("uploads the latest image without rewriting oversized history", async () => {
   const earlier = image(4 * MIB, 2)
   const latest = image(512 * 1024)
   await createChatCompletions(
@@ -279,8 +279,9 @@ test("does not upload the latest image if the earlier conversation alone exceeds
     { requestId: "oversized-history" },
   )
 
-  expect(uploads).toHaveLength(0)
-  expect(imageUrls(chats[0].messages[2])).toEqual([latest.image_url.url])
+  expect(uploads).toHaveLength(1)
+  expect(chats[0].messages[0].content).toEqual([earlier])
+  expect(imageUrls(chats[0].messages[2])).toEqual([uploads[0].attachment])
 })
 
 test("keeps upload and inference on the same credentials during an account switch", async () => {
@@ -315,22 +316,28 @@ test("reuses one upload across sessions and a SQLite reopen, scoped to the GitHu
   expect(imageUrls(chats[2].messages[0])).toEqual([uploads[1].attachment])
 })
 
-test("keeps a known inline image at the soft budget and promotes it when the body exceeds the limit", async () => {
-  const picture = image(512 * 1024)
-  const request = (textSize: number) =>
-    payload({
-      role: "user",
-      content: [picture, { type: "text", text: "a".repeat(textSize) }],
-    })
+test("uploads every supported Base64 image in a small first message", async () => {
+  const first = image(1024)
+  const second = image(1024, 2)
+  const remote: ImagePart = {
+    type: "image_url",
+    image_url: { url: "https://example.test/direct.png" },
+  }
+  const request = payload({
+    role: "user",
+    content: [first, second, remote, first],
+  })
 
-  await createChatCompletions(request(0), { requestId: "small" })
-  await createChatCompletions(request(4 * MIB), { requestId: "soft" })
-  expect(uploads).toHaveLength(0)
-  expect(imageUrls(chats[1].messages[0])).toEqual([picture.image_url.url])
+  await createChatCompletions(request, { requestId: "small" })
+  await createChatCompletions(request, { requestId: "again" })
 
-  await createChatCompletions(request(4.5 * MIB), { requestId: "hard" })
-  expect(uploads).toHaveLength(1)
-  expect(imageUrls(chats[2].messages[0])).toEqual([uploads[0].attachment])
+  expect(uploads).toHaveLength(2)
+  const urls = imageUrls(chats[0].messages[0])
+  expect(new Set(urls.slice(0, 2))).toEqual(
+    new Set(uploads.map(({ attachment }) => attachment)),
+  )
+  expect(urls.slice(2)).toEqual([remote.image_url.url, urls[0]])
+  expect(imageUrls(chats[1].messages[0])).toEqual(urls)
 })
 
 test("shares an upload when requests with the same image overlap", async () => {
