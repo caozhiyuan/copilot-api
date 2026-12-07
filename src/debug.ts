@@ -6,9 +6,12 @@ import fs from "node:fs/promises"
 import os from "node:os"
 import { fileURLToPath } from "node:url"
 
-import { readSelectedGitHubToken } from "./lib/auth/copilot-accounts"
-import { getRawProviderConfig, listEnabledProviders } from "./lib/config"
-import { PATHS } from "./lib/storage/paths"
+import { readSelectedGitHubToken } from "@copilot-api/runtime/auth/copilot-accounts"
+import {
+  getRawProviderConfig,
+  listEnabledProviders,
+} from "@copilot-api/runtime/config"
+import { PATHS } from "@copilot-api/runtime/storage/paths"
 
 interface DebugInfo {
   providers: {

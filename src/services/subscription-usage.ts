@@ -2,18 +2,18 @@ import { z } from "zod"
 import os from "node:os"
 
 import { getGrokBuildVersion } from "~/lib/providers/grok-build"
-import { XAI_API_BASE_URL } from "~/lib/auth/oauth/xai"
-import { readXaiCredentials } from "~/lib/auth/xai-token"
+import { XAI_API_BASE_URL } from "@copilot-api/runtime/auth/oauth/xai"
+import { readXaiCredentials } from "@copilot-api/runtime/auth/xai-token"
 import { resolveProviderConfig } from "~/lib/providers/provider-resolver"
-import { state } from "~/lib/state"
-import { isGitHubCopilotEnabled } from "~/lib/providers/github-copilot-provider"
-import { getCopilotUsage } from "~/lib/auth/github/get-copilot-usage"
+import { state } from "@copilot-api/runtime/state"
+import { isGitHubCopilotEnabled } from "@copilot-api/runtime/providers/github-copilot-provider"
+import { getCopilotUsage } from "@copilot-api/runtime/auth/github/get-copilot-usage"
 import { resolveProviderEndpointUrl } from "~/services/providers/provider-proxy"
 import type {
   SubscriptionProvider,
   SubscriptionQuotaWindow,
   SubscriptionUsage,
-} from "~/lib/types/subscription-usage"
+} from "@copilot-api/core/types/subscription-usage"
 import { CODEX_API_BASE_URL } from "~/services/codex/constants"
 import {
   buildCodexRequestHeaders,

@@ -4,7 +4,7 @@ import {
   modelsDevReleaseModelsFixture,
   modelsDevProviderCatalogFixture,
 } from '@copilot-api/runtime/testing/models-dev-catalog'
-import { buildProviderModelOptions } from '../electron/provider-model-options'
+import { buildProviderModelOptions } from '@copilot-api/runtime/catalog/provider-model-options'
 import {
   mergeProviderModelOptions,
   parseModelSelection,

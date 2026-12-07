@@ -21,14 +21,14 @@ import {
   resetApiKeyRateLimits,
 } from "~/lib/auth/api-key-rate-limit"
 import { reloadServerConfig } from "~/services/config-reload"
-import { invalidateConfigCache } from "~/lib/config/config-store"
+import { invalidateConfigCache } from "@copilot-api/runtime/config/config-store"
 import { forwardError, HTTPError } from "~/lib/http/error"
 import { requestContext } from "~/lib/http/request-context"
 import { traceIdMiddleware } from "~/lib/http/trace"
-import { PATHS } from "~/lib/storage/paths"
+import { PATHS } from "@copilot-api/runtime/storage/paths"
 import { recordTokenUsageEvent } from "~/lib/token-usage"
 import { closeUsageStore } from "~/lib/token-usage/store"
-import type { GatewayApiKeyConfig } from "~/lib/types/api-key"
+import type { GatewayApiKeyConfig } from "@copilot-api/core/types/api-key"
 import { createServer } from "~/server"
 
 describe("ApiKeyRateLimiter", () => {

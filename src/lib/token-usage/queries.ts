@@ -18,7 +18,7 @@ import type {
   TokenUsageSummary,
   TokenUsageTotals,
   TokenUsageUpstreamCredential,
-} from "~/lib/types/token-usage"
+} from "@copilot-api/core/types/token-usage"
 
 import { getUsageDb, tokenUsageProviderColumn, tokenUsageTable } from "./db"
 import {

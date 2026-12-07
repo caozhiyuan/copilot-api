@@ -15,7 +15,7 @@ import {
   validateMediaUrl,
   validateRequestId,
 } from "../.agents/skills/copilot-api-videogen/scripts/video_gen.mjs"
-import type { ResolvedProviderConfig } from "~/lib/config"
+import type { ResolvedProviderConfig } from "@copilot-api/runtime/config"
 import { closeUsageStore } from "~/lib/token-usage"
 import { videoRouteDependencies } from "~/routes/videos/route"
 import { createServer } from "~/server"

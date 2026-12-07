@@ -5,7 +5,10 @@ import type {
   AnthropicResponse,
 } from "~/lib/types/anthropic"
 
-import { getClaudeAutoModel, resolveProviderConfigForModel } from "~/lib/config"
+import {
+  getClaudeAutoModel,
+  resolveProviderConfigForModel,
+} from "@copilot-api/runtime/config"
 import {
   fromClaudeDiscoveryModelId,
   isClaudePrintUserAgent,

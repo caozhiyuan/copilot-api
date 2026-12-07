@@ -1,7 +1,7 @@
-import type { ToolContentSupportType } from "~/lib/config"
-import type { Model } from "~/lib/types/models"
+import type { ToolContentSupportType } from "@copilot-api/runtime/config"
+import type { Model } from "@copilot-api/core/types/models"
 
-import { getRequestCopilotRuntime } from "~/lib/providers/github-copilot-provider"
+import { getRequestCopilotRuntime } from "@copilot-api/runtime/providers/github-copilot-provider"
 import {
   type ChatCompletionResponse,
   type ChatCompletionsPayload,

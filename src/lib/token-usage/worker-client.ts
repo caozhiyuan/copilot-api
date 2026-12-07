@@ -1,7 +1,7 @@
 import { Worker } from "node:worker_threads"
 
-import type { UpstreamQuotaTarget } from "../http/request-context-store"
-import type { ApiKeyQuotaBucket } from "../types/api-key"
+import type { UpstreamQuotaTarget } from "@copilot-api/runtime/http/request-context-store"
+import type { ApiKeyQuotaBucket } from "@copilot-api/core/types/api-key"
 import type {
   PersistedTokenUsageEvent,
   RequestTiming,
@@ -13,7 +13,7 @@ import type {
   TokenUsageSessionsPage,
   TokenUsageSummary,
   VideoUsageJob,
-} from "../types/token-usage"
+} from "@copilot-api/core/types/token-usage"
 import type { UpstreamQuotaCooldown } from "./quota-cooldowns-db"
 
 export interface UsageDatabaseOperations {

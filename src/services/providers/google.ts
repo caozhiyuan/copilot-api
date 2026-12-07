@@ -3,7 +3,7 @@ import consola from "consola"
 import {
   getUpstreamTransportConfig,
   type ResolvedProviderConfig,
-} from "~/lib/config"
+} from "@copilot-api/runtime/config"
 import type {
   GoogleGenerateContentPayload,
   GoogleGenerateContentRequest,

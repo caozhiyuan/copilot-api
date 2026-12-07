@@ -1,15 +1,15 @@
-import { getRawProviderConfig } from "~/lib/config"
-import { readXaiCredentialStore } from "~/lib/auth/xai-token"
-import { HTTPError } from "~/lib/http/http-error"
+import { getRawProviderConfig } from "@copilot-api/runtime/config"
+import { readXaiCredentialStore } from "@copilot-api/runtime/auth/xai-token"
+import { HTTPError } from "@copilot-api/runtime/http/http-error"
 import {
   requestContext,
   type RequestContext,
-} from "~/lib/http/request-context-store"
+} from "@copilot-api/runtime/http/request-context-store"
 import {
   hashSessionCandidate,
   resolveActiveSessionId,
   upstreamClientKeyAffinity,
-} from "~/lib/providers/upstream-cooldown"
+} from "@copilot-api/runtime/providers/upstream-cooldown"
 import {
   getRequestUpstreamQuotaTarget,
   isBalancedAccountStrategy,

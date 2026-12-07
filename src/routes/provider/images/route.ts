@@ -1,9 +1,9 @@
 import { Hono, type Context } from "hono"
 
 import { forwardError } from "~/lib/http/error"
-import { GITHUB_COPILOT_PROVIDER } from "~/lib/providers/github-copilot-provider"
+import { GITHUB_COPILOT_PROVIDER } from "@copilot-api/runtime/providers/github-copilot-provider"
 import { prepareImageJsonRequest } from "~/lib/images/image-json-request"
-import { getDefaultImageModel } from "~/lib/catalog/image-models"
+import { getDefaultImageModel } from "@copilot-api/core/image-models"
 import { createHandlerLogger } from "~/lib/logger"
 import { parseProviderModelAlias } from "~/lib/catalog/provider-model"
 import { resolveProviderConfig } from "~/lib/providers/provider-resolver"

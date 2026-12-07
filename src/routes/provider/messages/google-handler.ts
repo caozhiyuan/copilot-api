@@ -3,7 +3,7 @@ import type { Context } from "hono"
 import { events } from "fetch-event-stream"
 import { streamSSE } from "hono/streaming"
 
-import type { ResolvedProviderConfig } from "~/lib/config"
+import type { ResolvedProviderConfig } from "@copilot-api/runtime/config"
 import { HTTPError } from "~/lib/http/error"
 import { recordGoogleFirstToken } from "~/lib/http/first-token"
 import { createHandlerLogger, debugJson } from "~/lib/logger"

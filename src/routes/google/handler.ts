@@ -14,7 +14,7 @@ import {
   resolveProviderConfigForModel,
   type ModelConfig,
   type ResolvedProviderConfig,
-} from "~/lib/config"
+} from "@copilot-api/runtime/config"
 import {
   executeWithModelTargetFailover,
   UPSTREAM_MODEL_HEADER,
@@ -31,13 +31,13 @@ import {
   writeRawSSEIfConnected,
   writeSSEIfConnected,
 } from "~/lib/http/sse"
-import { resolveSubagentMarker } from "~/lib/http/subagent"
+import { resolveSubagentMarker } from "@copilot-api/runtime/http/subagent"
 import { createHandlerLogger, debugJson } from "~/lib/logger"
 import {
   resolveConfiguredProviderModelAlias,
   resolveProviderConfig,
 } from "~/lib/providers/provider-resolver"
-import { state } from "~/lib/state"
+import { state } from "@copilot-api/runtime/state"
 import {
   createProviderTokenUsageRecorder,
   normalizeAnthropicUsage,

@@ -7,7 +7,7 @@ import {
   resolveEffectiveProviderType,
   resolveMappedModel,
   type ResolvedProviderConfig,
-} from "~/lib/config"
+} from "@copilot-api/runtime/config"
 import { forwardError } from "~/lib/http/error"
 import { setPluginRequestModel } from "~/lib/http/request-events"
 import { setPluginRequestActualModel } from "~/lib/http/request-context"

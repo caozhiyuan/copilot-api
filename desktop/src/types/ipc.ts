@@ -30,7 +30,7 @@ import type {
   VideoCreationInput,
   VideoCreationResult,
 } from './media'
-import type { ConfigEditorReply } from '../lib/config-editor-errors'
+import type { ConfigEditorReply } from '@copilot-api/core/config-editor-errors'
 import type {
   XaiAuthInfo,
   OAuthAccountSummary,

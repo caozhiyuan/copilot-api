@@ -6,11 +6,11 @@ import type {
   AnthropicMessagesPayload,
   AnthropicTextBlock,
 } from "~/lib/types/anthropic"
-import type { Model } from "~/lib/types/models"
+import type { Model } from "@copilot-api/core/types/models"
 
-import { COMPACT_REQUEST } from "~/lib/http/compact"
+import { COMPACT_REQUEST } from "@copilot-api/runtime/http/compact"
 import { requestContext } from "~/lib/http/request-context"
-import { state } from "~/lib/state"
+import { state } from "@copilot-api/runtime/state"
 import {
   RICH_TOOL_RESULT_MOVED_TEXT,
   translateToOpenAI,

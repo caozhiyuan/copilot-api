@@ -7,13 +7,13 @@ import {
   HTTPError,
   UpstreamHeadersTimeoutError,
   UpstreamStreamInactivityTimeoutError,
-} from "./http-error"
+} from "@copilot-api/runtime/http/http-error"
 
 export {
   HTTPError,
   UpstreamHeadersTimeoutError,
   UpstreamStreamInactivityTimeoutError,
-} from "./http-error"
+} from "@copilot-api/runtime/http/http-error"
 
 export async function forwardError(
   c: Context,

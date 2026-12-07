@@ -16,14 +16,14 @@ import {
   removeConfiguredApiKey,
   resolveMappedModel,
   upsertConfiguredApiKey,
-} from "~/lib/config"
+} from "@copilot-api/runtime/config"
 import { forwardError } from "~/lib/http/error"
 import {
   requestContext,
   setPluginRequestActualModel,
 } from "~/lib/http/request-context"
 import { traceIdMiddleware } from "~/lib/http/trace"
-import { PATHS, reconfigurePaths } from "~/lib/storage/paths"
+import { PATHS, reconfigurePaths } from "@copilot-api/runtime/storage/paths"
 import { closeUsageStore, recordTokenUsageEvent } from "~/lib/token-usage"
 import {
   getApiKeyQuotaUsage,

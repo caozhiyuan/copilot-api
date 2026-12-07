@@ -7,7 +7,7 @@ import type {
   AnthropicMessagesPayload,
   AnthropicResponse,
 } from "~/lib/types/anthropic"
-import type { Model } from "~/lib/types/models"
+import type { Model } from "@copilot-api/core/types/models"
 import type {
   ChatCompletionChunk,
   ChatCompletionResponse,
@@ -23,11 +23,11 @@ import type {
   ResponsesTransport,
 } from "~/lib/types/responses"
 
-import { COMPACT_REQUEST } from "~/lib/http/compact"
-import { installModelsDevCatalog } from "~/lib/catalog/models-dev-cache"
+import { COMPACT_REQUEST } from "@copilot-api/runtime/http/compact"
+import { installModelsDevCatalog } from "@copilot-api/runtime/catalog/models-dev-cache"
 import { closeUsageStore, getTokenUsageEventsPage } from "~/lib/token-usage"
 
-import { modelsDevCatalogFixture } from "./fixtures/models-dev-catalog"
+import { modelsDevCatalogFixture } from "@copilot-api/runtime/testing/models-dev-catalog"
 
 import { createResponsesResult } from "./fixtures/responses"
 

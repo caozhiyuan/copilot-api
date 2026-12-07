@@ -1,15 +1,15 @@
 import type { Context } from "hono"
 
-import type { Model } from "~/lib/types/models"
+import type { Model } from "@copilot-api/core/types/models"
 
-import { COMPACT_REQUEST } from "~/lib/http/compact"
+import { COMPACT_REQUEST } from "@copilot-api/runtime/http/compact"
 import { setPluginRequestModel } from "~/lib/http/request-events"
 import {
   getClaudeAutoModel,
   getSmallModel,
   isMessagesApiEnabled,
   resolveMappedModelTargets,
-} from "~/lib/config"
+} from "@copilot-api/runtime/config"
 import { createHandlerLogger, debugJson } from "~/lib/logger"
 import {
   fromClaudeDiscoveryModelId,
@@ -20,7 +20,7 @@ import { resolveConfiguredProviderModelAlias } from "~/lib/providers/provider-re
 import { resolveCopilotRequestRuntime } from "~/services/copilot/runtime"
 import { setRequestUpstreamQuotaTarget } from "~/lib/providers/upstream-quota-cooldown"
 import { requestContext } from "~/lib/http/request-context"
-import type { SubagentMarker } from "~/lib/http/subagent"
+import type { SubagentMarker } from "@copilot-api/runtime/http/subagent"
 import type { TokenUsageEndpoint } from "~/lib/token-usage"
 import {
   generateRequestIdFromPayload,

@@ -1,11 +1,11 @@
 import { $ } from "bun"
 
-const runtimeChanges =
-  await $`git status --porcelain=v1 --untracked-files=all -- packages/runtime/`.text()
+const workspacePackageChanges =
+  await $`git status --porcelain=v1 --untracked-files=all -- packages/`.text()
 const args = process.argv.slice(2)
 
 const testCommand =
-  runtimeChanges ?
+  workspacePackageChanges ?
     $`bun run test:full ${args}`
   : $`bun test --isolate --parallel=2 --changed tests desktop/tests plugin ${args}`
 

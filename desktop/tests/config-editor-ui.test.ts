@@ -16,7 +16,7 @@ import {
   defaultConfig,
   type AppConfig,
 } from '@copilot-api/runtime/config/config-store'
-import type { ConfigEditorReply } from '../src/lib/config-editor-errors'
+import type { ConfigEditorReply } from '@copilot-api/core/config-editor-errors'
 
 let win: Window
 let root: Root

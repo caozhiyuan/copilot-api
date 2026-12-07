@@ -1,9 +1,9 @@
 import { HTTPError } from "~/lib/http/error"
-import { isGitHubCopilotAvailable } from "~/lib/providers/github-copilot-provider"
+import { isGitHubCopilotAvailable } from "@copilot-api/runtime/providers/github-copilot-provider"
 import {
   DEFAULT_IMAGE_MODELS,
   IMAGE_PROVIDER_PRIORITY,
-} from "~/lib/catalog/image-models"
+} from "@copilot-api/core/image-models"
 import {
   parseProviderModelAlias,
   type ProviderModelAlias,

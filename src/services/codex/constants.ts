@@ -1,1 +1,1 @@
-export { CODEX_API_BASE_URL } from "~/lib/auth/oauth/codex"
+export { CODEX_API_BASE_URL } from "@copilot-api/runtime/auth/oauth/codex"

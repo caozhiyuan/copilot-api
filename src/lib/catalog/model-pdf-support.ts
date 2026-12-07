@@ -1,10 +1,10 @@
-import type { ResolvedProviderConfig } from "~/lib/config"
-import type { Model } from "~/lib/types/models"
+import type { ResolvedProviderConfig } from "@copilot-api/runtime/config"
+import type { Model } from "@copilot-api/core/types/models"
 
-import { builtinProviderModelRegistry } from "~/lib/catalog/builtin-provider-models"
-import { GITHUB_COPILOT_PROVIDER } from "~/lib/providers/github-copilot-provider"
-import { getModelsDevModel } from "~/lib/catalog/models-dev-cache"
-import { resolveProviderModelsDevId } from "~/lib/catalog/provider-model-catalog"
+import { builtinProviderModelRegistry } from "@copilot-api/runtime/catalog/builtin-provider-models"
+import { GITHUB_COPILOT_PROVIDER } from "@copilot-api/runtime/providers/github-copilot-provider"
+import { getModelsDevModel } from "@copilot-api/runtime/catalog/models-dev-cache"
+import { resolveProviderModelsDevId } from "@copilot-api/runtime/catalog/provider-model-catalog"
 
 interface PdfSupportOptions {
   supportPdf?: boolean

@@ -1,5 +1,5 @@
 // Renderer-side host helpers. The web bundle cannot import
-// src/lib/http/server-host because that module depends on node:net, so this
+// @copilot-api/runtime/http/server-host because that module depends on node:net, so this
 // module reuses the dependency-free primitives in
 // @copilot-api/core/server-host. Parity with the server is locked by
 // tests/server-host-parity.test.ts. Wildcard handling differs on purpose:

@@ -9,8 +9,8 @@ import {
 } from "bun:test"
 import { Hono } from "hono"
 
-import type { ResolvedProviderConfig } from "~/lib/config"
-import { installModelsDevCatalog } from "~/lib/catalog/models-dev-cache"
+import type { ResolvedProviderConfig } from "@copilot-api/runtime/config"
+import { installModelsDevCatalog } from "@copilot-api/runtime/catalog/models-dev-cache"
 import {
   requestContext,
   type RequestContext,
@@ -20,9 +20,9 @@ import { requestEventsMiddleware } from "~/lib/http/request-events"
 import { traceIdMiddleware } from "~/lib/http/trace"
 import type { UsageTokens } from "~/lib/token-usage"
 
-import { modelsDevCatalogFixture } from "./fixtures/models-dev-catalog"
+import { modelsDevCatalogFixture } from "@copilot-api/runtime/testing/models-dev-catalog"
 
-const actualConfigModule = await import("~/lib/config")
+const actualConfigModule = await import("@copilot-api/runtime/config")
 const actualTokenUsageModule = await import("~/lib/token-usage")
 
 let providerConfig: ResolvedProviderConfig | null = null
@@ -32,7 +32,7 @@ let requestTiming: RequestTiming | undefined
 const noopTokenUsageRecorder = () => {}
 let restoreTokenUsageRecorder = () => {}
 
-await mock.module("~/lib/config", () => ({
+await mock.module("@copilot-api/runtime/config", () => ({
   ...actualConfigModule,
   getProviderConfig: () => providerConfig,
   resolveMappedModelTargets: (model: string) => [modelMappings[model] ?? model],

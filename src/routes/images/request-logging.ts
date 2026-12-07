@@ -2,7 +2,7 @@ import type { ConsolaInstance } from "consola"
 
 import { debugJsonAsync } from "~/lib/logger"
 import { ImageJsonValueReader } from "~/lib/images/image-json-value"
-import { state } from "~/lib/state"
+import { state } from "@copilot-api/runtime/state"
 import {
   createJsonByteSource,
   jsonByteStream,

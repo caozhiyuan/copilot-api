@@ -18,27 +18,27 @@ import {
   reloadConfig,
   writeConfigToDisk,
   type AppConfig,
-} from "~/lib/config/config-store"
-import { getClaudeAutoModel } from "~/lib/config/model-policy"
+} from "@copilot-api/runtime/config/config-store"
+import { getClaudeAutoModel } from "@copilot-api/runtime/config/model-policy"
 import { reloadServerConfig } from "~/services/config-reload"
-import * as configModule from "~/lib/config"
-import * as credentials from "~/lib/auth/credential-store"
+import * as configModule from "@copilot-api/runtime/config"
+import * as credentials from "@copilot-api/runtime/auth/credential-store"
 import {
   getCopilotAccounts,
   saveCopilotAccount,
-} from "~/lib/auth/copilot-accounts"
-import { PATHS } from "~/lib/storage/paths"
-import { state, type State } from "~/lib/state"
-import * as tokens from "~/lib/auth/token"
-import type { CodexCredentials } from "~/lib/auth/oauth/codex"
+} from "@copilot-api/runtime/auth/copilot-accounts"
+import { PATHS } from "@copilot-api/runtime/storage/paths"
+import { state, type State } from "@copilot-api/runtime/state"
+import * as tokens from "@copilot-api/runtime/auth/token"
+import type { CodexCredentials } from "@copilot-api/runtime/auth/oauth/codex"
 import * as models from "~/services/copilot/models-cache"
 import * as copilotModels from "~/services/copilot/get-models"
-import * as githubUser from "~/lib/auth/github/get-user"
+import * as githubUser from "@copilot-api/runtime/auth/github/get-user"
 import * as vscode from "~/services/vscode-env"
 import { createServer } from "~/server"
-import { type GetCopilotTokenResponse } from "~/lib/auth/github/get-copilot-token"
-import * as copilotToken from "~/lib/auth/github/get-copilot-token"
-import * as copilotUsage from "~/lib/auth/github/get-copilot-usage"
+import { type GetCopilotTokenResponse } from "@copilot-api/runtime/auth/github/get-copilot-token"
+import * as copilotToken from "@copilot-api/runtime/auth/github/get-copilot-token"
+import * as copilotUsage from "@copilot-api/runtime/auth/github/get-copilot-usage"
 
 const originalPaths = { ...PATHS }
 const setupCopilotToken = tokens.setupCopilotToken

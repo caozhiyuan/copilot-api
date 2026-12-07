@@ -1,18 +1,18 @@
 import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test"
 
-import type { ProviderConfig } from "~/lib/config"
+import type { ProviderConfig } from "@copilot-api/runtime/config"
 
-import { installModelsDevCatalog } from "~/lib/catalog/models-dev-cache"
-import * as providerConfig from "~/lib/config/provider-config"
+import { installModelsDevCatalog } from "@copilot-api/runtime/catalog/models-dev-cache"
+import * as providerConfig from "@copilot-api/runtime/config/provider-config"
 import { createFallbackModel } from "~/lib/catalog/provider-model"
-import { state } from "~/lib/state"
+import { state } from "@copilot-api/runtime/state"
 import { translateAnthropicMessagesToResponsesPayload } from "~/routes/messages/responses-translation"
 import { translateResponsesToMessages } from "~/routes/responses/messages-translation"
 
 import {
   modelsDevCatalogFixture,
   modelsDevProviderCatalogFixture,
-} from "./fixtures/models-dev-catalog"
+} from "@copilot-api/runtime/testing/models-dev-catalog"
 
 const translate = (model: string, maxOutputTokens?: number | null) =>
   translateResponsesToMessages(

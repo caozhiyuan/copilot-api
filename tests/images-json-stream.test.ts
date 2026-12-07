@@ -5,7 +5,7 @@ import { createImageJsonFiles } from "~/lib/images/image-json-files"
 
 import { prepareImageJsonRequest } from "~/lib/images/image-json-request"
 import { readExternalImageJson } from "~/lib/images/image-json-value"
-import { state } from "~/lib/state"
+import { state } from "@copilot-api/runtime/state"
 import {
   ImageModelReader,
   StreamingJsonReader,

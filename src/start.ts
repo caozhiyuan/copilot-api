@@ -6,18 +6,21 @@ import { setTimeout as delay } from "node:timers/promises"
 import { serve, type ServerHandler } from "srvx"
 
 import { runProviderSetup } from "./auth"
-import { isGitHubCopilotEnabled } from "./lib/providers/github-copilot-provider"
-import { listEnabledProviders, mergeConfigWithDefaults } from "./lib/config"
-import { withConfigMutation } from "./lib/config/config-mutation"
+import { isGitHubCopilotEnabled } from "@copilot-api/runtime/providers/github-copilot-provider"
+import {
+  listEnabledProviders,
+  mergeConfigWithDefaults,
+} from "@copilot-api/runtime/config"
+import { withConfigMutation } from "@copilot-api/runtime/config/config-mutation"
 import { setupCopilotRuntime } from "~/services/copilot/runtime"
-import { readSelectedGitHubToken } from "./lib/auth/copilot-accounts"
+import { readSelectedGitHubToken } from "@copilot-api/runtime/auth/copilot-accounts"
 import {
   GITHUB_TOKEN_ENV,
   readGitHubTokenFromEnv,
-} from "./lib/auth/credential-store"
-import { startModelsDevCache } from "./lib/catalog/models-dev-cache"
-import { initOpencodeVersion } from "./lib/providers/opencode"
-import { ensurePaths, PATHS } from "./lib/storage/paths"
+} from "@copilot-api/runtime/auth/credential-store"
+import { startModelsDevCache } from "@copilot-api/runtime/catalog/models-dev-cache"
+import { initOpencodeVersion } from "@copilot-api/runtime/providers/opencode"
+import { ensurePaths, PATHS } from "@copilot-api/runtime/storage/paths"
 import { initProxyFromEnv } from "./lib/http/proxy"
 import {
   getConfiguredAdminApiKeys,
@@ -28,8 +31,8 @@ import {
   DEFAULT_SERVER_HOST,
   formatServerUrl,
   resolveServerBinding,
-} from "./lib/http/server-host"
-import { state } from "./lib/state"
+} from "@copilot-api/runtime/http/server-host"
+import { state } from "@copilot-api/runtime/state"
 import { defaultOAuthLoginSessionManager } from "~/services/auth/oauth-login-session"
 import { loadGatewayPlugins } from "./lib/plugins/gateway-plugins"
 import {

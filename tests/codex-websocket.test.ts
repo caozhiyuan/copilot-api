@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, expect, mock, spyOn, test } from "bun:test"
 import { Hono } from "hono"
 
-import type { ResolvedProviderConfig } from "~/lib/config"
+import type { ResolvedProviderConfig } from "@copilot-api/runtime/config"
 import type { GoogleContent } from "~/lib/types/google"
 import type { ResponsesPayload, ResponsesResult } from "~/lib/types/responses"
 import { encodeMessagesCompaction } from "~/routes/responses/messages-translation"
@@ -230,7 +230,7 @@ await mock.module("undici", () => ({
   WebSocket: MockWebSocket,
 }))
 
-const { state } = await import("~/lib/state")
+const { state } = await import("@copilot-api/runtime/state")
 const { traceIdMiddleware } = await import("~/lib/http/trace")
 const { googleRoutes } = await import("~/routes/google/route")
 const { googleHandlerDependencies } = await import("~/routes/google/handler")
@@ -302,7 +302,7 @@ const mockFetchJsonResponse = (body: unknown): void => {
 }
 
 const { UpstreamCooldownTracker } = await import(
-  "~/lib/providers/upstream-cooldown"
+  "@copilot-api/runtime/providers/upstream-cooldown"
 )
 
 beforeEach(() => {
@@ -313,8 +313,8 @@ beforeEach(() => {
   MockWebSocket.responseError = null
   MockWebSocket.responseMetadataHeaders = null
   MockWebSocket.responseFrames = null
-  // Other test files mock ~/lib/config with websockets disabled, and Bun keeps
-  // module mocks for the whole run, so pin the configured transport here.
+  // Other test files mock @copilot-api/runtime/config with websockets disabled,
+  // and Bun keeps module mocks for the whole run, so pin the configured transport here.
   codexResponsesDependencies.isResponsesApiWebSocketEnabled = () => true
   state.codexAccessToken = "codex-token"
   state.codexAccountId = "codex-account"
@@ -761,7 +761,7 @@ test("Antigravity Gemini turns reuse Codex websockets by cascade ID", async () =
 })
 
 test("Gemini SSE falls back when the primary Codex websocket returns an early 429", async () => {
-  const { getConfig } = await import("~/lib/config")
+  const { getConfig } = await import("@copilot-api/runtime/config")
   const config = getConfig()
   const originalModelMappings = config.modelMappings
   const originalGoogleResolver = googleHandlerDependencies.resolveProviderConfig
@@ -1440,7 +1440,7 @@ test("Codex HTTP stream defers response headers until first non-error chunk and 
     "~/services/upstream-failover"
   )
   const { upstreamCooldownTracker } = await import(
-    "~/lib/providers/upstream-cooldown"
+    "@copilot-api/runtime/providers/upstream-cooldown"
   )
   const { handleResponses } = await import("~/routes/responses/handler")
 
@@ -1881,7 +1881,7 @@ test("early WebSocket 429 triggers modelMappings fallback on streaming and non-s
       )
 
     const { upstreamCooldownTracker: globalTracker } = await import(
-      "~/lib/providers/upstream-cooldown"
+      "@copilot-api/runtime/providers/upstream-cooldown"
     )
     globalTracker.clear()
     const respApp = new Hono()
@@ -1940,7 +1940,7 @@ test("codex.rate_limits before WebSocket 429 still triggers model fallback on Re
   const { handleCompletionPayload } = await import("~/routes/messages/handler")
   const { handleResponses } = await import("~/routes/responses/handler")
   const { upstreamCooldownTracker: globalTracker } = await import(
-    "~/lib/providers/upstream-cooldown"
+    "@copilot-api/runtime/providers/upstream-cooldown"
   )
 
   const originalMessagesResolver =

@@ -3,25 +3,25 @@ import fs from "node:fs"
 import os from "node:os"
 import path from "node:path"
 
-import { setupCopilotToken } from "~/lib/auth/token"
+import { setupCopilotToken } from "@copilot-api/runtime/auth/token"
 import { createFallbackModel } from "~/lib/catalog/provider-model"
 import {
   type AppConfig,
   invalidateConfigCache,
-} from "~/lib/config/config-store"
-import { listEnabledProviders } from "~/lib/config/provider-config"
-import { applyProviderManagementUpdate } from "~/lib/config/provider-management"
+} from "@copilot-api/runtime/config/config-store"
+import { listEnabledProviders } from "@copilot-api/runtime/config/provider-config"
+import { applyProviderManagementUpdate } from "@copilot-api/runtime/config/provider-management"
 import {
   copilotHeaders,
   copilotModelsHeaders,
   copilotWebSocketHeaders,
-} from "~/lib/providers/api-config"
+} from "@copilot-api/runtime/providers/api-config"
 import {
   isGitHubCopilotAvailable,
   isGitHubCopilotEnabled,
-} from "~/lib/providers/github-copilot-provider"
-import { state, type State } from "~/lib/state"
-import { PATHS, reconfigurePaths } from "~/lib/storage/paths"
+} from "@copilot-api/runtime/providers/github-copilot-provider"
+import { state, type State } from "@copilot-api/runtime/state"
+import { PATHS, reconfigurePaths } from "@copilot-api/runtime/storage/paths"
 import { modelRoutes } from "~/routes/models/route"
 
 const originalPaths = { ...PATHS }

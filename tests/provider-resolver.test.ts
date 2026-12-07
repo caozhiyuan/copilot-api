@@ -7,29 +7,29 @@ import {
   invalidateCodexRuntime,
   persistCodexCredentials,
   stopCodexRefreshLoop,
-} from "~/lib/auth/token"
+} from "@copilot-api/runtime/auth/token"
 import {
   getRawProviderConfig,
   invalidateConfigCache,
   type ProviderConfig,
   type ResolvedProviderConfig,
-} from "~/lib/config"
-import { getConfig } from "~/lib/config/config-store"
+} from "@copilot-api/runtime/config"
+import { getConfig } from "@copilot-api/runtime/config/config-store"
 import {
   getProviderConfig,
   listEnabledProviders,
-} from "~/lib/config/provider-config"
+} from "@copilot-api/runtime/config/provider-config"
 import {
   isProviderAgentModelVisible,
   saveProviderManagementConfig,
-} from "~/lib/config/provider-management"
+} from "@copilot-api/runtime/config/provider-management"
 import {
   ensureConfiguredProviderModelAlias,
   resolveConfiguredProviderModelAlias,
   resolveProviderConfig,
 } from "~/lib/providers/provider-resolver"
-import { state } from "~/lib/state"
-import { PATHS, reconfigurePaths } from "~/lib/storage/paths"
+import { state } from "@copilot-api/runtime/state"
+import { PATHS, reconfigurePaths } from "@copilot-api/runtime/storage/paths"
 
 interface CodexCredentialsShape {
   accessToken: string

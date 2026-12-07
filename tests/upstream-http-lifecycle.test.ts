@@ -3,7 +3,7 @@ import { afterEach, expect, mock, test } from "bun:test"
 import {
   defaultUpstreamTransportConfig,
   normalizeUpstreamTransportConfig,
-} from "~/lib/config"
+} from "@copilot-api/runtime/config"
 import {
   UpstreamHeadersTimeoutError,
   UpstreamStreamInactivityTimeoutError,

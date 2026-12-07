@@ -1,7 +1,7 @@
 import consola from "consola"
 
 import { resolveProviderConfig } from "~/lib/providers/provider-resolver"
-import { selectProviderConfigByUpstreamCredential } from "~/lib/providers/upstream-credential"
+import { selectProviderConfigByUpstreamCredential } from "@copilot-api/runtime/providers/upstream-credential"
 import {
   deferVideoUsageJob,
   getDueVideoUsageJobs,

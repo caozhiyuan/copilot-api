@@ -87,15 +87,15 @@ Use the checks relevant to the change and assign severity based on verified impa
    - Both directions of a translation change are checked (request in, response out), including non-stream vs stream parity.
 3. **Streaming & Realtime**
    - SSE and websocket paths (`src/services/responses-websocket*.ts`, `fetch-event-stream` usage) keep correct event ordering, emit completion/termination events, propagate mid-stream errors, and handle client abort/cancellation without leaked or unterminated streams.
-   - Rate-limit and token-usage accounting (`src/lib/providers/copilot-rate-limit.ts`, `src/lib/providers/codex-rate-limit.ts`, `src/lib/token-usage/`) stays correct when a stream aborts partway.
+   - Rate-limit and token-usage accounting (`packages/runtime/src/providers/copilot-rate-limit.ts`, `src/lib/providers/codex-rate-limit.ts`, `src/lib/token-usage/`) stays correct when a stream aborts partway.
 4. **Auth, Credentials & Tokens**
-   - Check authentication, authorization, token refresh and expiry, redaction, and atomic persistence in `src/auth.ts`, `src/lib/auth/`, and `src/services/github/` as applicable.
+   - Check authentication, authorization, token refresh and expiry, redaction, and atomic persistence in `src/auth.ts`, `src/lib/auth/`, and `packages/runtime/src/auth/` as applicable.
    - No tokens, secrets, or PII in logs, error messages, telemetry, client code, or committed config.
 5. **Proxy, TLS & Networking**
-   - Check `src/lib/http/proxy.ts`, `src/lib/http/tls.ts`, and `src/lib/http/electron-fetch.ts` for compatibility with corporate proxies and `NODE_USE_SYSTEM_CA`.
+   - Check `src/lib/http/proxy.ts`, `src/lib/http/tls.ts`, and `packages/runtime/src/http/electron-fetch.ts` for compatibility with corporate proxies and `NODE_USE_SYSTEM_CA`.
    - Check that request timeouts and cancellation use the established dispatcher (`src/lib/http/timeout-dispatcher.ts`) where applicable.
 6. **Config & State Compatibility**
-   - Check backward compatibility, safe migrations, and defaults for existing installs in `src/lib/config/`, `src/lib/storage/sqlite.ts`, and `src/lib/storage/atomic-file.ts`.
+   - Check backward compatibility, safe migrations, and defaults for existing installs in `packages/runtime/src/config/`, `src/lib/storage/sqlite.ts`, and `packages/runtime/src/storage/atomic-file.ts`.
    - Public route and API contract changes under `src/routes/` are backward compatible or carry an explicit migration note.
 7. **Reliability**
    - No obvious races, resource leaks, unbounded loops, or brittle dependencies.

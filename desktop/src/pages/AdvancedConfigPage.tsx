@@ -18,12 +18,12 @@ import {
   serializeConfig,
   setConfigValue,
   type ConfigObject,
-} from '../lib/config-editor'
+} from '@copilot-api/core/config-editor'
 import {
   ConfigEditorError,
   unwrapConfigEditorReply,
   type ConfigEditorErrorCode,
-} from '../lib/config-editor-errors'
+} from '@copilot-api/core/config-editor-errors'
 import {
   configFields,
   configSections,

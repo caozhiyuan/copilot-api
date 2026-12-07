@@ -10,7 +10,10 @@ import type {
   ResponsesStream,
 } from "~/lib/types/responses"
 
-import { type ModelConfig, type ResolvedProviderConfig } from "~/lib/config"
+import {
+  type ModelConfig,
+  type ResolvedProviderConfig,
+} from "@copilot-api/runtime/config"
 import { logCodexRateLimitsEvent } from "~/lib/providers/codex-rate-limit"
 import { observeProviderResponsesQuota } from "~/lib/providers/upstream-quota-cooldown"
 

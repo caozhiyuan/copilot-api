@@ -2,17 +2,17 @@ import { afterEach, beforeEach, describe, expect, mock, test } from "bun:test"
 import { Hono } from "hono"
 import { existsSync } from "node:fs"
 
-import type { ResolvedProviderConfig } from "~/lib/config"
+import type { ResolvedProviderConfig } from "@copilot-api/runtime/config"
 
-const actualConfigModule = await import("~/lib/config")
-const actualTokenModule = await import("~/lib/auth/token")
+const actualConfigModule = await import("@copilot-api/runtime/config")
+const actualTokenModule = await import("@copilot-api/runtime/auth/token")
 
 let codexProviderConfig: ResolvedProviderConfig | null = null
 let openrouterProviderConfig: ResolvedProviderConfig | null = null
 let xaiProviderConfig: ResolvedProviderConfig | null = null
 let modelMappings: Record<string, string> = {}
 
-await mock.module("~/lib/config", () => ({
+await mock.module("@copilot-api/runtime/config", () => ({
   ...actualConfigModule,
   getProviderConfig: (provider: string) => {
     if (provider === "codex") return codexProviderConfig
@@ -29,12 +29,12 @@ await mock.module("~/lib/config", () => ({
   resolveMappedModel: (model: string) => modelMappings[model] ?? model,
 }))
 
-await mock.module("~/lib/auth/token", () => ({
+await mock.module("@copilot-api/runtime/auth/token", () => ({
   ...actualTokenModule,
   setupCodexToken: async () => {},
 }))
 
-const { state } = await import("~/lib/state")
+const { state } = await import("@copilot-api/runtime/state")
 const { forwardCodexImages, resolveCodexImagesUrl } = await import(
   "~/services/codex/images"
 )

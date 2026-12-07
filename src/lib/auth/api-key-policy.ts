@@ -10,7 +10,7 @@ import {
   type ApiKeyRateLimitHeaders,
   type ApiKeyRateLimitLease,
 } from "./api-key-rate-limit"
-import type { GatewayApiKeyConfig } from "../types/api-key"
+import type { GatewayApiKeyConfig } from "@copilot-api/core/types/api-key"
 
 function rateLimitHeaderEntries(
   values: ApiKeyRateLimitHeaders,

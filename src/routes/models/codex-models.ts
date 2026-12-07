@@ -6,7 +6,7 @@ import {
   getRawProviderConfig,
   listEnabledProviders,
   type ResolvedProviderConfig,
-} from "~/lib/config"
+} from "@copilot-api/runtime/config"
 import {
   resolveCodexCatalogCompatibility,
   serializeCodexModelCatalog,
@@ -14,7 +14,7 @@ import {
 import {
   getProviderAgentModels,
   isProviderAgentModelVisible,
-} from "~/lib/config/provider-management"
+} from "@copilot-api/runtime/config/provider-management"
 import { createHandlerLogger } from "~/lib/logger"
 import { stripInternalRequestHeaders } from "~/lib/http/internal-headers"
 import { resolveProviderConfig } from "~/lib/providers/provider-resolver"

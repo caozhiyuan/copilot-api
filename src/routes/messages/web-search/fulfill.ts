@@ -3,14 +3,14 @@ import type { Context } from "hono"
 
 import { streamSSE } from "hono/streaming"
 
-import type { CompactType } from "~/lib/http/compact"
-import type { SubagentMarker } from "~/lib/http/subagent"
-import type { Model } from "~/lib/types/models"
+import type { CompactType } from "@copilot-api/runtime/http/compact"
+import type { SubagentMarker } from "@copilot-api/runtime/http/subagent"
+import type { Model } from "@copilot-api/core/types/models"
 
 import {
   getMessageApiWebSearchModel,
   isResponsesApiWebSearchEnabled,
-} from "~/lib/config"
+} from "@copilot-api/runtime/config"
 import { findEndpointModel } from "~/lib/catalog/models"
 import { writeSSEIfConnected } from "~/lib/http/sse"
 import {

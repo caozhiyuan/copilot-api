@@ -4,19 +4,22 @@ import fs from "node:fs"
 import os from "node:os"
 import path from "node:path"
 
-import { withCredentialFileLock } from "~/lib/auth/credential-store"
-import { readProviderOAuthRevision } from "~/lib/auth/provider-oauth-revision"
+import { withCredentialFileLock } from "@copilot-api/runtime/auth/credential-store"
+import { readProviderOAuthRevision } from "@copilot-api/runtime/auth/provider-oauth-revision"
 import {
   buildProviderModelOptions,
   loadProviderModelOptions,
-} from "~/lib/catalog/provider-model-options"
-import { invalidateConfigCache, reloadConfig } from "~/lib/config"
+} from "@copilot-api/runtime/catalog/provider-model-options"
+import {
+  invalidateConfigCache,
+  reloadConfig,
+} from "@copilot-api/runtime/config"
 import * as copilotRuntime from "~/services/copilot/runtime"
-import type { ProviderManagementConfig } from "~/lib/types/provider-management"
+import type { ProviderManagementConfig } from "@copilot-api/core/types/provider-management"
 import {
   ConfigEditorError,
   unwrapConfigEditorReply,
-} from "~/lib/config/config-editor-errors"
+} from "@copilot-api/core/config-editor-errors"
 import {
   getConfigChanges,
   getConfigValue,
@@ -25,7 +28,7 @@ import {
   serializeConfig,
   setConfigValue,
   validateConfigContent,
-} from "~/lib/config/config-editor"
+} from "@copilot-api/core/config-editor"
 import {
   appendGatewayLog,
   attachConsolaLogBuffer,
@@ -34,8 +37,8 @@ import {
   MAX_GATEWAY_LOG_ENTRIES,
   resetGatewayLogsForTest,
 } from "~/lib/logs/server-log-buffer"
-import { state } from "~/lib/state"
-import { PATHS } from "~/lib/storage/paths"
+import { state } from "@copilot-api/runtime/state"
+import { PATHS } from "@copilot-api/runtime/storage/paths"
 import { closeUsageStore } from "~/lib/token-usage/store"
 import { createServer } from "~/server"
 

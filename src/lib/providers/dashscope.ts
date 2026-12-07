@@ -1,4 +1,4 @@
-import type { ResolvedProviderConfig } from "~/lib/config"
+import type { ResolvedProviderConfig } from "@copilot-api/runtime/config"
 import type { ContentPart, Message } from "~/lib/types/chat-completions"
 
 const OPENAI_COMPATIBLE_CONTEXT_CACHE_MARKER_LIMIT = 4

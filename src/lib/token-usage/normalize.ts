@@ -1,4 +1,4 @@
-import type { UsageTokens } from "~/lib/types/token-usage"
+import type { UsageTokens } from "@copilot-api/core/types/token-usage"
 
 export function normalizeToken(value: number | null | undefined): number {
   if (typeof value !== "number" || !Number.isFinite(value)) {

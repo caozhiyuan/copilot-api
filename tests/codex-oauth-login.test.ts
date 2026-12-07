@@ -14,7 +14,7 @@ import {
   CodexOAuthError,
   type CodexCredentials,
   type LoginCodexOptions,
-} from "~/lib/auth/oauth/codex"
+} from "@copilot-api/runtime/auth/oauth/codex"
 
 const originalFetch = globalThis.fetch
 const callbackBaseUrl = "http://127.0.0.1:1455"

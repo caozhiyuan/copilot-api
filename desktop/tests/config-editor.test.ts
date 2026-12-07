@@ -26,11 +26,11 @@ import {
   serializeConfig,
   setConfigValue,
   validateConfigContent,
-} from '../src/lib/config-editor'
+} from '@copilot-api/core/config-editor'
 import {
   ConfigEditorError,
   unwrapConfigEditorReply,
-} from '../src/lib/config-editor-errors'
+} from '@copilot-api/core/config-editor-errors'
 
 const originalPath = PATHS.CONFIG_PATH
 let directory: string

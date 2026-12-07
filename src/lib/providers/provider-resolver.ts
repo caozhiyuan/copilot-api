@@ -2,21 +2,21 @@ import {
   getRawProviderConfig,
   getProviderConfig,
   type ResolvedProviderConfig,
-} from "~/lib/config"
+} from "@copilot-api/runtime/config"
 import {
   parseProviderModelAlias,
   type ProviderModelAlias,
 } from "~/lib/catalog/provider-model"
-import { HTTPError } from "~/lib/http/http-error"
-import { state } from "~/lib/state"
+import { HTTPError } from "@copilot-api/runtime/http/http-error"
+import { state } from "@copilot-api/runtime/state"
 import { getCodexSessionCredentials } from "~/lib/auth/codex-session-auth"
-import { setupCodexToken } from "~/lib/auth/token"
-import { getXaiAuthContext } from "~/lib/auth/xai-token"
+import { setupCodexToken } from "@copilot-api/runtime/auth/token"
+import { getXaiAuthContext } from "@copilot-api/runtime/auth/xai-token"
 import {
   getXaiSessionAccount,
   unavailableOAuthSessionAccount,
 } from "~/lib/auth/oauth-session-account"
-import { XAI_API_BASE_URL } from "~/lib/auth/oauth/xai"
+import { XAI_API_BASE_URL } from "@copilot-api/runtime/auth/oauth/xai"
 import {
   getRequestUpstreamQuotaTarget,
   setRequestUpstreamQuotaTarget,

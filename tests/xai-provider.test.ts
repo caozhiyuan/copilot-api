@@ -22,19 +22,19 @@ import {
   readXaiCredentials,
   removeXaiAccount,
   selectXaiAccount,
-} from "~/lib/auth/xai-token"
-import { installModelsDevCatalog } from "~/lib/catalog/models-dev-cache"
+} from "@copilot-api/runtime/auth/xai-token"
+import { installModelsDevCatalog } from "@copilot-api/runtime/catalog/models-dev-cache"
 import {
   getProviderConfig,
   getRawProviderConfig,
   invalidateConfigCache,
   listEnabledProviders,
   type ResolvedProviderConfig,
-} from "~/lib/config"
+} from "@copilot-api/runtime/config"
 import { requestContext } from "~/lib/http/request-context"
 import { traceIdMiddleware } from "~/lib/http/trace"
 import { resolveProviderConfig } from "~/lib/providers/provider-resolver"
-import { PATHS } from "~/lib/storage/paths"
+import { PATHS } from "@copilot-api/runtime/storage/paths"
 import { closeUsageStore } from "~/lib/token-usage"
 import type { ResponsesPayload } from "~/lib/types/responses"
 import { imageRoutes } from "~/routes/images/route"
@@ -47,7 +47,7 @@ import {
   resolveProviderEndpointUrl,
 } from "~/services/providers/provider-proxy"
 
-import { modelsDevProviderCatalogFixture } from "./fixtures/models-dev-catalog"
+import { modelsDevProviderCatalogFixture } from "@copilot-api/runtime/testing/models-dev-catalog"
 
 const savedPaths = { ...PATHS }
 const originalDbPath = process.env.COPILOT_API_SQLITE_DB_PATH

@@ -6,7 +6,7 @@ import type {
 } from "~/lib/types/anthropic"
 import type { FilePart, TextPart } from "~/lib/types/chat-completions"
 
-import { installModelsDevCatalog } from "~/lib/catalog/models-dev-cache"
+import { installModelsDevCatalog } from "@copilot-api/runtime/catalog/models-dev-cache"
 import { getProviderModelPdfSupport } from "~/lib/catalog/model-pdf-support"
 import { createFallbackModel } from "~/lib/catalog/provider-model"
 import {
@@ -14,7 +14,7 @@ import {
   translateToOpenAI as translatePayloadToOpenAI,
 } from "~/routes/messages/completions-translation"
 
-import { modelsDevCatalogFixture } from "./fixtures/models-dev-catalog"
+import { modelsDevCatalogFixture } from "@copilot-api/runtime/testing/models-dev-catalog"
 
 const pdfBlock: AnthropicDocumentBlock = {
   type: "document",

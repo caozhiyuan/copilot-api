@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { useLanguage } from '../contexts/LanguageContext'
-import { equalConfigValue } from '../lib/config-editor'
+import { equalConfigValue } from '@copilot-api/core/config-editor'
 import type { ConfigField } from '../lib/config-fields'
 import { CheckboxSwitch, formFieldBaseClass } from './ui/FormControls'
 

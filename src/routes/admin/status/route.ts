@@ -1,10 +1,10 @@
 import { Hono } from "hono"
 
-import { getConfig } from "~/lib/config"
+import { getConfig } from "@copilot-api/runtime/config"
 import {
   isApiKeyActive,
   normalizeApiKeyRecords,
-} from "~/lib/config/api-key-config"
+} from "@copilot-api/runtime/config/api-key-config"
 
 export interface AdminStatusRouteOptions {
   port?: number

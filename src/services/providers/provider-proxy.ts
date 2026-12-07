@@ -9,13 +9,13 @@ import {
   getUpstreamTransportConfig,
   normalizeProviderBaseUrl,
   type ResolvedProviderConfig,
-} from "~/lib/config"
+} from "@copilot-api/runtime/config"
 import { getGrokBuildVersion } from "~/lib/providers/grok-build"
 import {
   getProviderUpstreamCredential,
   rememberUpstreamCredential,
-} from "~/lib/providers/upstream-credential"
-import { XAI_API_BASE_URL } from "~/lib/auth/oauth/xai"
+} from "@copilot-api/runtime/providers/upstream-credential"
+import { XAI_API_BASE_URL } from "@copilot-api/runtime/auth/oauth/xai"
 import {
   requestContext,
   setPluginRequestActualModel,

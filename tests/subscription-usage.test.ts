@@ -9,9 +9,9 @@ import {
 
 import * as providerResolver from "~/lib/providers/provider-resolver"
 import * as grokBuild from "~/lib/providers/grok-build"
-import * as xaiToken from "~/lib/auth/xai-token"
-import * as githubProvider from "~/lib/providers/github-copilot-provider"
-import { state } from "~/lib/state"
+import * as xaiToken from "@copilot-api/runtime/auth/xai-token"
+import * as githubProvider from "@copilot-api/runtime/providers/github-copilot-provider"
+import { state } from "@copilot-api/runtime/state"
 import * as subscriptionUsage from "~/services/subscription-usage"
 import {
   getCodexSubscriptionPlanType,
@@ -21,7 +21,7 @@ import {
   normalizeCopilotUsage,
   normalizeOpencodeGoUsage,
 } from "~/services/subscription-usage"
-import * as copilotUsage from "~/lib/auth/github/get-copilot-usage"
+import * as copilotUsage from "@copilot-api/runtime/auth/github/get-copilot-usage"
 import { usageRoute } from "~/routes/usage/route"
 
 const initialState = { ...state }

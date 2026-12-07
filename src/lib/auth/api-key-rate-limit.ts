@@ -3,9 +3,9 @@ import type {
   ApiKeyRateLimitLease,
   ApiKeyRateLimitUsage,
   GatewayApiKeyConfig,
-} from "~/lib/types/api-key"
+} from "@copilot-api/core/types/api-key"
 
-export type { ApiKeyRateLimitLease } from "~/lib/types/api-key"
+export type { ApiKeyRateLimitLease } from "@copilot-api/core/types/api-key"
 
 export const RATE_LIMIT_WINDOW_SECONDS = 60
 const RATE_LIMIT_WINDOW_MS = RATE_LIMIT_WINDOW_SECONDS * 1000

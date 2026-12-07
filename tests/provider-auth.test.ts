@@ -4,7 +4,7 @@ import {
   normalizeProviderBaseUrl,
   resolveProviderAuthType,
   type ResolvedProviderConfig,
-} from "~/lib/config"
+} from "@copilot-api/runtime/config"
 
 import {
   buildProviderUpstreamHeaders,

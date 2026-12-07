@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, expect, test } from "bun:test"
 
-import type { State } from "~/lib/state"
+import type { State } from "@copilot-api/runtime/state"
 
 import {
   copilotBaseUrl,
@@ -9,11 +9,14 @@ import {
   githubUserHeaders,
   prepareForCompact,
   prepareMessageProxyHeaders,
-} from "~/lib/providers/api-config"
-import { COMPACT_AUTO_CONTINUE, COMPACT_REQUEST } from "~/lib/http/compact"
-import { isAlphaSearchCodexPriorityEnabled } from "~/lib/config"
+} from "@copilot-api/runtime/providers/api-config"
+import {
+  COMPACT_AUTO_CONTINUE,
+  COMPACT_REQUEST,
+} from "@copilot-api/runtime/http/compact"
+import { isAlphaSearchCodexPriorityEnabled } from "@copilot-api/runtime/config"
 import { requestContext } from "~/lib/http/request-context"
-import { state } from "~/lib/state"
+import { state } from "@copilot-api/runtime/state"
 import { getVSCodeVersion } from "~/services/get-vscode-version"
 
 const originalOauthApp = process.env.COPILOT_API_OAUTH_APP

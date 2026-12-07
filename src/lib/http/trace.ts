@@ -5,7 +5,7 @@ import {
   resolveTraceId,
   type RequestContext,
 } from "./request-context"
-import { resolveSubagentMarker } from "./subagent"
+import { resolveSubagentMarker } from "@copilot-api/runtime/http/subagent"
 import {
   getRootSessionIdFromHeaders,
   getSessionAffinityFromHeaders,

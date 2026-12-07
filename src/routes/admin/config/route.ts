@@ -1,18 +1,18 @@
 import { Hono } from "hono"
 import { z } from "zod"
 
-import { getModelMappings, setModelMappings } from "~/lib/config"
+import { getModelMappings, setModelMappings } from "@copilot-api/runtime/config"
 import {
   configEditorReply,
   readAppConfigDocument,
   validateAppConfigAtRevision,
   writeAppConfigDocument,
   type AppConfigSaveResult,
-} from "~/lib/config/config-document"
-import { withConfigMutation } from "~/lib/config/config-mutation"
+} from "@copilot-api/runtime/config/config-document"
+import { withConfigMutation } from "@copilot-api/runtime/config/config-mutation"
 import { reloadServerConfig } from "~/services/config-reload"
 import { forwardError } from "~/lib/http/error"
-import { PATHS } from "~/lib/storage/paths"
+import { PATHS } from "@copilot-api/runtime/storage/paths"
 
 export const configRoutes = new Hono()
 

@@ -9,7 +9,7 @@ import {
 } from "bun:test"
 import { Hono } from "hono"
 
-import type { ResolvedProviderConfig } from "~/lib/config"
+import type { ResolvedProviderConfig } from "@copilot-api/runtime/config"
 import type {
   AnthropicMessagesPayload,
   AnthropicResponse,
@@ -18,10 +18,10 @@ import type { ResponsesResult } from "~/lib/types/responses"
 
 import { createFallbackModel } from "~/lib/catalog/provider-model"
 
-const actualConfigModule = await import("~/lib/config")
+const actualConfigModule = await import("@copilot-api/runtime/config")
 const actualModelsModule = await import("~/lib/catalog/models")
-const actualStateModule = await import("~/lib/state")
-const actualTokenModule = await import("~/lib/auth/token")
+const actualStateModule = await import("@copilot-api/runtime/state")
+const actualTokenModule = await import("@copilot-api/runtime/auth/token")
 const actualTokenUsageModule = await import("~/lib/token-usage")
 
 let providerConfigs: Record<string, ResolvedProviderConfig> = {}
@@ -35,7 +35,7 @@ const findEndpointModel = mock((model: string) => ({
   supported_endpoints: ["/v1/messages"],
 }))
 
-await mock.module("~/lib/config", () => ({
+await mock.module("@copilot-api/runtime/config", () => ({
   ...actualConfigModule,
   getProviderConfig: (name: string) => providerConfigs[name] ?? null,
   isResponsesApiWebSearchEnabled: () => true,
@@ -43,7 +43,7 @@ await mock.module("~/lib/config", () => ({
   resolveMappedModelTargets: (model: string) => [model],
 }))
 
-await mock.module("~/lib/state", () => ({
+await mock.module("@copilot-api/runtime/state", () => ({
   ...actualStateModule,
   state: {
     ...actualStateModule.state,
@@ -52,7 +52,7 @@ await mock.module("~/lib/state", () => ({
   },
 }))
 
-await mock.module("~/lib/auth/token", () => ({
+await mock.module("@copilot-api/runtime/auth/token", () => ({
   ...actualTokenModule,
   setupCodexToken: async () => {},
 }))
@@ -64,7 +64,7 @@ const { messageRoutes } = await import("~/routes/messages/route")
 const { webSearchFlowDependencies } = await import(
   "~/routes/messages/web-search/fulfill"
 )
-const { state } = await import("~/lib/state")
+const { state } = await import("@copilot-api/runtime/state")
 const { responsesUtilsDependencies } = await import("~/routes/responses/utils")
 
 const originalCodexAccessToken = state.codexAccessToken

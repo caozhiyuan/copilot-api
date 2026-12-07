@@ -3,7 +3,7 @@ import { Hono } from "hono"
 import { forwardError } from "~/lib/http/error"
 import { createHandlerLogger } from "~/lib/logger"
 import { withModelDisplayName } from "~/lib/catalog/model-display-name"
-import { getLocalProviderModelRecords } from "~/lib/catalog/provider-model-catalog"
+import { getLocalProviderModelRecords } from "@copilot-api/runtime/catalog/provider-model-catalog"
 import { resolveProviderConfig } from "~/lib/providers/provider-resolver"
 import {
   handleCodexModelsProxy,

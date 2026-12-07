@@ -1,7 +1,7 @@
 import { afterAll, afterEach, beforeEach, expect, spyOn, test } from "bun:test"
 import { Hono } from "hono"
 
-import type { ResolvedProviderConfig } from "~/lib/config"
+import type { ResolvedProviderConfig } from "@copilot-api/runtime/config"
 import {
   GatewayPlugins,
   type GatewayPluginEvents,
@@ -10,7 +10,7 @@ import {
   requestEventsMiddleware,
   setPluginRequestModel,
 } from "~/lib/http/request-events"
-import { state } from "~/lib/state"
+import { state } from "@copilot-api/runtime/state"
 import { traceIdMiddleware } from "~/lib/http/trace"
 import { createChatCompletions } from "~/services/copilot/create-chat-completions"
 import { createMessages } from "~/services/copilot/create-messages"

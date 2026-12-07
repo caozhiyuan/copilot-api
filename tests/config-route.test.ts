@@ -1,8 +1,8 @@
 import { beforeEach, describe, expect, mock, test } from "bun:test"
 import { Hono } from "hono"
 
-const actualConfigModule = await import("~/lib/config")
-const actualPathsModule = await import("~/lib/storage/paths")
+const actualConfigModule = await import("@copilot-api/runtime/config")
+const actualPathsModule = await import("@copilot-api/runtime/storage/paths")
 
 let modelMappings: Record<string, string | Array<string>> = {
   "claude-opus-4-7": "gpt-5-mini",
@@ -16,7 +16,7 @@ const setModelMappings = mock(
   },
 )
 
-await mock.module("~/lib/config", () => ({
+await mock.module("@copilot-api/runtime/config", () => ({
   ...actualConfigModule,
   getModelMappings,
   setModelMappings,

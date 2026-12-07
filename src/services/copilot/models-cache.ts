@@ -1,8 +1,8 @@
 import consola from "consola"
 
-import { state } from "~/lib/state"
+import { state } from "@copilot-api/runtime/state"
 import { getModels as getCopilotModels } from "~/services/copilot/get-models"
-import type { ModelsResponse } from "~/lib/types/models"
+import type { ModelsResponse } from "@copilot-api/core/types/models"
 
 // Periodically refresh models so long-running daemons pick up new SKUs.
 const MODELS_REFRESH_BASE_MS = 30 * 60 * 1000

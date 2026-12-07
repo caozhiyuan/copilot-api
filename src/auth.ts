@@ -13,39 +13,39 @@ import {
   type ProviderAuthType,
   type ProviderConfig,
   type ProviderType,
-} from "./lib/config"
-import { loginCodex } from "./lib/auth/oauth/codex"
-import { loginXai } from "./lib/auth/oauth/xai"
-import { readProviderOAuthRevision } from "./lib/auth/provider-oauth-revision"
+} from "@copilot-api/runtime/config"
+import { loginCodex } from "@copilot-api/runtime/auth/oauth/codex"
+import { loginXai } from "@copilot-api/runtime/auth/oauth/xai"
+import { readProviderOAuthRevision } from "@copilot-api/runtime/auth/provider-oauth-revision"
 import {
   getCopilotAccounts,
   removeCopilotAccount,
   selectCopilotAccount,
-} from "./lib/auth/copilot-accounts"
+} from "@copilot-api/runtime/auth/copilot-accounts"
 import {
   GITHUB_TOKEN_ENV,
   readGitHubTokenFromEnv,
-} from "./lib/auth/credential-store"
+} from "@copilot-api/runtime/auth/credential-store"
 import {
   persistXaiCredentials,
   getXaiAccounts,
   selectXaiAccount,
   removeXaiAccount,
-} from "./lib/auth/xai-token"
+} from "@copilot-api/runtime/auth/xai-token"
 import {
   loadModelsDevProviderOptions,
   type ModelsDevProviderOption,
-} from "./lib/catalog/models-dev-cache"
-import { PATHS, ensurePaths } from "./lib/storage/paths"
+} from "@copilot-api/runtime/catalog/models-dev-cache"
+import { PATHS, ensurePaths } from "@copilot-api/runtime/storage/paths"
 import { getConfiguredApiKeys } from "./lib/auth/request-auth"
 import {
   QUICK_PROVIDER_CONFIGS,
   type QuickProviderName,
-} from "./lib/config/quick-providers"
-import { withConfigMutation } from "./lib/config/config-mutation"
-import { assertCustomProviderName } from "./lib/config/provider-auth"
+} from "@copilot-api/runtime/config/quick-providers"
+import { withConfigMutation } from "@copilot-api/runtime/config/config-mutation"
+import { assertCustomProviderName } from "@copilot-api/runtime/config/provider-auth"
 import { prompt } from "./lib/cli/interactive-prompt"
-import { state } from "./lib/state"
+import { state } from "@copilot-api/runtime/state"
 import {
   getCodexAccounts,
   loginCopilotAccount,
@@ -53,7 +53,7 @@ import {
   removeCodexAccount,
   selectCodexAccount,
   type CodexAccountSummary,
-} from "./lib/auth/token"
+} from "@copilot-api/runtime/auth/token"
 
 interface RunAuthOptions {
   alias?: string

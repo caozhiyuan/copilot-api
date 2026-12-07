@@ -1,22 +1,22 @@
 import { randomUUID } from "node:crypto"
 
-import { saveCopilotAccount } from "~/lib/auth/copilot-accounts"
+import { saveCopilotAccount } from "@copilot-api/runtime/auth/copilot-accounts"
 import {
   loginCodex,
   parseCodexAuthorizationInput,
-} from "~/lib/auth/oauth/codex"
-import { loginXai, type XaiAuthInfo } from "~/lib/auth/oauth/xai"
-import { readProviderOAuthRevision } from "~/lib/auth/provider-oauth-revision"
-import { persistCodexCredentials } from "~/lib/auth/token"
-import { persistXaiCredentials } from "~/lib/auth/xai-token"
-import { listEnabledProviders } from "~/lib/config"
-import { withConfigMutation } from "~/lib/config/config-mutation"
+} from "@copilot-api/runtime/auth/oauth/codex"
+import { loginXai, type XaiAuthInfo } from "@copilot-api/runtime/auth/oauth/xai"
+import { readProviderOAuthRevision } from "@copilot-api/runtime/auth/provider-oauth-revision"
+import { persistCodexCredentials } from "@copilot-api/runtime/auth/token"
+import { persistXaiCredentials } from "@copilot-api/runtime/auth/xai-token"
+import { listEnabledProviders } from "@copilot-api/runtime/config"
+import { withConfigMutation } from "@copilot-api/runtime/config/config-mutation"
 import { reloadServerConfig } from "~/services/config-reload"
 import {
   getDeviceCode,
   type DeviceCodeResponse,
-} from "~/lib/auth/github/get-device-code"
-import { pollAccessToken } from "~/lib/auth/github/poll-access-token"
+} from "@copilot-api/runtime/auth/github/get-device-code"
+import { pollAccessToken } from "@copilot-api/runtime/auth/github/poll-access-token"
 
 export type OAuthLoginProvider = "copilot" | "codex" | "xai"
 

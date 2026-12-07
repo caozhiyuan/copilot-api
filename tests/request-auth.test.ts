@@ -7,7 +7,7 @@ import {
 } from "~/lib/auth/request-auth"
 import { apiKeyPolicyMiddleware } from "~/lib/auth/api-key-policy"
 import { traceIdMiddleware } from "~/lib/http/trace"
-import * as config from "~/lib/config"
+import * as config from "@copilot-api/runtime/config"
 
 let regularApiKeys: Array<string>
 let adminApiKeys: Array<string>

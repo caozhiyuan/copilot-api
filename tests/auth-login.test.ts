@@ -18,12 +18,15 @@ import {
   invalidateCodexRuntime,
   removeCodexAccount,
   stopCodexRefreshLoop,
-} from "~/lib/auth/token"
-import { getRawProviderConfig, invalidateConfigCache } from "~/lib/config"
-import { PATHS, reconfigurePaths } from "~/lib/storage/paths"
-import type { ProviderApiKeyStrategy } from "~/lib/types/config"
+} from "@copilot-api/runtime/auth/token"
+import {
+  getRawProviderConfig,
+  invalidateConfigCache,
+} from "@copilot-api/runtime/config"
+import { PATHS, reconfigurePaths } from "@copilot-api/runtime/storage/paths"
+import type { ProviderApiKeyStrategy } from "@copilot-api/core/types/config"
 
-import { modelsDevCatalogFixture } from "./fixtures/models-dev-catalog"
+import { modelsDevCatalogFixture } from "@copilot-api/runtime/testing/models-dev-catalog"
 
 interface ConfigFileShape {
   providers?: Record<
@@ -839,7 +842,7 @@ describe("Codex account commands", () => {
       cmd: [
         process.execPath,
         "--eval",
-        'const { selectCodexAccount } = await import("./src/lib/auth/token"); await selectCodexAccount("acct_two");',
+        'const { selectCodexAccount } = await import("@copilot-api/runtime/auth/token"); await selectCodexAccount("acct_two");',
       ],
       cwd,
       env: {

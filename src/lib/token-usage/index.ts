@@ -1,10 +1,12 @@
 import { requestContext, generateTraceId } from "~/lib/http/request-context"
-import { getRequestCopilotRuntime } from "~/lib/providers/github-copilot-provider"
-import { GITHUB_COPILOT_PROVIDER } from "~/lib/providers/github-copilot-provider"
+import {
+  GITHUB_COPILOT_PROVIDER,
+  getRequestCopilotRuntime,
+} from "@copilot-api/runtime/providers/github-copilot-provider"
 
 import { EventBus } from "../plugins/event-bus"
-import type { GatewayApiKeyConfig } from "../config/api-key-config"
-import { toUsdCostNanos } from "./currency"
+import type { GatewayApiKeyConfig } from "@copilot-api/runtime/config/api-key-config"
+import { toUsdCostNanos } from "@copilot-api/core/currency"
 import {
   resolveTokenUsageCost,
   xaiUsdTicksToCost,

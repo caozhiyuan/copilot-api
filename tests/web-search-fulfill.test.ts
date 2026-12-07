@@ -6,7 +6,7 @@ import type {
   AnthropicResponse,
 } from "~/lib/types/anthropic"
 import type { ResponsesPayload, ResponsesResult } from "~/lib/types/responses"
-import type { ResolvedProviderConfig } from "~/lib/config"
+import type { ResolvedProviderConfig } from "@copilot-api/runtime/config"
 import type { ProviderConfigResolver } from "~/lib/providers/provider-resolver"
 
 import {

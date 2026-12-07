@@ -1,8 +1,8 @@
 import consola from "consola"
 
-import type { GatewayApiKeyConfig } from "~/lib/config/api-key-config"
+import type { GatewayApiKeyConfig } from "@copilot-api/runtime/config/api-key-config"
 import type { SqliteDatabase } from "~/lib/storage/sqlite"
-import { COST_NANOS_PER_UNIT, toCostNanos } from "~/lib/token-usage/currency"
+import { COST_NANOS_PER_UNIT, toCostNanos } from "@copilot-api/core/currency"
 import { getUsageDb } from "~/lib/token-usage/db"
 import {
   getUsageWorker,
@@ -12,7 +12,10 @@ import {
   registerUsageStoreResetHook,
   registerUsageStoreShutdownHook,
 } from "~/lib/token-usage/runtime"
-import type { ApiKeyQuotaBucket, ApiKeyQuotaUsage } from "~/lib/types/api-key"
+import type {
+  ApiKeyQuotaBucket,
+  ApiKeyQuotaUsage,
+} from "@copilot-api/core/types/api-key"
 
 import { ApiKeyQuotaLedger, apiKeyQuotaWindow } from "./api-key-quota"
 import {

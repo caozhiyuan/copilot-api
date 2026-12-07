@@ -3,8 +3,8 @@ import { describe, expect, test } from "bun:test"
 import {
   normalizeServerHostname,
   resolveClientHostname,
-} from "~/lib/http/server-host"
-import { normalizeHostnameBase } from "~/lib/http/server-host-shared"
+} from "@copilot-api/runtime/http/server-host"
+import { normalizeHostnameBase } from "@copilot-api/core/server-host"
 import {
   buildServerBaseUrl,
   isValidServerHost,
@@ -13,7 +13,7 @@ import {
 
 // Guards the contract between the gateway (Node, node:net) and the desktop
 // renderer (web bundle, no node:*): both sides share
-// src/lib/server-host-shared.ts, and this test fails if either side drifts.
+// @copilot-api/core/server-host, and this test fails if either side drifts.
 describe("server host parity between gateway and desktop", () => {
   test("wildcards dial loopback on the server and display localhost", () => {
     for (const host of ["0.0.0.0", "::", "[::]", "  ::  "]) {

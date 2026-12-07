@@ -1,4 +1,4 @@
-import type { Model, ModelsResponse } from "~/lib/types/models"
+import type { Model, ModelsResponse } from "@copilot-api/core/types/models"
 import { CODEX_API_BASE_URL } from "~/services/codex/constants"
 import {
   buildCodexRequestHeaders,

@@ -5,6 +5,7 @@ import { dirname, join, relative, resolve } from "node:path"
 
 const REPO_ROOT = resolve(import.meta.dir, "..")
 const SRC_ROOT = join(REPO_ROOT, "src")
+const TESTS_ROOT = join(REPO_ROOT, "tests")
 const CORE_ROOT = join(REPO_ROOT, "packages/core/src")
 const RUNTIME_ROOT = join(REPO_ROOT, "packages/runtime/src")
 const DESKTOP_SRC_ROOT = join(REPO_ROOT, "desktop/src")
@@ -347,6 +348,34 @@ describe("architecture boundaries", () => {
           ) {
             violations.push(`${from} -> ${specifier}`)
           }
+        }
+      }
+    }
+    expect(violations).toEqual([])
+  })
+
+  test("src, tests, and desktop do not keep pure @copilot-api re-export shims", () => {
+    const pureReexportPattern =
+      /^export\s+(?:type\s+)?\*\s+from\s+["']@copilot-api\/[^"']+["'];?$/
+    const violations: Array<string> = []
+    for (const rootDir of [
+      SRC_ROOT,
+      TESTS_ROOT,
+      DESKTOP_SRC_ROOT,
+      DESKTOP_SHARED_ROOT,
+      DESKTOP_ELECTRON_ROOT,
+      DESKTOP_TESTS_ROOT,
+    ]) {
+      for (const filePath of collectTsFiles(rootDir)) {
+        const nonEmptyLines = readFileSync(filePath, "utf8")
+          .split(/\r?\n/)
+          .map((line) => line.trim())
+          .filter(Boolean)
+        if (
+          nonEmptyLines.length === 1
+          && pureReexportPattern.test(nonEmptyLines[0])
+        ) {
+          violations.push(toRepoRelative(filePath))
         }
       }
     }

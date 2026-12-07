@@ -12,25 +12,25 @@ import {
 import {
   GITHUB_TOKEN_ENV,
   readCodexCredentials,
-} from "~/lib/auth/credential-store"
+} from "@copilot-api/runtime/auth/credential-store"
 import {
   CodexOAuthError,
   loginCodex,
   parseCodexAuthorizationInput,
-} from "~/lib/auth/oauth/codex"
-import { invalidateProviderOAuthRevision } from "~/lib/auth/provider-oauth-revision"
+} from "@copilot-api/runtime/auth/oauth/codex"
+import { invalidateProviderOAuthRevision } from "@copilot-api/runtime/auth/provider-oauth-revision"
 import {
   getRawProviderConfig,
   invalidateConfigCache,
   reloadConfig,
   type ProviderConfig,
-} from "~/lib/config"
-import { withConfigMutation } from "~/lib/config/config-mutation"
-import { readXaiCredentials } from "~/lib/auth/xai-token"
-import { configureProviderAuth } from "~/lib/config/provider-auth"
-import { HTTPError } from "~/lib/http/http-error"
-import { state } from "~/lib/state"
-import { PATHS } from "~/lib/storage/paths"
+} from "@copilot-api/runtime/config"
+import { withConfigMutation } from "@copilot-api/runtime/config/config-mutation"
+import { readXaiCredentials } from "@copilot-api/runtime/auth/xai-token"
+import { configureProviderAuth } from "@copilot-api/runtime/config/provider-auth"
+import { HTTPError } from "@copilot-api/runtime/http/http-error"
+import { state } from "@copilot-api/runtime/state"
+import { PATHS } from "@copilot-api/runtime/storage/paths"
 import { createAuthAdminRoutes } from "~/routes/admin/auth/route"
 import { createServer } from "~/server"
 

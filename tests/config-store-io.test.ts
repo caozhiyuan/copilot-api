@@ -14,15 +14,15 @@ import {
   setConfiguredApiKeys,
   writeConfigToDisk,
   type AppConfig,
-} from "~/lib/config/config-store"
+} from "@copilot-api/runtime/config/config-store"
 import {
   getClaudeAutoModel,
   getSmallModel,
   getSmallModelForProvider,
   isOutputEncryptedContentDisabled,
-} from "~/lib/config/model-policy"
-import { PATHS } from "~/lib/storage/paths"
-import { state } from "~/lib/state"
+} from "@copilot-api/runtime/config/model-policy"
+import { PATHS } from "@copilot-api/runtime/storage/paths"
+import { state } from "@copilot-api/runtime/state"
 
 interface StoredConfig {
   auth: {

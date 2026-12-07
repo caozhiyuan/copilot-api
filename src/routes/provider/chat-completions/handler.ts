@@ -8,7 +8,7 @@ import {
   type ModelConfig,
   type ResolvedProviderConfig,
   resolveProviderConfigForModel,
-} from "~/lib/config"
+} from "@copilot-api/runtime/config"
 import {
   applyDashScopePreserveThinkingDefault,
   applyOpenAICompatibleContextCache,

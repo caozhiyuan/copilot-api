@@ -29,7 +29,7 @@ import type {
   XaiAuthInfo,
 } from '../types/ipc'
 import type { SaveMediaInput } from '../types/media'
-import type { ConfigEditorReply } from './config-editor-errors'
+import type { ConfigEditorReply } from '@copilot-api/core/config-editor-errors'
 import { setWebConsoleMode } from './runtime-mode'
 
 const ADMIN_KEY_STORAGE_KEY = 'copilot-api.console.admin-key'

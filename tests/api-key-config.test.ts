@@ -1,4 +1,4 @@
-import type { GatewayApiKeyConfig } from "~/lib/types/api-key"
+import type { GatewayApiKeyConfig } from "@copilot-api/core/types/api-key"
 import { describe, expect, test } from "bun:test"
 import {
   isApiKeyActive,
@@ -6,9 +6,9 @@ import {
   legacyApiKeyId,
   normalizeApiKeyRecord,
   normalizeApiKeyRecords,
-} from "~/lib/config/api-key-config"
-import { migrateApiKeyConfig } from "~/lib/config/config-store"
-import { validateConfigContent } from "~/lib/config/config-editor"
+} from "@copilot-api/runtime/config/api-key-config"
+import { migrateApiKeyConfig } from "@copilot-api/runtime/config/config-store"
+import { validateConfigContent } from "@copilot-api/core/config-editor"
 
 describe("API key configuration", () => {
   test("migrates old keys once and retains the unused old field", () => {

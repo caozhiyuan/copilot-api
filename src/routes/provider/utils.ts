@@ -1,7 +1,10 @@
 import type { Context } from "hono"
 
-import { getProviderModelConfig } from "~/lib/catalog/provider-model-catalog"
-import type { ModelConfig, ResolvedProviderConfig } from "~/lib/config"
+import { getProviderModelConfig } from "@copilot-api/runtime/catalog/provider-model-catalog"
+import type {
+  ModelConfig,
+  ResolvedProviderConfig,
+} from "@copilot-api/runtime/config"
 import {
   resolveSupportedReasoningEffort,
   type ResponsesReasoningEffort,

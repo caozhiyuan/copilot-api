@@ -13,15 +13,15 @@ import {
   removeCopilotAccount,
   saveCopilotAccount,
   selectCopilotAccount,
-} from "~/lib/auth/copilot-accounts"
-import { writeGitHubToken } from "~/lib/auth/credential-store"
-import { readProviderOAuthRevision } from "~/lib/auth/provider-oauth-revision"
-import { deleteProviderManagementConfig } from "~/lib/config/provider-management"
-import { HTTPError } from "~/lib/http/http-error"
-import { PATHS } from "~/lib/storage/paths"
-import * as github from "~/lib/auth/github/get-user"
-import * as copilotToken from "~/lib/auth/github/get-copilot-token"
-import * as copilotUsage from "~/lib/auth/github/get-copilot-usage"
+} from "@copilot-api/runtime/auth/copilot-accounts"
+import { writeGitHubToken } from "@copilot-api/runtime/auth/credential-store"
+import { readProviderOAuthRevision } from "@copilot-api/runtime/auth/provider-oauth-revision"
+import { deleteProviderManagementConfig } from "@copilot-api/runtime/config/provider-management"
+import { HTTPError } from "@copilot-api/runtime/http/http-error"
+import { PATHS } from "@copilot-api/runtime/storage/paths"
+import * as github from "@copilot-api/runtime/auth/github/get-user"
+import * as copilotToken from "@copilot-api/runtime/auth/github/get-copilot-token"
+import * as copilotUsage from "@copilot-api/runtime/auth/github/get-copilot-usage"
 
 const originalPaths = { ...PATHS }
 const originalEnterpriseUrl = process.env.COPILOT_API_ENTERPRISE_URL

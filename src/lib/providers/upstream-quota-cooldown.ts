@@ -1,12 +1,12 @@
 import consola from "consola"
 
-import { getRawProviderConfig } from "~/lib/config"
-import type { ProviderAccountStrategy } from "~/lib/types/config"
-import { HTTPError } from "~/lib/http/http-error"
+import { getRawProviderConfig } from "@copilot-api/runtime/config"
+import type { ProviderAccountStrategy } from "@copilot-api/core/types/config"
+import { HTTPError } from "@copilot-api/runtime/http/http-error"
 import {
   requestContext,
   type UpstreamQuotaTarget,
-} from "~/lib/http/request-context-store"
+} from "@copilot-api/runtime/http/request-context-store"
 import {
   readResponsesStreamEvent,
   type ResponsesStreamChunk,

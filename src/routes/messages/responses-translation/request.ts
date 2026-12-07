@@ -16,7 +16,7 @@ import {
   getExtraPromptForModel,
   getReasoningEffortForModel,
   supportsAllTurnsReasoningContext,
-} from "~/lib/config"
+} from "@copilot-api/runtime/config"
 import { getPromptCacheKey } from "~/lib/utils"
 import {
   type ResponsesPayload,

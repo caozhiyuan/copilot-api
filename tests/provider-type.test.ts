@@ -4,11 +4,11 @@ import {
   resolveEffectiveProviderType,
   resolveProviderConfigForModel,
   type ResolvedProviderConfig,
-} from "~/lib/config"
-import { installModelsDevCatalog } from "~/lib/catalog/models-dev-cache"
+} from "@copilot-api/runtime/config"
+import { installModelsDevCatalog } from "@copilot-api/runtime/catalog/models-dev-cache"
 import { resolveTokenUsageCost } from "~/lib/token-usage/pricing"
 
-import { modelsDevCatalogFixture } from "./fixtures/models-dev-catalog"
+import { modelsDevCatalogFixture } from "@copilot-api/runtime/testing/models-dev-catalog"
 
 const createProviderConfig = (
   overrides: Partial<ResolvedProviderConfig> = {},

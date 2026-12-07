@@ -1,4 +1,4 @@
-import { compactTextOnlyGuard } from "~/lib/http/compact"
+import { compactTextOnlyGuard } from "@copilot-api/runtime/http/compact"
 import type {
   AnthropicMessagesPayload,
   AnthropicTool,

@@ -13,8 +13,11 @@ import type {
   ChatCompletionsPayload,
 } from "~/lib/types/chat-completions"
 
-import { type ModelConfig, type ResolvedProviderConfig } from "~/lib/config"
-import { getProviderModelConfig } from "~/lib/catalog/provider-model-catalog"
+import {
+  type ModelConfig,
+  type ResolvedProviderConfig,
+} from "@copilot-api/runtime/config"
+import { getProviderModelConfig } from "@copilot-api/runtime/catalog/provider-model-catalog"
 import {
   applyDashScopePreserveThinkingDefault,
   applyOpenAICompatibleContextCache,

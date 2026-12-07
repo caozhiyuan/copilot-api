@@ -1,6 +1,9 @@
-import type { ApiKeyQuotaBucket, ApiKeyQuotaPeriod } from "../types/api-key"
+import type {
+  ApiKeyQuotaBucket,
+  ApiKeyQuotaPeriod,
+} from "@copilot-api/core/types/api-key"
 
-export type { ApiKeyQuotaBucket } from "../types/api-key"
+export type { ApiKeyQuotaBucket } from "@copilot-api/core/types/api-key"
 
 export function apiKeyQuotaWindow(
   period: ApiKeyQuotaPeriod,

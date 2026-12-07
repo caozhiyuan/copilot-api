@@ -1,4 +1,4 @@
-import type { Model } from "~/lib/types/models"
+import type { Model } from "@copilot-api/core/types/models"
 
 export interface ProviderModelAlias {
   model: string
