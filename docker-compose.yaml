@@ -133,7 +133,7 @@ services:
         bind:
           create_host_path: false
     healthcheck:
-      test: ["CMD", "wget", "--spider", "-q", "-T", "4", "-Y", "off", "http://127.0.0.1:4141/"]
+      test: ["CMD", "wget", "--spider", "-q", "-T", "4", "-Y", "off", "http://127.0.0.1:4141/health"]
       interval: 30s
       timeout: 5s
       start_period: 20s
