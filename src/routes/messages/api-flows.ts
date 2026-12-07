@@ -202,8 +202,13 @@ export const handleWithChatCompletions = async (
       requestId,
       sessionId,
       compactType,
+      // Direct /v1/messages leaves the usage endpoint unset.
       bodyLimit:
-        options.usageEndpoint === "generate_content" ? "gemini"
+        (
+          options.usageEndpoint === undefined
+          || options.usageEndpoint === "generate_content"
+        ) ?
+          "standard"
         : (
           options.usageEndpoint === "responses"
           && isCodexUserAgent(c.req.header("user-agent"))

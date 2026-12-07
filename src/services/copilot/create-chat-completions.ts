@@ -39,7 +39,7 @@ export const createChatCompletions = async (
     requestId: string
     sessionId?: string
     compactType?: CompactType
-    bodyLimit?: "codex-responses" | "gemini"
+    bodyLimit?: "codex-responses" | "standard"
   },
 ) => {
   const runtime = await resolveCopilotRequestRuntime()
