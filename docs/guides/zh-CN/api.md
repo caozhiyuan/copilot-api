@@ -180,11 +180,15 @@ OpenCode Go 使用已配置的 provider API key 和 base URL 查询 `GET /v1/usa
 
 | 端点                                 | 方法 | 说明                                                            |
 | ------------------------------------ | ---- | --------------------------------------------------------------- |
+| `GET /health`                        | `GET` / `HEAD` | 免认证健康探针（正常或未启用用量库时返回 `200`，用量库降级或关闭中时返回 `503`）。 |
+| `GET /admin/diagnostics`             | `GET` | 返回网关运行健康度、运行时长、用量库状态、Responses WebSocket 连接池计数、脱敏后的冷却条目及各 Provider 健康摘要（需 Admin Key）。 |
 | `GET /admin/config/model-mappings`   | `GET` | 返回当前 `config.json` 路径以及生效中的 `modelMappings` 映射。 |
 | `POST /admin/config/model-mappings`  | `POST` | 只更新 `config.json` 里的 `modelMappings` 字段，并回传更新后的结果。 |
 | `POST /admin/config/reload` | `POST` | 重新读取配置并刷新当前服务进程，无需重启。 |
 
 刷新接口无需请求体，返回 `{ configPath, reloaded: true }`。修改 admin key 后，用修改前仍在生效的 key 发起刷新；无效 JSON 会保留上一次生效的配置。桌面端保存网关配置后会自动调用此接口。
+
+设置 `COPILOT_API_LOG_FORMAT=json` 可将 handler 日志文件切换为按行分隔的 JSON（包含 `timestamp`、`level`、`logger`、可选 `traceId`、`message`），默认仍为纯文本格式。
 
 Provider 管理支持在保存和删除时校验配置版本。
 

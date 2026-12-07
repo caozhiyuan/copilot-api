@@ -4,6 +4,8 @@ import {
   formatTokenCosts,
 } from '../../lib/token-usage-format'
 import type {
+  AdminDiagnosticsResponse,
+  ProviderHealthSummary,
   ProviderManagementConfig,
   ServerAuthInfo,
   TokenUsageModelSummary,
@@ -24,6 +26,10 @@ import {
   type DashboardTranslateFn,
 } from './dashboard-format'
 import { IconLaunch } from './DashboardIcons'
+import {
+  formatCooldownRemaining,
+  RuntimeDiagnosticsCard,
+} from './RuntimeDiagnosticsCard'
 
 export function ServerStartForm({
   onPortChange,
@@ -91,6 +97,7 @@ export function ServerStartForm({
 export function DashboardOverviewTab({
   anthropicUrl,
   copied,
+  diagnostics = null,
   lastDashboardRefreshAt,
   loading,
   models,
@@ -111,6 +118,7 @@ export function DashboardOverviewTab({
 }: {
   anthropicUrl: string
   copied: string
+  diagnostics?: AdminDiagnosticsResponse | null
   lastDashboardRefreshAt: number | null
   loading: boolean
   models: DashboardModel[]
@@ -130,6 +138,9 @@ export function DashboardOverviewTab({
   tokenUsageSettled: boolean
 }) {
   const providers = providerConfig?.providers ?? []
+  const providerHealthByName = new Map<string, ProviderHealthSummary>(
+    (diagnostics?.providers ?? []).map((item) => [item.name, item]),
+  )
   const enabledProviderCount = providers.filter((item) => item.enabled).length
   const shouldShowProviderOverview =
     providerConfig !== null || !providerConfigSettled
@@ -311,6 +322,11 @@ export function DashboardOverviewTab({
             </div>
           </div>
 
+          {/* Runtime health & upstream diagnostics */}
+          {diagnostics && (
+            <RuntimeDiagnosticsCard diagnostics={diagnostics} t={t} />
+          )}
+
           {/* Provider overview */}
           {shouldShowProviderOverview && (
             <div className="shrink-0 bg-surface border border-line rounded-xl p-3">
@@ -348,38 +364,77 @@ export function DashboardOverviewTab({
                       className="h-8 animate-pulse rounded-lg bg-sunken"
                     />
                   ))
-                : sortedProviders.map((provider) => (
-                    <div
-                      key={provider.name}
-                      className="flex h-8 items-center gap-2 px-2.5 py-1.5 bg-sunken rounded-lg"
-                    >
-                      <span
-                        className={`h-1.5 w-1.5 shrink-0 rounded-full ${
-                          provider.enabled ? 'bg-green-500' : 'bg-line'
-                        }`}
-                      />
-                      <span className="text-[13px] font-medium text-ink truncate">
-                        {provider.name}
-                      </span>
-                      <span className="text-[13px] text-ink-faint truncate">
-                        {getProviderTypeLabel(provider.type)}
-                      </span>
-                      {(provider.agentsModels?.length || !provider.enabled) && (
-                        <div className="ml-auto flex shrink-0 items-center gap-2 text-[13px] text-ink-faint">
-                          {provider.agentsModels?.length ?
-                            <span>
-                              {t('dashboard.providerOverviewModels', {
-                                n: provider.agentsModels.length,
-                              })}
-                            </span>
-                          : null}
-                          {!provider.enabled && (
-                            <span>{t('providers.disabled')}</span>
-                          )}
-                        </div>
-                      )}
-                    </div>
-                  ))
+                : sortedProviders.map((provider) => {
+                    const health = providerHealthByName.get(provider.name)
+                    const isCooling =
+                      provider.enabled && health?.status === 'cooling'
+                    const isDegraded =
+                      provider.enabled && health?.status === 'degraded'
+                    const cooldownBadge =
+                      isCooling && health.nextRecoveryMs !== null ?
+                        t('dashboard.diagnosticsProviderCooling', {
+                          duration: formatCooldownRemaining(
+                            health.nextRecoveryMs,
+                          ),
+                        })
+                      : isDegraded && health.coolingCredentials > 0 ?
+                        t('dashboard.diagnosticsProviderDegraded', {
+                          cooling: health.coolingCredentials,
+                          total: Math.max(
+                            health.credentialCount,
+                            health.coolingCredentials,
+                          ),
+                        })
+                      : isDegraded && health.nextRecoveryMs !== null ?
+                        t('dashboard.diagnosticsProviderCooling', {
+                          duration: formatCooldownRemaining(
+                            health.nextRecoveryMs,
+                          ),
+                        })
+                      : null
+
+                    return (
+                      <div
+                        key={provider.name}
+                        className="flex h-8 items-center gap-2 px-2.5 py-1.5 bg-sunken rounded-lg"
+                      >
+                        <span
+                          className={`h-1.5 w-1.5 shrink-0 rounded-full ${
+                            !provider.enabled ? 'bg-line'
+                            : isCooling || isDegraded ? 'bg-amber-500'
+                            : 'bg-green-500'
+                          }`}
+                        />
+                        <span className="text-[13px] font-medium text-ink truncate">
+                          {provider.name}
+                        </span>
+                        <span className="text-[13px] text-ink-faint truncate">
+                          {getProviderTypeLabel(provider.type)}
+                        </span>
+                        {(cooldownBadge
+                          || provider.agentsModels?.length
+                          || !provider.enabled) && (
+                          <div className="ml-auto flex shrink-0 items-center gap-2 text-[13px] text-ink-faint">
+                            {cooldownBadge && (
+                              <span className="rounded bg-amber-50 px-1.5 py-0.5 text-[11px] font-medium text-amber-700 dark:bg-amber-500/15 dark:text-amber-400">
+                                {cooldownBadge}
+                              </span>
+                            )}
+                            {provider.agentsModels?.length ?
+                              <span>
+                                {t('dashboard.providerOverviewModels', {
+                                  n: provider.agentsModels.length,
+                                })}
+                              </span>
+                            : null}
+                            {!provider.enabled && (
+                              <span>{t('providers.disabled')}</span>
+                            )}
+                          </div>
+                        )}
+                      </div>
+                    )
+                  })
                 }
               </div>
             </div>

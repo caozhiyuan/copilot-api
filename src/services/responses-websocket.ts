@@ -72,6 +72,7 @@ interface PooledWebSocketEntry {
   maxIdleConnections: number
   poolIdleTimeoutMs: number
   requestCount: number
+  servedRequestCount: number
   websocket: WebSocketInstance | null
   websocketPromise: Promise<WebSocketInstance>
 }
@@ -402,6 +403,7 @@ const createPooledWebSocketEntry = <TPayload, TChunk>(
     maxIdleConnections: normalizeMaxIdleConnections(options.maxIdleConnections),
     poolIdleTimeoutMs: options.poolIdleTimeoutMs,
     requestCount: 0,
+    servedRequestCount: 0,
     websocket: null,
     websocketPromise,
   }
@@ -434,6 +436,7 @@ const acquirePooledWebSocketEntry = (
   clearPooledWebSocketIdleState(entry)
   incrementPooledWebSocketActiveRequestCount(poolKey)
   entry.requestCount += 1
+  entry.servedRequestCount += 1
 
   let released = false
   return (reusable) => {
@@ -541,6 +544,35 @@ const ensurePoolCleanupRegistered = (): void => {
 export const closeAllPooledWebSockets = (): void => {
   for (const [poolKey, entry] of Array.from(websocketPool.entries())) {
     removePooledWebSocketEntry(poolKey, entry)
+  }
+}
+
+export const getResponsesWebSocketPoolDiagnostics = (): {
+  idleConnections: number
+  activeRequests: number
+  maxIdleConnections: number
+  totalPooledRequests: number
+} => {
+  let idleConnections = 0
+  let totalPooledRequests = 0
+  for (const entry of websocketPool.values()) {
+    if (entry.closed) continue
+    if (entry.requestCount === 0) {
+      idleConnections += 1
+    }
+    totalPooledRequests += entry.servedRequestCount
+  }
+
+  let activeRequests = 0
+  for (const count of websocketActiveRequests.values()) {
+    if (count > 0) activeRequests += count
+  }
+
+  return {
+    idleConnections,
+    activeRequests,
+    maxIdleConnections: DEFAULT_MAX_POOLED_IDLE_WEBSOCKETS,
+    totalPooledRequests,
   }
 }
 

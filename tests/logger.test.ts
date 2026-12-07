@@ -3,6 +3,7 @@ import fs from "node:fs"
 import os from "node:os"
 import path from "node:path"
 
+import { requestContext } from "~/lib/http/request-context"
 import {
   createHandlerLogger,
   debugJson,
@@ -13,7 +14,9 @@ import {
 import { state } from "@copilot-api/runtime/state"
 
 const LOG_DIR_ENV = "COPILOT_API_LOG_DIR"
+const LOG_FORMAT_ENV = "COPILOT_API_LOG_FORMAT"
 const originalLogDir = process.env[LOG_DIR_ENV]
+const originalLogFormat = process.env[LOG_FORMAT_ENV]
 
 afterEach(() => {
   shutdownLoggerRuntime()
@@ -23,6 +26,11 @@ afterEach(() => {
     Reflect.deleteProperty(process.env, LOG_DIR_ENV)
   } else {
     process.env[LOG_DIR_ENV] = originalLogDir
+  }
+  if (originalLogFormat === undefined) {
+    Reflect.deleteProperty(process.env, LOG_FORMAT_ENV)
+  } else {
+    process.env[LOG_FORMAT_ENV] = originalLogFormat
   }
 })
 
@@ -310,6 +318,76 @@ test("logger maintenance warns when an expired log cannot be removed", async () 
     shutdownLoggerRuntime()
     fs.rmSync = originalRmSync
     console.warn = originalWarn
+    fs.rmSync(logDir, {
+      recursive: true,
+      force: true,
+      maxRetries: 10,
+      retryDelay: 100,
+    })
+  }
+})
+
+test("createHandlerLogger writes structured NDJSON lines when COPILOT_API_LOG_FORMAT=json", async () => {
+  const logDir = fs.mkdtempSync(path.join(os.tmpdir(), "copilot-api-json-log-"))
+  process.env[LOG_DIR_ENV] = logDir
+  process.env[LOG_FORMAT_ENV] = "json"
+  setSystemTime(localDate(2026, 2, 14))
+
+  try {
+    const logger = createHandlerLogger("json-handler")
+    logger.warn("without-trace")
+    requestContext.run(
+      {
+        traceId: "trace-json-1",
+        startTime: Date.now(),
+        userAgent: "bun-test",
+        sessionAffinity: undefined,
+        parentSessionId: undefined,
+      },
+      () => {
+        logger.error("with-trace", { code: 503 })
+      },
+    )
+    shutdownLoggerRuntime()
+
+    const filePath = path.join(logDir, "json-handler-2026-02-14.log")
+    await waitFor(
+      () =>
+        fs.existsSync(filePath)
+        && fs.readFileSync(filePath, "utf8").trim().split("\n").length >= 2,
+    )
+
+    const lines = fs
+      .readFileSync(filePath, "utf8")
+      .trim()
+      .split("\n")
+      .map(
+        (line) =>
+          JSON.parse(line) as {
+            timestamp: string
+            level: string
+            logger: string
+            traceId?: string
+            message: string
+          },
+      )
+
+    expect(lines).toHaveLength(2)
+    expect(lines[0]).toMatchObject({
+      level: "warn",
+      logger: "json-handler",
+      message: "without-trace",
+    })
+    expect(lines[0].traceId).toBeUndefined()
+    expect(lines[1]).toMatchObject({
+      level: "error",
+      logger: "json-handler",
+      traceId: "trace-json-1",
+    })
+    expect(lines[1].message).toContain("with-trace")
+    expect(lines[1].message).toContain("503")
+  } finally {
+    shutdownLoggerRuntime()
     fs.rmSync(logDir, {
       recursive: true,
       force: true,

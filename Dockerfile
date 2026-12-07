@@ -39,6 +39,6 @@ VOLUME ["/data"]
 EXPOSE 4141
 
 HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=5 \
-  CMD ["wget", "--spider", "-q", "-T", "4", "-Y", "off", "http://127.0.0.1:4141/"]
+  CMD ["wget", "--spider", "-q", "-T", "4", "-Y", "off", "http://127.0.0.1:4141/health"]
 
 ENTRYPOINT ["/entrypoint.sh"]

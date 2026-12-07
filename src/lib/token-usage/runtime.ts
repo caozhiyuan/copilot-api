@@ -70,6 +70,23 @@ export function isUsageWorkerFailed(): boolean {
   return worker?.failed === true
 }
 
+export function getUsageStoreHealthStatus(): {
+  enabled: boolean
+  status: "ok" | "degraded" | "disabled" | "closing"
+} {
+  const enabled = isTokenUsageStorageEnabled()
+  if (!enabled) {
+    return { enabled: false, status: "disabled" }
+  }
+  if (isUsageStoreClosing()) {
+    return { enabled: true, status: "closing" }
+  }
+  if (isUsageWorkerFailed()) {
+    return { enabled: true, status: "degraded" }
+  }
+  return { enabled: true, status: "ok" }
+}
+
 export function getUsageWorker(): UsageWorkerClient {
   if (closingWorker) throw new Error("SQLite usage store is closing")
   if (worker?.failed) {

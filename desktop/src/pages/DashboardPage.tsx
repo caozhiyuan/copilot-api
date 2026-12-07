@@ -32,7 +32,9 @@ import { useServerLifecycle } from '../hooks/useServerLifecycle'
 import { useTokenUsage } from '../hooks/useTokenUsage'
 import { copyTextToClipboard } from '../lib/browser-compat'
 import { getRuntimeCapabilities } from '../lib/runtime-mode'
+import { isAdminDiagnosticsResponse } from '../../shared/diagnostics'
 import type {
+  AdminDiagnosticsResponse,
   DesktopAuthMode,
   ProviderManagementConfig,
   ServerStatus,
@@ -108,6 +110,8 @@ export default function DashboardPage({
   const [showCreate, setShowCreate] = useState(false)
   const [quotaRefreshKey, setQuotaRefreshKey] = useState(0)
   const [models, setModels] = useState<DashboardModel[]>([])
+  const [diagnostics, setDiagnostics] =
+    useState<AdminDiagnosticsResponse | null>(null)
   const [providerConfig, setProviderConfig] =
     useState<ProviderManagementConfig | null>(null)
   const [loading, setLoading] = useState(false)
@@ -126,6 +130,7 @@ export default function DashboardPage({
     onServerStopped: () => {
       resetTokenUsageRef.current()
       setModels([])
+      setDiagnostics(null)
       setLastDashboardRefreshAt(null)
     },
     t,
@@ -182,10 +187,19 @@ export default function DashboardPage({
     setLoading(true)
     try {
       // Proxy HTTP requests through IPC so the main process bypasses renderer CORS.
-      const modelsData = await window.electronAPI.fetchModels()
-      if (modelsData) {
-        const d = modelsData as { data: DashboardModel[] }
+      const [modelsResult, diagnosticsResult] = await Promise.allSettled([
+        window.electronAPI.fetchModels(),
+        window.electronAPI.fetchDiagnostics?.() ?? Promise.resolve(null),
+      ])
+      if (modelsResult.status === 'fulfilled' && modelsResult.value) {
+        const d = modelsResult.value as { data: DashboardModel[] }
         setModels(d.data ?? [])
+      }
+      if (
+        diagnosticsResult.status === 'fulfilled'
+        && isAdminDiagnosticsResponse(diagnosticsResult.value)
+      ) {
+        setDiagnostics(diagnosticsResult.value)
       }
       setLastDashboardRefreshAt(Date.now())
     } catch {
@@ -436,6 +450,7 @@ export default function DashboardPage({
           <DashboardOverviewTab
             anthropicUrl={server.anthropicUrl}
             copied={copied}
+            diagnostics={diagnostics}
             lastDashboardRefreshAt={lastDashboardRefreshAt}
             loading={loading}
             models={models}
