@@ -12,11 +12,14 @@ const LOG_RETENTION_DAYS = 7
 const LOG_RETENTION_MS = LOG_RETENTION_DAYS * 24 * 60 * 60 * 1000
 const CLEANUP_INTERVAL_MS = 24 * 60 * 60 * 1000
 const LOG_DIR_ENV = "COPILOT_API_LOG_DIR"
+const LOG_FORMAT_ENV = "COPILOT_API_LOG_FORMAT"
 const DEFAULT_LOG_DIR = path.join(PATHS.APP_DIR, "logs")
 const FLUSH_INTERVAL_MS = 1000
 const MAX_BUFFER_SIZE = 100
 
 const getLogDir = () => process.env[LOG_DIR_ENV]?.trim() || DEFAULT_LOG_DIR
+const isJsonLogFormat = () =>
+  process.env[LOG_FORMAT_ENV]?.trim().toLowerCase() === "json"
 
 const logStreams = new Map<string, fs.WriteStream>()
 const logBuffers = new Map<string, Array<string>>()
@@ -300,10 +303,19 @@ export const createHandlerLogger = (name: string): ConsolaInstance => {
       const timestamp = date.toLocaleString("sv-SE", { hour12: false })
       const filePath = path.join(getLogDir(), `${sanitizedName}-${dateKey}.log`)
       const message = formatArgs(logObj.args as Array<unknown>)
-      const traceIdStr = traceId ? ` [${traceId}]` : ""
-      const line = `[${timestamp}] [${logObj.type}] [${logObj.tag || name}]${traceIdStr}${
-        message ? ` ${message}` : ""
-      }`
+      const loggerTag = logObj.tag || name
+      const line =
+        isJsonLogFormat() ?
+          JSON.stringify({
+            timestamp: date.toISOString(),
+            level: logObj.type,
+            logger: loggerTag,
+            ...(traceId ? { traceId } : {}),
+            message,
+          })
+        : `[${timestamp}] [${logObj.type}] [${loggerTag}]${
+            traceId ? ` [${traceId}]` : ""
+          }${message ? ` ${message}` : ""}`
 
       closePreviousDateLogFiles(dateKey)
       appendLine(filePath, line)

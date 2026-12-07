@@ -1,3 +1,4 @@
+import type { AdminDiagnosticsResponse } from '@copilot-api/core/types/admin'
 import type {
   SubscriptionProvider,
   SubscriptionUsage,
@@ -6,6 +7,7 @@ import type {
   TokenUsagePeriod,
   TokenUsageUpstreamCredential,
 } from '@copilot-api/core/types/token-usage'
+import { isAdminDiagnosticsResponse } from '../../../shared/diagnostics'
 import { setTokenUsageQueryFilters } from '../../../shared/token-usage-filters'
 import { adminFetch, adminNullableJson } from './client'
 
@@ -34,6 +36,10 @@ export function createWebUsageAPI() {
       return (await response.json()) as SubscriptionUsage
     },
     fetchModels: () => adminNullableJson('/admin/models'),
+    fetchDiagnostics: async (): Promise<AdminDiagnosticsResponse | null> => {
+      const result = await adminNullableJson('/admin/diagnostics')
+      return isAdminDiagnosticsResponse(result) ? result : null
+    },
 
     fetchTokenUsage: (
       period: TokenUsagePeriod,

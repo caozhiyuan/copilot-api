@@ -161,3 +161,69 @@ export interface AdminClientModelOption {
   name: string
   reasoningEfforts?: Array<string>
 }
+
+export type GatewayHealthStatus = "ok" | "degraded"
+
+export type UsageStoreHealthStatus = "ok" | "degraded" | "disabled" | "closing"
+
+export interface GatewayHealthResponse {
+  status: GatewayHealthStatus
+  uptimeSeconds: number
+  startedAt: string
+  usageStore: {
+    enabled: boolean
+    status: UsageStoreHealthStatus
+  }
+}
+
+export type UpstreamCooldownReason = "auth" | "rate_limit" | "transient"
+
+export interface UpstreamCooldownEntry {
+  scope: string
+  provider?: string
+  candidateId: string
+  reason: UpstreamCooldownReason
+  status?: number
+  strikes: number
+  until: number
+  remainingMs: number
+}
+
+export interface ResponsesWebSocketPoolDiagnostics {
+  idleConnections: number
+  activeRequests: number
+  maxIdleConnections: number
+  totalPooledRequests: number
+}
+
+export type ProviderDiagnosticStatus =
+  "healthy" | "degraded" | "cooling" | "disabled"
+
+export interface ProviderHealthSummary {
+  name: string
+  type: string
+  enabled: boolean
+  status: ProviderDiagnosticStatus
+  credentialCount: number
+  coolingCredentials: number
+  nextRecoveryMs: number | null
+  activeCooldowns: Array<UpstreamCooldownEntry>
+}
+
+export interface AdminDiagnosticsResponse {
+  status: GatewayHealthStatus
+  timestamp: string
+  uptimeSeconds: number
+  startedAt: string
+  usageStore: {
+    enabled: boolean
+    status: UsageStoreHealthStatus
+  }
+  websocketPool: ResponsesWebSocketPoolDiagnostics
+  cooldowns: {
+    activeCount: number
+    sessionPinCount: number
+    entries: Array<UpstreamCooldownEntry>
+  }
+  providers: Array<ProviderHealthSummary>
+}

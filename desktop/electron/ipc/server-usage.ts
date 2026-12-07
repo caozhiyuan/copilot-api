@@ -1,6 +1,7 @@
 import { ipcMain } from 'electron'
 
 import { invalidateConfigCache } from '@copilot-api/runtime/config/config-store'
+import { isAdminDiagnosticsResponse } from '../../shared/diagnostics'
 import { setTokenUsageQueryFilters } from '../../shared/token-usage-filters'
 import { readToken } from '../auth'
 import { tMain } from '../i18n'
@@ -173,6 +174,13 @@ export function registerServerAndUsageIpcHandlers({
   ipcMain.handle('server:fetch-usage', async () =>
     fetchAdminTokenUsageJson(`${getServerBaseUrl()}/admin/usage`),
   )
+
+  ipcMain.handle('server:fetch-diagnostics', async () => {
+    const result = await fetchAdminTokenUsageJson(
+      `${getServerBaseUrl()}/admin/diagnostics`,
+    )
+    return isAdminDiagnosticsResponse(result) ? result : null
+  })
 
   ipcMain.handle('server:fetch-models', async () => {
     const baseUrl = getServerBaseUrl()

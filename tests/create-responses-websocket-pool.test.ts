@@ -221,6 +221,7 @@ const { createResponses, COPILOT_RESPONSES_WEBSOCKET_MAX_MESSAGE_BYTES } =
 const {
   closeAllPooledWebSockets,
   createPooledWebSocketStream,
+  getResponsesWebSocketPoolDiagnostics,
   ResponsesWebSocketInactivityTimeoutError,
   ResponsesWebSocketMessageTooLargeError,
   ResponsesWebSocketOpenTimeoutError,
@@ -2364,6 +2365,7 @@ test("Copilot preserves the pooled checkpoint after a local oversized delta reje
 })
 
 test("evicts least recently used idle pooled websockets when maxIdleConnections is exceeded and closes all on shutdown", async () => {
+  let maxObservedActiveRequests = 0
   const runPooledTurn = async (poolKey: string, maxIdleConnections: number) => {
     const stream = createPooledWebSocketStream(
       {
@@ -2374,6 +2376,10 @@ test("evicts least recently used idle pooled websockets when maxIdleConnections 
       },
       {
         createChunk: (data) => {
+          maxObservedActiveRequests = Math.max(
+            maxObservedActiveRequests,
+            getResponsesWebSocketPoolDiagnostics().activeRequests,
+          )
           const parsed = JSON.parse(data) as { type?: string }
           return { data, event: parsed.type }
         },
@@ -2401,6 +2407,12 @@ test("evicts least recently used idle pooled websockets when maxIdleConnections 
     expect(MockWebSocket.instances).toHaveLength(2)
     expect(MockWebSocket.instances[0].readyState).toBe(MockWebSocket.OPEN)
     expect(MockWebSocket.instances[1].readyState).toBe(MockWebSocket.OPEN)
+    expect(maxObservedActiveRequests).toBe(1)
+    expect(getResponsesWebSocketPoolDiagnostics()).toMatchObject({
+      activeRequests: 0,
+      idleConnections: 2,
+      totalPooledRequests: 3,
+    })
 
     // Adding a third idle socket evicts lru-b (instances[1]), keeping lru-a and lru-c open.
     await runPooledTurn("lru-c", 2)
@@ -2417,6 +2429,11 @@ test("evicts least recently used idle pooled websockets when maxIdleConnections 
     closeAllPooledWebSockets()
     expect(MockWebSocket.instances[0].readyState).toBe(MockWebSocket.CLOSED)
     expect(MockWebSocket.instances[2].readyState).toBe(MockWebSocket.CLOSED)
+    expect(getResponsesWebSocketPoolDiagnostics()).toMatchObject({
+      activeRequests: 0,
+      idleConnections: 0,
+      totalPooledRequests: 0,
+    })
   } finally {
     closeAllPooledWebSockets()
   }

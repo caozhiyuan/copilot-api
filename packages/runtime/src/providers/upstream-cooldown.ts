@@ -322,6 +322,18 @@ function computeCooldownMs(failure: UpstreamFailure, strikes: number): number {
 interface CooldownEntry {
   until: number
   strikes: number
+  reason: UpstreamFailureKind
+  status?: number
+}
+
+export interface ActiveCooldownRecord {
+  scope: string
+  candidateId: string
+  reason: UpstreamFailureKind
+  status?: number
+  strikes: number
+  until: number
+  remainingMs: number
 }
 
 interface SessionPinEntry {
@@ -366,6 +378,51 @@ export class UpstreamCooldownTracker {
       return 0
     }
     return remaining
+  }
+
+  getActiveCooldowns(): Array<ActiveCooldownRecord> {
+    const nowMs = this.now()
+    const active: Array<ActiveCooldownRecord> = []
+    for (const [key, entry] of this.cooldowns) {
+      const remainingMs = entry.until - nowMs
+      if (remainingMs <= 0) {
+        if (this.isStrikeRetentionExpired(entry, nowMs)) {
+          this.cooldowns.delete(key)
+        }
+        continue
+      }
+      const separatorIndex = key.lastIndexOf("\0")
+      if (separatorIndex <= 0) continue
+      active.push({
+        scope: key.slice(0, separatorIndex),
+        candidateId: key.slice(separatorIndex + 1),
+        reason: entry.reason,
+        ...(entry.status !== undefined ? { status: entry.status } : {}),
+        strikes: entry.strikes,
+        until: entry.until,
+        remainingMs,
+      })
+    }
+    active.sort(
+      (left, right) =>
+        left.remainingMs - right.remainingMs
+        || left.scope.localeCompare(right.scope)
+        || left.candidateId.localeCompare(right.candidateId),
+    )
+    return active
+  }
+
+  getActiveSessionPinCount(): number {
+    const nowMs = this.now()
+    let count = 0
+    for (const [pinKey, pin] of this.sessionPins) {
+      if (pin.expiresAt <= nowMs) {
+        this.sessionPins.delete(pinKey)
+      } else {
+        count += 1
+      }
+    }
+    return count
   }
 
   orderCandidates<T>(
@@ -433,6 +490,8 @@ export class UpstreamCooldownTracker {
     this.cooldowns.set(key, {
       until: nowMs + cooldownMs,
       strikes,
+      reason: failure.kind,
+      ...(failure.status !== undefined ? { status: failure.status } : {}),
     })
 
     const prefix = `${scope}\0`
