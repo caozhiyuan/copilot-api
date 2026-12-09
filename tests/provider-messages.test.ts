@@ -257,10 +257,28 @@ describe("provider Messages Anthropic forwarding", () => {
       const reviewText = JSON.stringify({
         verdicts: [{ id: tool.id, outcome: "not_flagged" }],
       })
-      const model = spyOn(
-        actualConfigModule,
-        "getClaudeAutoModel",
-      ).mockReturnValue("openrouter/reviewer")
+      const config = actualConfigModule.getConfig()
+      const model = spyOn(actualConfigModule, "getConfig").mockReturnValue({
+        ...config,
+        claudeSafeguardsModel: "review-provider/org/reviewer",
+        modelMappings: {
+          ...config.modelMappings,
+          "review-provider/org/reviewer": "openrouter/mapped-reviewer",
+        },
+      })
+      const resolver = spyOn(
+        providerMessagesHandlerDependencies,
+        "resolveProviderConfig",
+      ).mockImplementation((provider) =>
+        Promise.resolve(
+          provider === "review-provider" ?
+            {
+              ...createProviderConfig(provider),
+              baseUrl: "https://reviewer.example/api",
+            }
+          : providerConfig,
+        ),
+      )
       fetchMock
         .mockResolvedValueOnce(
           Response.json({
@@ -272,7 +290,7 @@ describe("provider Messages Anthropic forwarding", () => {
         .mockResolvedValueOnce(
           Response.json({
             ...createThinkingResponse(),
-            model: "reviewer",
+            model: "org/reviewer",
             content: [{ type: "text", text: reviewText }],
           }),
         )
@@ -291,7 +309,23 @@ describe("provider Messages Anthropic forwarding", () => {
                 path === "/v1/messages" ?
                   "openrouter/claude-sonnet-4"
                 : "claude-sonnet-4",
-              safeguards: [{ type: "dangerous_tool_use" }],
+              safeguards: [
+                {
+                  type: "dangerous_tool_use",
+                  classifier_context: {
+                    v: 1,
+                    permission_mode: "auto",
+                    live_cwd: "/work",
+                    rules: { allow: [], ask: [], deny: [] },
+                    trusted_directories: {
+                      primary: { path: "/work", resolved: ["/work"] },
+                      additional: [],
+                      network: [],
+                      block_reads_outside_working_directories: false,
+                    },
+                  },
+                },
+              ],
             }),
           ),
         })
@@ -308,13 +342,16 @@ describe("provider Messages Anthropic forwarding", () => {
           },
         ])
         expect(fetchMock).toHaveBeenCalledTimes(2)
-        const [, main] = fetchMock.mock.calls[0]
-        const [, review] = fetchMock.mock.calls[1]
+        const [mainUrl, main] = fetchMock.mock.calls[0]
+        const [reviewUrl, review] = fetchMock.mock.calls[1]
+        expect(mainUrl).toBe("https://openrouter.example/api/v1/messages")
+        expect(reviewUrl).toBe("https://reviewer.example/api/v1/messages")
         expect(main?.body).not.toContain("safeguards")
         expect(new Headers(main?.headers).get("anthropic-beta")).toBe(extraBeta)
-        expect(review?.body).toContain('"model":"reviewer"')
+        expect(review?.body).toContain('"model":"org/reviewer"')
         expect(new Headers(review?.headers).get("anthropic-beta")).toBeNull()
       } finally {
+        resolver.mockRestore()
         model.mockRestore()
       }
     },

@@ -1205,28 +1205,46 @@ test("messages Responses flow uses websocket transport by default for dual-endpo
   expect(capturedResponsesOptions?.transport).toBe("websocket")
 })
 
-test("messages Responses flow adds context management by default", async () => {
-  const payload: AnthropicMessagesPayload = {
-    max_tokens: 128,
-    messages: [{ role: "user", content: "hello" }],
-    model: "gpt-test",
-  }
+test.each([false, true])(
+  "messages Responses context management with safeguards review %s",
+  async (safeguardsReview) => {
+    const payload: AnthropicMessagesPayload = {
+      max_tokens: 128,
+      messages: [{ role: "user", content: "hello" }],
+      model: "gpt-test",
+    }
 
-  const response = await handleWithResponsesApi(createContext(), payload, {
-    logger,
-    requestId: "request-1",
-    selectedModel: createModel(["/responses"]),
-  })
+    const response = await requestContext.run(
+      {
+        traceId: "review-context",
+        startTime: Date.now(),
+        userAgent: "test",
+        sessionAffinity: undefined,
+        parentSessionId: undefined,
+        safeguardsReview,
+      },
+      () =>
+        handleWithResponsesApi(createContext(), payload, {
+          logger,
+          requestId: "request-1",
+          selectedModel: createModel(["/responses"]),
+        }),
+    )
 
-  expect(response.status).toBe(200)
-  expect(createResponses).toHaveBeenCalledTimes(1)
-  expect(capturedResponsesPayload?.context_management).toEqual([
-    {
-      type: "compaction",
-      compact_threshold: 108800,
-    },
-  ])
-})
+    expect(response.status).toBe(200)
+    expect(createResponses).toHaveBeenCalledTimes(1)
+    expect(capturedResponsesPayload?.context_management).toEqual(
+      safeguardsReview ? undefined : (
+        [
+          {
+            type: "compaction",
+            compact_threshold: 108800,
+          },
+        ]
+      ),
+    )
+  },
+)
 
 test("messages Responses flow disables context management for gpt-5.6 models", async () => {
   const payload: AnthropicMessagesPayload = {

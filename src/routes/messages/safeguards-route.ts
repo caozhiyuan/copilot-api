@@ -1,8 +1,13 @@
-import { getClaudeAutoModel } from "@copilot-api/runtime/config"
+import { getConfig } from "@copilot-api/runtime/config"
+import { GITHUB_COPILOT_PROVIDER } from "@copilot-api/runtime/providers/github-copilot-provider"
 import { events, type ServerSentEventMessage } from "fetch-event-stream"
 import { Context } from "hono"
 import { streamSSE, type SSEStreamingApi } from "hono/streaming"
 
+import {
+  parseProviderModelAlias,
+  type ProviderModelAlias,
+} from "~/lib/catalog/provider-model"
 import {
   generateTraceId,
   requestContext,
@@ -15,6 +20,7 @@ import {
   writeSSEIfConnected,
 } from "~/lib/http/sse"
 import type { AnthropicMessagesPayload } from "~/lib/types/anthropic"
+import { handleProviderMessagesForProvider } from "~/routes/provider/messages/handler"
 
 import { handleCompletionPayload } from "./handler"
 import {
@@ -29,16 +35,26 @@ import {
 
 const MAX_STREAMED_INPUT_LENGTH = 64_000
 
-export const safeguardsRouteDependencies = { handleCompletionPayload }
+export const safeguardsRouteDependencies = {
+  handleCompletionPayload,
+  keepaliveIntervalMs: 10_000,
+}
 
 function createReviewer(
-  model: string,
+  { provider, model }: ProviderModelAlias,
   parent: RequestContext | undefined,
 ): SafeguardsReviewer {
   return async (instructions, input, signal) => {
     const context = new Context(
       new Request("http://localhost/v1/messages", { method: "POST", signal }),
     )
+    const payload: AnthropicMessagesPayload = {
+      model,
+      max_tokens: 4096,
+      stream: false,
+      system: instructions,
+      messages: [{ role: "user", content: input }],
+    }
     // Use the caller's access and accounting with a separate upstream request context.
     const response = await requestContext.run(
       {
@@ -47,27 +63,26 @@ function createReviewer(
         traceId: generateTraceId(),
         startTime: Date.now(),
         userAgent: "copilot-api-safeguards",
+        safeguardsReview: true,
         sessionAffinity: parent?.sessionAffinity,
         rootSessionId: parent?.rootSessionId,
         parentSessionId: parent?.parentSessionId,
       },
       () =>
-        safeguardsRouteDependencies.handleCompletionPayload(
-          context,
-          {
-            model,
-            max_tokens: 4096,
-            stream: false,
-            system: instructions,
-            messages: [{ role: "user", content: input }],
-          },
-          {
-            isClaudeAutoModel: true,
-            skipClaudeAutoModel: true,
-            skipWebSearch: true,
-            requestId: crypto.randomUUID(),
-          },
-        ),
+        provider === GITHUB_COPILOT_PROVIDER ?
+          safeguardsRouteDependencies.handleCompletionPayload(
+            context,
+            payload,
+            {
+              isClaudeAutoModel: true,
+              skipClaudeAutoModel: true,
+              skipModelMapping: true,
+              skipProviderAlias: true,
+              skipWebSearch: true,
+              requestId: crypto.randomUUID(),
+            },
+          )
+        : handleProviderMessagesForProvider(context, { payload, provider }),
     )
     if (!response.ok) {
       await response.body?.cancel()
@@ -239,6 +254,11 @@ function reviewStream(
         }
       | undefined
     let finalized = false
+    const keepalive = {
+      signal,
+      intervalMs: safeguardsRouteDependencies.keepaliveIntervalMs,
+      onKeepalive: () => writeRawSSEIfConnected(stream, ": ping\n\n"),
+    }
 
     const flush = async (complete: boolean) => {
       if (!terminal) return true
@@ -249,23 +269,28 @@ function reviewStream(
 
       const cutOff =
         delta.stop_reason === "max_tokens" ? latestBlockIndex : undefined
-      const safeguard_results = await evaluate(
-        streamedTools(blocks, cutOff),
-        signal,
-      )
-      return await writeEvent(stream, {
-        ...event,
-        data: JSON.stringify({
-          ...data,
-          delta: { ...delta, safeguard_results },
-        }),
+      async function* review() {
+        yield await evaluate(streamedTools(blocks, cutOff), signal)
+      }
+      let connected = false
+      await forEachWithIdleKeepalive(review(), {
+        ...keepalive,
+        onChunk: async (safeguard_results) => {
+          connected = await writeEvent(stream, {
+            ...event,
+            data: JSON.stringify({
+              ...data,
+              delta: { ...delta, safeguard_results },
+            }),
+          })
+          return connected
+        },
       })
+      return connected
     }
 
     await forEachWithIdleKeepalive(events(new Response(input), signal), {
-      signal,
-      intervalMs: 10_000,
-      onKeepalive: () => writeRawSSEIfConnected(stream, ": ping\n\n"),
+      ...keepalive,
       onChunk: async (event) => {
         const data = parseEvent(event.data)
         const type = data?.type ?? event.event
@@ -330,8 +355,12 @@ export async function handleMessagesWithSafeguards(
   if (!context || !response.ok || c.get("nativeMessagesSafeguards"))
     return response
 
-  const model = getClaudeAutoModel(true)
-  const reviewer = model ? createReviewer(model, parent) : undefined
+  const configuredModel = getConfig().claudeSafeguardsModel
+  const target =
+    typeof configuredModel === "string" ?
+      parseProviderModelAlias(configuredModel)
+    : null
+  const reviewer = target ? createReviewer(target, parent) : undefined
   const evaluate: Evaluate = (tools, signal) =>
     evaluateSafeguards(context, tools, signal, reviewer)
   const contentType = response.headers.get("content-type") ?? ""

@@ -90,6 +90,7 @@ export interface CompletionPayloadOptions {
   omitTrailingThinkingSignature?: boolean
   skipClaudeAutoModel?: boolean
   skipModelMapping?: boolean
+  skipProviderAlias?: boolean
   skipWebSearch?: boolean
   usageEndpoint?: TokenUsageEndpoint
   subagentMarker?: SubagentMarker | null
@@ -190,10 +191,13 @@ export async function handleCompletionPayload(
   }
 
   setRequestUpstreamQuotaTarget(anthropicPayload.model)
-  const providerModelAlias = await resolveConfiguredProviderModelAlias(
-    anthropicPayload.model,
-    providerMessagesHandlerDependencies.resolveProviderConfig,
-  )
+  const providerModelAlias =
+    dispatchOptions.skipProviderAlias ? null : (
+      await resolveConfiguredProviderModelAlias(
+        anthropicPayload.model,
+        providerMessagesHandlerDependencies.resolveProviderConfig,
+      )
+    )
   if (providerModelAlias) {
     anthropicPayload.model = providerModelAlias.model
     const response = await handleProviderMessagesForProvider(c, {

@@ -27,6 +27,7 @@ export interface RequestContext {
   sessionAffinity: string | undefined
   rootSessionId?: string
   isClaudeCode?: boolean
+  safeguardsReview?: boolean
   parentSessionId: string | undefined
   subagent?: SubagentMarker | null
   pluginRequest?: RequestEventObserver

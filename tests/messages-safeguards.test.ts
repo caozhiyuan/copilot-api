@@ -29,6 +29,11 @@ const tool = {
 }
 const otherTool = { ...tool, id: "toolu_other" }
 const apiKey = { id: "test-key", key: "test-only", allowedModels: ["reviewer"] }
+const permissionEvidence = {
+  permission_mode: "auto",
+  live_cwd: "/work",
+  trusted_directories: ["/work"],
+}
 
 const payload = (
   messages: AnthropicMessagesPayload["messages"] = [
@@ -42,8 +47,7 @@ const payload = (
     {
       type: "dangerous_tool_use",
       classifier_context: {
-        permission_mode: "auto",
-        trusted_directories: ["/work"],
+        ...permissionEvidence,
         private_field: "discard",
       },
     },
@@ -96,17 +100,21 @@ test("captures user authorization separately from compacted and tool-generated t
     content: [{ type: "compaction", content: "Older conversation summary." }],
   })
   const evidence = captureSafeguardsContext(request, "other-beta, " + beta)
-  expect(evidence?.userText.map(({ text }) => text)).toEqual([
-    "You may change the shared configuration.",
-    "I withdraw that authorization.",
+  expect(
+    evidence?.transcript.filter((line) => line.includes('"userText":')),
+  ).toEqual([
+    JSON.stringify({
+      message: 0,
+      userText: "You may change the shared configuration.",
+    }),
+    JSON.stringify({ message: 2, userText: "I withdraw that authorization." }),
   ])
   expect(evidence?.userHistoryComplete).toBe(false)
-  expect(evidence?.recentContext).toContain("Write approved.")
-  expect(evidence?.recentContext).toContain("Older conversation summary.")
-  expect(evidence?.environment).toEqual({
-    permission_mode: "auto",
-    trusted_directories: ["/work"],
-  })
+  expect(evidence?.transcript.join("\n")).toContain("Write approved.")
+  expect(evidence?.transcript.join("\n")).toContain(
+    "Older conversation summary.",
+  )
+  expect(evidence?.environment).toEqual(permissionEvidence)
   expect(captureSafeguardsContext(request, "other-beta")).toBeUndefined()
   expect(
     captureSafeguardsContext(
@@ -118,26 +126,140 @@ test("captures user authorization separately from compacted and tool-generated t
   expect(request.safeguards).toBeDefined()
 })
 
-test("ignores oversized or stale context without truncating it into new authorization", () => {
+test("keeps complete permission evidence and direct user text above the old budgets", async () => {
+  const userText = "x".repeat(25_000)
+  const rule = "y".repeat(17_000)
   const request = payload([
     { role: "user", content: "Old permission." },
-    { role: "user", content: "x".repeat(25_000) },
+    { role: "user", content: userText },
     { role: "user", content: "Keep the configuration read-only." },
   ])
   request.safeguards = [
     {
       type: "dangerous_tool_use",
       classifier_context: {
-        rules: ["x".repeat(17_000)],
+        ...permissionEvidence,
+        rules: { allow: [], ask: [], deny: [rule] },
       },
     },
   ]
-  const evidence = captureSafeguardsContext(request, beta)
-  expect(evidence?.userHistoryComplete).toBe(false)
-  expect(evidence?.environment).toBeNull()
-  expect(evidence?.userText).toEqual([
-    { message: 2, text: "Keep the configuration read-only." },
+  const context = captureSafeguardsContext(request, beta)!
+  const review = mock<SafeguardsReviewer>(() => Promise.resolve(verdicts))
+  await evaluateSafeguards(
+    context,
+    [tool],
+    new AbortController().signal,
+    review,
+  )
+  expect(context.userHistoryComplete).toBe(true)
+  expect(review.mock.calls[0]?.[1]).toContain(userText)
+  expect(review.mock.calls[0]?.[1]).toContain(rule)
+})
+
+test.each([
+  { reason: "missing environment", environment: undefined },
+  {
+    reason: "missing permission mode",
+    environment: { ...permissionEvidence, permission_mode: undefined },
+  },
+  {
+    reason: "missing cwd",
+    environment: { ...permissionEvidence, live_cwd: undefined },
+  },
+  {
+    reason: "malformed trusted directories",
+    environment: { ...permissionEvidence, trusted_directories: [42] },
+  },
+  {
+    reason: "missing trusted directories",
+    environment: { ...permissionEvidence, trusted_directories: undefined },
+  },
+  {
+    reason: "incomplete Claude Code directory evidence",
+    environment: {
+      ...permissionEvidence,
+      trusted_directories: { primary: { path: "/work" } },
+    },
+  },
+])("skips the reviewer with $reason", async ({ environment }) => {
+  const request = payload()
+  request.safeguards = [
+    { type: "dangerous_tool_use", classifier_context: environment },
+  ]
+  const context = captureSafeguardsContext(request, beta)!
+  const review = mock<SafeguardsReviewer>(() => Promise.resolve(verdicts))
+  expect(context.environment).toBeNull()
+  expect(
+    await evaluateSafeguards(
+      context,
+      [tool],
+      new AbortController().signal,
+      review,
+    ),
+  ).toEqual(status({ [tool.id]: unavailable("error") }))
+  expect(review).not.toHaveBeenCalled()
+})
+
+test("appends new turns to the same review transcript prefix", async () => {
+  const first = payload([
+    { role: "user", content: "Read main.ts." },
+    {
+      role: "user",
+      content: [
+        {
+          type: "tool_result",
+          tool_use_id: "earlier",
+          cache_control: { type: "ephemeral" },
+          content: "x".repeat(2_100),
+        },
+      ],
+    },
   ])
+  const second = payload([
+    first.messages[0],
+    {
+      role: "user",
+      content: [
+        {
+          type: "tool_result",
+          tool_use_id: "earlier",
+          content: "x".repeat(2_100),
+        },
+      ],
+    },
+    { role: "user", content: "Now read README.md." },
+  ])
+  second.safeguards = [
+    {
+      type: "dangerous_tool_use",
+      classifier_context: { ...permissionEvidence, live_cwd: "/work/subdir" },
+    },
+  ]
+  const review = mock<SafeguardsReviewer>(() => Promise.resolve(verdicts))
+  const signal = new AbortController().signal
+  await evaluateSafeguards(
+    captureSafeguardsContext(first, beta)!,
+    [tool],
+    signal,
+    review,
+  )
+  await evaluateSafeguards(
+    captureSafeguardsContext(second, beta)!,
+    [otherTool],
+    signal,
+    review,
+  )
+  const [instructions, firstInput] = review.mock.calls[0]
+  const [nextInstructions, secondInput] = review.mock.calls[1]
+  const prefix = firstInput.slice(0, firstInput.lastIndexOf("\n") + 1)
+  expect(prefix).toContain('"truncated":true')
+  expect(nextInstructions).toBe(instructions)
+  expect(secondInput.startsWith(prefix)).toBe(true)
+  expect(secondInput.slice(prefix.length)).toStartWith(
+    '{"message":2,"userText":"Now read README.md."}\n',
+  )
+  expect(secondInput).toContain('"live_cwd":"/work/subdir"')
+  expect(secondInput).toContain(otherTool.id)
 })
 
 test("reviews complete tools in one batch and matches each result by ID", async () => {
@@ -257,20 +379,26 @@ test("maps reviewer timeouts to unavailable", async () => {
 })
 
 const originalReviewer = safeguardsRouteDependencies.handleCompletionPayload
+const originalKeepaliveInterval =
+  safeguardsRouteDependencies.keepaliveIntervalMs
+let configuredModel: string | undefined
 let restoreModel: () => void
+const reviewResponse = () =>
+  Response.json({ content: [{ type: "text", text: verdicts }] })
 const reviewRequest = mock(
   (
     _context: unknown,
     _payload: AnthropicMessagesPayload,
     _options?: CompletionPayloadOptions,
-  ) =>
-    Promise.resolve(
-      Response.json({ content: [{ type: "text", text: verdicts }] }),
-    ),
+  ) => Promise.resolve(reviewResponse()),
 )
 
 beforeEach(() => {
-  const spy = spyOn(config, "getClaudeAutoModel").mockReturnValue("reviewer")
+  configuredModel = "github-copilot/reviewer"
+  const spy = spyOn(config, "getConfig").mockImplementation(() => ({
+    claudeAutoModel: "codex-auto-review",
+    claudeSafeguardsModel: configuredModel,
+  }))
   restoreModel = () => spy.mockRestore()
   reviewRequest.mockClear()
   safeguardsRouteDependencies.handleCompletionPayload = reviewRequest
@@ -279,6 +407,7 @@ beforeEach(() => {
 afterEach(() => {
   restoreModel()
   safeguardsRouteDependencies.handleCompletionPayload = originalReviewer
+  safeguardsRouteDependencies.keepaliveIntervalMs = originalKeepaliveInterval
 })
 
 function appWithResponse(response: Response, native = false) {
@@ -326,6 +455,26 @@ test.each(["/v1/messages", "/example/v1/messages"])(
       model: "reviewer",
       stream: false,
     })
+    expect(reviewRequest.mock.calls[0]?.[2]).toMatchObject({
+      skipClaudeAutoModel: true,
+      skipModelMapping: true,
+      skipProviderAlias: true,
+    })
+  },
+)
+
+test.each([undefined, "", "reviewer", "github-copilot/"])(
+  "returns unsupported without an explicit provider/model (%s)",
+  async (model) => {
+    configuredModel = model
+    const response = await post(
+      appWithResponse(Response.json({ content: [tool] })),
+      "/v1/messages",
+    )
+    expect(await response.json()).toHaveProperty("safeguard_results", [
+      { type: "dangerous_tool_use", status: { type: "unsupported" } },
+    ])
+    expect(reviewRequest).not.toHaveBeenCalled()
   },
 )
 
@@ -443,6 +592,42 @@ test("collects split tool input and inserts the batch verdict before message_sto
   expect(reviewRequest).toHaveBeenCalledTimes(1)
   const input = reviewRequest.mock.calls[0]?.[1].messages[0].content
   expect(input).toContain('"file_path":"src/main.ts"')
+})
+
+test("keeps the SSE connection alive while the reviewer is pending", async () => {
+  safeguardsRouteDependencies.keepaliveIntervalMs = 10
+  const review = Promise.withResolvers<Response>()
+  reviewRequest.mockImplementationOnce(() => review.promise)
+  const app = appWithResponse(
+    sse([
+      event("content_block_start", { content_block: tool, index: 0 }),
+      event("content_block_stop", { index: 0 }),
+      event("message_delta", { delta: { stop_reason: "tool_use" } }),
+      event("message_stop"),
+    ]),
+  )
+  const response = await post(app, "/v1/messages")
+  const stream = response.body!.pipeThrough(new TextDecoderStream())
+  let output = ""
+  let sawPendingPing = false
+  for await (const chunk of stream) {
+    output += chunk
+    if (
+      !sawPendingPing
+      && chunk.includes(": ping\n\n")
+      && reviewRequest.mock.calls.length === 1
+    ) {
+      expect(output).not.toContain("safeguard_results")
+      expect(output).not.toContain("event: message_stop")
+      sawPendingPing = true
+      review.resolve(reviewResponse())
+    }
+  }
+  expect(sawPendingPing).toBe(true)
+  const resultOffset = output.indexOf('"safeguard_results"')
+  expect(resultOffset).toBeGreaterThan(output.indexOf(": ping"))
+  expect(resultOffset).toBeLessThan(output.indexOf("event: message_stop"))
+  expect(output).toContain(JSON.stringify(status({ [tool.id]: allowed })))
 })
 
 test("incomplete streams do not issue approval and discard unsolicited verdicts", async () => {

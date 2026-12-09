@@ -160,6 +160,9 @@ export interface AppConfig {
   // GitHub and Copilot tokens are loaded. An explicit empty value disables
   // the override.
   claudeAutoModel?: string
+  // Explicit provider/model for gateway-side Messages safeguards. Unset disables
+  // gateway review. Native Anthropic safeguards use the original route.
+  claudeSafeguardsModel?: string
   claudeTokenMultiplier?: number
   // Days of token_usage_events to keep. Unset means keep every row.
   tokenUsageRetentionDays?: number
