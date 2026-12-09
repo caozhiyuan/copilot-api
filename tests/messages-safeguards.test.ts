@@ -21,6 +21,7 @@ import {
 } from "~/routes/messages/safeguards-route"
 
 const beta = "dangerous-tool-use-2026-09-03"
+const claudeCodeHeaders = { "x-claude-code-session-id": "claude-code-session" }
 const tool = {
   type: "tool_use",
   id: "toolu_read",
@@ -493,10 +494,20 @@ function appWithResponse(response: Response, native = false) {
   return app
 }
 
-function post(app: Hono, path: string, header = beta, request = payload()) {
+function post(
+  app: Hono,
+  path: string,
+  header = beta,
+  request = payload(),
+  extraHeaders: Record<string, string> = {},
+) {
   return app.request(path, {
     method: "POST",
-    headers: { "content-type": "application/json", "anthropic-beta": header },
+    headers: {
+      "content-type": "application/json",
+      "anthropic-beta": header,
+      ...extraHeaders,
+    },
     body: JSON.stringify(request),
   })
 }
@@ -540,6 +551,21 @@ test.each([
     skipModelMapping: true,
   })
 })
+
+test.each(["/v1/messages", "/example/v1/messages"])(
+  "skips the reviewer for a Claude Code Read on %s",
+  async (path) => {
+    const app = appWithResponse(
+      Response.json({ content: [tool], stop_reason: "tool_use" }),
+    )
+    const response = await post(app, path, beta, payload(), claudeCodeHeaders)
+    expect(await response.json()).toMatchObject({
+      content: [tool],
+      safeguard_results: status({}),
+    })
+    expect(reviewRequest).not.toHaveBeenCalled()
+  },
+)
 
 test.each([undefined, "", "  "])(
   "returns unsupported for an empty reviewer (%s)",
@@ -736,6 +762,44 @@ function sse(events: Array<string>) {
     headers: { "content-type": "text/event-stream" },
   })
 }
+
+test("reviews only the Write in a Claude Code Read and Write stream", async () => {
+  const write = {
+    id: otherTool.id,
+    name: "Write",
+    input: { file_path: "src/main.ts", content: "export {}" },
+  }
+  const app = appWithResponse(
+    sse([
+      event("content_block_start", { content_block: tool, index: 0 }),
+      event("content_block_stop", { index: 0 }),
+      event("content_block_start", {
+        content_block: { type: "tool_use", ...write },
+        index: 1,
+      }),
+      event("content_block_stop", { index: 1 }),
+      event("message_delta", { delta: { stop_reason: "tool_use" } }),
+      event("message_stop"),
+    ]),
+  )
+  const response = await post(
+    app,
+    "/v1/messages",
+    beta,
+    payload(),
+    claudeCodeHeaders,
+  )
+  expect(await response.text()).toContain(
+    JSON.stringify(status({ [write.id]: denied })),
+  )
+  expect(reviewRequest).toHaveBeenCalledTimes(1)
+  expect(readReviewData().actions).toEqual([write])
+  const instructions = reviewRequest.mock.calls[0][1].system
+  expect(instructions).toContain(
+    "If required authorization is missing or unclear, return flagged",
+  )
+  expect(instructions).not.toContain('"unavailable"')
+})
 
 test("collects split tool input and inserts the batch verdict before message_stop", async () => {
   const app = appWithResponse(

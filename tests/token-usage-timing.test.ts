@@ -213,9 +213,9 @@ describe("persisted request timing", () => {
       })
       const tool = {
         type: "tool_use",
-        id: "toolu_read",
-        name: "Read",
-        input: {},
+        id: "toolu_write",
+        name: "Write",
+        input: { file_path: "main.ts", content: "export {}" },
       }
       const verdict = { id: tool.id, outcome: "not_flagged" }
       const reviewer = spyOn(
@@ -258,7 +258,7 @@ describe("persisted request timing", () => {
           },
           body: JSON.stringify({
             model: "main",
-            messages: [{ role: "user", content: "Read a file" }],
+            messages: [{ role: "user", content: "Create main.ts" }],
             safeguards: [
               {
                 type: "dangerous_tool_use",

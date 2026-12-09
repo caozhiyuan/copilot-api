@@ -324,7 +324,7 @@ export async function handleMessagesWithSafeguards(
   const reviewer =
     configuredModel ? createReviewer(configuredModel, parent) : undefined
   const evaluate: Evaluate = (tools, signal) =>
-    evaluateSafeguards(context, tools, signal, reviewer)
+    evaluateSafeguards(context, tools, signal, reviewer, parent?.isClaudeCode)
   const contentType = response.headers.get("content-type") ?? ""
   if (response.body && contentType.includes("text/event-stream"))
     return reviewStream(c, response, evaluate)
