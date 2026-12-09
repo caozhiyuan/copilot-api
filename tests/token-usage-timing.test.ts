@@ -7,6 +7,7 @@ import {
   spyOn,
   test,
 } from "bun:test"
+import * as config from "@copilot-api/runtime/config"
 import { mkdtemp, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
@@ -31,6 +32,10 @@ import {
   recordTokenUsageEvent,
 } from "~/lib/token-usage"
 import { traceIdMiddleware } from "~/lib/http/trace"
+import {
+  handleMessagesWithSafeguards,
+  safeguardsRouteDependencies,
+} from "~/routes/messages/safeguards-route"
 
 const previousDb = process.env.COPILOT_API_SQLITE_DB_PATH
 let now = 100
@@ -196,6 +201,107 @@ describe("stored User-Agent", () => {
 })
 
 describe("persisted request timing", () => {
+  test.each(["completed", "error", "cancelled"] as const)(
+    "records a separate safeguard review with outcome %s",
+    async (outcome) => {
+      const deadline = new AbortController()
+      const timeout = spyOn(AbortSignal, "timeout").mockReturnValue(
+        deadline.signal,
+      )
+      const settings = spyOn(config, "getConfig").mockReturnValue({
+        claudeSafeguardsModel: "reviewer",
+      })
+      const tool = {
+        type: "tool_use",
+        id: "toolu_read",
+        name: "Read",
+        input: {},
+      }
+      const verdict = { id: tool.id, outcome: "not_flagged" }
+      const reviewer = spyOn(
+        safeguardsRouteDependencies,
+        "handleCompletionPayload",
+      ).mockImplementation(() => {
+        now = 300
+        usage(3, "reviewer")
+        now = 450
+        if (outcome === "cancelled") deadline.abort()
+        const response =
+          outcome === "error" ?
+            new Response(null, { status: 502 })
+          : Response.json({
+              content: [
+                { type: "text", text: JSON.stringify({ verdicts: [verdict] }) },
+              ],
+            })
+        return Promise.resolve(response)
+      })
+      try {
+        const server = app()
+        server.post("/v1/messages", (c) =>
+          handleMessagesWithSafeguards(c, () => {
+            now = 200
+            usage(50, "main")
+            return Promise.resolve(
+              c.json({ content: [tool], stop_reason: "tool_use" }),
+            )
+          }),
+        )
+        const response = await server.request("/v1/messages", {
+          method: "POST",
+          headers: {
+            "content-type": "application/json",
+            "anthropic-beta": "dangerous-tool-use-2026-09-03",
+            "user-agent": "claude-code-test",
+            "x-claude-code-session-id": "conversation",
+            "x-claude-code-agent-id": "agent",
+          },
+          body: JSON.stringify({
+            model: "main",
+            messages: [{ role: "user", content: "Read a file" }],
+            safeguards: [
+              {
+                type: "dangerous_tool_use",
+                classifier_context: {
+                  permission_mode: "auto",
+                  live_cwd: "/work",
+                  trusted_directories: ["/work"],
+                },
+              },
+            ],
+          }),
+        })
+        expect(await response.json()).toHaveProperty("safeguard_results")
+        expect(reviewer).toHaveBeenCalledTimes(1)
+        const { items } = await events()
+        expect(items).toHaveLength(2)
+        const main = items.find((event) => event.model === "main")
+        const review = items.find((event) => event.model === "reviewer")
+        expect(main).toMatchObject({
+          duration_ms: 350,
+          request_outcome: "completed",
+          session_id: "conversation:agent",
+          root_session_id: "conversation",
+          user_agent: "claude-code-test",
+        })
+        expect(review).toMatchObject({
+          duration_ms: 250,
+          first_token_ms: null,
+          request_outcome: outcome,
+          session_id: "conversation:agent:safeguards",
+          root_session_id: "conversation",
+          user_agent: "claude-code-test",
+        })
+        expect(review?.request_id).toBeString()
+        expect(review?.request_id).not.toBe(main?.request_id)
+      } finally {
+        reviewer.mockRestore()
+        settings.mockRestore()
+        timeout.mockRestore()
+      }
+    },
+  )
+
   test.each([
     { type: "response.completed", named: true },
     { type: "response.failed", named: true },

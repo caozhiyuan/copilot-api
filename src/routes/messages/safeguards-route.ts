@@ -4,29 +4,26 @@ import { events, type ServerSentEventMessage } from "fetch-event-stream"
 import { Context } from "hono"
 import { streamSSE, type SSEStreamingApi } from "hono/streaming"
 
-import { findEndpointModel } from "~/lib/catalog/models"
 import {
-  createFallbackModel,
   parseProviderModelAlias,
   type ProviderModelAlias,
 } from "~/lib/catalog/provider-model"
-import { getTokenCount } from "~/lib/catalog/tokenizer"
 import { HTTPError } from "~/lib/http/error"
 import {
   generateTraceId,
   requestContext,
   type RequestContext,
 } from "~/lib/http/request-context"
+import { startRequestTiming } from "~/lib/http/request-events"
 import { hasSafeguardsBeta } from "~/lib/http/messages-safeguards"
 import {
   forEachWithIdleKeepalive,
   writeRawSSEIfConnected,
   writeSSEIfConnected,
 } from "~/lib/http/sse"
+import { createHandlerLogger, debugJson } from "~/lib/logger"
 import type { AnthropicMessagesPayload } from "~/lib/types/anthropic"
-import { getModelMetadata } from "~/routes/models/model-metadata"
 import { handleProviderMessagesForProvider } from "~/routes/provider/messages/handler"
-import { getModels as getCodexModels } from "~/services/codex/get-models"
 
 import { handleCompletionPayload } from "./handler"
 import {
@@ -42,50 +39,11 @@ import {
 
 const MAX_STREAMED_INPUT_LENGTH = 64_000
 const REVIEW_MAX_OUTPUT_TOKENS = 4_096
+const logger = createHandlerLogger("messages-safeguards")
 
 export const safeguardsRouteDependencies = {
   handleCompletionPayload,
   keepaliveIntervalMs: 10_000,
-}
-
-async function checkReviewerBudget(
-  { provider, model }: ProviderModelAlias,
-  instructions: string,
-  input: string,
-) {
-  const selectedModel =
-    provider === GITHUB_COPILOT_PROVIDER ? findEndpointModel(model)
-    : provider === "codex" ?
-      getCodexModels().data.find((entry) => entry.id === model)
-    : undefined
-  const config = getConfig().providers?.[provider] ?? null
-  const metadata = getModelMetadata(provider, model, {}, config)
-  const limits = selectedModel?.capabilities.limits
-  const contextWindow = Math.min(
-    limits?.max_context_window_tokens ?? Infinity,
-    metadata.contextWindow ?? Infinity,
-  )
-  const budget = Math.min(
-    limits?.max_prompt_tokens ?? Infinity,
-    metadata.inputLimit ?? Infinity,
-    contextWindow - REVIEW_MAX_OUTPUT_TOKENS,
-  )
-  if (!Number.isFinite(budget)) return
-  // The local BPE estimate cannot exceed the UTF-8 byte count plus framing.
-  if (Buffer.byteLength(instructions) + Buffer.byteLength(input) + 32 <= budget)
-    return
-
-  const tokens = await getTokenCount(
-    {
-      model,
-      messages: [
-        { role: "system", content: instructions },
-        { role: "user", content: input },
-      ],
-    },
-    selectedModel ?? createFallbackModel(model),
-  )
-  if (tokens.input > budget) throw new SafeguardsInputTooLongError()
 }
 
 function reportsContextOverflow(code: unknown, message: unknown): boolean {
@@ -101,8 +59,10 @@ function reportsContextOverflow(code: unknown, message: unknown): boolean {
 }
 
 async function rejectReviewerResponse(response: Response): Promise<never> {
-  if (response.status === 400 || response.status === 422) {
+  const { status } = response
+  if (status === 400 || status === 422) {
     const body: unknown = await response.json().catch(() => undefined)
+    debugJson(logger, "safeguards.review.response", { status, body })
     if (
       isRecord(body)
       && isRecord(body.error)
@@ -110,8 +70,9 @@ async function rejectReviewerResponse(response: Response): Promise<never> {
     )
       throw new SafeguardsInputTooLongError()
   } else {
+    debugJson(logger, "safeguards.review.response", { status })
     await response.body?.cancel().catch(() => {})
-    if (response.status === 413) throw new SafeguardsInputTooLongError()
+    if (status === 413) throw new SafeguardsInputTooLongError()
   }
   throw new Error("Safeguards reviewer returned an error")
 }
@@ -121,8 +82,10 @@ function createReviewer(
   parent: RequestContext | undefined,
 ): SafeguardsReviewer {
   const { provider, model } = target
-  return async (instructions, input, signal) => {
-    await checkReviewerBudget(target, instructions, input)
+  const parentSession = parent?.sessionAffinity
+  const reviewSession =
+    parentSession ? `${parentSession}:safeguards` : undefined
+  return async (instructions, data, signal) => {
     signal.throwIfAborted()
     const context = new Context(
       new Request("http://localhost/v1/messages", { method: "POST", signal }),
@@ -133,67 +96,92 @@ function createReviewer(
       output_config: { effort: "low" },
       stream: false,
       system: instructions,
-      messages: [{ role: "user", content: input }],
+      messages: [
+        {
+          role: "user",
+          content: [{ type: "text", text: JSON.stringify(data) }],
+        },
+      ],
     }
-    // Use the caller's access and accounting with a separate upstream request context.
-    const response = await requestContext
-      .run(
+    const { timing, finish } = startRequestTiming()
+    const abort = () => finish("cancelled")
+    signal.addEventListener("abort", abort, { once: true })
+    try {
+      const body = await requestContext.run(
         {
           apiKey: parent?.apiKey,
           rateLimitLease: parent?.rateLimitLease,
           traceId: generateTraceId(),
           startTime: Date.now(),
-          userAgent: "copilot-api-safeguards",
+          userAgent: parent?.userAgent ?? "",
           safeguardsReview: true,
-          sessionAffinity: parent?.sessionAffinity,
+          sessionAffinity: reviewSession,
           rootSessionId: parent?.rootSessionId,
           parentSessionId: parent?.parentSessionId,
+          requestTiming: timing,
         },
-        () =>
-          provider === GITHUB_COPILOT_PROVIDER ?
-            safeguardsRouteDependencies.handleCompletionPayload(
-              context,
-              payload,
-              {
-                isClaudeAutoModel: true,
-                skipClaudeAutoModel: true,
-                skipModelMapping: true,
-                skipProviderAlias: true,
-                skipWebSearch: true,
-                requestId: crypto.randomUUID(),
-              },
+        async () => {
+          debugJson(logger, "safeguards.review.request", { provider, payload })
+          const response = await (
+            provider === GITHUB_COPILOT_PROVIDER ?
+              safeguardsRouteDependencies.handleCompletionPayload(
+                context,
+                payload,
+                {
+                  isClaudeAutoModel: true,
+                  skipClaudeAutoModel: true,
+                  skipModelMapping: true,
+                  skipProviderAlias: true,
+                  skipWebSearch: true,
+                  requestId: timing.id,
+                },
+              )
+            : handleProviderMessagesForProvider(context, {
+                payload,
+                provider,
+              })).catch((error: unknown) => {
+            if (error instanceof HTTPError) return error.response
+            if (
+              error instanceof Error
+              && reportsContextOverflow(
+                "code" in error ? error.code : undefined,
+                error.message,
+              )
             )
-          : handleProviderMessagesForProvider(context, { payload, provider }),
+              throw new SafeguardsInputTooLongError()
+            throw error
+          })
+          if (!response.ok) await rejectReviewerResponse(response)
+          const body: unknown = await response.json()
+          debugJson(logger, "safeguards.review.response", {
+            status: response.status,
+            body,
+          })
+          return body
+        },
       )
-      .catch((error: unknown) => {
-        if (error instanceof HTTPError) return error.response
-        if (
-          error instanceof Error
-          && reportsContextOverflow(
-            "code" in error ? error.code : undefined,
-            error.message,
-          )
+      const message = isRecord(body) ? body : undefined
+      if (message?.stop_reason === "model_context_window_exceeded")
+        throw new SafeguardsInputTooLongError()
+      finish("completed")
+      if (!Array.isArray(message?.content)) return ""
+      return (message.content as Array<unknown>)
+        .flatMap((block) =>
+          (
+            isRecord(block)
+            && block.type === "text"
+            && typeof block.text === "string"
+          ) ?
+            [block.text]
+          : [],
         )
-          throw new SafeguardsInputTooLongError()
-        throw error
-      })
-    if (!response.ok) await rejectReviewerResponse(response)
-    const body: unknown = await response.json()
-    if (!isRecord(body)) return ""
-    if (body.stop_reason === "model_context_window_exceeded")
-      throw new SafeguardsInputTooLongError()
-    if (!Array.isArray(body.content)) return ""
-    return (body.content as Array<unknown>)
-      .flatMap((block) =>
-        (
-          isRecord(block)
-          && block.type === "text"
-          && typeof block.text === "string"
-        ) ?
-          [block.text]
-        : [],
-      )
-      .join("")
+        .join("")
+    } catch (error) {
+      finish("error")
+      throw error
+    } finally {
+      signal.removeEventListener("abort", abort)
+    }
   }
 }
 
@@ -240,6 +228,7 @@ async function reviewJson(
     return [tool]
   })
   const safeguard_results = await evaluate(tools, signal)
+  debugJson(logger, "safeguards.messages.response", { safeguard_results })
   return replaceBody(response, JSON.stringify({ ...body, safeguard_results }))
 }
 
@@ -374,12 +363,11 @@ function reviewStream(
       await forEachWithIdleKeepalive(review(), {
         ...keepalive,
         onChunk: async (safeguard_results) => {
+          const output = { ...data, delta: { ...delta, safeguard_results } }
+          debugJson(logger, "safeguards.messages.stream", output)
           connected = await writeEvent(stream, {
             ...event,
-            data: JSON.stringify({
-              ...data,
-              delta: { ...delta, safeguard_results },
-            }),
+            data: JSON.stringify(output),
           })
           return connected
         },
@@ -444,8 +432,14 @@ export async function handleMessagesWithSafeguards(
   const beta = c.req.header("anthropic-beta")
   if (!hasSafeguardsBeta(beta)) return await handle()
 
+  const payload = await c.req.json<AnthropicMessagesPayload>()
+  if (payload?.safeguards !== undefined)
+    debugJson(logger, "safeguards.messages.request", {
+      anthropicBeta: beta,
+      safeguards: payload.safeguards,
+    })
   const context: SafeguardsContext | undefined = captureSafeguardsContext(
-    await c.req.json<AnthropicMessagesPayload>(),
+    payload,
     beta,
   )
   const parent = requestContext.getStore()
@@ -453,11 +447,12 @@ export async function handleMessagesWithSafeguards(
   if (!context || !response.ok || c.get("nativeMessagesSafeguards"))
     return response
 
-  const configuredModel = getConfig().claudeSafeguardsModel
+  const model = getConfig().claudeSafeguardsModel
+  const configuredModel = typeof model === "string" ? model.trim() : ""
   const target =
-    typeof configuredModel === "string" ?
-      parseProviderModelAlias(configuredModel)
-    : null
+    !configuredModel ? null
+    : configuredModel.includes("/") ? parseProviderModelAlias(configuredModel)
+    : { provider: GITHUB_COPILOT_PROVIDER, model: configuredModel }
   const reviewer = target ? createReviewer(target, parent) : undefined
   const evaluate: Evaluate = (tools, signal) =>
     evaluateSafeguards(context, tools, signal, reviewer)

@@ -216,8 +216,8 @@ export async function handleCompletionPayload(
     )
   }
 
-  anthropicPayload = withoutMessagesSafeguards(anthropicPayload)
   debugJson(logger, "Anthropic request payload:", anthropicPayload)
+  anthropicPayload = withoutMessagesSafeguards(anthropicPayload)
 
   const runtime = await resolveCopilotRequestRuntime()
   normalizeSystemMessages(anthropicPayload)

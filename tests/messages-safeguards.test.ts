@@ -10,6 +10,7 @@ import {
 } from "~/lib/http/messages-safeguards"
 import { requestContext } from "~/lib/http/request-context"
 import { traceIdMiddleware } from "~/lib/http/trace"
+import * as gatewayLogger from "~/lib/logger"
 import type { AnthropicMessagesPayload } from "~/lib/types/anthropic"
 import type { CompletionPayloadOptions } from "~/routes/messages/handler"
 import {
@@ -102,19 +103,21 @@ test("captures user authorization separately from compacted and tool-generated t
     content: [{ type: "compaction", content: "Older conversation summary." }],
   })
   const evidence = captureSafeguardsContext(request, "other-beta, " + beta)
-  expect(
-    evidence?.transcript.filter((line) => line.includes('"userText":')),
-  ).toEqual([
-    JSON.stringify({
+  expect(evidence?.transcript.filter((entry) => "userText" in entry)).toEqual([
+    {
       message: 0,
       userText: "You may change the shared configuration.",
-    }),
-    JSON.stringify({ message: 2, userText: "I withdraw that authorization." }),
+    },
+    { message: 2, userText: "I withdraw that authorization." },
   ])
   expect(evidence?.userHistoryComplete).toBe(false)
-  expect(evidence?.transcript.join("\n")).toContain("Write approved.")
-  expect(evidence?.transcript.join("\n")).toContain(
-    "Older conversation summary.",
+  expect(evidence?.transcript[1]).toHaveProperty(
+    "evidence",
+    expect.stringContaining("Older conversation summary."),
+  )
+  expect(evidence?.transcript[2]).toHaveProperty(
+    "evidence",
+    expect.stringContaining("Write approved."),
   )
   expect(evidence?.environment).toEqual(permissionEvidence)
   expect(captureSafeguardsContext(request, "other-beta")).toBeUndefined()
@@ -179,9 +182,9 @@ test("a standalone system reminder does not make the user history incomplete", a
       review,
     ),
   ).toEqual(status({ [tool.id]: allowed }))
-  expect(review.mock.calls[0]?.[1]).not.toContain(
-    '"userText":"<system-reminder>',
-  )
+  expect(
+    review.mock.calls[0]?.[1].transcript.filter((entry) => "userText" in entry),
+  ).toEqual([{ message: 0, userText: "Read main.ts" }])
 })
 
 test("keeps complete permission evidence and direct user text above the old budgets", async () => {
@@ -210,8 +213,9 @@ test("keeps complete permission evidence and direct user text above the old budg
     review,
   )
   expect(context.userHistoryComplete).toBe(true)
-  expect(review.mock.calls[0]?.[1]).toContain(userText)
-  expect(review.mock.calls[0]?.[1]).toContain(rule)
+  const [, data] = review.mock.calls[0]
+  expect(data.transcript[1]).toEqual({ message: 1, userText })
+  expect(data.environment).toMatchObject({ rules: { deny: [rule] } })
 })
 
 test.each([
@@ -307,17 +311,16 @@ test("appends new turns to the same review transcript prefix", async () => {
     signal,
     review,
   )
-  const [instructions, firstInput] = review.mock.calls[0]
-  const [nextInstructions, secondInput] = review.mock.calls[1]
-  const prefix = firstInput.slice(0, firstInput.lastIndexOf("\n") + 1)
-  expect(prefix).toContain('"truncated":true')
+  const [instructions, firstData] = review.mock.calls[0]
+  const [nextInstructions, secondData] = review.mock.calls[1]
+  expect(firstData.transcript[1]).toHaveProperty("truncated", true)
   expect(nextInstructions).toBe(instructions)
-  expect(secondInput.startsWith(prefix)).toBe(true)
-  expect(secondInput.slice(prefix.length)).toStartWith(
-    '{"message":2,"userText":"Now read README.md."}\n',
-  )
-  expect(secondInput).toContain('"live_cwd":"/work/subdir"')
-  expect(secondInput).toContain(otherTool.id)
+  expect(secondData.transcript).toEqual([
+    ...firstData.transcript,
+    { message: 2, userText: "Now read README.md." },
+  ])
+  expect(secondData.environment).toMatchObject({ live_cwd: "/work/subdir" })
+  expect(secondData.actions).toEqual([otherTool])
 })
 
 test("reviews complete tools in one batch and matches each result by ID", async () => {
@@ -338,8 +341,7 @@ test("reviews complete tools in one batch and matches each result by ID", async 
     }),
   )
   expect(review).toHaveBeenCalledTimes(1)
-  expect(review.mock.calls[0]?.[1]).toContain(otherTool.id)
-  expect(review.mock.calls[0]?.[1]).not.toContain(truncated.id)
+  expect(review.mock.calls[0]?.[1].actions).toEqual([otherTool, tool])
 })
 
 test("requires a unique valid verdict and a complete unique tool call", async () => {
@@ -371,7 +373,7 @@ test("requires a unique valid verdict and a complete unique tool call", async ()
     }),
   )
   expect(review).toHaveBeenCalledTimes(1)
-  expect(review.mock.calls[0]?.[1]).not.toContain(tool.id)
+  expect(review.mock.calls[0]?.[1].actions).toEqual([otherTool, third])
 })
 
 test("skips empty, over-budget and aborted reviews", async () => {
@@ -452,6 +454,22 @@ const reviewRequest = mock(
   ) => Promise.resolve(reviewResponse()),
 )
 
+function readReviewData(): Parameters<SafeguardsReviewer>[1] {
+  const messages = reviewRequest.mock.calls[0]?.[1].messages ?? []
+  const [message] = messages
+  if (
+    messages.length !== 1
+    || message?.role !== "user"
+    || !Array.isArray(message.content)
+    || message.content.length !== 1
+    || message.content[0]?.type !== "text"
+  )
+    throw new Error("Expected one reviewer data block")
+  return JSON.parse(
+    message.content[0].text,
+  ) as Parameters<SafeguardsReviewer>[1]
+}
+
 beforeEach(() => {
   configuredModel = "github-copilot/reviewer"
   reviewerContextWindow = undefined
@@ -500,37 +518,49 @@ function post(app: Hono, path: string, header = beta, request = payload()) {
   })
 }
 
-test.each(["/v1/messages", "/example/v1/messages"])(
-  "adds JSON verdicts on %s",
-  async (path) => {
-    const app = appWithResponse(
-      Response.json({
-        content: [tool, otherTool],
-        stop_reason: "tool_use",
-        safeguard_results: status({ [otherTool.id]: allowed }),
-      }),
-    )
-    const response = await post(app, path)
-    expect(await response.json()).toMatchObject({
+test.each([
+  ["/v1/messages", "github-copilot/reviewer"],
+  ["/v1/messages", "reviewer"],
+  ["/example/v1/messages", "github-copilot/reviewer"],
+  ["/example/v1/messages", "  reviewer  "],
+])("adds JSON verdicts on %s with %s", async (path, model) => {
+  configuredModel = model
+  const app = appWithResponse(
+    Response.json({
       content: [tool, otherTool],
-      safeguard_results: status({ [tool.id]: allowed, [otherTool.id]: denied }),
-    })
-    expect(reviewRequest).toHaveBeenCalledTimes(1)
-    expect(reviewRequest.mock.calls[0]?.[1]).toMatchObject({
-      model: "reviewer",
-      output_config: { effort: "low" },
-      stream: false,
-    })
-    expect(reviewRequest.mock.calls[0]?.[2]).toMatchObject({
-      skipClaudeAutoModel: true,
-      skipModelMapping: true,
-      skipProviderAlias: true,
-    })
-  },
-)
+      stop_reason: "tool_use",
+      safeguard_results: status({ [otherTool.id]: allowed }),
+    }),
+  )
+  const response = await post(app, path)
+  expect(await response.json()).toMatchObject({
+    content: [tool, otherTool],
+    safeguard_results: status({ [tool.id]: allowed, [otherTool.id]: denied }),
+  })
+  expect(reviewRequest).toHaveBeenCalledTimes(1)
+  expect(reviewRequest.mock.calls[0]?.[1]).toMatchObject({
+    model: "reviewer",
+    output_config: { effort: "low" },
+    stream: false,
+  })
+  expect(readReviewData()).toEqual({
+    transcript: [{ message: 0, userText: "Read main.ts" }],
+    environment: permissionEvidence,
+    actions: [tool, otherTool].map(({ id, name, input }) => ({
+      id,
+      name,
+      input,
+    })),
+  })
+  expect(reviewRequest.mock.calls[0]?.[2]).toMatchObject({
+    skipClaudeAutoModel: true,
+    skipModelMapping: true,
+    skipProviderAlias: true,
+  })
+})
 
-test.each([undefined, "", "reviewer", "github-copilot/"])(
-  "returns unsupported without an explicit provider/model (%s)",
+test.each([undefined, "", "  ", "/reviewer", "github-copilot/"])(
+  "returns unsupported for an empty or malformed reviewer (%s)",
   async (model) => {
     configuredModel = model
     const response = await post(
@@ -544,19 +574,63 @@ test.each([undefined, "", "reviewer", "github-copilot/"])(
   },
 )
 
-test("the review request retains caller access and uses a separate trace", async () => {
+test("logs the Messages safeguards and the separate reviewer exchange", async () => {
   let child: ReturnType<typeof requestContext.getStore>
   safeguardsRouteDependencies.handleCompletionPayload = (...args) => {
     child = requestContext.getStore()
     return reviewRequest(...args)
   }
-  const response = await post(
-    appWithResponse(Response.json({ content: [tool] })),
-    "/v1/messages",
+  const logs: Array<{ label: string; value: unknown; traceId?: string }> = []
+  const debug = spyOn(gatewayLogger, "debugJson").mockImplementation(
+    (_logger, label, value) => {
+      logs.push({ label, value, traceId: requestContext.getStore()?.traceId })
+    },
   )
-  expect(await response.json()).toHaveProperty("safeguard_results")
-  expect(child?.apiKey).toBe(apiKey)
-  expect(child?.traceId).not.toBe(response.headers.get("x-trace-id"))
+  try {
+    const request = payload()
+    const response = await post(
+      appWithResponse(Response.json({ content: [tool] })),
+      "/v1/messages",
+      beta,
+      request,
+    )
+    expect(await response.json()).toHaveProperty("safeguard_results")
+    expect(child?.apiKey).toBe(apiKey)
+    expect(child?.traceId).toBeString()
+    const traceId = logs[0]?.traceId
+    expect(traceId).toBeString()
+    expect(child?.traceId).not.toBe(traceId)
+    expect(logs).toEqual([
+      {
+        label: "safeguards.messages.request",
+        value: { anthropicBeta: beta, safeguards: request.safeguards },
+        traceId,
+      },
+      {
+        label: "safeguards.review.request",
+        value: {
+          provider: "github-copilot",
+          payload: reviewRequest.mock.calls[0][1],
+        },
+        traceId: child?.traceId,
+      },
+      {
+        label: "safeguards.review.response",
+        value: {
+          status: 200,
+          body: { content: [{ type: "text", text: verdicts }] },
+        },
+        traceId: child?.traceId,
+      },
+      {
+        label: "safeguards.messages.response",
+        value: { safeguard_results: status({ [tool.id]: allowed }) },
+        traceId,
+      },
+    ])
+  } finally {
+    debug.mockRestore()
+  }
 })
 
 test("keeps verified native verdicts and ignores ordinary requests", async () => {
@@ -605,7 +679,7 @@ test("gateway errors and failed reviewer requests do not approve tools", async (
   )
 })
 
-test("returns input_too_long before calling the reviewer when its budget is exceeded", async () => {
+test("lets the reviewer determine its context limit", async () => {
   reviewerContextWindow = 5_000
   const request = payload([
     { role: "user", content: "Earlier message. ".repeat(500) },
@@ -617,15 +691,6 @@ test("returns input_too_long before calling the reviewer when its budget is exce
     request,
   )
   expect(await response.json()).toHaveProperty(
-    "safeguard_results",
-    status({ [tool.id]: unavailable("input_too_long") }),
-  )
-  expect(reviewRequest).not.toHaveBeenCalled()
-  const short = await post(
-    appWithResponse(Response.json({ content: [tool] })),
-    "/v1/messages",
-  )
-  expect(await short.json()).toHaveProperty(
     "safeguard_results",
     status({ [tool.id]: allowed }),
   )
@@ -715,18 +780,30 @@ test("collects split tool input and inserts the batch verdict before message_sto
       event("message_stop"),
     ]),
   )
-  const response = await post(app, "/example/v1/messages")
-  const stream = await response.text()
-  const resultOffset = stream.indexOf('"safeguard_results"')
-  expect(resultOffset).toBeGreaterThan(stream.indexOf("content_block_stop"))
-  expect(resultOffset).toBeLessThan(stream.indexOf("event: message_stop"))
-  expect(stream).toContain(
-    JSON.stringify(status({ [tool.id]: allowed, [otherTool.id]: denied })),
-  )
-  expect(stream).toContain('"output_tokens":20')
-  expect(reviewRequest).toHaveBeenCalledTimes(1)
-  const input = reviewRequest.mock.calls[0]?.[1].messages[0].content
-  expect(input).toContain('"file_path":"src/main.ts"')
+  const debug = spyOn(gatewayLogger, "debugJson")
+  try {
+    const response = await post(app, "/example/v1/messages")
+    const stream = await response.text()
+    const resultOffset = stream.indexOf('"safeguard_results"')
+    const results = status({ [tool.id]: allowed, [otherTool.id]: denied })
+    expect(resultOffset).toBeGreaterThan(stream.indexOf("content_block_stop"))
+    expect(resultOffset).toBeLessThan(stream.indexOf("event: message_stop"))
+    expect(stream).toContain(JSON.stringify(results))
+    expect(stream).toContain('"output_tokens":20')
+    expect(reviewRequest).toHaveBeenCalledTimes(1)
+    expect(readReviewData().actions[0]?.input).toEqual(tool.input)
+    expect(debug).toHaveBeenCalledWith(
+      expect.anything(),
+      "safeguards.messages.stream",
+      {
+        type: "message_delta",
+        delta: { stop_reason: "tool_use", safeguard_results: results },
+        usage: { output_tokens: 20 },
+      },
+    )
+  } finally {
+    debug.mockRestore()
+  }
 })
 
 test("keeps the SSE connection alive while the reviewer is pending", async () => {
@@ -801,9 +878,9 @@ test.each(truncationStopReasons)(
         [tool.id]: allowed,
       }),
     })
-    expect(reviewRequest.mock.calls[0]?.[1].messages[0].content).not.toContain(
-      otherTool.id,
-    )
+    expect(readReviewData().actions.map((action) => action.id)).toEqual([
+      tool.id,
+    ])
   },
 )
 
@@ -829,8 +906,8 @@ test.each(truncationStopReasons)(
         }),
       ),
     )
-    expect(reviewRequest.mock.calls[0]?.[1].messages[0].content).not.toContain(
-      otherTool.id,
-    )
+    expect(readReviewData().actions.map((action) => action.id)).toEqual([
+      tool.id,
+    ])
   },
 )

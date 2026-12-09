@@ -17,6 +17,7 @@ import {
 } from "@copilot-api/runtime/http/compact"
 import { createFallbackModel } from "~/lib/catalog/provider-model"
 import { traceIdMiddleware } from "~/lib/http/trace"
+import * as gatewayLogger from "~/lib/logger"
 
 const actualStateModule = await import("@copilot-api/runtime/state")
 const actualConfigModule = await import("@copilot-api/runtime/config")
@@ -165,6 +166,37 @@ afterEach(() => {
 })
 
 describe("messages handler orchestration", () => {
+  test("logs safeguards before removing them from the Copilot request", async () => {
+    selectedModel = {
+      id: "upstream-model",
+      supported_endpoints: ["/v1/messages"],
+    }
+    const safeguards = [{ type: "dangerous_tool_use" }]
+    const debug = spyOn(gatewayLogger, "debugJson")
+    try {
+      const response = await createApp().request("/", {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          "anthropic-beta": "dangerous-tool-use-2026-09-03",
+        },
+        body: JSON.stringify(createPayload({ safeguards })),
+      })
+      expect(response.status).toBe(200)
+      expect(debug).toHaveBeenCalledWith(
+        expect.anything(),
+        "Anthropic request payload:",
+        expect.objectContaining({ safeguards }),
+      )
+      expect(handleWithMessagesApi).toHaveBeenCalledTimes(1)
+      expect(handleWithMessagesApi.mock.calls[0][1]).not.toHaveProperty(
+        "safeguards",
+      )
+    } finally {
+      debug.mockRestore()
+    }
+  })
+
   test.each<{
     name: string
     userAgent?: string
