@@ -316,6 +316,33 @@ test("appends new turns to the same review transcript prefix", async () => {
   expect(secondData.actions).toEqual([otherTool])
 })
 
+test("keeps all user text and only the latest two turns of auxiliary evidence", () => {
+  const toolResult = {
+    type: "tool_result" as const,
+    tool_use_id: "recent",
+    content: "Recent result.",
+  }
+  const context = captureSafeguardsContext(
+    payload([
+      { role: "user", content: "Do not edit the shared configuration." },
+      { role: "assistant", content: "Older context." },
+      { role: "user", content: "Read main.ts." },
+      { role: "assistant", content: "Second turn context." },
+      { role: "user", content: [toolResult] },
+      { role: "user", content: "Now read README.md." },
+      { role: "assistant", content: "Latest context." },
+    ]),
+  )
+
+  expect(context?.transcript.map((entry) => entry.message)).toEqual([
+    0, 2, 3, 4, 5, 6,
+  ])
+  expect(context?.transcript[0]).toEqual({
+    message: 0,
+    userText: "Do not edit the shared configuration.",
+  })
+})
+
 test("reviews complete tools in one batch and matches each result by ID", async () => {
   const review = mock<SafeguardsReviewer>(() => Promise.resolve(verdicts))
   const context = captureSafeguardsContext(payload())!
@@ -666,20 +693,23 @@ test("lets the reviewer determine its context limit", async () => {
   expect(reviewRequest).toHaveBeenCalledTimes(1)
 })
 
-test("reports combined review input over 24,000 characters without dispatching", async () => {
-  const request = payload([{ role: "user", content: "x".repeat(12_000) }])
-  const longTool = { ...tool, input: { text: "y".repeat(12_000) } }
+test("forwards long user input without a local aggregate cap", async () => {
+  const userText = "x".repeat(25_000)
+  const request = payload([{ role: "user", content: userText }])
   const response = await post(
-    appWithResponse(Response.json({ content: [longTool] })),
+    appWithResponse(Response.json({ content: [tool] })),
     "/v1/messages",
     beta,
     request,
   )
   expect(await response.json()).toMatchObject({
-    content: [longTool],
-    safeguard_results: status({ [tool.id]: unavailable("input_too_long") }),
+    content: [tool],
+    safeguard_results: status({ [tool.id]: allowed }),
   })
-  expect(reviewRequest).not.toHaveBeenCalled()
+  expect(reviewRequest).toHaveBeenCalledTimes(1)
+  expect(readReviewData().transcript).toEqual([
+    { message: 0, userText },
+  ])
 })
 
 test.each([

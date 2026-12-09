@@ -38,7 +38,6 @@ import {
 } from "./safeguards"
 
 const MAX_STREAMED_INPUT_LENGTH = 64_000
-const MAX_REVIEW_INPUT_CHARS = 24_000
 const REVIEW_MAX_OUTPUT_TOKENS = 4_096
 const logger = createHandlerLogger("messages-safeguards")
 
@@ -95,8 +94,6 @@ function createReviewer(
   return async (instructions, data, signal) => {
     signal.throwIfAborted()
     const text = JSON.stringify(data)
-    if (text.length > MAX_REVIEW_INPUT_CHARS)
-      throw new SafeguardsInputTooLongError()
     const context = new Context(
       new Request("http://localhost/v1/messages", { method: "POST", signal }),
     )
