@@ -518,6 +518,7 @@ test.each(["/v1/messages", "/example/v1/messages"])(
     expect(reviewRequest).toHaveBeenCalledTimes(1)
     expect(reviewRequest.mock.calls[0]?.[1]).toMatchObject({
       model: "reviewer",
+      output_config: { effort: "low" },
       stream: false,
     })
     expect(reviewRequest.mock.calls[0]?.[2]).toMatchObject({

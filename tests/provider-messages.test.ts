@@ -392,6 +392,7 @@ describe("provider Messages Anthropic forwarding", () => {
         expect(main?.body).not.toContain("safeguards")
         expect(new Headers(main?.headers).get("anthropic-beta")).toBe(extraBeta)
         expect(review?.body).toContain('"model":"org/reviewer"')
+        expect(review?.body).toContain('"output_config":{"effort":"low"}')
         expect(new Headers(review?.headers).get("anthropic-beta")).toBeNull()
       } finally {
         resolver.mockRestore()

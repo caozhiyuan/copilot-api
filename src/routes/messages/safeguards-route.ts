@@ -130,6 +130,7 @@ function createReviewer(
     const payload: AnthropicMessagesPayload = {
       model,
       max_tokens: REVIEW_MAX_OUTPUT_TOKENS,
+      output_config: { effort: "low" },
       stream: false,
       system: instructions,
       messages: [{ role: "user", content: input }],
