@@ -246,6 +246,7 @@ function reviewStream(
   response: Response,
   evaluate: Evaluate,
 ): Response {
+  const generated = response.body === c.get("generatedMessagesBody")
   const output = streamSSE(c, async (stream) => {
     const disconnect = new AbortController()
     stream.onAbort(() => disconnect.abort())
@@ -263,6 +264,10 @@ function reviewStream(
         signal,
       )) {
         if (text === undefined) continue
+        if (generated && blocks.size === 0 && event === "content_block_delta") {
+          yield { event, type: event, data: text }
+          continue
+        }
         const data = parseJsonObject(text)
         const type = typeof data?.type === "string" ? data.type : event
         const delta = isRecord(data?.delta) ? data.delta : undefined

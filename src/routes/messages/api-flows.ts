@@ -9,7 +9,10 @@ import type { Model } from "@copilot-api/core/types/models"
 
 import { getRawProviderConfig } from "@copilot-api/runtime/config"
 import { HTTPError } from "~/lib/http/error"
-import { withoutMessagesSafeguards } from "~/lib/http/messages-safeguards"
+import {
+  streamGeneratedMessages,
+  withoutMessagesSafeguards,
+} from "~/lib/http/messages-safeguards"
 import {
   recordAnthropicFirstToken,
   recordChatCompletionFirstToken,
@@ -228,7 +231,7 @@ export const handleWithChatCompletions = async (
       "Omitting trailing finish-chunk thinking signature for Claude print-mode stream",
     )
   }
-  return streamSSE(c, async (stream) => {
+  return streamGeneratedMessages(c, async (stream) => {
     let usage: UsageTokens = {}
     const streamState: AnthropicStreamState = {
       messageStartSent: false,
@@ -370,7 +373,7 @@ export const handleWithResponsesApi = async (
         }),
       )
     }
-    return streamSSE(c, async (stream) => {
+    return streamGeneratedMessages(c, async (stream) => {
       const streamState = createResponsesStreamState({
         toolSearchName: resolveResponsesToolSearchName({
           model: anthropicPayload.model,

@@ -1,3 +1,6 @@
+import type { Context } from "hono"
+import { streamSSE, type SSEStreamingApi } from "hono/streaming"
+
 import type {
   AnthropicMessagesPayload,
   AnthropicSafeguard,
@@ -8,8 +11,19 @@ const SAFEGUARDS_BETA = "dangerous-tool-use-2026-09-03"
 
 declare module "hono" {
   interface ContextVariableMap {
+    generatedMessagesBody: Response["body"]
     nativeMessagesSafeguards: boolean
   }
+}
+
+// Generated Messages streams use the same type in the event name and JSON data.
+export function streamGeneratedMessages(
+  c: Context,
+  encode: (stream: SSEStreamingApi) => Promise<void>,
+): Response {
+  const response = streamSSE(c, encode)
+  c.set("generatedMessagesBody", response.body)
+  return response
 }
 
 export function hasSafeguardsBeta(header: string | undefined): boolean {

@@ -1,10 +1,14 @@
 import { afterEach, beforeEach, expect, mock, spyOn, test } from "bun:test"
 import * as config from "@copilot-api/runtime/config"
 import { compactAutoContinueClaudeCodePromptStart } from "@copilot-api/runtime/http/compact"
-import { Hono } from "hono"
+import { Hono, type Context } from "hono"
+import { streamSSE } from "hono/streaming"
 
 import { HTTPError } from "~/lib/http/error"
-import { withoutMessagesSafeguards } from "~/lib/http/messages-safeguards"
+import {
+  streamGeneratedMessages,
+  withoutMessagesSafeguards,
+} from "~/lib/http/messages-safeguards"
 import { requestContext } from "~/lib/http/request-context"
 import { traceIdMiddleware } from "~/lib/http/trace"
 import * as gatewayLogger from "~/lib/logger"
@@ -477,7 +481,10 @@ afterEach(() => {
   safeguardsRouteDependencies.keepaliveIntervalMs = originalKeepaliveInterval
 })
 
-function appWithResponse(response: Response, native = false) {
+function appWithResponse(
+  response: Response | ((c: Context) => Response),
+  native = false,
+) {
   const app = new Hono()
   app.use(traceIdMiddleware)
   app.use(async (_c, next) => {
@@ -488,7 +495,9 @@ function appWithResponse(response: Response, native = false) {
   app.on("POST", ["/v1/messages", "/:provider/v1/messages"], (c) =>
     handleMessagesWithSafeguards(c, () => {
       c.set("nativeMessagesSafeguards", native)
-      return Promise.resolve(response)
+      return Promise.resolve(
+        typeof response === "function" ? response(c) : response,
+      )
     }),
   )
   return app
@@ -762,6 +771,78 @@ function sse(events: Array<string>) {
     headers: { "content-type": "text/event-stream" },
   })
 }
+
+test.each(["generated", "upstream"])(
+  "reviews a Write after early text deltas on a %s stream",
+  async (source) => {
+    const createStream =
+      source === "generated" ? streamGeneratedMessages : streamSSE
+    const textCount = 256
+    const delta = {
+      type: "content_block_delta",
+      index: 0,
+      delta: { type: "text_delta", text: "streamed text" },
+    }
+    const text = JSON.stringify(delta)
+    const unnamed = JSON.stringify({
+      ...delta,
+      delta: { type: "text_delta", text: "unnamed text" },
+    })
+    const write = {
+      id: otherTool.id,
+      name: "Write",
+      input: { file_path: "src/main.ts", content: "export {}" },
+    }
+    const app = appWithResponse((c) => {
+      const response = createStream(c, async (stream) => {
+        await stream.write(
+          event("content_block_start", {
+            index: 0,
+            content_block: { type: "text", text: "" },
+          }),
+        )
+        for (let index = 0; index < textCount; index += 1) {
+          await stream.writeSSE({ event: delta.type, data: text })
+        }
+        await stream.writeSSE({ data: unnamed })
+        await stream.write(
+          [
+            event("content_block_stop", { index: 0 }),
+            event("content_block_start", {
+              index: 1,
+              content_block: { type: "tool_use", ...write, input: {} },
+            }),
+            event("content_block_delta", {
+              index: 1,
+              delta: {
+                type: "input_json_delta",
+                partial_json: JSON.stringify(write.input),
+              },
+            }),
+            event("content_block_stop", { index: 1 }),
+            event("message_delta", { delta: { stop_reason: "tool_use" } }),
+            event("message_stop"),
+          ].join(""),
+        )
+      })
+      return new Response(response.body, { headers: response.headers })
+    })
+    const parse = spyOn(JSON, "parse")
+    try {
+      const response = await post(app, "/v1/messages")
+      const output = await response.text()
+      expect(output.split(text)).toHaveLength(textCount + 1)
+      expect(parse.mock.calls.filter(([value]) => value === text)).toHaveLength(
+        source === "generated" ? 0 : textCount,
+      )
+      expect(parse.mock.calls.some(([value]) => value === unnamed)).toBe(true)
+      expect(readReviewData().actions).toEqual([write])
+      expect(output).toContain(JSON.stringify(status({ [write.id]: denied })))
+    } finally {
+      parse.mockRestore()
+    }
+  },
+)
 
 test("reviews only the Write in a Claude Code Read and Write stream", async () => {
   const write = {

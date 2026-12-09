@@ -1,7 +1,6 @@
 import type { Context } from "hono"
 
 import { events } from "fetch-event-stream"
-import { streamSSE } from "hono/streaming"
 
 import type {
   AnthropicMessagesPayload,
@@ -25,6 +24,7 @@ import {
 } from "~/lib/providers/dashscope"
 import { HTTPError } from "~/lib/http/error"
 import { recordChatCompletionFirstToken } from "~/lib/http/first-token"
+import { streamGeneratedMessages } from "~/lib/http/messages-safeguards"
 import { debugJson, debugLazy } from "~/lib/logger"
 import { getProviderModelPdfSupport } from "~/lib/catalog/model-pdf-support"
 import { writeSSEIfConnected } from "~/lib/http/sse"
@@ -364,7 +364,7 @@ export const streamOpenAICompatibleProviderMessages = ({
     usageEndpoint,
     { baseUrl, modelsDevProviderId },
   )
-  return streamSSE(c, async (stream) => {
+  return streamGeneratedMessages(c, async (stream) => {
     let usage: UsageTokens = {}
     const streamState: AnthropicStreamState = {
       messageStartSent: false,
