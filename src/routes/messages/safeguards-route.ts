@@ -214,6 +214,10 @@ function replaceBody(
   })
 }
 
+function isTruncationStopReason(reason: unknown): boolean {
+  return reason === "max_tokens" || reason === "model_context_window_exceeded"
+}
+
 async function reviewJson(
   response: Response,
   signal: AbortSignal,
@@ -226,11 +230,12 @@ async function reviewJson(
   if (!isRecord(body) || !Array.isArray(body.content)) return response
   void response.body?.cancel().catch(() => {})
   const content = body.content as Array<unknown>
+  const cutOffIndex =
+    isTruncationStopReason(body.stop_reason) ? content.length - 1 : undefined
   const tools = content.flatMap((block, index) => {
     const tool = readSafeguardsToolUse(block)
     if (!tool) return []
-    if (body.stop_reason === "max_tokens" && index === content.length - 1)
-      tool.input = null
+    if (index === cutOffIndex) tool.input = null
     return [tool]
   })
   const safeguard_results = await evaluate(tools, signal)
@@ -360,7 +365,7 @@ function reviewStream(
       if (!complete) return await writeEvent(stream, event)
 
       const cutOff =
-        delta.stop_reason === "max_tokens" ? latestBlockIndex : undefined
+        isTruncationStopReason(delta.stop_reason) ? latestBlockIndex : undefined
       async function* review() {
         yield await evaluate(streamedTools(blocks, cutOff), signal)
       }

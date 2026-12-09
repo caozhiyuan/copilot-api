@@ -782,27 +782,54 @@ test("incomplete streams do not issue approval and discard unsolicited verdicts"
   expect(reviewRequest).not.toHaveBeenCalled()
 })
 
-test("a token-limited final tool block is unavailable while earlier tools are reviewed", async () => {
-  const app = appWithResponse(
-    sse([
-      event("content_block_start", { content_block: tool, index: 0 }),
-      event("content_block_stop", { index: 0 }),
-      event("content_block_start", { content_block: otherTool, index: 1 }),
-      event("content_block_stop", { index: 1 }),
-      event("message_delta", { delta: { stop_reason: "max_tokens" } }),
-      event("message_stop"),
-    ]),
-  )
-  const response = await post(app, "/v1/messages")
-  expect(await response.text()).toContain(
-    JSON.stringify(
-      status({
+const truncationStopReasons = ["max_tokens", "model_context_window_exceeded"]
+
+test.each(truncationStopReasons)(
+  "JSON %s marks the final tool unavailable and reviews earlier tools",
+  async (stop_reason) => {
+    const response = await post(
+      appWithResponse(
+        Response.json({ content: [tool, otherTool], stop_reason }),
+      ),
+      "/v1/messages",
+    )
+    expect(await response.json()).toMatchObject({
+      stop_reason,
+      safeguard_results: status({
         [otherTool.id]: unavailable("truncated"),
         [tool.id]: allowed,
       }),
-    ),
-  )
-  expect(reviewRequest.mock.calls[0]?.[1].messages[0].content).not.toContain(
-    otherTool.id,
-  )
-})
+    })
+    expect(reviewRequest.mock.calls[0]?.[1].messages[0].content).not.toContain(
+      otherTool.id,
+    )
+  },
+)
+
+test.each(truncationStopReasons)(
+  "SSE %s marks the final tool unavailable and reviews earlier tools",
+  async (stop_reason) => {
+    const app = appWithResponse(
+      sse([
+        event("content_block_start", { content_block: tool, index: 0 }),
+        event("content_block_stop", { index: 0 }),
+        event("content_block_start", { content_block: otherTool, index: 1 }),
+        event("content_block_stop", { index: 1 }),
+        event("message_delta", { delta: { stop_reason } }),
+        event("message_stop"),
+      ]),
+    )
+    const response = await post(app, "/v1/messages")
+    expect(await response.text()).toContain(
+      JSON.stringify(
+        status({
+          [otherTool.id]: unavailable("truncated"),
+          [tool.id]: allowed,
+        }),
+      ),
+    )
+    expect(reviewRequest.mock.calls[0]?.[1].messages[0].content).not.toContain(
+      otherTool.id,
+    )
+  },
+)
