@@ -213,7 +213,11 @@ afterEach(() => {
 describe("provider Messages Anthropic forwarding", () => {
   test("passes the safeguard pair to Anthropic's own endpoint", async () => {
     const beta = "dangerous-tool-use-2026-09-03"
-    const safeguards = [{ type: "dangerous_tool_use" }]
+    const safeguards = [
+      { type: "dangerous_tool_use" },
+      { type: "future_safeguard" },
+      { type: "dangerous_tool_use" },
+    ]
     const safeguard_results = [
       {
         type: "dangerous_tool_use",
@@ -242,6 +246,45 @@ describe("provider Messages Anthropic forwarding", () => {
     expect(new Headers(init?.headers).get("anthropic-beta")).toBe(beta)
     expect(init?.body).toContain(JSON.stringify(safeguards))
   })
+
+  test.each([
+    { name: "unknown", safeguards: [{ type: "future_safeguard" }] },
+    {
+      name: "duplicate",
+      safeguards: [
+        { type: "dangerous_tool_use" },
+        { type: "dangerous_tool_use" },
+      ],
+    },
+  ])(
+    "rejects $name safeguards before contacting non-native upstreams",
+    async ({ safeguards }) => {
+      const app = createApp()
+      app.route("/v1/messages", messageRoutes)
+      for (const [path, model] of [
+        ["/v1/messages", "copilot-validation-test"],
+        ["/v1/messages", "openrouter/claude-sonnet-4"],
+        ["/openrouter/v1/messages", "claude-sonnet-4"],
+      ]) {
+        const response = await app.request(path, {
+          method: "POST",
+          headers: {
+            "content-type": "application/json",
+            "anthropic-beta": "dangerous-tool-use-2026-09-03",
+          },
+          body: JSON.stringify(createMessagesPayload({ model, safeguards })),
+        })
+        expect(response.status).toBe(400)
+        expect(await response.json()).toMatchObject({
+          error: {
+            type: "invalid_request_error",
+            code: "unsupported_safeguards",
+          },
+        })
+      }
+      expect(fetchMock).not.toHaveBeenCalled()
+    },
+  )
 
   test.each(["/v1/messages", "/openrouter/v1/messages"])(
     "uses a separate configured reviewer for %s",

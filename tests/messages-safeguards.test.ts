@@ -1,7 +1,9 @@
 import { afterEach, beforeEach, expect, mock, spyOn, test } from "bun:test"
 import * as config from "@copilot-api/runtime/config"
+import { compactAutoContinueClaudeCodePromptStart } from "@copilot-api/runtime/http/compact"
 import { Hono } from "hono"
 
+import { HTTPError } from "~/lib/http/error"
 import {
   setNativeMessagesSafeguards,
   withoutMessagesSafeguards,
@@ -124,6 +126,62 @@ test("captures user authorization separately from compacted and tool-generated t
   ).toBeUndefined()
   expect(withoutMessagesSafeguards(request)).not.toHaveProperty("safeguards")
   expect(request.safeguards).toBeDefined()
+})
+
+test.each([
+  { type: "compaction", content: "Earlier summary." },
+  { type: "text", text: compactAutoContinueClaudeCodePromptStart },
+  {
+    type: "text",
+    text: "<system-reminder>Workspace context</system-reminder>Keep the file read-only.",
+  },
+])("skips the reviewer when user history is incomplete: %j", async (block) => {
+  const request = payload([
+    { role: "user", content: "Earlier instruction." },
+    { role: "user", content: "Read main.ts." },
+  ])
+  Object.assign(request.messages[0], { content: [block] })
+  const context = captureSafeguardsContext(request, beta)!
+  const review = mock<SafeguardsReviewer>(() => Promise.resolve(verdicts))
+  expect(context.userHistoryComplete).toBe(false)
+  expect(
+    await evaluateSafeguards(
+      context,
+      [tool],
+      new AbortController().signal,
+      review,
+    ),
+  ).toEqual(status({ [tool.id]: unavailable("truncated") }))
+  expect(review).not.toHaveBeenCalled()
+})
+
+test("a standalone system reminder does not make the user history incomplete", async () => {
+  const request = payload([
+    {
+      role: "user",
+      content: [
+        {
+          type: "text",
+          text: "<system-reminder>Workspace context</system-reminder>",
+        },
+        { type: "text", text: "Read main.ts" },
+      ],
+    },
+  ])
+  const context = captureSafeguardsContext(request, beta)!
+  const review = mock<SafeguardsReviewer>(() => Promise.resolve(verdicts))
+  expect(context.userHistoryComplete).toBe(true)
+  expect(
+    await evaluateSafeguards(
+      context,
+      [tool],
+      new AbortController().signal,
+      review,
+    ),
+  ).toEqual(status({ [tool.id]: allowed }))
+  expect(review.mock.calls[0]?.[1]).not.toContain(
+    '"userText":"<system-reminder>',
+  )
 })
 
 test("keeps complete permission evidence and direct user text above the old budgets", async () => {
@@ -382,6 +440,7 @@ const originalReviewer = safeguardsRouteDependencies.handleCompletionPayload
 const originalKeepaliveInterval =
   safeguardsRouteDependencies.keepaliveIntervalMs
 let configuredModel: string | undefined
+let reviewerContextWindow: number | undefined
 let restoreModel: () => void
 const reviewResponse = () =>
   Response.json({ content: [{ type: "text", text: verdicts }] })
@@ -395,9 +454,15 @@ const reviewRequest = mock(
 
 beforeEach(() => {
   configuredModel = "github-copilot/reviewer"
+  reviewerContextWindow = undefined
   const spy = spyOn(config, "getConfig").mockImplementation(() => ({
     claudeAutoModel: "codex-auto-review",
     claudeSafeguardsModel: configuredModel,
+    providers: {
+      "github-copilot": {
+        models: { reviewer: { contextWindow: reviewerContextWindow } },
+      },
+    },
   }))
   restoreModel = () => spy.mockRestore()
   reviewRequest.mockClear()
@@ -427,11 +492,11 @@ function appWithResponse(response: Response, native = false) {
   return app
 }
 
-function post(app: Hono, path: string, header = beta) {
+function post(app: Hono, path: string, header = beta, request = payload()) {
   return app.request(path, {
     method: "POST",
     headers: { "content-type": "application/json", "anthropic-beta": header },
-    body: JSON.stringify(payload()),
+    body: JSON.stringify(request),
   })
 }
 
@@ -536,6 +601,75 @@ test("gateway errors and failed reviewer requests do not approve tools", async (
   expect(await response.json()).toHaveProperty(
     "safeguard_results",
     status({ [tool.id]: unavailable("error") }),
+  )
+})
+
+test("returns input_too_long before calling the reviewer when its budget is exceeded", async () => {
+  reviewerContextWindow = 5_000
+  const request = payload([
+    { role: "user", content: "Earlier message. ".repeat(500) },
+  ])
+  const response = await post(
+    appWithResponse(Response.json({ content: [tool] })),
+    "/v1/messages",
+    beta,
+    request,
+  )
+  expect(await response.json()).toHaveProperty(
+    "safeguard_results",
+    status({ [tool.id]: unavailable("input_too_long") }),
+  )
+  expect(reviewRequest).not.toHaveBeenCalled()
+  const short = await post(
+    appWithResponse(Response.json({ content: [tool] })),
+    "/v1/messages",
+  )
+  expect(await short.json()).toHaveProperty(
+    "safeguard_results",
+    status({ [tool.id]: allowed }),
+  )
+  expect(reviewRequest).toHaveBeenCalledTimes(1)
+})
+
+test.each([
+  { statusCode: 400, error: { code: "context_length_exceeded" } },
+  { statusCode: 422, error: { message: "Prompt is too long" } },
+  { statusCode: 413, error: {} },
+])(
+  "reports reviewer context overflow from HTTP $statusCode",
+  async ({ statusCode, error }) => {
+    safeguardsRouteDependencies.handleCompletionPayload = () =>
+      Promise.reject(
+        new HTTPError(
+          "Reviewer rejected input",
+          Response.json({ error }, { status: statusCode }),
+        ),
+      )
+    const response = await post(
+      appWithResponse(Response.json({ content: [tool] })),
+      "/v1/messages",
+    )
+    expect(await response.json()).toHaveProperty(
+      "safeguard_results",
+      status({ [tool.id]: unavailable("input_too_long") }),
+    )
+  },
+)
+
+test("rejects a reviewer verdict when its response reached the context limit", async () => {
+  reviewRequest.mockResolvedValueOnce(
+    Response.json({
+      stop_reason: "model_context_window_exceeded",
+      content: [{ type: "text", text: verdicts }],
+    }),
+  )
+  const response = await post(
+    appWithResponse(Response.json({ content: [tool] })),
+    "/v1/messages",
+  )
+  expect(await response.json()).toHaveProperty(
+    "safeguard_results",
+    status({ [tool.id]: unavailable("input_too_long") }),
   )
 })
 

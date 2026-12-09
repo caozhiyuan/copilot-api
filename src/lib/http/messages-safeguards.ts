@@ -1,5 +1,6 @@
 import type { Context } from "hono"
 
+import { HTTPError } from "~/lib/http/error"
 import type { AnthropicMessagesPayload } from "~/lib/types/anthropic"
 
 export const DANGEROUS_TOOL_USE = "dangerous_tool_use"
@@ -42,9 +43,41 @@ export function withoutMessagesSafeguards(
   payload: AnthropicMessagesPayload,
 ): AnthropicMessagesPayload {
   if (!("safeguards" in payload)) return payload
-  const upstream = { ...payload }
-  delete upstream.safeguards
+  const { safeguards, ...upstream } = payload
+  if (
+    !Array.isArray(safeguards)
+    || safeguards.length > 1
+    || !safeguards.every(isDangerousToolUseSafeguard)
+  ) {
+    const message =
+      "This route supports at most one dangerous_tool_use safeguard"
+    throw new HTTPError(
+      message,
+      Response.json(
+        {
+          error: {
+            message,
+            type: "invalid_request_error",
+            code: "unsupported_safeguards",
+          },
+        },
+        { status: 400 },
+      ),
+      { local: true },
+    )
+  }
   return upstream
+}
+
+export function isDangerousToolUseSafeguard(
+  value: unknown,
+): value is Record<string, unknown> {
+  return (
+    typeof value === "object"
+    && value !== null
+    && "type" in value
+    && value.type === DANGEROUS_TOOL_USE
+  )
 }
 
 export function supportsNativeMessagesSafeguards(endpoint: string): boolean {

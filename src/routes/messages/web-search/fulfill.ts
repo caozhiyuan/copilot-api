@@ -12,6 +12,7 @@ import {
   isResponsesApiWebSearchEnabled,
 } from "@copilot-api/runtime/config"
 import { findEndpointModel } from "~/lib/catalog/models"
+import { withoutMessagesSafeguards } from "~/lib/http/messages-safeguards"
 import { writeSSEIfConnected } from "~/lib/http/sse"
 import {
   parseProviderModelAlias,
@@ -345,12 +346,13 @@ export const tryHandleWebSearch = async (
   }
 
   if (route.kind === "responses") {
+    const upstreamPayload = withoutMessagesSafeguards(payload)
     let sessionId = getRootSessionId()
     const requestId = generateRequestIdFromPayload(payload, sessionId)
     if (!sessionId) {
       sessionId = getUUID(requestId)
     }
-    return await handleWebSearchViaResponses(c, payload, {
+    return await handleWebSearchViaResponses(c, upstreamPayload, {
       subagentMarker: null,
       webSearchModel: route.model,
       requestId,

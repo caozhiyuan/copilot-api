@@ -399,6 +399,29 @@ afterEach(() => {
 })
 
 describe("provider messages web_search", () => {
+  test("rejects unknown safeguards before top-level web search dispatch", async () => {
+    messageApiWebSearchModel = "gpt-search"
+    const response = await createApp().request("/v1/messages", {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        "anthropic-beta": "dangerous-tool-use-2026-09-03",
+      },
+      body: JSON.stringify({
+        max_tokens: 128,
+        messages: [{ role: "user", content: "What is the Node.js LTS?" }],
+        model: "claude-sonnet-4.5",
+        tools: [webSearchTool],
+        safeguards: [{ type: "future_safeguard" }],
+      }),
+    })
+    expect(response.status).toBe(400)
+    expect(await response.json()).toMatchObject({
+      error: { code: "unsupported_safeguards" },
+    })
+    expect(fetchMock).not.toHaveBeenCalled()
+  })
+
   test("adds context management when provider Messages uses Responses API", async () => {
     const app = createApp()
     const response = await app.request("/search/v1/messages", {
