@@ -1,13 +1,8 @@
 import { getConfig } from "@copilot-api/runtime/config"
-import { GITHUB_COPILOT_PROVIDER } from "@copilot-api/runtime/providers/github-copilot-provider"
-import { events, type ServerSentEventMessage } from "fetch-event-stream"
+import { events } from "fetch-event-stream"
 import { Context } from "hono"
-import { streamSSE, type SSEStreamingApi } from "hono/streaming"
+import { streamSSE } from "hono/streaming"
 
-import {
-  parseProviderModelAlias,
-  type ProviderModelAlias,
-} from "~/lib/catalog/provider-model"
 import { HTTPError } from "~/lib/http/error"
 import {
   generateTraceId,
@@ -23,7 +18,6 @@ import {
 } from "~/lib/http/sse"
 import { createHandlerLogger, debugJson } from "~/lib/logger"
 import type { AnthropicMessagesPayload } from "~/lib/types/anthropic"
-import { handleProviderMessagesForProvider } from "~/routes/provider/messages/handler"
 
 import { handleCompletionPayload } from "./handler"
 import {
@@ -32,7 +26,6 @@ import {
   isRecord,
   parseJsonObject,
   readSafeguardsToolUse,
-  SafeguardsInputTooLongError,
   type SafeguardsReviewer,
   type SafeguardsToolUse,
 } from "./safeguards"
@@ -46,48 +39,10 @@ export const safeguardsRouteDependencies = {
   keepaliveIntervalMs: 10_000,
 }
 
-function reportsContextOverflow({
-  code,
-  message,
-}: {
-  code?: unknown
-  message?: unknown
-}): boolean {
-  return (
-    code === "context_length_exceeded"
-    || code === "context_window_exceeded"
-    || code === "input_too_long"
-    || (typeof message === "string"
-      && /maximum context length|context window (?:is )?exceeded|prompt is too long|input token count .*exceeds/iu.test(
-        message,
-      ))
-  )
-}
-
-async function rejectReviewerResponse(response: Response): Promise<never> {
-  const { status } = response
-  if (status === 400 || status === 422) {
-    const body: unknown = await response.json().catch(() => undefined)
-    debugJson(logger, "safeguards.review.response", { status, body })
-    if (
-      isRecord(body)
-      && isRecord(body.error)
-      && reportsContextOverflow(body.error)
-    )
-      throw new SafeguardsInputTooLongError()
-  } else {
-    debugJson(logger, "safeguards.review.response", { status })
-    await response.body?.cancel().catch(() => {})
-    if (status === 413) throw new SafeguardsInputTooLongError()
-  }
-  throw new Error("Safeguards reviewer returned an error")
-}
-
 function createReviewer(
-  target: ProviderModelAlias,
+  model: string,
   parent: RequestContext | undefined,
 ): SafeguardsReviewer {
-  const { provider, model } = target
   const parentSession = parent?.sessionAffinity
   const reviewSession =
     parentSession ? `${parentSession}:safeguards` : undefined
@@ -111,77 +66,75 @@ function createReviewer(
       ],
     }
     const { timing, finish } = startRequestTiming()
-    const abort = () => finish("cancelled")
-    signal.addEventListener("abort", abort, { once: true })
-    try {
-      const body = await requestContext.run(
-        {
-          apiKey: parent?.apiKey,
-          rateLimitLease: parent?.rateLimitLease,
-          traceId: generateTraceId(),
-          startTime: Date.now(),
-          userAgent: parent?.userAgent ?? "",
-          safeguardsReview: true,
-          sessionAffinity: reviewSession,
-          rootSessionId: parent?.rootSessionId,
-          parentSessionId: parent?.parentSessionId,
-          requestTiming: timing,
-        },
-        async () => {
-          const response = await (
-            provider === GITHUB_COPILOT_PROVIDER ?
-              safeguardsRouteDependencies.handleCompletionPayload(
-                context,
-                payload,
-                {
-                  isClaudeAutoModel: true,
-                  skipClaudeAutoModel: true,
-                  skipModelMapping: true,
-                  skipProviderAlias: true,
-                  skipWebSearch: true,
-                  requestId: timing.id,
-                },
-              )
-            : handleProviderMessagesForProvider(context, {
-                payload,
-                provider,
-              })).catch((error: unknown) => {
-            if (error instanceof HTTPError) return error.response
-            if (error instanceof Error && reportsContextOverflow(error))
-              throw new SafeguardsInputTooLongError()
-            throw error
-          })
-          if (!response.ok) await rejectReviewerResponse(response)
+    return await requestContext.run(
+      {
+        apiKey: parent?.apiKey,
+        rateLimitLease: parent?.rateLimitLease,
+        traceId: generateTraceId(),
+        startTime: Date.now(),
+        userAgent: parent?.userAgent ?? "",
+        safeguardsReview: true,
+        sessionAffinity: reviewSession,
+        rootSessionId: parent?.rootSessionId,
+        parentSessionId: parent?.parentSessionId,
+        requestTiming: timing,
+      },
+      async () => {
+        const abort = () => finish("cancelled")
+        signal.addEventListener("abort", abort, { once: true })
+        try {
+          const response =
+            await safeguardsRouteDependencies.handleCompletionPayload(
+              context,
+              payload,
+              {
+                isClaudeAutoModel: true,
+                skipClaudeAutoModel: true,
+                skipModelMapping: true,
+                skipWebSearch: true,
+                requestId: timing.id,
+              },
+            )
+          if (!response.ok)
+            throw new HTTPError(
+              "Safeguards reviewer returned an error",
+              response,
+            )
           const body: unknown = await response.json()
           debugJson(logger, "safeguards.review.response", {
             status: response.status,
             body,
           })
-          return body
-        },
-      )
-      const message = isRecord(body) ? body : undefined
-      if (message?.stop_reason === "model_context_window_exceeded")
-        throw new SafeguardsInputTooLongError()
-      finish("completed")
-      if (!Array.isArray(message?.content)) return ""
-      return (message.content as Array<unknown>)
-        .flatMap((block) =>
-          (
-            isRecord(block)
-            && block.type === "text"
-            && typeof block.text === "string"
-          ) ?
-            [block.text]
-          : [],
-        )
-        .join("")
-    } catch (error) {
-      finish("error")
-      throw error
-    } finally {
-      signal.removeEventListener("abort", abort)
-    }
+          const message = isRecord(body) ? body : undefined
+          if (isTruncationStopReason(message?.stop_reason))
+            throw new Error("Incomplete safeguards reviewer response")
+          finish("completed")
+          if (!Array.isArray(message?.content)) return ""
+          return (message.content as Array<unknown>)
+            .flatMap((block) =>
+              (
+                isRecord(block)
+                && block.type === "text"
+                && typeof block.text === "string"
+              ) ?
+                [block.text]
+              : [],
+            )
+            .join("")
+        } catch (error) {
+          finish("error")
+          if (error instanceof HTTPError) {
+            debugJson(logger, "safeguards.review.response", {
+              status: error.response.status,
+            })
+            void error.response.body?.cancel().catch(() => {})
+          }
+          throw error
+        } finally {
+          signal.removeEventListener("abort", abort)
+        }
+      },
+    )
   }
 }
 
@@ -288,24 +241,6 @@ function observeToolBlock(
   }
 }
 
-function writeEvent(stream: SSEStreamingApi, event: ServerSentEventMessage) {
-  if (event.comment !== undefined && event.data === undefined) {
-    return writeRawSSEIfConnected(
-      stream,
-      `${event.comment
-        .split(/\r?\n/u)
-        .map((line) => `: ${line}`)
-        .join("\n")}\n\n`,
-    )
-  }
-  return writeSSEIfConnected(stream, {
-    event: event.event,
-    id: event.id === undefined ? undefined : String(event.id),
-    retry: event.retry,
-    data: event.data ?? "",
-  })
-}
-
 function reviewStream(
   c: Context,
   response: Response,
@@ -319,85 +254,54 @@ function reviewStream(
       new TransformStream<Uint8Array, Uint8Array>(),
       { signal },
     )
-    const blocks = new Map<number, StreamedToolUse>()
-    let latestBlockIndex: number | undefined
-    let terminal:
-      | {
-          event: ServerSentEventMessage
-          data: Record<string, unknown>
-          delta: Record<string, unknown>
+    async function* reviewEvents() {
+      const blocks = new Map<number, StreamedToolUse>()
+      let latestBlockIndex: number | undefined
+      let reviewed = false
+      for await (const { event, data: text } of events(
+        new Response(input),
+        signal,
+      )) {
+        if (text === undefined) continue
+        const data = parseJsonObject(text)
+        const type = typeof data?.type === "string" ? data.type : event
+        const delta = isRecord(data?.delta) ? data.delta : undefined
+        if (!reviewed && data) {
+          if (type === "content_block_start" && typeof data.index === "number")
+            latestBlockIndex = data.index
+          observeToolBlock(blocks, data)
         }
-      | undefined
-    let finalized = false
-    const keepalive = {
-      signal,
-      intervalMs: safeguardsRouteDependencies.keepaliveIntervalMs,
-      onKeepalive: () => writeRawSSEIfConnected(stream, ": ping\n\n"),
-    }
-
-    const flush = async (complete: boolean) => {
-      if (!terminal) return true
-      const { event, data, delta } = terminal
-      terminal = undefined
-      finalized = true
-      if (!complete) return await writeEvent(stream, event)
-
-      const cutOff =
-        isTruncationStopReason(delta.stop_reason) ? latestBlockIndex : undefined
-      async function* review() {
-        yield await evaluate(streamedTools(blocks, cutOff), signal)
-      }
-      let connected = false
-      await forEachWithIdleKeepalive(review(), {
-        ...keepalive,
-        onChunk: async (safeguard_results) => {
-          const output = { ...data, delta: { ...delta, safeguard_results } }
-          debugJson(logger, "safeguards.messages.stream", output)
-          connected = await writeEvent(stream, {
-            ...event,
-            data: JSON.stringify(output),
-          })
-          return connected
-        },
-      })
-      return connected
-    }
-
-    await forEachWithIdleKeepalive(events(new Response(input), signal), {
-      ...keepalive,
-      onChunk: async (event) => {
-        const data = parseJsonObject(event.data)
-        const type = data?.type ?? event.event
         if (
-          terminal
-          && (data || event.data)
-          && type !== "ping"
-          && !(await flush(data !== undefined && type === "message_stop"))
-        )
-          return false
-        if (!data) return await writeEvent(stream, event)
-
-        const delta = isRecord(data.delta) ? data.delta : undefined
-        let outgoing = event
-        if (type === "message_delta" && delta && "safeguard_results" in delta) {
-          delete delta.safeguard_results
-          outgoing = { ...event, data: JSON.stringify(data) }
-        }
-        if (type === "content_block_start" && typeof data.index === "number")
-          latestBlockIndex = data.index
-        observeToolBlock(blocks, data)
-        if (
-          !finalized
+          !reviewed
+          && data
           && type === "message_delta"
           && typeof delta?.stop_reason === "string"
         ) {
-          terminal = { event: outgoing, data, delta }
-          return true
+          reviewed = true
+          const cutOff =
+            isTruncationStopReason(delta.stop_reason) ? latestBlockIndex : (
+              undefined
+            )
+          const safeguard_results = await evaluate(
+            streamedTools(blocks, cutOff),
+            signal,
+          )
+          const output = { ...data, delta: { ...delta, safeguard_results } }
+          debugJson(logger, "safeguards.messages.stream", output)
+          yield { event, type, data: JSON.stringify(output) }
+        } else {
+          yield { event, type, data: text }
         }
-        return await writeEvent(stream, outgoing)
-      },
+      }
+    }
+
+    await forEachWithIdleKeepalive(reviewEvents(), {
+      signal,
+      intervalMs: safeguardsRouteDependencies.keepaliveIntervalMs,
+      onKeepalive: () => writeRawSSEIfConnected(stream, ": ping\n\n"),
+      onChunk: ({ type, ...message }) =>
+        writeSSEIfConnected(stream, message, type),
     })
-    if (!signal.aborted) await flush(false)
   })
   return replaceBody(response, output.body)
 }
@@ -417,11 +321,8 @@ export async function handleMessagesWithSafeguards(
 
   const model = getConfig().claudeSafeguardsModel
   const configuredModel = typeof model === "string" ? model.trim() : ""
-  const target =
-    !configuredModel ? null
-    : configuredModel.includes("/") ? parseProviderModelAlias(configuredModel)
-    : { provider: GITHUB_COPILOT_PROVIDER, model: configuredModel }
-  const reviewer = target ? createReviewer(target, parent) : undefined
+  const reviewer =
+    configuredModel ? createReviewer(configuredModel, parent) : undefined
   const evaluate: Evaluate = (tools, signal) =>
     evaluateSafeguards(context, tools, signal, reviewer)
   const contentType = response.headers.get("content-type") ?? ""

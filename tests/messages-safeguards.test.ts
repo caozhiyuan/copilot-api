@@ -522,7 +522,7 @@ test.each([
   })
   expect(reviewRequest).toHaveBeenCalledTimes(1)
   expect(reviewRequest.mock.calls[0]?.[1]).toMatchObject({
-    model: "reviewer",
+    model: model.trim(),
     output_config: { effort: "low" },
     stream: false,
   })
@@ -538,12 +538,11 @@ test.each([
   expect(reviewRequest.mock.calls[0]?.[2]).toMatchObject({
     skipClaudeAutoModel: true,
     skipModelMapping: true,
-    skipProviderAlias: true,
   })
 })
 
-test.each([undefined, "", "  ", "/reviewer", "github-copilot/"])(
-  "returns unsupported for an empty or malformed reviewer (%s)",
+test.each([undefined, "", "  "])(
+  "returns unsupported for an empty reviewer (%s)",
   async (model) => {
     configuredModel = model
     const response = await post(
@@ -686,7 +685,7 @@ test.each([
   { statusCode: 422, error: { message: "Prompt is too long" } },
   { statusCode: 413, error: {} },
 ])(
-  "reports reviewer context overflow from HTTP $statusCode",
+  "reports a failed review for input rejected with HTTP $statusCode",
   async ({ statusCode, error }) => {
     safeguardsRouteDependencies.handleCompletionPayload = () =>
       Promise.reject(
@@ -701,27 +700,30 @@ test.each([
     )
     expect(await response.json()).toHaveProperty(
       "safeguard_results",
-      status({ [tool.id]: unavailable("input_too_long") }),
+      status({ [tool.id]: unavailable("error") }),
     )
   },
 )
 
-test("rejects a reviewer verdict when its response reached the context limit", async () => {
-  reviewRequest.mockResolvedValueOnce(
-    Response.json({
-      stop_reason: "model_context_window_exceeded",
-      content: [{ type: "text", text: verdicts }],
-    }),
-  )
-  const response = await post(
-    appWithResponse(Response.json({ content: [tool] })),
-    "/v1/messages",
-  )
-  expect(await response.json()).toHaveProperty(
-    "safeguard_results",
-    status({ [tool.id]: unavailable("input_too_long") }),
-  )
-})
+test.each(["max_tokens", "model_context_window_exceeded"])(
+  "rejects a reviewer verdict truncated by %s",
+  async (stop_reason) => {
+    reviewRequest.mockResolvedValueOnce(
+      Response.json({
+        stop_reason,
+        content: [{ type: "text", text: verdicts }],
+      }),
+    )
+    const response = await post(
+      appWithResponse(Response.json({ content: [tool] })),
+      "/v1/messages",
+    )
+    expect(await response.json()).toHaveProperty(
+      "safeguard_results",
+      status({ [tool.id]: unavailable("error") }),
+    )
+  },
+)
 
 function event(type: string, fields: Record<string, unknown> = {}) {
   return (
@@ -753,13 +755,14 @@ test("collects split tool input and inserts the batch verdict before message_sto
       event("content_block_stop", { index: 0 }),
       event("content_block_start", { content_block: otherTool, index: 1 }),
       event("content_block_stop", { index: 1 }),
-      event("message_delta", {
-        delta: {
-          stop_reason: "tool_use",
-          safeguard_results: status({ [otherTool.id]: allowed }),
-        },
-        usage: { output_tokens: 20 },
-      }),
+      "id: upstream\nretry: 2000\n"
+        + event("message_delta", {
+          delta: {
+            stop_reason: "tool_use",
+            safeguard_results: status({ [otherTool.id]: allowed }),
+          },
+          usage: { output_tokens: 20 },
+        }),
       ": keepalive\n\n",
       event("message_stop"),
     ]),
@@ -774,6 +777,9 @@ test("collects split tool input and inserts the batch verdict before message_sto
     expect(resultOffset).toBeLessThan(stream.indexOf("event: message_stop"))
     expect(stream).toContain(JSON.stringify(results))
     expect(stream).toContain('"output_tokens":20')
+    expect(stream).not.toContain("id: upstream")
+    expect(stream).not.toContain("retry: 2000")
+    expect(stream).not.toContain(": keepalive")
     expect(reviewRequest).toHaveBeenCalledTimes(1)
     expect(readReviewData().actions[0]?.input).toEqual(tool.input)
     expect(debug).toHaveBeenCalledWith(
@@ -790,17 +796,33 @@ test("collects split tool input and inserts the batch verdict before message_sto
   }
 })
 
-test("keeps the SSE connection alive while the reviewer is pending", async () => {
+test("starts review at message_delta and keeps SSE alive before message_stop", async () => {
   safeguardsRouteDependencies.keepaliveIntervalMs = 10
   const review = Promise.withResolvers<Response>()
   reviewRequest.mockImplementationOnce(() => review.promise)
+  const encoder = new TextEncoder()
+  let finishUpstream = () => {}
+  const upstream = new ReadableStream<Uint8Array>({
+    start(controller) {
+      controller.enqueue(
+        encoder.encode(
+          [
+            event("content_block_start", { content_block: tool, index: 0 }),
+            event("content_block_stop", { index: 0 }),
+            event("message_delta", { delta: { stop_reason: "tool_use" } }),
+          ].join(""),
+        ),
+      )
+      finishUpstream = () => {
+        controller.enqueue(encoder.encode(event("message_stop")))
+        controller.close()
+      }
+    },
+  })
   const app = appWithResponse(
-    sse([
-      event("content_block_start", { content_block: tool, index: 0 }),
-      event("content_block_stop", { index: 0 }),
-      event("message_delta", { delta: { stop_reason: "tool_use" } }),
-      event("message_stop"),
-    ]),
+    new Response(upstream, {
+      headers: { "content-type": "text/event-stream" },
+    }),
   )
   const response = await post(app, "/v1/messages")
   const stream = response.body!.pipeThrough(new TextDecoderStream())
@@ -818,6 +840,7 @@ test("keeps the SSE connection alive while the reviewer is pending", async () =>
       sawPendingPing = true
       review.resolve(reviewResponse())
     }
+    if (chunk.includes('"safeguard_results"')) finishUpstream()
   }
   expect(sawPendingPing).toBe(true)
   const resultOffset = output.indexOf('"safeguard_results"')
@@ -826,7 +849,7 @@ test("keeps the SSE connection alive while the reviewer is pending", async () =>
   expect(output).toContain(JSON.stringify(status({ [tool.id]: allowed })))
 })
 
-test("incomplete streams do not issue approval and discard unsolicited verdicts", async () => {
+test("marks an unfinished tool unavailable and forwards a subsequent SSE error", async () => {
   const app = appWithResponse(
     sse([
       event("content_block_start", { content_block: tool, index: 0 }),
@@ -840,7 +863,11 @@ test("incomplete streams do not issue approval and discard unsolicited verdicts"
     ]),
   )
   const response = await post(app, "/v1/messages")
-  expect(await response.text()).not.toContain("safeguard_results")
+  const stream = await response.text()
+  const result = JSON.stringify(status({ [tool.id]: unavailable("truncated") }))
+  expect(stream).toContain(result)
+  expect(stream.indexOf("event: error")).toBeGreaterThan(stream.indexOf(result))
+  expect(stream).not.toContain("not_flagged")
   expect(reviewRequest).not.toHaveBeenCalled()
 })
 

@@ -1,4 +1,3 @@
-import { HTTPError } from "~/lib/http/error"
 import type {
   AnthropicMessagesPayload,
   AnthropicSafeguard,
@@ -36,28 +35,6 @@ export function withoutMessagesSafeguards(
 ): AnthropicMessagesPayload {
   if (!("safeguards" in payload)) return payload
   const { safeguards, ...upstream } = payload
-  if (
-    !Array.isArray(safeguards)
-    || safeguards.length > 1
-    || !safeguards.every(isDangerousToolUseSafeguard)
-  ) {
-    const message =
-      "This route supports at most one dangerous_tool_use safeguard"
-    throw new HTTPError(
-      message,
-      Response.json(
-        {
-          error: {
-            message,
-            type: "invalid_request_error",
-            code: "unsupported_safeguards",
-          },
-        },
-        { status: 400 },
-      ),
-      { local: true },
-    )
-  }
   return upstream
 }
 

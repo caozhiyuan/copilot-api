@@ -111,7 +111,11 @@ describe("Copilot Messages prompt cache forwarding", () => {
       model: "claude-sonnet-5",
       max_tokens: 16,
       messages: [{ role: "user", content: "hello" }],
-      safeguards: [{ type: "dangerous_tool_use" }],
+      safeguards: [
+        { type: "dangerous_tool_use" },
+        { type: "future_safeguard" },
+        { type: "dangerous_tool_use" },
+      ],
     }
     await createMessages(
       payload,

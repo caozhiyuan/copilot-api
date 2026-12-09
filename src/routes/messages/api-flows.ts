@@ -9,6 +9,7 @@ import type { Model } from "@copilot-api/core/types/models"
 
 import { getRawProviderConfig } from "@copilot-api/runtime/config"
 import { HTTPError } from "~/lib/http/error"
+import { withoutMessagesSafeguards } from "~/lib/http/messages-safeguards"
 import {
   recordAnthropicFirstToken,
   recordChatCompletionFirstToken,
@@ -501,7 +502,11 @@ export const handleWithMessagesApi = async (
     model: anthropicPayload.model,
   })
 
-  debugJson(logger, "Translated Messages payload:", anthropicPayload)
+  debugJson(
+    logger,
+    "Translated Messages payload:",
+    withoutMessagesSafeguards(anthropicPayload),
+  )
 
   const response = await messagesApiFlowDependencies.createMessages(
     anthropicPayload,

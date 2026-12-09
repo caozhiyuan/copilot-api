@@ -257,12 +257,11 @@ describe("provider Messages Anthropic forwarding", () => {
       ],
     },
   ])(
-    "rejects $name safeguards before contacting non-native upstreams",
+    "omits $name safeguards when forwarding to non-native upstreams",
     async ({ safeguards }) => {
       const app = createApp()
       app.route("/v1/messages", messageRoutes)
       for (const [path, model] of [
-        ["/v1/messages", "copilot-validation-test"],
         ["/v1/messages", "openrouter/claude-sonnet-4"],
         ["/openrouter/v1/messages", "claude-sonnet-4"],
       ]) {
@@ -274,15 +273,13 @@ describe("provider Messages Anthropic forwarding", () => {
           },
           body: JSON.stringify(createMessagesPayload({ model, safeguards })),
         })
-        expect(response.status).toBe(400)
-        expect(await response.json()).toMatchObject({
-          error: {
-            type: "invalid_request_error",
-            code: "unsupported_safeguards",
-          },
-        })
+        expect(response.status).toBe(200)
       }
-      expect(fetchMock).not.toHaveBeenCalled()
+      expect(fetchMock).toHaveBeenCalledTimes(2)
+      for (const [, init] of fetchMock.mock.calls) {
+        expect(init?.body).not.toContain("safeguards")
+        expect(new Headers(init?.headers).get("anthropic-beta")).toBeNull()
+      }
     },
   )
 

@@ -15,7 +15,6 @@ import {
 } from "~/lib/catalog/claude-models"
 
 import { HTTPError } from "~/lib/http/error"
-import { requestContext } from "~/lib/http/request-context"
 
 import { debugJson } from "~/lib/logger"
 import { resolveProviderConfig } from "~/lib/providers/provider-resolver"
@@ -101,7 +100,7 @@ export async function handleProviderMessagesForProvider(
   },
 ): Promise<Response> {
   const {
-    payload: requestPayload,
+    payload,
     provider,
     forwardStructuredOutput,
     hasFallbackTargets,
@@ -109,7 +108,7 @@ export async function handleProviderMessagesForProvider(
     usageEndpoint,
   } = options
   c.set("nativeMessagesSafeguards", false)
-  setRequestUpstreamQuotaTarget(requestPayload.model)
+  setRequestUpstreamQuotaTarget(payload.model)
   const configuredProvider =
     await providerMessagesHandlerDependencies.resolveProviderConfig(provider)
   if (!configuredProvider) {
@@ -127,26 +126,21 @@ export async function handleProviderMessagesForProvider(
   try {
     const providerConfig = resolveProviderConfigForModel(
       configuredProvider,
-      requestPayload.model,
+      payload.model,
     )
     const effectiveType = providerConfig.type
-    const nativeSafeguards =
+    c.set(
+      "nativeMessagesSafeguards",
       effectiveType === "anthropic"
-      && supportsNativeMessagesSafeguards(
-        resolveProviderEndpointUrl(providerConfig, "messages"),
-      )
-    const payload =
-      nativeSafeguards ? requestPayload : (
-        withoutMessagesSafeguards(requestPayload)
-      )
+        && supportsNativeMessagesSafeguards(
+          resolveProviderEndpointUrl(providerConfig, "messages"),
+        ),
+    )
     const modelConfig = providerConfig.models?.[payload.model]
-    c.set("nativeMessagesSafeguards", nativeSafeguards)
-    const logRequest = !requestContext.getStore()?.safeguardsReview
-    if (logRequest)
-      debugJson(logger, "provider.messages.request", {
-        payload: { ...payload, safeguards: undefined },
-        provider,
-      })
+    debugJson(logger, "provider.messages.request", {
+      payload: withoutMessagesSafeguards(payload),
+      provider,
+    })
 
     normalizeSystemMessages(payload)
 
@@ -207,11 +201,10 @@ export async function handleProviderMessagesForProvider(
       extraBody: modelConfig?.extraBody,
     })
 
-    if (logRequest)
-      debugJson(logger, "Translated provider.messages.request", {
-        payload: { ...payload, safeguards: undefined },
-        provider,
-      })
+    debugJson(logger, "Translated provider.messages.request", {
+      payload: withoutMessagesSafeguards(payload),
+      provider,
+    })
     const upstreamResponse = await forwardProviderMessages(
       providerConfig,
       payload,

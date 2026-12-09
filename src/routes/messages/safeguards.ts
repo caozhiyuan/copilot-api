@@ -30,7 +30,7 @@ const CONTEXT_KEYS = [
   "git_state",
 ] as const
 
-type UnavailableReason = "error" | "timeout" | "truncated" | "input_too_long"
+type UnavailableReason = "error" | "timeout" | "truncated"
 type Verdict =
   | {
       type: "evaluated"
@@ -69,12 +69,6 @@ export type SafeguardsReviewer = (
   data: SafeguardsReviewData,
   signal: AbortSignal,
 ) => Promise<string>
-
-export class SafeguardsInputTooLongError extends Error {
-  constructor() {
-    super("Safeguards reviewer input is too long")
-  }
-}
 
 export function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value)
@@ -287,10 +281,8 @@ export async function evaluateSafeguards(
           AbortSignal.any([signal, timeout]),
         ),
       )
-    } catch (error) {
+    } catch {
       if (timeout.aborted) failure = "timeout"
-      else if (error instanceof SafeguardsInputTooLongError)
-        failure = "input_too_long"
     }
     for (const id of pending.keys())
       results.set(id, verdicts?.get(id) ?? unavailable(failure))
