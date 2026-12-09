@@ -29,6 +29,7 @@ export interface AnthropicMessagesPayload {
   metadata?: {
     user_id?: string
   }
+  safeguards?: unknown
   temperature?: number
 }
 

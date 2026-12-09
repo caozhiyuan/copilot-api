@@ -35,6 +35,7 @@ await mock.module("@copilot-api/runtime/config", () => ({
 
 const { providerMessageRoutes } =
   await import("~/routes/provider/messages/route")
+const { messageRoutes } = await import("~/routes/messages/route")
 
 const { providerMessagesHandlerDependencies } =
   await import("~/routes/provider/messages/handler")
@@ -210,6 +211,115 @@ afterEach(() => {
 })
 
 describe("provider Messages Anthropic forwarding", () => {
+  test("passes the safeguard pair to Anthropic's own endpoint", async () => {
+    const beta = "dangerous-tool-use-2026-09-03"
+    const safeguards = [{ type: "dangerous_tool_use" }]
+    const safeguard_results = [
+      {
+        type: "dangerous_tool_use",
+        status: { type: "available", tool_uses: {} },
+      },
+    ]
+    providerConfig = {
+      ...createProviderConfig(),
+      baseUrl: "https://api.anthropic.com",
+    }
+    upstreamResponseFactory = () =>
+      Response.json({ ...createThinkingResponse(), safeguard_results })
+    const response = await createApp().request("/openrouter/v1/messages", {
+      method: "POST",
+      headers: { "content-type": "application/json", "anthropic-beta": beta },
+      body: JSON.stringify(createMessagesPayload({ safeguards })),
+    })
+
+    expect(response.status).toBe(200)
+    expect(await response.json()).toHaveProperty(
+      "safeguard_results",
+      safeguard_results,
+    )
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+    const [, init] = fetchMock.mock.calls[0]
+    expect(new Headers(init?.headers).get("anthropic-beta")).toBe(beta)
+    expect(init?.body).toContain(JSON.stringify(safeguards))
+  })
+
+  test.each(["/v1/messages", "/openrouter/v1/messages"])(
+    "uses a separate configured reviewer for %s",
+    async (path) => {
+      const beta = "dangerous-tool-use-2026-09-03"
+      const extraBeta = "interleaved-thinking-2025-05-14"
+      const tool = {
+        id: "toolu_read",
+        type: "tool_use",
+        name: "Read",
+        input: { file_path: "src/main.ts" },
+      }
+      const reviewText = JSON.stringify({
+        verdicts: [{ id: tool.id, outcome: "not_flagged" }],
+      })
+      const model = spyOn(
+        actualConfigModule,
+        "getClaudeAutoModel",
+      ).mockReturnValue("openrouter/reviewer")
+      fetchMock
+        .mockResolvedValueOnce(
+          Response.json({
+            ...createThinkingResponse(),
+            content: [tool],
+            stop_reason: "tool_use",
+          }),
+        )
+        .mockResolvedValueOnce(
+          Response.json({
+            ...createThinkingResponse(),
+            model: "reviewer",
+            content: [{ type: "text", text: reviewText }],
+          }),
+        )
+      const app = createApp()
+      app.route("/v1/messages", messageRoutes)
+      try {
+        const response = await app.request(path, {
+          method: "POST",
+          headers: {
+            "content-type": "application/json",
+            "anthropic-beta": [beta, extraBeta].join(","),
+          },
+          body: JSON.stringify(
+            createMessagesPayload({
+              model:
+                path === "/v1/messages" ?
+                  "openrouter/claude-sonnet-4"
+                : "claude-sonnet-4",
+              safeguards: [{ type: "dangerous_tool_use" }],
+            }),
+          ),
+        })
+        expect(response.status).toBe(200)
+        expect(await response.json()).toHaveProperty("safeguard_results", [
+          {
+            type: "dangerous_tool_use",
+            status: {
+              type: "available",
+              tool_uses: {
+                [tool.id]: { type: "evaluated", outcome: "not_flagged" },
+              },
+            },
+          },
+        ])
+        expect(fetchMock).toHaveBeenCalledTimes(2)
+        const [, main] = fetchMock.mock.calls[0]
+        const [, review] = fetchMock.mock.calls[1]
+        expect(main?.body).not.toContain("safeguards")
+        expect(new Headers(main?.headers).get("anthropic-beta")).toBe(extraBeta)
+        expect(review?.body).toContain('"model":"reviewer"')
+        expect(new Headers(review?.headers).get("anthropic-beta")).toBeNull()
+      } finally {
+        model.mockRestore()
+      }
+    },
+  )
+
   test.each(["anthropic", "openai-compatible", "openai-responses"] as const)(
     "forces low effort for Claude without tools through a %s provider",
     async (type) => {

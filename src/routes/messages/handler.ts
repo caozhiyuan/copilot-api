@@ -5,6 +5,10 @@ import type { Model } from "@copilot-api/core/types/models"
 import { COMPACT_REQUEST } from "@copilot-api/runtime/http/compact"
 import { setPluginRequestModel } from "~/lib/http/request-events"
 import {
+  setNativeMessagesSafeguards,
+  withoutMessagesSafeguards,
+} from "~/lib/http/messages-safeguards"
+import {
   getClaudeAutoModel,
   getSmallModel,
   isMessagesApiEnabled,
@@ -98,6 +102,7 @@ export async function handleCompletionPayload(
   anthropicPayload: AnthropicMessagesPayload,
   dispatchOptions: CompletionPayloadOptions = {},
 ): Promise<Response> {
+  setNativeMessagesSafeguards(c, false)
   const requestedModel = anthropicPayload.model
   const requestedTargets =
     dispatchOptions.skipModelMapping ?
@@ -207,6 +212,7 @@ export async function handleCompletionPayload(
     )
   }
 
+  anthropicPayload = withoutMessagesSafeguards(anthropicPayload)
   debugJson(logger, "Anthropic request payload:", anthropicPayload)
 
   const runtime = await resolveCopilotRequestRuntime()

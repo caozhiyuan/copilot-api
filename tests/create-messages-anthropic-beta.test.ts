@@ -106,6 +106,26 @@ describe("Copilot Messages prompt cache forwarding", () => {
     state.copilotToken = originalCopilotToken
   })
 
+  test("omits the unsupported tool review field while retaining other betas", async () => {
+    const payload: AnthropicMessagesPayload = {
+      model: "claude-sonnet-5",
+      max_tokens: 16,
+      messages: [{ role: "user", content: "hello" }],
+      safeguards: [{ type: "dangerous_tool_use" }],
+    }
+    await createMessages(
+      payload,
+      "dangerous-tool-use-2026-09-03,extended-cache-ttl-2025-04-11",
+      { requestId: "request-review-test" },
+    )
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+    const [, init] = fetchMock.mock.calls[0]
+    expect(init?.body).not.toContain("safeguards")
+    expect(new Headers(init?.headers).get("anthropic-beta")).toBe(
+      "extended-cache-ttl-2025-04-11",
+    )
+  })
+
   test("forwards the cache beta and one-hour cache control blocks upstream", async () => {
     const payload: AnthropicMessagesPayload = {
       model: "claude-sonnet-5",

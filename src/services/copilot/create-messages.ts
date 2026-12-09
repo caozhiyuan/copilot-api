@@ -1,4 +1,5 @@
 import consola from "consola"
+import { withoutMessagesSafeguards } from "~/lib/http/messages-safeguards"
 import { events } from "fetch-event-stream"
 
 import type { CompactType } from "@copilot-api/runtime/http/compact"
@@ -149,7 +150,7 @@ export const createMessages = async (
     {
       method: "POST",
       headers,
-      body: JSON.stringify(payload),
+      body: JSON.stringify(withoutMessagesSafeguards(payload)),
     },
     {
       clientSignal: options.clientSignal,

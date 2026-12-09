@@ -21,6 +21,11 @@ import { resolveProviderConfig } from "~/lib/providers/provider-resolver"
 import { setRequestUpstreamQuotaTarget } from "~/lib/providers/upstream-quota-cooldown"
 import { type TokenUsageEndpoint } from "~/lib/token-usage"
 import { setPluginRequestModel } from "~/lib/http/request-events"
+import {
+  setNativeMessagesSafeguards,
+  supportsNativeMessagesSafeguards,
+  withoutMessagesSafeguards,
+} from "~/lib/http/messages-safeguards"
 
 import {
   hasWebSearchServerTool,
@@ -34,7 +39,10 @@ import {
   normalizeSystemMessages,
 } from "~/routes/messages/preprocess"
 
-import { forwardProviderMessages } from "~/services/providers/provider-proxy"
+import {
+  forwardProviderMessages,
+  resolveProviderEndpointUrl,
+} from "~/services/providers/provider-proxy"
 import {
   applyMissingExtraBody,
   applyModelDefaults,
@@ -93,14 +101,15 @@ export async function handleProviderMessagesForProvider(
   },
 ): Promise<Response> {
   const {
-    payload,
+    payload: requestPayload,
     provider,
     forwardStructuredOutput,
     hasFallbackTargets,
     omitTrailingThinkingSignature,
     usageEndpoint,
   } = options
-  setRequestUpstreamQuotaTarget(payload.model)
+  setNativeMessagesSafeguards(c, false)
+  setRequestUpstreamQuotaTarget(requestPayload.model)
   const configuredProvider =
     await providerMessagesHandlerDependencies.resolveProviderConfig(provider)
   if (!configuredProvider) {
@@ -118,10 +127,20 @@ export async function handleProviderMessagesForProvider(
   try {
     const providerConfig = resolveProviderConfigForModel(
       configuredProvider,
-      payload.model,
+      requestPayload.model,
     )
-    const modelConfig = providerConfig.models?.[payload.model]
     const effectiveType = providerConfig.type
+    const nativeSafeguards =
+      effectiveType === "anthropic"
+      && supportsNativeMessagesSafeguards(
+        resolveProviderEndpointUrl(providerConfig, "messages"),
+      )
+    const payload =
+      nativeSafeguards ? requestPayload : (
+        withoutMessagesSafeguards(requestPayload)
+      )
+    const modelConfig = providerConfig.models?.[payload.model]
+    setNativeMessagesSafeguards(c, nativeSafeguards)
     debugJson(logger, "provider.messages.request", { payload, provider })
 
     normalizeSystemMessages(payload)
