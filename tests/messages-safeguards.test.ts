@@ -707,9 +707,7 @@ test("forwards long user input without a local aggregate cap", async () => {
     safeguard_results: status({ [tool.id]: allowed }),
   })
   expect(reviewRequest).toHaveBeenCalledTimes(1)
-  expect(readReviewData().transcript).toEqual([
-    { message: 0, userText },
-  ])
+  expect(readReviewData().transcript).toEqual([{ message: 0, userText }])
 })
 
 test.each([
