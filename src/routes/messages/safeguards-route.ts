@@ -30,14 +30,15 @@ import {
   captureSafeguardsContext,
   evaluateSafeguards,
   isRecord,
+  parseJsonObject,
   readSafeguardsToolUse,
   SafeguardsInputTooLongError,
-  type SafeguardsContext,
   type SafeguardsReviewer,
   type SafeguardsToolUse,
 } from "./safeguards"
 
 const MAX_STREAMED_INPUT_LENGTH = 64_000
+const MAX_REVIEW_INPUT_CHARS = 24_000
 const REVIEW_MAX_OUTPUT_TOKENS = 4_096
 const logger = createHandlerLogger("messages-safeguards")
 
@@ -46,7 +47,13 @@ export const safeguardsRouteDependencies = {
   keepaliveIntervalMs: 10_000,
 }
 
-function reportsContextOverflow(code: unknown, message: unknown): boolean {
+function reportsContextOverflow({
+  code,
+  message,
+}: {
+  code?: unknown
+  message?: unknown
+}): boolean {
   return (
     code === "context_length_exceeded"
     || code === "context_window_exceeded"
@@ -66,7 +73,7 @@ async function rejectReviewerResponse(response: Response): Promise<never> {
     if (
       isRecord(body)
       && isRecord(body.error)
-      && reportsContextOverflow(body.error.code, body.error.message)
+      && reportsContextOverflow(body.error)
     )
       throw new SafeguardsInputTooLongError()
   } else {
@@ -87,6 +94,9 @@ function createReviewer(
     parentSession ? `${parentSession}:safeguards` : undefined
   return async (instructions, data, signal) => {
     signal.throwIfAborted()
+    const text = JSON.stringify(data)
+    if (text.length > MAX_REVIEW_INPUT_CHARS)
+      throw new SafeguardsInputTooLongError()
     const context = new Context(
       new Request("http://localhost/v1/messages", { method: "POST", signal }),
     )
@@ -99,7 +109,7 @@ function createReviewer(
       messages: [
         {
           role: "user",
-          content: [{ type: "text", text: JSON.stringify(data) }],
+          content: [{ type: "text", text }],
         },
       ],
     }
@@ -121,7 +131,6 @@ function createReviewer(
           requestTiming: timing,
         },
         async () => {
-          debugJson(logger, "safeguards.review.request", { provider, payload })
           const response = await (
             provider === GITHUB_COPILOT_PROVIDER ?
               safeguardsRouteDependencies.handleCompletionPayload(
@@ -141,13 +150,7 @@ function createReviewer(
                 provider,
               })).catch((error: unknown) => {
             if (error instanceof HTTPError) return error.response
-            if (
-              error instanceof Error
-              && reportsContextOverflow(
-                "code" in error ? error.code : undefined,
-                error.message,
-              )
-            )
+            if (error instanceof Error && reportsContextOverflow(error))
               throw new SafeguardsInputTooLongError()
             throw error
           })
@@ -245,21 +248,9 @@ function streamedTools(
   return [...blocks].map(([index, { tool, fragments, stopped }]) => {
     if (!stopped || index === cutOffIndex) return { ...tool, input: null }
     if (!fragments) return tool
-    const input = parseEvent(fragments)
+    const input = parseJsonObject(fragments)
     return { ...tool, input: input ?? null }
   })
-}
-
-function parseEvent(
-  data: string | undefined,
-): Record<string, unknown> | undefined {
-  if (!data) return
-  try {
-    const value: unknown = JSON.parse(data)
-    return isRecord(value) ? value : undefined
-  } catch {
-    return undefined
-  }
 }
 
 function observeToolBlock(
@@ -378,44 +369,33 @@ function reviewStream(
     await forEachWithIdleKeepalive(events(new Response(input), signal), {
       ...keepalive,
       onChunk: async (event) => {
-        const data = parseEvent(event.data)
+        const data = parseJsonObject(event.data)
         const type = data?.type ?? event.event
-        let outgoing = event
-        if (data) {
-          const delta = data.delta
-          if (
-            type === "message_delta"
-            && isRecord(delta)
-            && "safeguard_results" in delta
-          ) {
-            delete delta.safeguard_results
-            outgoing = { ...event, data: JSON.stringify(data) }
-          }
-          if (
-            terminal
-            && type !== "ping"
-            && !(await flush(type === "message_stop"))
-          )
-            return false
-          if (type === "content_block_start" && typeof data.index === "number")
-            latestBlockIndex = data.index
-          observeToolBlock(blocks, data)
-          if (
-            !finalized
-            && type === "message_delta"
-            && isRecord(delta)
-            && typeof delta.stop_reason === "string"
-          ) {
-            terminal = { event: outgoing, data, delta }
-            return true
-          }
-        } else if (
+        if (
           terminal
-          && event.data
+          && (data || event.data)
           && type !== "ping"
-          && !(await flush(false))
-        ) {
+          && !(await flush(data !== undefined && type === "message_stop"))
+        )
           return false
+        if (!data) return await writeEvent(stream, event)
+
+        const delta = isRecord(data.delta) ? data.delta : undefined
+        let outgoing = event
+        if (type === "message_delta" && delta && "safeguard_results" in delta) {
+          delete delta.safeguard_results
+          outgoing = { ...event, data: JSON.stringify(data) }
+        }
+        if (type === "content_block_start" && typeof data.index === "number")
+          latestBlockIndex = data.index
+        observeToolBlock(blocks, data)
+        if (
+          !finalized
+          && type === "message_delta"
+          && typeof delta?.stop_reason === "string"
+        ) {
+          terminal = { event: outgoing, data, delta }
+          return true
         }
         return await writeEvent(stream, outgoing)
       },
@@ -429,19 +409,10 @@ export async function handleMessagesWithSafeguards(
   c: Context,
   handle: () => Promise<Response>,
 ) {
-  const beta = c.req.header("anthropic-beta")
-  if (!hasSafeguardsBeta(beta)) return await handle()
+  if (!hasSafeguardsBeta(c.req.header("anthropic-beta"))) return await handle()
 
   const payload = await c.req.json<AnthropicMessagesPayload>()
-  if (payload?.safeguards !== undefined)
-    debugJson(logger, "safeguards.messages.request", {
-      anthropicBeta: beta,
-      safeguards: payload.safeguards,
-    })
-  const context: SafeguardsContext | undefined = captureSafeguardsContext(
-    payload,
-    beta,
-  )
+  const context = captureSafeguardsContext(payload)
   const parent = requestContext.getStore()
   const response = await handle()
   if (!context || !response.ok || c.get("nativeMessagesSafeguards"))

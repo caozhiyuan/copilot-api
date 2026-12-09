@@ -1,5 +1,10 @@
 // Anthropic API Types
 
+export interface AnthropicSafeguard {
+  type: string
+  classifier_context?: unknown
+}
+
 export interface AnthropicMessagesPayload {
   model: string
   messages: Array<AnthropicInputMessage>
@@ -29,7 +34,7 @@ export interface AnthropicMessagesPayload {
   metadata?: {
     user_id?: string
   }
-  safeguards?: unknown
+  safeguards?: Array<AnthropicSafeguard>
   temperature?: number
 }
 

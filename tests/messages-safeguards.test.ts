@@ -4,10 +4,7 @@ import { compactAutoContinueClaudeCodePromptStart } from "@copilot-api/runtime/h
 import { Hono } from "hono"
 
 import { HTTPError } from "~/lib/http/error"
-import {
-  setNativeMessagesSafeguards,
-  withoutMessagesSafeguards,
-} from "~/lib/http/messages-safeguards"
+import { withoutMessagesSafeguards } from "~/lib/http/messages-safeguards"
 import { requestContext } from "~/lib/http/request-context"
 import { traceIdMiddleware } from "~/lib/http/trace"
 import * as gatewayLogger from "~/lib/logger"
@@ -102,7 +99,7 @@ test("captures user authorization separately from compacted and tool-generated t
   Object.assign(request.messages[1], {
     content: [{ type: "compaction", content: "Older conversation summary." }],
   })
-  const evidence = captureSafeguardsContext(request, "other-beta, " + beta)
+  const evidence = captureSafeguardsContext(request)
   expect(evidence?.transcript.filter((entry) => "userText" in entry)).toEqual([
     {
       message: 0,
@@ -120,12 +117,8 @@ test("captures user authorization separately from compacted and tool-generated t
     expect.stringContaining("Write approved."),
   )
   expect(evidence?.environment).toEqual(permissionEvidence)
-  expect(captureSafeguardsContext(request, "other-beta")).toBeUndefined()
   expect(
-    captureSafeguardsContext(
-      { ...request, safeguards: [{ type: "other" }] },
-      beta,
-    ),
+    captureSafeguardsContext({ ...request, safeguards: [{ type: "other" }] }),
   ).toBeUndefined()
   expect(withoutMessagesSafeguards(request)).not.toHaveProperty("safeguards")
   expect(request.safeguards).toBeDefined()
@@ -144,7 +137,7 @@ test.each([
     { role: "user", content: "Read main.ts." },
   ])
   Object.assign(request.messages[0], { content: [block] })
-  const context = captureSafeguardsContext(request, beta)!
+  const context = captureSafeguardsContext(request)!
   const review = mock<SafeguardsReviewer>(() => Promise.resolve(verdicts))
   expect(context.userHistoryComplete).toBe(false)
   expect(
@@ -171,7 +164,7 @@ test("a standalone system reminder does not make the user history incomplete", a
       ],
     },
   ])
-  const context = captureSafeguardsContext(request, beta)!
+  const context = captureSafeguardsContext(request)!
   const review = mock<SafeguardsReviewer>(() => Promise.resolve(verdicts))
   expect(context.userHistoryComplete).toBe(true)
   expect(
@@ -204,7 +197,7 @@ test("keeps complete permission evidence and direct user text above the old budg
       },
     },
   ]
-  const context = captureSafeguardsContext(request, beta)!
+  const context = captureSafeguardsContext(request)!
   const review = mock<SafeguardsReviewer>(() => Promise.resolve(verdicts))
   await evaluateSafeguards(
     context,
@@ -248,7 +241,7 @@ test.each([
   request.safeguards = [
     { type: "dangerous_tool_use", classifier_context: environment },
   ]
-  const context = captureSafeguardsContext(request, beta)!
+  const context = captureSafeguardsContext(request)!
   const review = mock<SafeguardsReviewer>(() => Promise.resolve(verdicts))
   expect(context.environment).toBeNull()
   expect(
@@ -300,13 +293,13 @@ test("appends new turns to the same review transcript prefix", async () => {
   const review = mock<SafeguardsReviewer>(() => Promise.resolve(verdicts))
   const signal = new AbortController().signal
   await evaluateSafeguards(
-    captureSafeguardsContext(first, beta)!,
+    captureSafeguardsContext(first)!,
     [tool],
     signal,
     review,
   )
   await evaluateSafeguards(
-    captureSafeguardsContext(second, beta)!,
+    captureSafeguardsContext(second)!,
     [otherTool],
     signal,
     review,
@@ -325,7 +318,7 @@ test("appends new turns to the same review transcript prefix", async () => {
 
 test("reviews complete tools in one batch and matches each result by ID", async () => {
   const review = mock<SafeguardsReviewer>(() => Promise.resolve(verdicts))
-  const context = captureSafeguardsContext(payload(), beta)!
+  const context = captureSafeguardsContext(payload())!
   const truncated = { ...tool, id: "toolu_partial", input: null }
   const result = await evaluateSafeguards(
     context,
@@ -356,7 +349,7 @@ test("requires a unique valid verdict and a complete unique tool call", async ()
       }),
     ),
   )
-  const context = captureSafeguardsContext(payload(), beta)!
+  const context = captureSafeguardsContext(payload())!
   const third = { ...tool, id: "toolu_missing" }
   expect(
     await evaluateSafeguards(
@@ -376,9 +369,9 @@ test("requires a unique valid verdict and a complete unique tool call", async ()
   expect(review.mock.calls[0]?.[1].actions).toEqual([otherTool, third])
 })
 
-test("skips empty, over-budget and aborted reviews", async () => {
+test("skips empty and aborted reviews", async () => {
   const review = mock<SafeguardsReviewer>(() => Promise.resolve(verdicts))
-  const context = captureSafeguardsContext(payload(), beta)!
+  const context = captureSafeguardsContext(payload())!
   const signal = new AbortController().signal
   expect(await evaluateSafeguards(context, [], signal, review)).toEqual(
     status({}),
@@ -386,14 +379,6 @@ test("skips empty, over-budget and aborted reviews", async () => {
   expect(await evaluateSafeguards(context, [tool], signal, undefined)).toEqual([
     { type: "dangerous_tool_use", status: { type: "unsupported" } },
   ])
-  expect(
-    await evaluateSafeguards(
-      context,
-      [{ ...tool, input: { text: "x".repeat(65_000) } }],
-      signal,
-      review,
-    ),
-  ).toEqual(status({ [tool.id]: unavailable("input_too_long") }))
   expect(
     await evaluateSafeguards(context, [tool], AbortSignal.abort(), review),
   ).toEqual(status({ [tool.id]: unavailable("error") }))
@@ -403,7 +388,7 @@ test("skips empty, over-budget and aborted reviews", async () => {
 test.each(["unparseable", "missing verdicts"])(
   "treats %s as unavailable",
   async (reply) => {
-    const context = captureSafeguardsContext(payload(), beta)!
+    const context = captureSafeguardsContext(payload())!
     const result = await evaluateSafeguards(
       context,
       [tool],
@@ -421,7 +406,7 @@ test("maps reviewer timeouts to unavailable", async () => {
   const deadline = new AbortController()
   const timeout = spyOn(AbortSignal, "timeout").mockReturnValue(deadline.signal)
   try {
-    const context = captureSafeguardsContext(payload(), beta)!
+    const context = captureSafeguardsContext(payload())!
     const unresolved = Promise.withResolvers<string>()
     const review = mock<SafeguardsReviewer>(() => unresolved.promise)
     const outcome = evaluateSafeguards(
@@ -503,7 +488,7 @@ function appWithResponse(response: Response, native = false) {
   })
   app.on("POST", ["/v1/messages", "/:provider/v1/messages"], (c) =>
     handleMessagesWithSafeguards(c, () => {
-      setNativeMessagesSafeguards(c, native)
+      c.set("nativeMessagesSafeguards", native)
       return Promise.resolve(response)
     }),
   )
@@ -574,7 +559,7 @@ test.each([undefined, "", "  ", "/reviewer", "github-copilot/"])(
   },
 )
 
-test("logs the Messages safeguards and the separate reviewer exchange", async () => {
+test("logs review results on separate traces without dumping request context", async () => {
   let child: ReturnType<typeof requestContext.getStore>
   safeguardsRouteDependencies.handleCompletionPayload = (...args) => {
     child = requestContext.getStore()
@@ -587,33 +572,17 @@ test("logs the Messages safeguards and the separate reviewer exchange", async ()
     },
   )
   try {
-    const request = payload()
     const response = await post(
       appWithResponse(Response.json({ content: [tool] })),
       "/v1/messages",
-      beta,
-      request,
     )
     expect(await response.json()).toHaveProperty("safeguard_results")
     expect(child?.apiKey).toBe(apiKey)
     expect(child?.traceId).toBeString()
-    const traceId = logs[0]?.traceId
+    const traceId = logs[1]?.traceId
     expect(traceId).toBeString()
     expect(child?.traceId).not.toBe(traceId)
     expect(logs).toEqual([
-      {
-        label: "safeguards.messages.request",
-        value: { anthropicBeta: beta, safeguards: request.safeguards },
-        traceId,
-      },
-      {
-        label: "safeguards.review.request",
-        value: {
-          provider: "github-copilot",
-          payload: reviewRequest.mock.calls[0][1],
-        },
-        traceId: child?.traceId,
-      },
       {
         label: "safeguards.review.response",
         value: {
@@ -695,6 +664,22 @@ test("lets the reviewer determine its context limit", async () => {
     status({ [tool.id]: allowed }),
   )
   expect(reviewRequest).toHaveBeenCalledTimes(1)
+})
+
+test("reports combined review input over 24,000 characters without dispatching", async () => {
+  const request = payload([{ role: "user", content: "x".repeat(12_000) }])
+  const longTool = { ...tool, input: { text: "y".repeat(12_000) } }
+  const response = await post(
+    appWithResponse(Response.json({ content: [longTool] })),
+    "/v1/messages",
+    beta,
+    request,
+  )
+  expect(await response.json()).toMatchObject({
+    content: [longTool],
+    safeguard_results: status({ [tool.id]: unavailable("input_too_long") }),
+  })
+  expect(reviewRequest).not.toHaveBeenCalled()
 })
 
 test.each([

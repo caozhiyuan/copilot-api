@@ -166,7 +166,7 @@ afterEach(() => {
 })
 
 describe("messages handler orchestration", () => {
-  test("logs safeguards before removing them from the Copilot request", async () => {
+  test("omits safeguards from Copilot requests and request logs", async () => {
     selectedModel = {
       id: "upstream-model",
       supported_endpoints: ["/v1/messages"],
@@ -183,11 +183,11 @@ describe("messages handler orchestration", () => {
         body: JSON.stringify(createPayload({ safeguards })),
       })
       expect(response.status).toBe(200)
-      expect(debug).toHaveBeenCalledWith(
-        expect.anything(),
-        "Anthropic request payload:",
-        expect.objectContaining({ safeguards }),
+      const requestLog = debug.mock.calls.find(
+        ([, label]) => label === "Anthropic request payload:",
       )
+      expect(requestLog?.[2]).toBeDefined()
+      expect(requestLog?.[2]).not.toHaveProperty("safeguards")
       expect(handleWithMessagesApi).toHaveBeenCalledTimes(1)
       expect(handleWithMessagesApi.mock.calls[0][1]).not.toHaveProperty(
         "safeguards",

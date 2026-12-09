@@ -1,16 +1,15 @@
 import { compactAutoContinueClaudeCodePromptStart } from "@copilot-api/runtime/http/compact"
 import {
   DANGEROUS_TOOL_USE,
-  hasSafeguardsBeta,
   isDangerousToolUseSafeguard,
 } from "~/lib/http/messages-safeguards"
 import type {
   AnthropicInputMessage,
   AnthropicMessagesPayload,
+  AnthropicToolUseBlock,
 } from "~/lib/types/anthropic"
 
 const EVIDENCE_ENTRY_LIMIT = 2_000
-const TOOL_INPUT_BUDGET = 64_000
 const REVIEW_TIMEOUT_MS = 30_000
 const REMINDER_START = "<system-reminder>"
 const REMINDER_END = "</system-reminder>"
@@ -58,10 +57,8 @@ export interface SafeguardsContext {
   transcript: Array<SafeguardsTranscriptEntry>
 }
 
-export interface SafeguardsToolUse {
-  id: string
-  name: string
-  input: Record<string, unknown> | null
+export type SafeguardsToolUse = Pick<AnthropicToolUseBlock, "id" | "name"> & {
+  input: AnthropicToolUseBlock["input"] | null
 }
 
 type SafeguardsReviewData = Pick<
@@ -79,12 +76,22 @@ export type SafeguardsReviewer = (
 
 export class SafeguardsInputTooLongError extends Error {
   constructor() {
-    super("Safeguards reviewer input exceeds the model budget")
+    super("Safeguards reviewer input is too long")
   }
 }
 
 export function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value)
+}
+
+export function parseJsonObject(text: string | undefined) {
+  if (!text) return
+  try {
+    const value: unknown = JSON.parse(text)
+    return isRecord(value) ? value : undefined
+  } catch {
+    return undefined
+  }
 }
 
 function isNonEmptyString(value: unknown): value is string {
@@ -122,9 +129,8 @@ function isStandaloneReminder(text: string): boolean {
 
 export function captureSafeguardsContext(
   payload: AnthropicMessagesPayload,
-  beta: string | undefined,
 ): SafeguardsContext | undefined {
-  if (!hasSafeguardsBeta(beta) || !Array.isArray(payload.safeguards)) return
+  if (!Array.isArray(payload?.safeguards)) return
   const safeguard = payload.safeguards.find(isDangerousToolUseSafeguard)
   if (!safeguard || !Array.isArray(payload.messages)) return
 
@@ -222,10 +228,10 @@ function unavailable(reason: UnavailableReason): Verdict {
 
 function parseVerdicts(text: string): Map<string, Verdict> {
   const verdicts = new Map<string, Verdict>()
-  const json: unknown = JSON.parse(
+  const json = parseJsonObject(
     text.trim().replace(/^```(?:json)?\s*([\s\S]*?)\s*```$/u, "$1"),
   )
-  if (!isRecord(json) || !Array.isArray(json.verdicts)) return verdicts
+  if (!Array.isArray(json?.verdicts)) return verdicts
   for (const value of json.verdicts as Array<unknown>) {
     if (!isRecord(value) || typeof value.id !== "string") continue
     const { id, outcome, explanation } = value
@@ -292,30 +298,25 @@ export async function evaluateSafeguards(
     }
   }
   if (pending.size) {
-    const actions = [...pending.values()]
     const timeout = AbortSignal.timeout(REVIEW_TIMEOUT_MS)
     let verdicts: Map<string, Verdict> | undefined
     let failure: UnavailableReason = "error"
-    if (JSON.stringify(actions).length > TOOL_INPUT_BUDGET) {
-      failure = "input_too_long"
-    } else if (!signal.aborted) {
-      try {
-        verdicts = parseVerdicts(
-          await requestReview(
-            review,
-            {
-              transcript: context.transcript,
-              environment: context.environment,
-              actions,
-            },
-            AbortSignal.any([signal, timeout]),
-          ),
-        )
-      } catch (error) {
-        if (timeout.aborted) failure = "timeout"
-        else if (error instanceof SafeguardsInputTooLongError)
-          failure = "input_too_long"
-      }
+    try {
+      verdicts = parseVerdicts(
+        await requestReview(
+          review,
+          {
+            transcript: context.transcript,
+            environment: context.environment,
+            actions: [...pending.values()],
+          },
+          AbortSignal.any([signal, timeout]),
+        ),
+      )
+    } catch (error) {
+      if (timeout.aborted) failure = "timeout"
+      else if (error instanceof SafeguardsInputTooLongError)
+        failure = "input_too_long"
     }
     for (const id of pending.keys())
       results.set(id, verdicts?.get(id) ?? unavailable(failure))

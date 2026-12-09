@@ -1,7 +1,8 @@
-import type { Context } from "hono"
-
 import { HTTPError } from "~/lib/http/error"
-import type { AnthropicMessagesPayload } from "~/lib/types/anthropic"
+import type {
+  AnthropicMessagesPayload,
+  AnthropicSafeguard,
+} from "~/lib/types/anthropic"
 
 export const DANGEROUS_TOOL_USE = "dangerous_tool_use"
 const SAFEGUARDS_BETA = "dangerous-tool-use-2026-09-03"
@@ -10,13 +11,6 @@ declare module "hono" {
   interface ContextVariableMap {
     nativeMessagesSafeguards: boolean
   }
-}
-
-export function setNativeMessagesSafeguards(
-  c: Context,
-  supported: boolean,
-): void {
-  c.set("nativeMessagesSafeguards", supported)
 }
 
 export function hasSafeguardsBeta(header: string | undefined): boolean {
@@ -29,13 +23,11 @@ export function hasSafeguardsBeta(header: string | undefined): boolean {
 export function removeSafeguardsBeta(
   header: string | undefined,
 ): string | undefined {
-  if (!hasSafeguardsBeta(header)) return header
+  const betas = header?.split(",").map((value) => value.trim())
+  if (!betas?.includes(SAFEGUARDS_BETA)) return header
   return (
-    header
-      ?.split(",")
-      .map((value) => value.trim())
-      .filter((value) => value && value !== SAFEGUARDS_BETA)
-      .join(",") || undefined
+    betas.filter((value) => value && value !== SAFEGUARDS_BETA).join(",")
+    || undefined
   )
 }
 
@@ -71,7 +63,7 @@ export function withoutMessagesSafeguards(
 
 export function isDangerousToolUseSafeguard(
   value: unknown,
-): value is Record<string, unknown> {
+): value is AnthropicSafeguard {
   return (
     typeof value === "object"
     && value !== null
