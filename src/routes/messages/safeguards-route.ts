@@ -17,18 +17,29 @@ import {
   writeSSEIfConnected,
 } from "~/lib/http/sse"
 import { createHandlerLogger, debugJson } from "~/lib/logger"
-import type { AnthropicMessagesPayload } from "~/lib/types/anthropic"
+import type {
+  AnthropicMessage,
+  AnthropicMessagesPayload,
+} from "~/lib/types/anthropic"
 
 import { handleCompletionPayload } from "./handler"
 import {
   captureSafeguardsContext,
   evaluateSafeguards,
+  hasCompleteSafeguardsVerdicts,
   isRecord,
   parseJsonObject,
   readSafeguardsToolUse,
   type SafeguardsReviewer,
   type SafeguardsToolUse,
 } from "./safeguards"
+import {
+  readSafeguardsHistory,
+  safeguardsHistoryPath,
+  safeguardsTranscriptPrefixes,
+  withSafeguardsHistory,
+  writeSafeguardsHistory,
+} from "./safeguards-history"
 
 const MAX_STREAMED_INPUT_LENGTH = 64_000
 const REVIEW_MAX_OUTPUT_TOKENS = 4_096
@@ -42,13 +53,63 @@ export const safeguardsRouteDependencies = {
 function createReviewer(
   model: string,
   parent: RequestContext | undefined,
+  prefixes: Array<string> | undefined,
 ): SafeguardsReviewer {
   const parentSession = parent?.sessionAffinity
   const reviewSession =
     parentSession ? `${parentSession}:safeguards` : undefined
-  return async (instructions, data, signal) => {
+  const historyFile =
+    parentSession && prefixes ?
+      safeguardsHistoryPath(parentSession, model, parent?.apiKey?.key)
+    : undefined
+  const review: SafeguardsReviewer = async (instructions, data, signal) => {
     signal.throwIfAborted()
-    const { transcript, ...current } = data
+    const { git_state, ...environment } = data.environment ?? {}
+    const environmentText = JSON.stringify({ environment })
+    const previous =
+      historyFile && prefixes ?
+        await readSafeguardsHistory(
+          historyFile,
+          prefixes,
+          environmentText,
+          signal,
+        )
+      : undefined
+    signal.throwIfAborted()
+    const messages: Array<AnthropicMessage> = previous?.messages ?? [
+      { role: "user", content: environmentText },
+    ]
+    const transcript = data.transcript.filter(
+      ({ message }) => message >= (previous?.cursor ?? 0),
+    )
+    const userText = transcript.filter((entry) => "userText" in entry)
+    if (!previous || userText.length > 0) {
+      messages.push({
+        role: "user",
+        content: [
+          {
+            type: "text",
+            text: JSON.stringify({ transcript: userText }),
+            ...(!previous && { cache_control: { type: "ephemeral" } }),
+          },
+        ],
+      })
+    }
+    messages.push({
+      role: "user",
+      content: [
+        ...transcript
+          .filter((entry) => "evidence" in entry)
+          .map((entry) => ({
+            type: "text" as const,
+            text: JSON.stringify(entry),
+          })),
+        {
+          type: "text",
+          text: JSON.stringify({ git_state, actions: data.actions }),
+        },
+      ],
+    })
     const context = new Context(
       new Request("http://localhost/v1/messages", { method: "POST", signal }),
     )
@@ -64,35 +125,7 @@ function createReviewer(
           cache_control: { type: "ephemeral" },
         },
       ],
-      messages: [
-        {
-          role: "user",
-          content: [
-            {
-              type: "text",
-              text: JSON.stringify({
-                transcript: transcript.filter((entry) => "userText" in entry),
-              }),
-              cache_control: { type: "ephemeral" },
-            },
-          ],
-        },
-        {
-          role: "user",
-          content: [
-            {
-              type: "text",
-              text: JSON.stringify({
-                ...current,
-                recentEvidence: transcript.filter(
-                  (entry) => "evidence" in entry,
-                ),
-              }),
-              cache_control: { type: "ephemeral" },
-            },
-          ],
-        },
-      ],
+      messages: historyFile ? structuredClone(messages) : messages,
     }
     const { timing, finish } = startRequestTiming()
     return await requestContext.run(
@@ -130,16 +163,13 @@ function createReviewer(
               response,
             )
           const body: unknown = await response.json()
-          debugJson(logger, "safeguards.review.response", {
-            status: response.status,
-            body,
-          })
           const message = isRecord(body) ? body : undefined
+          logReviewUsage(response.status, message?.usage)
           if (isTruncationStopReason(message?.stop_reason))
             throw new Error("Incomplete safeguards reviewer response")
           finish("completed")
           if (!Array.isArray(message?.content)) return ""
-          return (message.content as Array<unknown>)
+          const text = (message.content as Array<unknown>)
             .flatMap((block) =>
               (
                 isRecord(block)
@@ -150,12 +180,28 @@ function createReviewer(
               : [],
             )
             .join("")
+          if (
+            historyFile
+            && prefixes
+            && !signal.aborted
+            && hasCompleteSafeguardsVerdicts(text, data.actions)
+          ) {
+            const cursor = prefixes.length - 1
+            await writeSafeguardsHistory(
+              historyFile,
+              {
+                cursor,
+                prefix: prefixes[cursor],
+                messages: [...messages, { role: "assistant", content: text }],
+              },
+              signal,
+            )
+          }
+          return text
         } catch (error) {
           finish("error")
           if (error instanceof HTTPError) {
-            debugJson(logger, "safeguards.review.response", {
-              status: error.response.status,
-            })
+            logReviewUsage(error.response.status)
             void error.response.body?.cancel().catch(() => {})
           }
           throw error
@@ -165,6 +211,30 @@ function createReviewer(
       },
     )
   }
+  return historyFile ?
+      (instructions, data, signal) =>
+        withSafeguardsHistory(historyFile, () =>
+          review(instructions, data, signal),
+        )
+    : review
+}
+
+function logReviewUsage(status: number, usage?: unknown): void {
+  const numericUsage = isRecord(usage) ? usage : {}
+  debugJson(logger, "safeguards.review.response", {
+    status,
+    input_tokens: readUsageCount(numericUsage.input_tokens),
+    cache_read_input_tokens: readUsageCount(
+      numericUsage.cache_read_input_tokens,
+    ),
+    cache_creation_input_tokens: readUsageCount(
+      numericUsage.cache_creation_input_tokens,
+    ),
+  })
+}
+
+function readUsageCount(value: unknown): number | undefined {
+  return typeof value === "number" && Number.isFinite(value) ? value : undefined
 }
 
 type Evaluate = (
@@ -349,14 +419,25 @@ export async function handleMessagesWithSafeguards(
   const payload = await c.req.json<AnthropicMessagesPayload>()
   const context = captureSafeguardsContext(payload)
   const parent = requestContext.getStore()
+  const model = context ? getConfig().claudeSafeguardsModel : undefined
+  const configuredModel = typeof model === "string" ? model.trim() : ""
+  const prefixes =
+    (
+      configuredModel
+      && context?.environment
+      && parent?.sessionAffinity
+      && payload.messages.length
+    ) ?
+      safeguardsTranscriptPrefixes(payload.messages)
+    : undefined
   const response = await handle()
   if (!context || !response.ok || c.get("nativeMessagesSafeguards"))
     return response
 
-  const model = getConfig().claudeSafeguardsModel
-  const configuredModel = typeof model === "string" ? model.trim() : ""
   const reviewer =
-    configuredModel ? createReviewer(configuredModel, parent) : undefined
+    configuredModel ?
+      createReviewer(configuredModel, parent, prefixes)
+    : undefined
   const evaluate: Evaluate = (tools, signal) =>
     evaluateSafeguards(context, tools, signal, reviewer, parent?.isClaudeCode)
   const contentType = response.headers.get("content-type") ?? ""
