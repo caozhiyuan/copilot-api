@@ -48,7 +48,7 @@ function createReviewer(
     parentSession ? `${parentSession}:safeguards` : undefined
   return async (instructions, data, signal) => {
     signal.throwIfAborted()
-    const text = JSON.stringify(data)
+    const { transcript, ...current } = data
     const context = new Context(
       new Request("http://localhost/v1/messages", { method: "POST", signal }),
     )
@@ -57,11 +57,33 @@ function createReviewer(
       max_tokens: REVIEW_MAX_OUTPUT_TOKENS,
       output_config: { effort: "low" },
       stream: false,
-      system: instructions,
+      system: [
+        {
+          type: "text",
+          text: instructions,
+          cache_control: { type: "ephemeral" },
+        },
+      ],
       messages: [
         {
           role: "user",
-          content: [{ type: "text", text }],
+          content: [
+            {
+              type: "text",
+              text: JSON.stringify({
+                transcript: transcript.filter((entry) => "userText" in entry),
+              }),
+              cache_control: { type: "ephemeral" },
+            },
+          ],
+        },
+        {
+          role: "user",
+          // Keep this as a string to avoid Copilot adding a cache marker at the tail.
+          content: JSON.stringify({
+            ...current,
+            recentEvidence: transcript.filter((entry) => "evidence" in entry),
+          }),
         },
       ],
     }
