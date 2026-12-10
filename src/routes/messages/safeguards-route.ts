@@ -84,6 +84,7 @@ function createReviewer(
       previous ?
         data.transcript.filter(({ message }) => message >= previous.cursor)
       : data.transcript
+    const historyOmitted = !previous && data.olderEvidenceOmitted
     const userText = transcript.filter((entry) => "userText" in entry)
     if (!previous || userText.length > 0) {
       messages.push({
@@ -93,9 +94,7 @@ function createReviewer(
             type: "text",
             text: JSON.stringify({
               transcript: userText,
-              ...(!previous && data.olderEvidenceOmitted && {
-                historyOmitted: true,
-              }),
+              ...(historyOmitted && { historyOmitted: true }),
             }),
             ...(!previous && { cache_control: { type: "ephemeral" } }),
           },
