@@ -5,7 +5,10 @@ import { events } from "fetch-event-stream"
 import type { ResolvedProviderConfig } from "@copilot-api/runtime/config"
 import { HTTPError } from "~/lib/http/error"
 import { recordGoogleFirstToken } from "~/lib/http/first-token"
-import { streamGeneratedMessages } from "~/lib/http/messages-safeguards"
+import {
+  streamGeneratedMessages,
+  withoutMessagesSafeguards,
+} from "~/lib/http/messages-safeguards"
 import { createHandlerLogger, debugJson } from "~/lib/logger"
 import { writeSSEIfConnected } from "~/lib/http/sse"
 import {
@@ -35,6 +38,11 @@ export async function handleGoogleProviderMessages(
   provider: ResolvedProviderConfig,
   usageEndpoint?: TokenUsageEndpoint,
 ): Promise<Response> {
+  debugJson(
+    logger,
+    "provider.messages.google.original_request",
+    withoutMessagesSafeguards(payload),
+  )
   const translated = translateAnthropicToGoogle(payload)
   const modelConfig = provider.models?.[payload.model]
   const extraGenerationConfig = modelConfig?.extraBody?.generationConfig

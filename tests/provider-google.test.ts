@@ -539,7 +539,13 @@ describe("Google Messages routes", () => {
       })
       expect(response.status).toBe(200)
       expect(fetchMock.mock.calls[0][1]?.body).not.toContain('"safeguards"')
-      expect(debug).toHaveBeenCalled()
+      const requestLog = debug.mock.calls.find(
+        ([, label]) => label === "provider.messages.google.original_request",
+      )
+      expect(requestLog?.[2]).toMatchObject({
+        model: "gemini-3.8-flash",
+        messages: [{ role: "user", content: "hello" }],
+      })
       for (const [, , value] of debug.mock.calls) {
         expect(JSON.stringify(value)).not.toContain('"safeguards"')
       }
