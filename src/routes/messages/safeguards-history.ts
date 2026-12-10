@@ -24,6 +24,7 @@ interface SafeguardsHistory {
 }
 
 const pendingReviews = new Map<string, Promise<unknown>>()
+const discardedHistoryFiles = new Set<string>()
 const runKey = randomBytes(32)
 const runName = `run-${process.pid}-${randomBytes(16).toString("hex")}`
 const runDirectories = new Set<string>()
@@ -125,6 +126,7 @@ export async function readSafeguardsHistory(
   environment: string,
   signal?: AbortSignal,
 ): Promise<SafeguardsHistory | undefined> {
+  if (discardedHistoryFiles.has(file)) return
   try {
     const record = Buffer.from(
       await readFile(file, { encoding: "utf8", signal }),
@@ -160,6 +162,16 @@ export async function readSafeguardsHistory(
   }
 }
 
+export async function discardSafeguardsHistory(file: string): Promise<void> {
+  discardedHistoryFiles.add(file)
+  try {
+    await rm(file, { force: true })
+    discardedHistoryFiles.delete(file)
+  } catch {
+    // Keep the checkpoint invalid if the file cannot be removed.
+  }
+}
+
 export async function writeSafeguardsHistory(
   file: string,
   history: SafeguardsHistory,
@@ -188,6 +200,7 @@ export async function writeSafeguardsHistory(
     }
     signal.throwIfAborted()
     await rename(tempFile, file)
+    discardedHistoryFiles.delete(file)
   } catch {
     if (tempFile) await rm(tempFile, { force: true }).catch(() => {})
     // A storage failure cannot change the completed review verdicts.

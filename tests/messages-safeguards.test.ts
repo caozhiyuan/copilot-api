@@ -734,40 +734,150 @@ test("replays the exact review prefix from disk and appends only new evidence", 
   expect(reviewRequest.mock.calls[2][1].messages).toHaveLength(3)
 })
 
-test("keeps the last completed checkpoint when a review fails", async () => {
-  const headers = { "x-session-affinity": "failed-review-session" }
-  const app = appWithResponse(() =>
-    Response.json({ content: [tool, otherTool] }),
-  )
-  const first = payload()
-  const next = payload([
-    ...first.messages,
-    { role: "assistant", content: "Found a candidate source file." },
-  ])
-  await post(app, "/v1/messages", beta, first, headers)
-  const file = safeguardsHistoryPath(
-    headers["x-session-affinity"],
-    reviewRequest.mock.calls[0][1].model,
-    apiKey.key,
-  )
-  const checkpoint = await readFile(file, "utf8")
+test.each([
+  ["max_tokens", () => Response.json({ stop_reason: "max_tokens" })],
+  [
+    "model_context_window_exceeded",
+    () => Response.json({ stop_reason: "model_context_window_exceeded" }),
+  ],
+  [
+    "HTTP context overflow",
+    () =>
+      Response.json(
+        { error: { code: "context_length_exceeded" } },
+        { status: 400 },
+      ),
+  ],
+  [
+    "invalid verdicts",
+    () => Response.json({ content: [{ type: "text", text: "{}" }] }),
+  ],
+])(
+  "rebuilds the last two turns after %s and resumes appending",
+  async (failure, rejectReview) => {
+    const session = `failed-review-${failure}`
+    const headers = { "x-session-affinity": session }
+    const app = appWithResponse(() =>
+      Response.json({ content: [tool, otherTool] }),
+    )
+    const first = payload([
+      { role: "user", content: "Inspect the legacy source." },
+      { role: "assistant", content: "Legacy source evidence." },
+      {
+        role: "user",
+        content: [
+          { type: "text", text: "Inspect the current source." },
+          { type: "text", text: "Keep it read-only." },
+        ],
+      },
+      { role: "assistant", content: "Current source evidence." },
+    ])
+    const next = payload([
+      ...first.messages,
+      { role: "user", content: "Keep tests unchanged too." },
+      {
+        role: "user",
+        content: [
+          {
+            type: "tool_result",
+            tool_use_id: tool.id,
+            content: "Latest tool evidence.",
+          },
+        ],
+      },
+    ])
+    const run = (request: AnthropicMessagesPayload) =>
+      post(app, "/v1/messages", beta, request, headers)
 
-  reviewRequest.mockImplementationOnce(() =>
-    Promise.resolve(Response.json({ content: [{ type: "text", text: "{}" }] })),
-  )
-  const response = await post(app, "/v1/messages", beta, next, headers)
-  expect(await response.json()).toHaveProperty(
-    "safeguard_results",
-    status({
-      [tool.id]: unavailable("error"),
-      [otherTool.id]: unavailable("error"),
-    }),
-  )
-  expect(await readFile(file, "utf8")).toBe(checkpoint)
+    await run(first)
+    const [, initialReview] = reviewRequest.mock.calls[0]
+    const file = safeguardsHistoryPath(session, initialReview.model, apiKey.key)
+    expect(await readFile(file, "utf8")).not.toBeEmpty()
 
+    reviewRequest.mockResolvedValueOnce(rejectReview())
+    const failed = await run(next)
+    expect(await failed.json()).toHaveProperty(
+      "safeguard_results",
+      status({
+        [tool.id]: unavailable("error"),
+        [otherTool.id]: unavailable("error"),
+      }),
+    )
+    expect(reviewRequest).toHaveBeenCalledTimes(2)
+    expect(
+      reviewRequest.mock.calls[1][1].messages.slice(
+        0,
+        initialReview.messages.length,
+      ),
+    ).toEqual(initialReview.messages)
+    const discarded = await readFile(file, "utf8").catch(
+      (error: unknown) => error,
+    )
+    expect(discarded).toHaveProperty("code", "ENOENT")
+
+    const recovered = await run(next)
+    expect(await recovered.json()).toHaveProperty(
+      "safeguard_results",
+      status({ [tool.id]: allowed, [otherTool.id]: denied }),
+    )
+    const [, rebuiltReview] = reviewRequest.mock.calls[2]
+    expect(rebuiltReview.messages).toHaveLength(3)
+    expect(readReviewBlocks(rebuiltReview.messages[1])).toEqual([
+      {
+        transcript: [
+          { message: 2, userText: "Inspect the current source." },
+          { message: 2, userText: "Keep it read-only." },
+          { message: 4, userText: "Keep tests unchanged too." },
+        ],
+        historyOmitted: true,
+      },
+    ])
+    expect(
+      readReviewData(2).recentEvidence.map(({ message }) => message),
+    ).toEqual([3, 5])
+
+    await run(
+      payload([
+        ...next.messages,
+        { role: "assistant", content: "New evidence." },
+      ]),
+    )
+    expect(reviewRequest.mock.calls[3][1].messages.slice(0, -1)).toEqual([
+      ...rebuiltReview.messages,
+      { role: "assistant", content: verdicts },
+    ])
+  },
+)
+
+test("uses only the latest two turns when the checkpoint cannot be read", async () => {
+  const session = "corrupt-review-session"
+  const model = "gpt-6-luna"
+  configuredModel = model
+  const file = safeguardsHistoryPath(session, model, apiKey.key)
+  await mkdir(dirname(file), { recursive: true })
   await writeFile(file, "invalid ciphertext")
-  await post(app, "/v1/messages", beta, next, headers)
-  expect(reviewRequest.mock.calls[2][1].messages).toHaveLength(3)
+
+  await post(
+    appWithResponse(Response.json({ content: [tool, otherTool] })),
+    "/v1/messages",
+    beta,
+    payload([
+      { role: "user", content: "x".repeat(25_000) },
+      { role: "user", content: "Inspect main.ts." },
+      { role: "user", content: "Keep it read-only." },
+    ]),
+    { "x-session-affinity": session },
+  )
+
+  expect(readReviewBlocks(reviewRequest.mock.calls[0][1].messages[1])).toEqual([
+    {
+      transcript: [
+        { message: 1, userText: "Inspect main.ts." },
+        { message: 2, userText: "Keep it read-only." },
+      ],
+      historyOmitted: true,
+    },
+  ])
   expect(await readFile(file, "utf8")).not.toBe("invalid ciphertext")
 })
 

@@ -34,6 +34,7 @@ import {
   type SafeguardsToolUse,
 } from "./safeguards"
 import {
+  discardSafeguardsHistory,
   readSafeguardsHistory,
   safeguardsHistoryPath,
   safeguardsTranscriptPrefixes,
@@ -79,9 +80,12 @@ function createReviewer(
     const messages: Array<AnthropicMessage> = previous?.messages ?? [
       { role: "user", content: environmentText },
     ]
+    const startMessage = previous?.cursor ?? data.recentStartMessage
     const transcript = data.transcript.filter(
-      ({ message }) => message >= (previous?.cursor ?? 0),
+      ({ message }) => message >= startMessage,
     )
+    const historyOmitted =
+      !previous && transcript.length < data.transcript.length
     const userText = transcript.filter((entry) => "userText" in entry)
     if (!previous || userText.length > 0) {
       messages.push({
@@ -89,7 +93,10 @@ function createReviewer(
         content: [
           {
             type: "text",
-            text: JSON.stringify({ transcript: userText }),
+            text: JSON.stringify({
+              transcript: userText,
+              ...(historyOmitted && { historyOmitted: true }),
+            }),
             ...(!previous && { cache_control: { type: "ephemeral" } }),
           },
         ],
@@ -142,6 +149,7 @@ function createReviewer(
         requestTiming: timing,
       },
       async () => {
+        let reviewCompleted = false
         const abort = () => finish("cancelled")
         signal.addEventListener("abort", abort, { once: true })
         try {
@@ -186,6 +194,7 @@ function createReviewer(
             && !signal.aborted
             && hasCompleteSafeguardsVerdicts(text, data.actions)
           ) {
+            reviewCompleted = true
             const cursor = prefixes.length - 1
             await writeSafeguardsHistory(
               historyFile,
@@ -207,6 +216,9 @@ function createReviewer(
           throw error
         } finally {
           signal.removeEventListener("abort", abort)
+          if (historyFile && (!reviewCompleted || signal.aborted)) {
+            await discardSafeguardsHistory(historyFile)
+          }
         }
       },
     )
