@@ -16,6 +16,7 @@ Run from the repository root unless noted:
 - `bun run build`: package build; `bun run build:desktop`: desktop server bundle.
 - `bun run typecheck` / `bun run lint`: gateway TypeScript / ESLint checks.
 - `bun run typecheck:all` / `bun run lint:all`: gateway and desktop checks.
+- If workspace dependencies are already installed but Bun is unavailable, run `npm run lint:node` and `npm run typecheck:node` from the root. These run the same gateway and desktop checks; dependency installation and the full CI suite still use Bun.
 - Run a specific test file with `bun test --isolate tests/provider-resolver.test.ts`. Use an explicit path for tests that read changed files at runtime or launch them as subprocesses.
 - Run tests affected by uncommitted changes with `bun run test:changed`. Changes in `packages/` run the full suite because Bun's changed-test selection can miss imports through workspace packages.
 - Run the full gateway, desktop, and plugin test suite with `bun run test:full`.

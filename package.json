@@ -43,6 +43,7 @@
     "lint": "eslint --cache",
     "lint:all": "bun run lint && bun run --cwd desktop lint",
     "lint:desktop": "bun run --cwd desktop lint",
+    "lint:node": "npm run lint && npm run lint --workspace=./desktop",
     "prepack": "bun run build",
     "prepare": "simple-git-hooks",
     "release": "bumpp && bun publish --access public",
@@ -52,7 +53,8 @@
     "test:full": "bun test --isolate --parallel=4 --path-ignore-patterns= tests desktop/tests plugin",
     "typecheck": "tsc",
     "typecheck:all": "bun run typecheck && bun run --cwd desktop typecheck",
-    "typecheck:desktop": "bun run --cwd desktop typecheck"
+    "typecheck:desktop": "bun run --cwd desktop typecheck",
+    "typecheck:node": "npm run typecheck && npm run typecheck --workspace=./desktop"
   },
   "simple-git-hooks": {
     "pre-commit": "bunx lint-staged"
