@@ -79,11 +79,18 @@ function createReviewer(
         },
         {
           role: "user",
-          // Keep this as a string to avoid Copilot adding a cache marker at the tail.
-          content: JSON.stringify({
-            ...current,
-            recentEvidence: transcript.filter((entry) => "evidence" in entry),
-          }),
+          content: [
+            {
+              type: "text",
+              text: JSON.stringify({
+                ...current,
+                recentEvidence: transcript.filter(
+                  (entry) => "evidence" in entry,
+                ),
+              }),
+              cache_control: { type: "ephemeral" },
+            },
+          ],
         },
       ],
     }
