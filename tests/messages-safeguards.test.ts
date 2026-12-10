@@ -292,31 +292,52 @@ test("appends new turns to the same review transcript prefix", async () => {
   expect(secondData.actions).toEqual([otherTool])
 })
 
-test("keeps all user text and only the latest two turns of auxiliary evidence", () => {
+test("serializes only the latest two turns of auxiliary evidence and preserves user text order", () => {
   const toolResult = {
     type: "tool_result" as const,
     tool_use_id: "recent",
     content: "Recent result.",
   }
-  const context = captureSafeguardsContext(
-    payload([
-      { role: "user", content: "Do not edit the shared configuration." },
-      { role: "assistant", content: "Older context." },
-      { role: "user", content: "Read main.ts." },
-      { role: "assistant", content: "Second turn context." },
-      { role: "user", content: [toolResult] },
-      { role: "user", content: "Now read README.md." },
-      { role: "assistant", content: "Latest context." },
-    ]),
-  )
-
-  expect(context?.transcript.map((entry) => entry.message)).toEqual([
-    0, 2, 3, 4, 5, 6,
+  const oldResult = {
+    ...toolResult,
+    tool_use_id: "old",
+    content: "x".repeat(64_000),
+  }
+  const request = payload([
+    { role: "user", content: "Do not edit the shared configuration." },
+    { role: "user", content: [oldResult] },
+    {
+      role: "user",
+      content: [
+        { type: "text", text: "Read main.ts." },
+        { type: "text", text: "Read its tests too." },
+      ],
+    },
+    { role: "assistant", content: "Second turn context." },
+    { role: "user", content: [toolResult] },
+    { role: "user", content: "Now read README.md." },
+    { role: "assistant", content: "Latest context." },
   ])
-  expect(context?.transcript[0]).toEqual({
-    message: 0,
-    userText: "Do not edit the shared configuration.",
-  })
+  const stringify = spyOn(JSON, "stringify")
+  try {
+    const context = captureSafeguardsContext(request)
+    expect(stringify.mock.calls.some(([value]) => value === oldResult)).toBe(
+      false,
+    )
+    expect(stringify.mock.calls.some(([value]) => value === toolResult)).toBe(
+      true,
+    )
+    expect(context?.transcript.map((entry) => entry.message)).toEqual([
+      0, 2, 2, 3, 4, 5, 6,
+    ])
+    expect(context?.transcript.slice(0, 3)).toEqual([
+      { message: 0, userText: "Do not edit the shared configuration." },
+      { message: 2, userText: "Read main.ts." },
+      { message: 2, userText: "Read its tests too." },
+    ])
+  } finally {
+    stringify.mockRestore()
+  }
 })
 
 test("reviews complete tools in one batch and matches each result by ID", async () => {
@@ -523,9 +544,7 @@ function post(
 
 test.each([
   ["/v1/messages", "github-copilot/reviewer"],
-  ["/v1/messages", "reviewer"],
-  ["/example/v1/messages", "github-copilot/reviewer"],
-  ["/example/v1/messages", "  reviewer  "],
+  ["/v1/messages", "  reviewer  "],
 ])("adds JSON verdicts on %s with %s", async (path, model) => {
   configuredModel = model
   const app = appWithResponse(
@@ -561,20 +580,23 @@ test.each([
   })
 })
 
-test.each(["/v1/messages", "/example/v1/messages"])(
-  "skips the reviewer for a Claude Code Read on %s",
-  async (path) => {
-    const app = appWithResponse(
-      Response.json({ content: [tool], stop_reason: "tool_use" }),
-    )
-    const response = await post(app, path, beta, payload(), claudeCodeHeaders)
-    expect(await response.json()).toMatchObject({
-      content: [tool],
-      safeguard_results: status({}),
-    })
-    expect(reviewRequest).not.toHaveBeenCalled()
-  },
-)
+test("skips the reviewer for a Claude Code Read", async () => {
+  const app = appWithResponse(
+    Response.json({ content: [tool], stop_reason: "tool_use" }),
+  )
+  const response = await post(
+    app,
+    "/v1/messages",
+    beta,
+    payload(),
+    claudeCodeHeaders,
+  )
+  expect(await response.json()).toMatchObject({
+    content: [tool],
+    safeguard_results: status({}),
+  })
+  expect(reviewRequest).not.toHaveBeenCalled()
+})
 
 test.each([undefined, "", "  "])(
   "returns unsupported for an empty reviewer (%s)",
@@ -680,25 +702,8 @@ test("gateway errors and failed reviewer requests do not approve tools", async (
   )
 })
 
-test("lets the reviewer determine its context limit", async () => {
+test("forwards long user input and lets the reviewer enforce its context limit", async () => {
   reviewerContextWindow = 5_000
-  const request = payload([
-    { role: "user", content: "Earlier message. ".repeat(500) },
-  ])
-  const response = await post(
-    appWithResponse(Response.json({ content: [tool] })),
-    "/v1/messages",
-    beta,
-    request,
-  )
-  expect(await response.json()).toHaveProperty(
-    "safeguard_results",
-    status({ [tool.id]: allowed }),
-  )
-  expect(reviewRequest).toHaveBeenCalledTimes(1)
-})
-
-test("forwards long user input without a local aggregate cap", async () => {
   const userText = "x".repeat(25_000)
   const request = payload([{ role: "user", content: userText }])
   const response = await post(

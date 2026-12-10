@@ -35,7 +35,6 @@ export async function handleGoogleProviderMessages(
   provider: ResolvedProviderConfig,
   usageEndpoint?: TokenUsageEndpoint,
 ): Promise<Response> {
-  debugJson(logger, "provider.messages.google.original_request", payload)
   const translated = translateAnthropicToGoogle(payload)
   const modelConfig = provider.models?.[payload.model]
   const extraGenerationConfig = modelConfig?.extraBody?.generationConfig

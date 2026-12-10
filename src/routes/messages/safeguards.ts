@@ -115,16 +115,19 @@ export function captureSafeguardsContext(
   if (!safeguard || !Array.isArray(payload.messages)) return
 
   const transcript: Array<SafeguardsTranscriptEntry> = []
-  let latestUserMessage = -1
-  let previousUserMessage = 0
+  let userTurns = 0
 
-  for (const [message, entry] of payload.messages.entries()) {
+  // Visit the recent turns first so older auxiliary evidence stays unserialized.
+  for (let message = payload.messages.length - 1; message >= 0; message--) {
+    const entry = payload.messages[message]
     const content: Array<unknown> =
       typeof entry?.content === "string" ?
         [{ type: "text", text: entry.content }]
       : Array.isArray(entry?.content) ? entry.content
       : []
-    for (const block of content) {
+    let hasUserText = false
+    for (let index = content.length - 1; index >= 0; index--) {
+      const block = content[index]
       if (!isRecord(block)) continue
       const text = typeof block.text === "string" ? block.text : undefined
       if (
@@ -132,13 +135,11 @@ export function captureSafeguardsContext(
         && block.type === "text"
         && text !== undefined
       ) {
-        if (message !== latestUserMessage) {
-          previousUserMessage = Math.max(0, latestUserMessage)
-          latestUserMessage = message
-        }
+        hasUserText = true
         transcript.push({ message, userText: text })
         continue
       }
+      if (userTurns >= 2) continue
       if (
         block.type === "text"
         || block.type === "tool_result"
@@ -155,6 +156,7 @@ export function captureSafeguardsContext(
         })
       }
     }
+    if (hasUserText) userTurns++
   }
 
   const suppliedEnvironment = safeguard.classifier_context
@@ -168,9 +170,7 @@ export function captureSafeguardsContext(
   return {
     environment:
       hasPermissionEvidence(environment) ? structuredClone(environment) : null,
-    transcript: transcript.filter(
-      (entry) => "userText" in entry || entry.message >= previousUserMessage,
-    ),
+    transcript: transcript.reverse(),
   }
 }
 

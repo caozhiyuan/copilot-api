@@ -22,6 +22,7 @@ import {
 } from "@copilot-api/runtime/catalog/models-dev-cache"
 import { QUICK_PROVIDER_CONFIGS } from "@copilot-api/runtime/config/quick-providers"
 import { requestContext } from "~/lib/http/request-context"
+import * as gatewayLogger from "~/lib/logger"
 import * as tokenUsage from "~/lib/token-usage"
 import type {
   AnthropicMessagesPayload,
@@ -530,6 +531,23 @@ describe("OpenCode Go Google forwarding", () => {
 })
 
 describe("Google Messages routes", () => {
+  test("omits safeguards from Messages request logs and the Google body", async () => {
+    const debug = spyOn(gatewayLogger, "debugJson")
+    try {
+      const response = await send({
+        safeguards: [{ type: "dangerous_tool_use" }],
+      })
+      expect(response.status).toBe(200)
+      expect(fetchMock.mock.calls[0][1]?.body).not.toContain('"safeguards"')
+      expect(debug).toHaveBeenCalled()
+      for (const [, , value] of debug.mock.calls) {
+        expect(JSON.stringify(value)).not.toContain('"safeguards"')
+      }
+    } finally {
+      debug.mockRestore()
+    }
+  })
+
   test("forwards a prefixed Messages request with model defaults and records all usage", async () => {
     provider.models = {
       "gemini-3.8-flash": {
