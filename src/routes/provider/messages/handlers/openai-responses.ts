@@ -19,6 +19,7 @@ import { observeProviderResponsesQuota } from "~/lib/providers/upstream-quota-co
 
 import { HTTPError } from "~/lib/http/error"
 import { recordResponsesFirstToken } from "~/lib/http/first-token"
+import { streamGeneratedMessages } from "~/lib/http/messages-safeguards"
 import {
   readResponsesStreamEvent,
   type ResponsesStreamChunk,
@@ -418,7 +419,7 @@ export const streamResponsesProviderMessages = async ({
       modelsDevProviderId: providerConfig.modelsDevProviderId,
     },
   )
-  return streamSSE(c, async (stream) => {
+  return streamGeneratedMessages(c, async (stream) => {
     let usage: UsageTokens = {}
     const streamState = createResponsesStreamState({
       toolSearchName: resolveResponsesToolSearchName({

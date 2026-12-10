@@ -21,6 +21,11 @@ import {
   setPluginRequestActualModel,
 } from "~/lib/http/request-context"
 import { createTimeoutDispatcher } from "~/lib/http/timeout-dispatcher"
+import {
+  removeSafeguardsBeta,
+  supportsNativeMessagesSafeguards,
+  withoutMessagesSafeguards,
+} from "~/lib/http/messages-safeguards"
 import type { AnthropicMessagesPayload } from "~/lib/types/anthropic"
 import type { ChatCompletionsPayload } from "~/lib/types/chat-completions"
 import type { ResponsesPayload } from "~/lib/types/responses"
@@ -209,7 +214,10 @@ export async function forwardProviderMessages(
   const session = resolveOpencodeMessagesSession()
   const transportConfig = getUpstreamTransportConfig()
   const url = resolveProviderEndpointUrl(providerConfig, "messages")
-  const body = JSON.stringify(payload)
+  const nativeSafeguards = supportsNativeMessagesSafeguards(url)
+  const body = JSON.stringify(
+    nativeSafeguards ? payload : withoutMessagesSafeguards(payload),
+  )
   setPluginRequestActualModel(payload.model, providerConfig)
   return await executeWithProviderKeyFailover(
     providerConfig,
@@ -218,6 +226,11 @@ export async function forwardProviderMessages(
         attemptConfig,
         requestHeaders,
       )
+      if (!nativeSafeguards) {
+        const beta = removeSafeguardsBeta(headers["anthropic-beta"])
+        if (beta) headers["anthropic-beta"] = beta
+        else delete headers["anthropic-beta"]
+      }
       applyOpencodeSessionHeader(attemptConfig, headers, session)
       return await fetchUpstreamWithLifecycle(
         url,

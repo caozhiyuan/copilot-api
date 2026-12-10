@@ -160,6 +160,9 @@ export interface AppConfig {
   // GitHub and Copilot tokens are loaded. An explicit empty value disables
   // the override.
   claudeAutoModel?: string
+  // GitHub Copilot model ID or provider/model for gateway-side Messages safeguards.
+  // An unset or empty value disables gateway review.
+  claudeSafeguardsModel?: string
   claudeTokenMultiplier?: number
   // Days of token_usage_events to keep. Unset means keep every row.
   tokenUsageRetentionDays?: number

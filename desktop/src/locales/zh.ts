@@ -900,6 +900,11 @@ const zh: Locale = {
         label: 'Claude Code 安全审核模型',
         description: '支持继承动态默认值、禁用替换或指定模型。',
       },
+      claudeSafeguardsModel: {
+        label: 'Claude Code 服务端工具审核模型',
+        description:
+          'GitHub Copilot 可直接填模型 ID，例如 gpt-6-luna。其他服务商填 provider/model。留空关闭网关审核。',
+      },
       modelReasoningEfforts: {
         label: '模型默认推理强度',
         description: '按模型覆盖默认 effort；请求中明确指定的值优先。',

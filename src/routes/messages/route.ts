@@ -4,12 +4,13 @@ import { forwardError } from "~/lib/http/error"
 
 import { handleCountTokens } from "./count-tokens-handler"
 import { handleCompletion } from "./handler"
+import { handleMessagesWithSafeguards } from "./safeguards-route"
 
 export const messageRoutes = new Hono()
 
 messageRoutes.post("/", async (c) => {
   try {
-    return await handleCompletion(c)
+    return await handleMessagesWithSafeguards(c, () => handleCompletion(c))
   } catch (error) {
     return await forwardError(c, error)
   }

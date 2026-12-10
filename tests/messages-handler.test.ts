@@ -16,7 +16,9 @@ import {
   compactTextOnlyGuard,
 } from "@copilot-api/runtime/http/compact"
 import { createFallbackModel } from "~/lib/catalog/provider-model"
+import { requestContext } from "~/lib/http/request-context"
 import { traceIdMiddleware } from "~/lib/http/trace"
+import * as gatewayLogger from "~/lib/logger"
 
 const actualStateModule = await import("@copilot-api/runtime/state")
 const actualConfigModule = await import("@copilot-api/runtime/config")
@@ -165,6 +167,74 @@ afterEach(() => {
 })
 
 describe("messages handler orchestration", () => {
+  test("omits safeguards from request logs and leaves stripping to the transport", async () => {
+    selectedModel = {
+      id: "upstream-model",
+      supported_endpoints: ["/v1/messages"],
+    }
+    const safeguards = [{ type: "dangerous_tool_use" }]
+    const debug = spyOn(gatewayLogger, "debugJson")
+    try {
+      const response = await createApp().request("/", {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          "anthropic-beta": "dangerous-tool-use-2026-09-03",
+        },
+        body: JSON.stringify(createPayload({ safeguards })),
+      })
+      expect(response.status).toBe(200)
+      const requestLog = debug.mock.calls.find(
+        ([, label]) => label === "Anthropic request payload:",
+      )
+      expect(requestLog?.[2]).toBeDefined()
+      expect(requestLog?.[2]).not.toHaveProperty("safeguards")
+      expect(handleWithMessagesApi).toHaveBeenCalledTimes(1)
+      expect(handleWithMessagesApi.mock.calls[0][1]).toHaveProperty(
+        "safeguards",
+        safeguards,
+      )
+    } finally {
+      debug.mockRestore()
+    }
+  })
+
+  test.each([
+    ["github-copilot/org/reviewer", 200],
+    ["missing/reviewer", 404],
+    ["/reviewer", 400],
+    ["github-copilot/", 400],
+  ])("routes a configured reviewer strictly (%s)", async (model, status) => {
+    const resolver = spyOn(
+      actualProviderMessagesModule.providerMessagesHandlerDependencies,
+      "resolveProviderConfig",
+    ).mockResolvedValue(null)
+    try {
+      const app = new Hono()
+      app.use(traceIdMiddleware)
+      app.onError(() => new Response(null, { status: 400 }))
+      app.post("/", (c) => {
+        requestContext.getStore()!.safeguardsReview = true
+        return handleCompletionPayload(c, createPayload({ model }), {
+          skipModelMapping: true,
+        })
+      })
+      const response = await app.request("/", { method: "POST" })
+      expect(response.status).toBe(status)
+      if (status === 200) {
+        expect(handleWithChatCompletions.mock.calls[0]?.[1].model).toBe(
+          "org/reviewer",
+        )
+      } else {
+        expect(handleWithChatCompletions).not.toHaveBeenCalled()
+      }
+      if (status === 404) expect(resolver).toHaveBeenCalledWith("missing")
+      else expect(resolver).not.toHaveBeenCalled()
+    } finally {
+      resolver.mockRestore()
+    }
+  })
+
   test.each<{
     name: string
     userAgent?: string

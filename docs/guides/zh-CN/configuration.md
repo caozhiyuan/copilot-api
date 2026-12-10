@@ -150,6 +150,8 @@
   - 动态默认值不写回配置。顶层请求仍会应用 `modelMappings`；默认将 `codex-auto-review` 转给 `codex/codex-auto-review`，`provider/model` 则转到指定服务。
   - provider 专属路径（例如 `/dashscope/v1/messages`）只使用显式配置的非空值，并保持当前服务，不应用 `modelMappings`；未配置时保留原模型。
 
+- **claudeSafeguardsModel** 用于启用两个 Messages 入口的网关侧工具审核。GitHub Copilot 可填 `gpt-6-luna` 或 `github-copilot/gpt-6-luna`，其他服务商填 `provider/model`。Desktop 和 Web Console 都可在 **高级配置 → 模型规则** 中修改此项。指定服务会收到待审工具调用、权限信息、用户原话和历史证据片段。留空即关闭网关审核。Anthropic 官方 Messages 端点的原生审核由上游处理。
+
 ### 上下文与 Token 计数
 
 - **opencodeModelContextWindow：** OpenCode 模型目录（携带 OpenCode User-Agent 的 `GET /v1/models`）中 `limit.context` 和已有 `limit.input` 的 金额上限，默认 `400000`。两个字段分别在超过上限时截断，较小值保持不变，未提供的 input 上限不会补填。不修改 `limit.output`、上游实际限制或其他客户端的模型目录。正数会向下取整；缺失、无效、零或负数回退到默认值。归一化仅在读取时生效，不回写此配置值。

@@ -1,0 +1,368 @@
+import { getConfig } from "@copilot-api/runtime/config"
+import { events } from "fetch-event-stream"
+import { Context } from "hono"
+import { streamSSE } from "hono/streaming"
+
+import { HTTPError } from "~/lib/http/error"
+import {
+  generateTraceId,
+  requestContext,
+  type RequestContext,
+} from "~/lib/http/request-context"
+import { startRequestTiming } from "~/lib/http/request-events"
+import { hasSafeguardsBeta } from "~/lib/http/messages-safeguards"
+import {
+  forEachWithIdleKeepalive,
+  writeRawSSEIfConnected,
+  writeSSEIfConnected,
+} from "~/lib/http/sse"
+import { createHandlerLogger, debugJson } from "~/lib/logger"
+import type { AnthropicMessagesPayload } from "~/lib/types/anthropic"
+
+import { handleCompletionPayload } from "./handler"
+import {
+  captureSafeguardsContext,
+  evaluateSafeguards,
+  isRecord,
+  parseJsonObject,
+  readSafeguardsToolUse,
+  type SafeguardsReviewer,
+  type SafeguardsToolUse,
+} from "./safeguards"
+
+const MAX_STREAMED_INPUT_LENGTH = 64_000
+const REVIEW_MAX_OUTPUT_TOKENS = 4_096
+const logger = createHandlerLogger("messages-safeguards")
+
+export const safeguardsRouteDependencies = {
+  handleCompletionPayload,
+  keepaliveIntervalMs: 10_000,
+}
+
+function createReviewer(
+  model: string,
+  parent: RequestContext | undefined,
+): SafeguardsReviewer {
+  const parentSession = parent?.sessionAffinity
+  const reviewSession =
+    parentSession ? `${parentSession}:safeguards` : undefined
+  return async (instructions, data, signal) => {
+    signal.throwIfAborted()
+    const { transcript, ...current } = data
+    const context = new Context(
+      new Request("http://localhost/v1/messages", { method: "POST", signal }),
+    )
+    const payload: AnthropicMessagesPayload = {
+      model,
+      max_tokens: REVIEW_MAX_OUTPUT_TOKENS,
+      output_config: { effort: "low" },
+      stream: false,
+      system: [
+        {
+          type: "text",
+          text: instructions,
+          cache_control: { type: "ephemeral" },
+        },
+      ],
+      messages: [
+        {
+          role: "user",
+          content: [
+            {
+              type: "text",
+              text: JSON.stringify({
+                transcript: transcript.filter((entry) => "userText" in entry),
+              }),
+              cache_control: { type: "ephemeral" },
+            },
+          ],
+        },
+        {
+          role: "user",
+          content: [
+            {
+              type: "text",
+              text: JSON.stringify({
+                ...current,
+                recentEvidence: transcript.filter(
+                  (entry) => "evidence" in entry,
+                ),
+              }),
+              cache_control: { type: "ephemeral" },
+            },
+          ],
+        },
+      ],
+    }
+    const { timing, finish } = startRequestTiming()
+    return await requestContext.run(
+      {
+        apiKey: parent?.apiKey,
+        rateLimitLease: parent?.rateLimitLease,
+        traceId: generateTraceId(),
+        startTime: Date.now(),
+        userAgent: parent?.userAgent ?? "",
+        safeguardsReview: true,
+        sessionAffinity: reviewSession,
+        rootSessionId: parent?.rootSessionId,
+        parentSessionId: parent?.parentSessionId,
+        requestTiming: timing,
+      },
+      async () => {
+        const abort = () => finish("cancelled")
+        signal.addEventListener("abort", abort, { once: true })
+        try {
+          const response =
+            await safeguardsRouteDependencies.handleCompletionPayload(
+              context,
+              payload,
+              {
+                isClaudeAutoModel: true,
+                skipClaudeAutoModel: true,
+                skipModelMapping: true,
+                skipWebSearch: true,
+                requestId: timing.id,
+              },
+            )
+          if (!response.ok)
+            throw new HTTPError(
+              "Safeguards reviewer returned an error",
+              response,
+            )
+          const body: unknown = await response.json()
+          debugJson(logger, "safeguards.review.response", {
+            status: response.status,
+            body,
+          })
+          const message = isRecord(body) ? body : undefined
+          if (isTruncationStopReason(message?.stop_reason))
+            throw new Error("Incomplete safeguards reviewer response")
+          finish("completed")
+          if (!Array.isArray(message?.content)) return ""
+          return (message.content as Array<unknown>)
+            .flatMap((block) =>
+              (
+                isRecord(block)
+                && block.type === "text"
+                && typeof block.text === "string"
+              ) ?
+                [block.text]
+              : [],
+            )
+            .join("")
+        } catch (error) {
+          finish("error")
+          if (error instanceof HTTPError) {
+            debugJson(logger, "safeguards.review.response", {
+              status: error.response.status,
+            })
+            void error.response.body?.cancel().catch(() => {})
+          }
+          throw error
+        } finally {
+          signal.removeEventListener("abort", abort)
+        }
+      },
+    )
+  }
+}
+
+type Evaluate = (
+  tools: Array<SafeguardsToolUse>,
+  signal: AbortSignal,
+) => ReturnType<typeof evaluateSafeguards>
+
+function replaceBody(
+  response: Response,
+  body: ConstructorParameters<typeof Response>[0],
+): Response {
+  const headers = new Headers(response.headers)
+  headers.delete("content-length")
+  return new Response(body, {
+    status: response.status,
+    statusText: response.statusText,
+    headers,
+  })
+}
+
+function isTruncationStopReason(reason: unknown): boolean {
+  return reason === "max_tokens" || reason === "model_context_window_exceeded"
+}
+
+async function reviewJson(
+  response: Response,
+  signal: AbortSignal,
+  evaluate: Evaluate,
+) {
+  const body: unknown = await response
+    .clone()
+    .json()
+    .catch(() => undefined)
+  if (!isRecord(body) || !Array.isArray(body.content)) return response
+  void response.body?.cancel().catch(() => {})
+  const content = body.content as Array<unknown>
+  const cutOffIndex =
+    isTruncationStopReason(body.stop_reason) ? content.length - 1 : undefined
+  const tools = content.flatMap((block, index) => {
+    const tool = readSafeguardsToolUse(block)
+    if (!tool) return []
+    if (index === cutOffIndex) tool.input = null
+    return [tool]
+  })
+  const safeguard_results = await evaluate(tools, signal)
+  debugJson(logger, "safeguards.messages.response", { safeguard_results })
+  return replaceBody(response, JSON.stringify({ ...body, safeguard_results }))
+}
+
+interface StreamedToolUse {
+  tool: SafeguardsToolUse
+  fragments: string
+  stopped: boolean
+}
+
+function streamedTools(
+  blocks: Map<number, StreamedToolUse>,
+  cutOffIndex: number | undefined,
+) {
+  return [...blocks].map(([index, { tool, fragments, stopped }]) => {
+    if (!stopped || index === cutOffIndex) return { ...tool, input: null }
+    if (!fragments) return tool
+    const input = parseJsonObject(fragments)
+    return { ...tool, input: input ?? null }
+  })
+}
+
+function observeToolBlock(
+  blocks: Map<number, StreamedToolUse>,
+  event: Record<string, unknown>,
+) {
+  if (typeof event.index !== "number") return
+  if (event.type === "content_block_start") {
+    const existing = blocks.get(event.index)
+    if (existing) {
+      existing.tool.input = null
+      existing.fragments = ""
+      return
+    }
+    const tool = readSafeguardsToolUse(event.content_block)
+    if (tool) blocks.set(event.index, { tool, fragments: "", stopped: false })
+    return
+  }
+  const current = blocks.get(event.index)
+  if (!current) return
+  if (event.type === "content_block_stop") current.stopped = true
+  if (
+    event.type === "content_block_delta"
+    && isRecord(event.delta)
+    && event.delta.type === "input_json_delta"
+    && typeof event.delta.partial_json === "string"
+  ) {
+    if (
+      current.stopped
+      || current.fragments.length + event.delta.partial_json.length
+        > MAX_STREAMED_INPUT_LENGTH
+    ) {
+      current.tool.input = null
+      current.fragments = ""
+    } else if (current.tool.input !== null) {
+      current.fragments += event.delta.partial_json
+    }
+  }
+}
+
+function reviewStream(
+  c: Context,
+  response: Response,
+  evaluate: Evaluate,
+): Response {
+  const generated = response.body === c.get("generatedMessagesBody")
+  const output = streamSSE(c, async (stream) => {
+    const disconnect = new AbortController()
+    stream.onAbort(() => disconnect.abort())
+    const signal = AbortSignal.any([c.req.raw.signal, disconnect.signal])
+    const input = response.body?.pipeThrough(
+      new TransformStream<Uint8Array, Uint8Array>(),
+      { signal },
+    )
+    async function* reviewEvents() {
+      const blocks = new Map<number, StreamedToolUse>()
+      let latestBlockIndex: number | undefined
+      let reviewed = false
+      for await (const { event, data: text } of events(
+        new Response(input),
+        signal,
+      )) {
+        if (text === undefined) continue
+        if (generated && blocks.size === 0 && event === "content_block_delta") {
+          yield { event, type: event, data: text }
+          continue
+        }
+        const data = parseJsonObject(text)
+        const type = typeof data?.type === "string" ? data.type : event
+        const delta = isRecord(data?.delta) ? data.delta : undefined
+        if (!reviewed && data) {
+          if (type === "content_block_start" && typeof data.index === "number")
+            latestBlockIndex = data.index
+          observeToolBlock(blocks, data)
+        }
+        if (
+          !reviewed
+          && data
+          && type === "message_delta"
+          && typeof delta?.stop_reason === "string"
+        ) {
+          reviewed = true
+          const cutOff =
+            isTruncationStopReason(delta.stop_reason) ? latestBlockIndex : (
+              undefined
+            )
+          const safeguard_results = await evaluate(
+            streamedTools(blocks, cutOff),
+            signal,
+          )
+          const output = { ...data, delta: { ...delta, safeguard_results } }
+          debugJson(logger, "safeguards.messages.stream", output)
+          yield { event, type, data: JSON.stringify(output) }
+        } else {
+          yield { event, type, data: text }
+        }
+      }
+    }
+
+    await forEachWithIdleKeepalive(reviewEvents(), {
+      signal,
+      intervalMs: safeguardsRouteDependencies.keepaliveIntervalMs,
+      onKeepalive: () => writeRawSSEIfConnected(stream, ": ping\n\n"),
+      onChunk: ({ type, ...message }) =>
+        writeSSEIfConnected(stream, message, type),
+    })
+  })
+  return replaceBody(response, output.body)
+}
+
+export async function handleMessagesWithSafeguards(
+  c: Context,
+  handle: () => Promise<Response>,
+) {
+  if (!hasSafeguardsBeta(c.req.header("anthropic-beta"))) return await handle()
+
+  const payload = await c.req.json<AnthropicMessagesPayload>()
+  const context = captureSafeguardsContext(payload)
+  const parent = requestContext.getStore()
+  const response = await handle()
+  if (!context || !response.ok || c.get("nativeMessagesSafeguards"))
+    return response
+
+  const model = getConfig().claudeSafeguardsModel
+  const configuredModel = typeof model === "string" ? model.trim() : ""
+  const reviewer =
+    configuredModel ? createReviewer(configuredModel, parent) : undefined
+  const evaluate: Evaluate = (tools, signal) =>
+    evaluateSafeguards(context, tools, signal, reviewer, parent?.isClaudeCode)
+  const contentType = response.headers.get("content-type") ?? ""
+  if (response.body && contentType.includes("text/event-stream"))
+    return reviewStream(c, response, evaluate)
+  return contentType.includes("application/json") ?
+      await reviewJson(response, c.req.raw.signal, evaluate)
+    : response
+}

@@ -399,6 +399,35 @@ afterEach(() => {
 })
 
 describe("provider messages web_search", () => {
+  test("omits unknown safeguards from top-level web search requests", async () => {
+    messageApiWebSearchModel = "gpt-search"
+    const upstream = spyOn(
+      webSearchFlowDependencies,
+      "createResponses",
+    ).mockResolvedValue(makeResponsesResult())
+    try {
+      const response = await createApp().request("/v1/messages", {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          "anthropic-beta": "dangerous-tool-use-2026-09-03",
+        },
+        body: JSON.stringify({
+          max_tokens: 128,
+          messages: [{ role: "user", content: "What is the Node.js LTS?" }],
+          model: "claude-sonnet-4.5",
+          tools: [webSearchTool],
+          safeguards: [{ type: "future_safeguard" }],
+        }),
+      })
+      expect(response.status).toBe(200)
+      expect(upstream).toHaveBeenCalledTimes(1)
+      expect(upstream.mock.calls[0]?.[0]).not.toHaveProperty("safeguards")
+    } finally {
+      upstream.mockRestore()
+    }
+  })
+
   test("adds context management when provider Messages uses Responses API", async () => {
     const app = createApp()
     const response = await app.request("/search/v1/messages", {

@@ -9,6 +9,7 @@ import WebConsoleLogin from '../src/components/WebConsoleLogin'
 import { LanguageProvider } from '../src/contexts/LanguageContext'
 import { ThemeProvider } from '../src/contexts/ThemeContext'
 import { setWebConsoleMode } from '../src/lib/runtime-mode'
+import type { AppConfigUpdate } from '../src/types/ipc'
 import {
   clearStoredAdminKey,
   createWebElectronAPI,
@@ -338,6 +339,13 @@ describe('WebConsoleLogin and Web Console shell', () => {
   test('boots into Dashboard when Admin Key is stored, hides desktop-only controls, and supports reload + theme/lang + sign out', async () => {
     setStoredAdminKey('valid-admin')
     const reloadCalled = mock(() => {})
+    const saveConfig = mock((input: AppConfigUpdate) => input)
+    const configDocument = {
+      configPath: 'config.json',
+      content: '{}',
+      defaultContent: '{}',
+      revision: 'initial',
+    }
 
     globalThis.fetch = mock(
       async (input: string | URL | Request, init?: RequestInit) => {
@@ -358,6 +366,18 @@ describe('WebConsoleLogin and Web Console shell', () => {
         if (url === '/admin/config/reload') {
           reloadCalled()
           return jsonResponse({ reloaded: true })
+        }
+        if (url === '/admin/config/document') {
+          if (init?.method !== 'POST') return jsonResponse(configDocument)
+          if (typeof init.body !== 'string') return jsonResponse({}, 400)
+          const input = JSON.parse(init.body) as AppConfigUpdate
+          return jsonResponse({
+            ...configDocument,
+            ...saveConfig(input),
+            revision: 'updated',
+            saved: true,
+            applied: true,
+          })
         }
         if (url === '/admin/models') return jsonResponse({ data: [] })
         if (url === '/admin/providers') {
@@ -435,6 +455,36 @@ describe('WebConsoleLogin and Web Console shell', () => {
       await flush()
     }
     expect(container.textContent).toContain('config.toml')
+
+    const advancedConfigTab = Array.from(
+      container.querySelectorAll<HTMLButtonElement>('[role="tab"]'),
+    ).find((node) => node.textContent === 'Advanced config')!
+    await act(async () => advancedConfigTab.click())
+    for (
+      let attempt = 0;
+      attempt < 50 && !container.textContent?.includes('Model rules');
+      attempt++
+    ) {
+      await flush()
+    }
+    const modelRules = Array.from(
+      container.querySelectorAll<HTMLButtonElement>('nav button'),
+    ).find((node) => node.textContent === 'Model rules')!
+    await act(async () => modelRules.click())
+    const reviewer = container.querySelector<HTMLInputElement>(
+      '#config-claudeSafeguardsModel',
+    )!
+    await act(async () => setInputValue(reviewer, 'custom/reviewer'))
+    const saveAndApply = Array.from(container.querySelectorAll('button')).find(
+      (node) => node.textContent === 'Save and apply',
+    )!
+    await act(async () => saveAndApply.click())
+    expect(saveConfig).toHaveBeenCalledTimes(1)
+    expect(saveConfig.mock.calls[0][0].revision).toBe('initial')
+    expect(JSON.parse(saveConfig.mock.calls[0][0].content)).toHaveProperty(
+      'claudeSafeguardsModel',
+      'custom/reviewer',
+    )
 
     // Clicking Reload config triggers POST /admin/config/reload.
     const buttons = Array.from(container.querySelectorAll('button'))

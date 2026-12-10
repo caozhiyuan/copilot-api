@@ -66,6 +66,12 @@ export const configFields = [
     type: 'model',
   },
   {
+    id: 'claudeSafeguardsModel',
+    path: 'claudeSafeguardsModel',
+    section: 'models',
+    type: 'string',
+  },
+  {
     id: 'modelReasoningEfforts',
     path: 'modelReasoningEfforts',
     section: 'models',

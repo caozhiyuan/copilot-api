@@ -959,6 +959,11 @@ const en = {
         description:
           'Inherit the dynamic default, disable replacement, or specify a model.',
       },
+      claudeSafeguardsModel: {
+        label: 'Claude Code server-side tool review model',
+        description:
+          'Enter a GitHub Copilot model ID such as gpt-6-luna, or provider/model for another provider. Leave empty to disable gateway review.',
+      },
       modelReasoningEfforts: {
         label: 'Default reasoning effort',
         description:

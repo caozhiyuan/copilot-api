@@ -27,6 +27,7 @@ import {
   resolveSupportedReasoningEffort,
   type ResponsesReasoningEffort,
 } from "~/lib/catalog/reasoning-effort"
+import { requestContext } from "~/lib/http/request-context"
 
 import {
   decodeMessagesCompaction,
@@ -494,7 +495,10 @@ export const applyResponsesApiContextManagement = (
     source: ResponsesApiContextManagementSource
   },
 ): boolean => {
-  if (!payload.model.startsWith("gpt")) {
+  if (
+    requestContext.getStore()?.safeguardsReview
+    || !payload.model.startsWith("gpt")
+  ) {
     return false
   }
 
