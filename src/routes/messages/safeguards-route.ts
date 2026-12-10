@@ -80,12 +80,11 @@ function createReviewer(
     const messages: Array<AnthropicMessage> = previous?.messages ?? [
       { role: "user", content: environmentText },
     ]
-    const startMessage = previous?.cursor ?? data.recentStartMessage
-    const transcript = data.transcript.filter(
-      ({ message }) => message >= startMessage,
-    )
-    const historyOmitted =
-      !previous && transcript.length < data.transcript.length
+    const transcript =
+      previous ?
+        data.transcript.filter(({ message }) => message >= previous.cursor)
+      : data.transcript
+    const historyOmitted = !previous && data.olderEvidenceOmitted
     const userText = transcript.filter((entry) => "userText" in entry)
     if (!previous || userText.length > 0) {
       messages.push({
