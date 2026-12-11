@@ -445,8 +445,14 @@ export async function handleMessagesWithSafeguards(
   const parent = requestContext.getStore()
   const model = context ? getConfig().claudeSafeguardsModel : undefined
   const configuredModel = typeof model === "string" ? model.trim() : ""
+  const useProviderSmallModel = model === undefined
   const prefixes =
-    context?.environment && parent?.sessionAffinity && payload.messages.length ?
+    (
+      (useProviderSmallModel || configuredModel)
+      && context?.environment
+      && parent?.sessionAffinity
+      && payload.messages.length
+    ) ?
       safeguardsTranscriptPrefixes(payload.messages)
     : undefined
   const response = await handle()
@@ -454,7 +460,9 @@ export async function handleMessagesWithSafeguards(
     return response
 
   const reviewModel =
-    configuredModel || providerSmallReviewer(c.get("safeguardsProvider"))
+    useProviderSmallModel ?
+      providerSmallReviewer(c.get("safeguardsProvider"))
+    : configuredModel
   const reviewer =
     reviewModel ? createReviewer(reviewModel, parent, prefixes) : undefined
   const evaluate: Evaluate = (tools, signal) =>

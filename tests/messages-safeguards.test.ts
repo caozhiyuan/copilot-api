@@ -996,7 +996,12 @@ test.each([undefined, "", "  "])(
   },
 )
 
-test.each([
+test.each<{
+  provider: string | undefined
+  small: string | undefined
+  expected: string | undefined
+  override?: string
+}>([
   {
     provider: "github-copilot",
     small: "org/lite",
@@ -1005,10 +1010,16 @@ test.each([
   { provider: "github-copilot", small: undefined, expected: undefined },
   { provider: "unconfigured", small: undefined, expected: undefined },
   { provider: undefined, small: "lite", expected: undefined },
+  ...["", "  "].map((override) => ({
+    provider: "github-copilot",
+    small: "org/lite",
+    expected: undefined,
+    override,
+  })),
 ])(
-  "auto review uses only the actual provider: %j",
-  async ({ provider, small, expected }) => {
-    configuredModel = undefined
+  "selects a reviewer using the override and actual provider: %j",
+  async ({ provider, small, expected, override }) => {
+    configuredModel = override
     const lookup = spyOn(config, "getSmallModelForProvider").mockReturnValue(
       small,
     )
@@ -1022,7 +1033,7 @@ test.each([
       })
       const response = await post(app, "/v1/messages")
       expect(lookup.mock.calls).toEqual(
-        provider ?
+        provider && override === undefined ?
           [[provider === "github-copilot" ? "copilot" : provider]]
         : [],
       )
