@@ -903,7 +903,12 @@ const zh: Locale = {
       claudeSafeguardsModel: {
         label: 'Claude Code 服务端工具审核模型',
         description:
-          'GitHub Copilot 可直接填模型 ID，例如 gpt-6-luna。其他服务商填 provider/model。留空关闭网关审核。',
+          'GitHub Copilot 可直接填模型 ID，例如 gpt-6-luna。其他服务商填 provider/model。此项优先于当前服务商的小模型。',
+      },
+      claudeSafeguardsUseSmallModel: {
+        label: '使用当前服务商的小模型审核工具调用',
+        description:
+          '默认关闭。未指定审核模型时，仅使用实际处理请求的服务商的小模型。两者均不可用时不发起网关审核。',
       },
       modelReasoningEfforts: {
         label: '模型默认推理强度',

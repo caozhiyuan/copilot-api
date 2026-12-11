@@ -1,4 +1,8 @@
-import { getConfig } from "@copilot-api/runtime/config"
+import {
+  getConfig,
+  getSmallModelForProvider,
+} from "@copilot-api/runtime/config"
+import { GITHUB_COPILOT_PROVIDER } from "@copilot-api/runtime/providers/github-copilot-provider"
 import { events } from "fetch-event-stream"
 import { Context } from "hono"
 import { streamSSE } from "hono/streaming"
@@ -421,6 +425,15 @@ function reviewStream(
   return replaceBody(response, output.body)
 }
 
+function providerSmallReviewer(provider?: string): string | undefined {
+  if (!provider || provider.includes("/")) return
+  const smallModel = getSmallModelForProvider(
+    provider === GITHUB_COPILOT_PROVIDER ? "copilot" : provider,
+  )
+  // Always qualify provider-local IDs, including vendor/model IDs.
+  return smallModel ? `${provider}/${smallModel}` : undefined
+}
+
 export async function handleMessagesWithSafeguards(
   c: Context,
   handle: () => Promise<Response>,
@@ -430,11 +443,13 @@ export async function handleMessagesWithSafeguards(
   const payload = await c.req.json<AnthropicMessagesPayload>()
   const context = captureSafeguardsContext(payload)
   const parent = requestContext.getStore()
-  const model = context ? getConfig().claudeSafeguardsModel : undefined
+  const config = context ? getConfig() : undefined
+  const model = config?.claudeSafeguardsModel
+  const useSmallModel = config?.claudeSafeguardsUseSmallModel === true
   const configuredModel = typeof model === "string" ? model.trim() : ""
   const prefixes =
     (
-      configuredModel
+      (configuredModel || useSmallModel)
       && context?.environment
       && parent?.sessionAffinity
       && payload.messages.length
@@ -445,10 +460,13 @@ export async function handleMessagesWithSafeguards(
   if (!context || !response.ok || c.get("nativeMessagesSafeguards"))
     return response
 
+  const reviewModel =
+    configuredModel
+    || (useSmallModel ?
+      providerSmallReviewer(c.get("safeguardsProvider"))
+    : undefined)
   const reviewer =
-    configuredModel ?
-      createReviewer(configuredModel, parent, prefixes)
-    : undefined
+    reviewModel ? createReviewer(reviewModel, parent, prefixes) : undefined
   const evaluate: Evaluate = (tools, signal) =>
     evaluateSafeguards(context, tools, signal, reviewer, parent?.isClaudeCode)
   const contentType = response.headers.get("content-type") ?? ""

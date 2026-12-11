@@ -461,6 +461,7 @@ test("maps reviewer timeouts to unavailable", async () => {
 const originalReviewer = safeguardsRouteDependencies.handleCompletionPayload
 const originalKeepaliveInterval =
   safeguardsRouteDependencies.keepaliveIntervalMs
+let useSmallModel: boolean
 let configuredModel: string | undefined
 let reviewerContextWindow: number | undefined
 let restoreModel: () => void
@@ -506,11 +507,13 @@ function readReviewData(call = 0) {
 }
 
 beforeEach(() => {
+  useSmallModel = false
   configuredModel = "github-copilot/reviewer"
   reviewerContextWindow = undefined
   const spy = spyOn(config, "getConfig").mockImplementation(() => ({
     claudeAutoModel: "codex-auto-review",
     claudeSafeguardsModel: configuredModel,
+    claudeSafeguardsUseSmallModel: useSmallModel,
     providers: {
       "github-copilot": {
         models: { reviewer: { contextWindow: reviewerContextWindow } },
@@ -993,6 +996,55 @@ test.each([undefined, "", "  "])(
       { type: "dangerous_tool_use", status: { type: "unsupported" } },
     ])
     expect(reviewRequest).not.toHaveBeenCalled()
+  },
+)
+
+test.each([
+  {
+    provider: "github-copilot",
+    small: "org/lite",
+    expected: "github-copilot/org/lite",
+  },
+  { provider: "github-copilot", small: undefined, expected: undefined },
+  { provider: "unconfigured", small: undefined, expected: undefined },
+  { provider: undefined, small: "lite", expected: undefined },
+])(
+  "auto review uses only the actual provider: %j",
+  async ({ provider, small, expected }) => {
+    configuredModel = undefined
+    useSmallModel = true
+    const lookup = spyOn(config, "getSmallModelForProvider").mockReturnValue(
+      small,
+    )
+    try {
+      const app = appWithResponse((c) => {
+        if (provider) c.set("safeguardsProvider", provider)
+        return Response.json(
+          { content: [tool] },
+          { headers: { "X-Upstream-Provider": "untrusted" } },
+        )
+      })
+      const response = await post(app, "/v1/messages")
+      expect(lookup.mock.calls).toEqual(
+        provider ?
+          [[provider === "github-copilot" ? "copilot" : provider]]
+        : [],
+      )
+      if (expected) {
+        expect(reviewRequest.mock.calls[0]?.[1].model).toBe(expected)
+        expect(await response.json()).toHaveProperty(
+          "safeguard_results",
+          status({ [tool.id]: allowed }),
+        )
+      } else {
+        expect(reviewRequest).not.toHaveBeenCalled()
+        expect(await response.json()).toHaveProperty("safeguard_results", [
+          { type: "dangerous_tool_use", status: { type: "unsupported" } },
+        ])
+      }
+    } finally {
+      lookup.mockRestore()
+    }
   },
 )
 

@@ -189,6 +189,7 @@ export const appConfigSchema = z.looseObject({
   messageApiWebSearchModel: z.string().optional(),
   claudeAutoModel: z.string().optional(),
   claudeSafeguardsModel: z.string().optional(),
+  claudeSafeguardsUseSmallModel: z.boolean().optional(),
   claudeTokenMultiplier: z.number().positive().optional(),
   tokenUsageRetentionDays: positiveInteger.optional(),
 })

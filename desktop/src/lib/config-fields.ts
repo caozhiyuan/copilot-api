@@ -72,6 +72,12 @@ export const configFields = [
     type: 'string',
   },
   {
+    id: 'claudeSafeguardsUseSmallModel',
+    path: 'claudeSafeguardsUseSmallModel',
+    section: 'models',
+    type: 'boolean',
+  },
+  {
     id: 'modelReasoningEfforts',
     path: 'modelReasoningEfforts',
     section: 'models',

@@ -283,9 +283,14 @@ describe("provider Messages Anthropic forwarding", () => {
     },
   )
 
-  test.each(["/v1/messages", "/openrouter/v1/messages"])(
-    "uses a separate configured reviewer for %s",
-    async (path) => {
+  test.each([
+    { path: "/v1/messages", mode: "override" },
+    { path: "/openrouter/v1/messages", mode: "override" },
+    { path: "/openrouter/v1/messages", mode: "small" },
+    { path: "/v1/messages", mode: "fallback" },
+  ])(
+    "routes the $mode safeguards reviewer for $path",
+    async ({ path, mode }) => {
       const beta = "dangerous-tool-use-2026-09-03"
       const extraBeta = "interleaved-thinking-2025-05-14"
       const tool = {
@@ -300,12 +305,28 @@ describe("provider Messages Anthropic forwarding", () => {
       const config = actualConfigModule.getConfig()
       const model = spyOn(actualConfigModule, "getConfig").mockReturnValue({
         ...config,
-        claudeSafeguardsModel: "review-provider/org/reviewer",
+        claudeSafeguardsModel:
+          mode === "override" ? "review-provider/org/reviewer" : undefined,
+        claudeSafeguardsUseSmallModel: true,
         modelMappings: {
           ...config.modelMappings,
           "review-provider/org/reviewer": "openrouter/mapped-reviewer",
         },
       })
+      const small = spyOn(
+        actualConfigModule,
+        "getSmallModelForProvider",
+      ).mockImplementation((provider) =>
+        provider === "openrouter" ? "org/reviewer" : undefined,
+      )
+      const mapping = spyOn(
+        actualConfigModule,
+        "resolveMappedModelTargets",
+      ).mockImplementation((id) =>
+        id === "virtual-team" ?
+          ["first-provider/main", "openrouter/claude-sonnet-4"]
+        : [id],
+      )
       const resolver = spyOn(
         providerMessagesHandlerDependencies,
         "resolveProviderConfig",
@@ -316,9 +337,17 @@ describe("provider Messages Anthropic forwarding", () => {
               ...createProviderConfig(provider),
               baseUrl: "https://reviewer.example/api",
             }
+          : provider === "first-provider" ?
+            {
+              ...createProviderConfig(provider),
+              baseUrl: "https://first.example/api",
+            }
           : providerConfig,
         ),
       )
+      if (mode === "fallback") {
+        fetchMock.mockResolvedValueOnce(new Response(null, { status: 503 }))
+      }
       fetchMock
         .mockResolvedValueOnce(
           Response.json({
@@ -346,8 +375,8 @@ describe("provider Messages Anthropic forwarding", () => {
           body: JSON.stringify(
             createMessagesPayload({
               model:
-                path === "/v1/messages" ?
-                  "openrouter/claude-sonnet-4"
+                mode === "fallback" ? "virtual-team"
+                : path === "/v1/messages" ? "openrouter/claude-sonnet-4"
                 : "claude-sonnet-4",
               safeguards: [
                 {
@@ -381,17 +410,31 @@ describe("provider Messages Anthropic forwarding", () => {
             },
           },
         ])
-        expect(fetchMock).toHaveBeenCalledTimes(2)
-        const [mainUrl, main] = fetchMock.mock.calls[0]
-        const [reviewUrl, review] = fetchMock.mock.calls[1]
+        const first = mode === "fallback" ? 1 : 0
+        expect(fetchMock).toHaveBeenCalledTimes(first + 2)
+        if (first) {
+          expect(fetchMock.mock.calls[0][0]).toBe(
+            "https://first.example/api/v1/messages",
+          )
+        }
+        const [mainUrl, main] = fetchMock.mock.calls[first]
+        const [reviewUrl, review] = fetchMock.mock.calls[first + 1]
         expect(mainUrl).toBe("https://openrouter.example/api/v1/messages")
-        expect(reviewUrl).toBe("https://reviewer.example/api/v1/messages")
+        expect(reviewUrl).toBe(
+          mode === "override" ?
+            "https://reviewer.example/api/v1/messages"
+          : mainUrl,
+        )
+        if (mode === "override") expect(small).not.toHaveBeenCalled()
+        else expect(small.mock.calls).toEqual([["openrouter"]])
         expect(main?.body).not.toContain("safeguards")
         expect(new Headers(main?.headers).get("anthropic-beta")).toBe(extraBeta)
         expect(review?.body).toContain('"model":"org/reviewer"')
         expect(review?.body).toContain('"output_config":{"effort":"low"}')
         expect(new Headers(review?.headers).get("anthropic-beta")).toBeNull()
       } finally {
+        mapping.mockRestore()
+        small.mockRestore()
         resolver.mockRestore()
         model.mockRestore()
       }

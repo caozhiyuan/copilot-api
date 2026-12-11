@@ -128,6 +128,7 @@ export async function handleProviderMessagesForProvider(
       configuredProvider,
       payload.model,
     )
+    c.set("safeguardsProvider", providerConfig.name)
     const effectiveType = providerConfig.type
     c.set(
       "nativeMessagesSafeguards",

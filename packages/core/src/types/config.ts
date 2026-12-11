@@ -161,8 +161,9 @@ export interface AppConfig {
   // the override.
   claudeAutoModel?: string
   // GitHub Copilot model ID or provider/model for gateway-side Messages safeguards.
-  // An unset or empty value disables gateway review.
   claudeSafeguardsModel?: string
+  // Opt in to using the active provider’s small model when no reviewer is set.
+  claudeSafeguardsUseSmallModel?: boolean
   claudeTokenMultiplier?: number
   // Days of token_usage_events to keep. Unset means keep every row.
   tokenUsageRetentionDays?: number

@@ -150,7 +150,8 @@
   - 动态默认值不写回配置。顶层请求仍会应用 `modelMappings`；默认将 `codex-auto-review` 转给 `codex/codex-auto-review`，`provider/model` 则转到指定服务。
   - provider 专属路径（例如 `/dashscope/v1/messages`）只使用显式配置的非空值，并保持当前服务，不应用 `modelMappings`；未配置时保留原模型。
 
-- **claudeSafeguardsModel** 用于启用两个 Messages 入口的网关侧工具审核。GitHub Copilot 可填 `gpt-6-luna` 或 `github-copilot/gpt-6-luna`，其他服务商填 `provider/model`。Desktop 和 Web Console 都可在 **高级配置 → 模型规则** 中修改此项。指定服务会收到待审工具调用、权限信息、用户原话和历史证据片段。留空即关闭网关审核。Anthropic 官方 Messages 端点的原生审核由上游处理。
+- **claudeSafeguardsModel** 用于启用两个 Messages 入口的网关侧工具审核。GitHub Copilot 可填 `gpt-6-luna` 或 `github-copilot/gpt-6-luna`，其他服务商填 `provider/model`。Desktop 和 Web Console 都可在 **高级配置 → 模型规则** 中修改此项。指定服务会收到待审工具调用、权限信息、用户原话和历史证据片段。显式指定的审核模型优先。Anthropic 官方 Messages 端点的原生审核由上游处理。
+- **claudeSafeguardsUseSmallModel**（默认 `false`）：未指定审核模型时，使用模型映射及故障转移后实际处理主请求的服务商对应的 `smallModels` 值（GitHub Copilot 使用 `copilot` 键）。值是该服务商内的模型 ID，可包含厂商命名空间，不是网关别名。小模型为空或没有可用配置时返回 `unsupported`，不回退到其他服务商。
 
 ### 上下文与 Token 计数
 
