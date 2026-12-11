@@ -3746,8 +3746,7 @@ describe("model routes", () => {
       (model) => model.slug === "claude-sonnet-4-6",
     )
     const template = bundledCodexModels.find(
-      (model) =>
-        model.visibility === "list" && model.supported_in_api !== false,
+      (model) => model.slug === "gpt-6.2-sol",
     )
     if (!template) {
       throw new Error("Bundled Codex catalog has no visible API model")
@@ -3772,7 +3771,7 @@ describe("model routes", () => {
     }
     const gpt61Sol = body.models.find((model) => model.slug === "gpt-6.1-sol")
     expect(gpt61Sol).toMatchObject({
-      context_window: 272_000,
+      context_window: 500_000,
       default_reasoning_level: "low",
       input_modalities: ["text", "image"],
       max_context_window: 872_000,
@@ -4188,6 +4187,7 @@ describe("model routes", () => {
     expect(slugs).toContain("codex/gpt-6.1-terra")
     expect(slugs).toContain("claude-sonnet-4-6")
     expect(slugs).not.toContain("broken-model")
+    expect(slugs[0]).toBe("gpt-6.3-astra")
     expect(slugs).toContain("codex/gpt-6.3-astra")
     const astra = body.models.find((model) => model.slug === "gpt-6.3-astra")
     expect(astra).toMatchObject({
