@@ -13,6 +13,7 @@ declare module "hono" {
   interface ContextVariableMap {
     generatedMessagesBody: Response["body"]
     nativeMessagesSafeguards: boolean
+    safeguardsProvider?: string
   }
 }
 
