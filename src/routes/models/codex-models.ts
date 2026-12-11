@@ -186,7 +186,12 @@ export async function handleMergedCodexModels(
   const upstreamModels = (
     upstreamCatalog?.models ?? FALLBACK_CODEX_MODELS
   ).filter(
-    (model) => !isImageOnlyModel("codex", model.slug, model, codexConfig),
+    (model) =>
+      // A bundled Codex entry is not evidence of Copilot availability.
+      (upstreamCatalog !== undefined
+        || options.includeCodexProviderAliases
+        || model.slug !== "gpt-6.3-astra")
+      && !isImageOnlyModel("codex", model.slug, model, codexConfig),
   )
   const template = selectTemplate(upstreamModels)
   const catalogModelsBySlug = new Map(
