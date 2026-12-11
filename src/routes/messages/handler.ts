@@ -230,7 +230,6 @@ export async function handleCompletionPayload(
     withoutMessagesSafeguards(anthropicPayload),
   )
 
-  c.set("safeguardsProvider", GITHUB_COPILOT_PROVIDER)
   const runtime = await resolveCopilotRequestRuntime()
   normalizeSystemMessages(anthropicPayload)
 

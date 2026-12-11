@@ -982,7 +982,7 @@ test("skips the reviewer for a Claude Code Read", async () => {
 })
 
 test.each([undefined, "", "  "])(
-  "returns unsupported without a reviewer override or a known provider (%s)",
+  "returns unsupported for an empty reviewer (%s)",
   async (model) => {
     configuredModel = model
     const response = await post(
@@ -993,65 +993,6 @@ test.each([undefined, "", "  "])(
       { type: "dangerous_tool_use", status: { type: "unsupported" } },
     ])
     expect(reviewRequest).not.toHaveBeenCalled()
-  },
-)
-
-test.each<{
-  provider: string | undefined
-  small: string | undefined
-  expected: string | undefined
-  override?: string
-}>([
-  {
-    provider: "github-copilot",
-    small: "org/lite",
-    expected: "github-copilot/org/lite",
-  },
-  { provider: "github-copilot", small: undefined, expected: undefined },
-  { provider: "unconfigured", small: undefined, expected: undefined },
-  { provider: undefined, small: "lite", expected: undefined },
-  ...["", "  "].map((override) => ({
-    provider: "github-copilot",
-    small: "org/lite",
-    expected: undefined,
-    override,
-  })),
-])(
-  "selects a reviewer using the override and actual provider: %j",
-  async ({ provider, small, expected, override }) => {
-    configuredModel = override
-    const lookup = spyOn(config, "getSmallModelForProvider").mockReturnValue(
-      small,
-    )
-    try {
-      const app = appWithResponse((c) => {
-        if (provider) c.set("safeguardsProvider", provider)
-        return Response.json(
-          { content: [tool] },
-          { headers: { "X-Upstream-Provider": "untrusted" } },
-        )
-      })
-      const response = await post(app, "/v1/messages")
-      expect(lookup.mock.calls).toEqual(
-        provider && override === undefined ?
-          [[provider === "github-copilot" ? "copilot" : provider]]
-        : [],
-      )
-      if (expected) {
-        expect(reviewRequest.mock.calls[0]?.[1].model).toBe(expected)
-        expect(await response.json()).toHaveProperty(
-          "safeguard_results",
-          status({ [tool.id]: allowed }),
-        )
-      } else {
-        expect(reviewRequest).not.toHaveBeenCalled()
-        expect(await response.json()).toHaveProperty("safeguard_results", [
-          { type: "dangerous_tool_use", status: { type: "unsupported" } },
-        ])
-      }
-    } finally {
-      lookup.mockRestore()
-    }
   },
 )
 

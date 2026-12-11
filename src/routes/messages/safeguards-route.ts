@@ -1,8 +1,4 @@
-import {
-  getConfig,
-  getSmallModelForProvider,
-} from "@copilot-api/runtime/config"
-import { GITHUB_COPILOT_PROVIDER } from "@copilot-api/runtime/providers/github-copilot-provider"
+import { getConfig } from "@copilot-api/runtime/config"
 import { events } from "fetch-event-stream"
 import { Context } from "hono"
 import { streamSSE } from "hono/streaming"
@@ -425,15 +421,6 @@ function reviewStream(
   return replaceBody(response, output.body)
 }
 
-function providerSmallReviewer(provider?: string): string | undefined {
-  if (!provider || provider.includes("/")) return
-  const smallModel = getSmallModelForProvider(
-    provider === GITHUB_COPILOT_PROVIDER ? "copilot" : provider,
-  )
-  // Always qualify provider-local IDs, including vendor/model IDs.
-  return smallModel ? `${provider}/${smallModel}` : undefined
-}
-
 export async function handleMessagesWithSafeguards(
   c: Context,
   handle: () => Promise<Response>,
@@ -445,10 +432,9 @@ export async function handleMessagesWithSafeguards(
   const parent = requestContext.getStore()
   const model = context ? getConfig().claudeSafeguardsModel : undefined
   const configuredModel = typeof model === "string" ? model.trim() : ""
-  const useProviderSmallModel = model === undefined
   const prefixes =
     (
-      (useProviderSmallModel || configuredModel)
+      configuredModel
       && context?.environment
       && parent?.sessionAffinity
       && payload.messages.length
@@ -459,12 +445,10 @@ export async function handleMessagesWithSafeguards(
   if (!context || !response.ok || c.get("nativeMessagesSafeguards"))
     return response
 
-  const reviewModel =
-    useProviderSmallModel ?
-      providerSmallReviewer(c.get("safeguardsProvider"))
-    : configuredModel
   const reviewer =
-    reviewModel ? createReviewer(reviewModel, parent, prefixes) : undefined
+    configuredModel ?
+      createReviewer(configuredModel, parent, prefixes)
+    : undefined
   const evaluate: Evaluate = (tools, signal) =>
     evaluateSafeguards(context, tools, signal, reviewer, parent?.isClaudeCode)
   const contentType = response.headers.get("content-type") ?? ""
