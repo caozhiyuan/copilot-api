@@ -4187,7 +4187,7 @@ describe("model routes", () => {
     expect(slugs).toContain("codex/gpt-6.1-terra")
     expect(slugs).toContain("claude-sonnet-4-6")
     expect(slugs).not.toContain("broken-model")
-    expect(slugs[0]).toBe("gpt-6.3-astra")
+    expect(slugs.slice(0, 2)).toEqual(["gpt-6.2-sol", "gpt-6.3-astra"])
     expect(slugs).toContain("codex/gpt-6.3-astra")
     const astra = body.models.find((model) => model.slug === "gpt-6.3-astra")
     expect(astra).toMatchObject({
