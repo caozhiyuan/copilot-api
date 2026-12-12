@@ -428,8 +428,16 @@ describe("provider Messages Anthropic forwarding", () => {
         else expect(small.mock.calls).toEqual([["openrouter"]])
         expect(main?.body).not.toContain("safeguards")
         expect(new Headers(main?.headers).get("anthropic-beta")).toBe(extraBeta)
-        expect(review?.body).toContain('"model":"org/reviewer"')
-        expect(review?.body).toContain('"output_config":{"effort":"low"}')
+        expect(JSON.parse(review?.body as string)).toMatchObject({
+          model: "org/reviewer",
+          output_config: {
+            effort: "low",
+            format: {
+              type: "json_schema",
+              schema: { title: "safeguards_verdicts" },
+            },
+          },
+        })
         expect(new Headers(review?.headers).get("anthropic-beta")).toBeNull()
       } finally {
         mapping.mockRestore()

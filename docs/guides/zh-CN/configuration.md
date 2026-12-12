@@ -152,6 +152,8 @@
 
 - **claudeSafeguardsModel**：客户端在任一 Messages 入口请求服务端工具审核时，可用此项指定审核模型。裸模型 ID 表示 GitHub Copilot。`provider/model` 表示显式指定其他服务商。省略此项时，使用映射及故障转移后实际处理主请求的服务商对应的 `smallModels` 值（GitHub Copilot 使用 `copilot` 键）。小模型 ID 始终属于当前服务商，可以包含厂商命名空间。显式保存空字符串会关闭网关审核。审核关闭或没有可用的小模型作为默认值时，网关返回 `unsupported`。审核模型会收到待审工具调用、权限信息、用户原话和历史证据片段。Anthropic 官方 Messages 端点仍由上游原生审核。
 
+  网关审核模型必须支持 JSON Schema 结构化输出。此要求同样适用于默认使用的 `smallModels` 和故障转移时的备用审核模型。若上游拒绝该格式且没有其他审核模型可用，相关工具调用的审核结果为 `unavailable`。
+
 ### 上下文与 Token 计数
 
 - **opencodeModelContextWindow：** OpenCode 模型目录（携带 OpenCode User-Agent 的 `GET /v1/models`）中 `limit.context` 和已有 `limit.input` 的 金额上限，默认 `400000`。两个字段分别在超过上限时截断，较小值保持不变，未提供的 input 上限不会补填。不修改 `limit.output`、上游实际限制或其他客户端的模型目录。正数会向下取整；缺失、无效、零或负数回退到默认值。归一化仅在读取时生效，不回写此配置值。

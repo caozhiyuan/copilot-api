@@ -181,6 +181,7 @@ describe('Desktop config editor', () => {
       await render()
       await click(section)
       expect(container.textContent).toContain(label)
+      expect(container.textContent).toContain('JSON Schema')
       const input = field('claudeSafeguardsModel')
       expect(input.value).toBe('github-copilot/gpt-6-luna')
 

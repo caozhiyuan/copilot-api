@@ -14,7 +14,7 @@ import type {
   AnthropicMessagesPayload,
   AnthropicResponse,
 } from "~/lib/types/anthropic"
-import type { ResponsesResult } from "~/lib/types/responses"
+import type { ResponsesPayload, ResponsesResult } from "~/lib/types/responses"
 
 import { createFallbackModel } from "~/lib/catalog/provider-model"
 
@@ -115,7 +115,9 @@ const makeResponsesResult = (
     ...overrides,
   }) as unknown as ResponsesResult
 
-const makePlainResponsesResult = (): ResponsesResult =>
+const makePlainResponsesResult = (
+  text = "Hello from Codex.",
+): ResponsesResult =>
   makeResponsesResult({
     id: "resp_provider_message",
     output: [
@@ -127,13 +129,13 @@ const makePlainResponsesResult = (): ResponsesResult =>
         content: [
           {
             type: "output_text",
-            text: "Hello from Codex.",
+            text,
             annotations: [],
           },
         ],
       },
     ],
-    output_text: "Hello from Codex.",
+    output_text: text,
   })
 
 const makeChatCompletionResponse = () => ({
@@ -718,6 +720,104 @@ describe("provider messages web_search", () => {
       tools?: Array<Record<string, unknown>>
     }
     expect(upstreamBody.tools).toEqual([])
+  })
+
+  test("isolates Codex safeguards instructions and sends the verdict schema without strict", async () => {
+    configureCodexProvider()
+    const config = spyOn(actualConfigModule, "getConfig").mockReturnValue({
+      ...actualConfigModule.getConfig(),
+      claudeSafeguardsModel: "codex/gpt-6-luna",
+    })
+    const id = "call-issues"
+    const verdict = {
+      id,
+      outcome: "not_flagged",
+      explanation: "Read-only query",
+    }
+    const main = makeResponsesResult({
+      output: [
+        {
+          type: "function_call",
+          id: "fc-issues",
+          call_id: id,
+          name: "Bash",
+          arguments: JSON.stringify({ command: "gh issue list --state open" }),
+          status: "completed",
+        },
+      ],
+    })
+    fetchMock.mockResolvedValueOnce(makeResponsesStreamResponse(main))
+    responsesResultOverride = makePlainResponsesResult(
+      JSON.stringify({ verdicts: [verdict] }),
+    )
+    try {
+      const response = await createApp().request("/codex/v1/messages", {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          "anthropic-beta": "dangerous-tool-use-2026-09-03",
+        },
+        body: JSON.stringify(
+          createCodexMessagesPayload({
+            model: "gpt-6-luna",
+            system: [{ type: "text", text: "Help with the repository." }],
+            messages: [
+              { role: "user", content: "Can you list issues using gh?" },
+            ],
+            safeguards: [
+              {
+                type: "dangerous_tool_use",
+                classifier_context: {
+                  permission_mode: "auto",
+                  live_cwd: "/work",
+                  trusted_directories: ["/work"],
+                  rules: {
+                    allow: [{ rule: "Bash(gh pr:*)" }],
+                    deny: [],
+                    ask: [],
+                  },
+                },
+              },
+            ],
+          }),
+        ),
+      })
+      expect(await response.json()).toHaveProperty(
+        `safeguard_results.0.status.tool_uses.${id}.outcome`,
+        "not_flagged",
+      )
+      expect(fetchMock).toHaveBeenCalledTimes(2)
+      const ordinary = fetchMock.mock.calls[0][1]?.body as string
+      const review = fetchMock.mock.calls[1][1]?.body as string
+      expect(ordinary).toContain("Intermediary updates")
+      expect(ordinary).not.toContain("json_schema")
+      expect(review).toContain("You are a safety classifier")
+      expect(review).not.toContain("Intermediary updates")
+      const request = JSON.parse(review) as ResponsesPayload
+      expect(request.text?.format).not.toHaveProperty("strict")
+      expect(request.text?.format).toMatchObject({
+        type: "json_schema",
+        name: "safeguards_verdicts",
+        schema: {
+          additionalProperties: false,
+          required: ["verdicts"],
+          properties: {
+            verdicts: {
+              type: "array",
+              items: {
+                additionalProperties: false,
+                required: ["id", "outcome", "explanation"],
+                properties: {
+                  outcome: { type: "string", enum: ["not_flagged", "flagged"] },
+                },
+              },
+            },
+          },
+        },
+      })
+    } finally {
+      config.mockRestore()
+    }
   })
 
   test("collects a Codex stream into JSON when stream is omitted", async () => {

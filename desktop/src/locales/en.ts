@@ -962,7 +962,7 @@ const en = {
       claudeSafeguardsModel: {
         label: 'Claude Code server-side tool review model',
         description:
-          'Enter a GitHub Copilot model ID such as gpt-6-luna, or provider/model for another provider. Clear the value to disable gateway review. Reset to default to use the active provider’s small model.',
+          'All reviewers, including the default small model, must support structured output with JSON Schema. Enter a GitHub Copilot model ID such as gpt-6-luna, or provider/model for another provider. Clear the value to disable gateway review. Reset to default to use the active provider’s small model.',
       },
       modelReasoningEfforts: {
         label: 'Default reasoning effort',

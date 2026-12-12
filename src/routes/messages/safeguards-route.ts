@@ -25,6 +25,7 @@ import type {
   AnthropicAssistantMessage,
   AnthropicMessage,
   AnthropicMessagesPayload,
+  BetaJSONOutputFormat,
 } from "~/lib/types/anthropic"
 
 import { handleCompletionPayload } from "./handler"
@@ -50,6 +51,32 @@ import {
 const MAX_STREAMED_INPUT_LENGTH = 64_000
 const REVIEW_MAX_OUTPUT_TOKENS = 4_096
 const logger = createHandlerLogger("messages-safeguards")
+
+// Reviewers must support JSON Schema output, including default small models.
+const REVIEW_OUTPUT_FORMAT: BetaJSONOutputFormat = {
+  type: "json_schema",
+  schema: {
+    title: "safeguards_verdicts",
+    type: "object",
+    additionalProperties: false,
+    required: ["verdicts"],
+    properties: {
+      verdicts: {
+        type: "array",
+        items: {
+          type: "object",
+          additionalProperties: false,
+          required: ["id", "outcome", "explanation"],
+          properties: {
+            id: { type: "string" },
+            outcome: { type: "string", enum: ["not_flagged", "flagged"] },
+            explanation: { type: "string" },
+          },
+        },
+      },
+    },
+  },
+}
 
 export const safeguardsRouteDependencies = {
   handleCompletionPayload,
@@ -127,7 +154,7 @@ function createReviewer(
     const payload: AnthropicMessagesPayload = {
       model,
       max_tokens: REVIEW_MAX_OUTPUT_TOKENS,
-      output_config: { effort: "low" },
+      output_config: { effort: "low", format: REVIEW_OUTPUT_FORMAT },
       stream: false,
       system: [
         {
@@ -162,6 +189,7 @@ function createReviewer(
               context,
               payload,
               {
+                forwardStructuredOutput: true,
                 isClaudeAutoModel: true,
                 skipClaudeAutoModel: true,
                 skipWebSearch: true,

@@ -1195,6 +1195,20 @@ describe("Anthropic output_config.format translation to OpenAI Chat Completions"
       },
     })
 
+    const review = requestContext.run(
+      {
+        traceId: "review",
+        startTime: Date.now(),
+        userAgent: "test",
+        sessionAffinity: undefined,
+        parentSessionId: undefined,
+        safeguardsReview: true,
+      },
+      () => translateToOpenAI(payload, { forwardStructuredOutput: true }),
+    )
+    expect(review.response_format).toEqual(translated.response_format)
+    expect(review.response_format).not.toHaveProperty("json_schema.strict")
+
     const fallbackNameTranslated = translateToOpenAI(
       {
         ...payload,
