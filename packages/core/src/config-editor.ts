@@ -170,6 +170,7 @@ export const appConfigSchema = z.looseObject({
   useMessagesApi: z.boolean().optional(),
   useResponsesApiWebSocket: z.boolean().optional(),
   useCopilotChatImageUploads: z.boolean().optional(),
+  responsesImageSoftLimit: positiveInteger.optional(),
   codexMultiAgentV1: z.boolean().optional(),
   noEncryptedOutputModels: z.array(nonEmptyString).optional(),
   upstreamTransport: z

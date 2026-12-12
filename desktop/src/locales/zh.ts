@@ -872,6 +872,11 @@ const zh: Locale = {
         description:
           '不论请求大小，受支持的 Copilot Chat Completions 请求都会尝试将最后一条用户消息中的 Base64 图片上传到 GitHub，并以附件链接发送。',
       },
+      responsesImageSoftLimit: {
+        label: 'Copilot Responses 图片数量阈值',
+        description:
+          '输入图片总数达到该值时在本地拦截，包含历史消息和工具输出中的图片。压缩请求除外，上游限制仍然生效。',
+      },
       opencodeModelContextWindow: {
         label: 'OpenCode 上下文上限',
         description: '限制 OpenCode 模型目录展示的上下文 Token 数。',

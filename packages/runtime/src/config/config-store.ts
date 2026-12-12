@@ -58,6 +58,7 @@ export const defaultContextManagement = {
 } satisfies Required<ContextManagementConfig>
 
 export const defaultOpencodeModelContextWindow = 400_000
+const defaultResponsesImageSoftLimit = 45
 
 export const defaultConfig: AppConfig = {
   auth: {
@@ -78,6 +79,7 @@ export const defaultConfig: AppConfig = {
   useMessagesApi: true,
   useResponsesApiWebSocket: true,
   useCopilotChatImageUploads: false,
+  responsesImageSoftLimit: defaultResponsesImageSoftLimit,
   codexMultiAgentV1: false,
   noEncryptedOutputModels: [],
   upstreamTransport: defaultUpstreamTransportConfig,
@@ -539,6 +541,14 @@ export function getTokenUsageRetentionDays(
   config: AppConfig = getConfig(),
 ): number | null {
   return resolveTokenUsageRetentionDays(config.tokenUsageRetentionDays)
+}
+
+export function getResponsesImageSoftLimit(): number {
+  const limit =
+    getConfig().responsesImageSoftLimit ?? defaultResponsesImageSoftLimit
+  return Number.isSafeInteger(limit) && limit > 0 ?
+      limit
+    : defaultResponsesImageSoftLimit
 }
 
 export function getOpencodeModelContextWindow(): number {

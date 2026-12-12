@@ -174,6 +174,7 @@ beforeEach(async () => {
   responsesHandlerDependencies.createResponses = createResponses
   responsesHandlerDependencies.findEndpointModel = (model) =>
     state.models?.data.find((candidate) => candidate.id === model)
+  responsesHandlerDependencies.getResponsesImageSoftLimit = () => 45
   responsesHandlerDependencies.isResponsesApiWebSearchEnabled = () => true
   responsesHandlerDependencies.resolveMappedModelTargets = (model) => [model]
   responsesUtilsDependencies.getModelResponsesApiCompactThreshold = () =>
@@ -2860,6 +2861,32 @@ describe("responses handler token usage", () => {
       error: { code: "context_length_exceeded", type: "invalid_request_error" },
     })
     expect(createResponses).not.toHaveBeenCalled()
+  })
+
+  test("applies the configured image threshold inclusively and exempts compaction", async () => {
+    createResponses.mockImplementation((payload) =>
+      Promise.resolve(createResponsesResult(payload.model)),
+    )
+    const app = createApp()
+    const send = (images: number, compact = false) =>
+      app.request("/v1/responses", {
+        body: JSON.stringify({
+          input: imageInput(images, compact),
+          model: "gpt-test",
+        }),
+        headers: { "content-type": "application/json" },
+        method: "POST",
+      })
+
+    responsesHandlerDependencies.getResponsesImageSoftLimit = () => 52
+    expect((await send(51)).status).toBe(200)
+    responsesHandlerDependencies.getResponsesImageSoftLimit = () => 3
+    const blocked = await send(3)
+    expect(blocked.status).toBe(400)
+    expect(await blocked.text()).toContain("responsesImageSoftLimit: 3")
+    expect((await send(4)).status).toBe(400)
+    expect((await send(4, true)).status).toBe(200)
+    expect(createResponses).toHaveBeenCalledTimes(2)
   })
 
   test.each([

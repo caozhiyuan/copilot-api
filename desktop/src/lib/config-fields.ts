@@ -27,6 +27,12 @@ export const configFields = [
     type: 'boolean',
   },
   {
+    id: 'responsesImageSoftLimit',
+    path: 'responsesImageSoftLimit',
+    section: 'general',
+    type: 'number',
+  },
+  {
     id: 'opencodeModelContextWindow',
     path: 'opencodeModelContextWindow',
     section: 'general',
