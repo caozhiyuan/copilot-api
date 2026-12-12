@@ -16,6 +16,7 @@ import { getConfig, invalidateConfigCache } from "@copilot-api/runtime/config"
 import { PATHS } from "@copilot-api/runtime/storage/paths"
 import { state } from "@copilot-api/runtime/state"
 import { translateAnthropicMessagesToResponsesPayload } from "~/routes/messages/responses-translation"
+import { HTTPError } from "~/lib/http/error"
 import {
   buildResponsesWebSocketPoolKey,
   buildResponsesWebSocketPayload,
@@ -24,7 +25,11 @@ import {
   prepareResponsesWebSocketRequest,
 } from "~/services/copilot/create-responses"
 
-import { createResponsesResult } from "./fixtures/responses"
+import {
+  createResponsesResult,
+  replayedCopilotInput,
+  replayedCopilotInputWithoutState,
+} from "./fixtures/responses"
 
 const originalFetch = globalThis.fetch
 const originalOauthApp = process.env.COPILOT_API_OAUTH_APP
@@ -246,6 +251,81 @@ describe("createResponses", () => {
     expect(body).not.toHaveProperty("include")
     expect(payload.include).toEqual(["output.encrypted_content"])
   })
+
+  const rejectedInputItemResponse = (message: string) =>
+    new Response(JSON.stringify({ error: { message, code: "" } }), {
+      headers: { "content-type": "application/json" },
+      status: 400,
+    })
+
+  test.each([
+    "input item ID does not belong to this connection",
+    "input item does not belong to this connection",
+  ])(
+    "retries an HTTP request once without Copilot input item state after %p",
+    async (message) => {
+      fetchMock.mockImplementationOnce(() =>
+        Promise.resolve(rejectedInputItemResponse(message)),
+      )
+      const payload: ResponsesPayload = {
+        input: structuredClone(replayedCopilotInput),
+        model: "gpt-test",
+      }
+
+      const result = await createResponses(payload, {
+        initiator: "user",
+        requestId: "request-rejected-items",
+        vision: false,
+      })
+
+      expect(result).toEqual(createResponsesResult("gpt-test"))
+      const bodies = fetchMock.mock.calls.map(
+        ([, init]) => JSON.parse(init?.body as string) as ResponsesPayload,
+      )
+      expect(bodies.map((body) => body.input)).toEqual([
+        replayedCopilotInput,
+        replayedCopilotInputWithoutState,
+      ])
+      expect(payload.input).toEqual(replayedCopilotInput)
+    },
+  )
+
+  test.each([
+    {
+      input: "hello",
+      body: JSON.stringify({
+        error: {
+          message: "input item ID does not belong to this connection",
+          code: "",
+        },
+      }),
+    },
+    {
+      input: replayedCopilotInput,
+      body: JSON.stringify({ error: { message: "Invalid input", code: "" } }),
+    },
+    { input: replayedCopilotInput, body: "Bad Request" },
+  ])(
+    "forwards HTTP 400 errors that removing item state cannot fix: %p",
+    async ({ input, body }) => {
+      fetchMock.mockImplementationOnce(() =>
+        Promise.resolve(new Response(body, { status: 400 })),
+      )
+
+      const error: unknown = await createResponses(
+        { input: structuredClone(input), model: "gpt-test" },
+        {
+          initiator: "user",
+          requestId: "request-other-error",
+          vision: false,
+        },
+      ).catch((caught: unknown) => caught)
+
+      expect(fetchMock).toHaveBeenCalledTimes(1)
+      expect(error).toBeInstanceOf(HTTPError)
+      expect(await (error as HTTPError).response.text()).toBe(body)
+    },
+  )
 
   test("sets subagent interaction headers for HTTP responses requests", async () => {
     const payload: ResponsesPayload = {
