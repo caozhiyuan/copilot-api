@@ -16,6 +16,7 @@ import { requestContext } from "~/lib/http/request-context"
 import { traceIdMiddleware } from "~/lib/http/trace"
 import * as gatewayLogger from "~/lib/logger"
 import type {
+  AnthropicAssistantMessage,
   AnthropicInputMessage,
   AnthropicMessagesPayload,
 } from "~/lib/types/anthropic"
@@ -639,8 +640,8 @@ test.each([
   })
   expect(reviewRequest.mock.calls[0]?.[2]).toMatchObject({
     skipClaudeAutoModel: true,
-    skipModelMapping: true,
   })
+  expect(reviewRequest.mock.calls[0]?.[2]?.skipModelMapping).toBeFalsy()
 })
 
 test("replays the exact review prefix from disk and appends only new evidence", async () => {
@@ -679,7 +680,7 @@ test("replays the exact review prefix from disk and appends only new evidence", 
   const [, before] = reviewRequest.mock.calls[0]
   const previousVerdict: AnthropicInputMessage = {
     role: "assistant",
-    content: verdicts,
+    content: [{ type: "text", text: verdicts }],
   }
   const checkpoint = safeguardsHistoryPath(
     headers["x-session-affinity"],
@@ -754,6 +755,88 @@ test("replays the exact review prefix from disk and appends only new evidence", 
     { message: 0, userText: "New compacted conversation." },
   ])
   expect(reviewRequest.mock.calls[2][1].messages).toHaveLength(3)
+})
+
+test("keeps reviewer thinking and the original content blocks", async () => {
+  const content = [
+    { type: "thinking" as const, thinking: "No signature on this review." },
+    {
+      type: "thinking" as const,
+      thinking: '{"verdicts":[{"id":"ignored","outcome":"flagged"}]}',
+      signature: "",
+    },
+    {
+      type: "thinking" as const,
+      thinking: "The reads stay inside the workspace.",
+      signature: "opaque-reasoning@rs_review",
+    },
+    {
+      type: "text" as const,
+      text: verdicts,
+      cache_control: { type: "ephemeral" as const },
+    },
+  ]
+  reviewRequest.mockResolvedValueOnce(
+    Response.json({ content, stop_reason: "end_turn" }),
+  )
+  const headers = { "x-session-affinity": "thinking-review-session" }
+  const app = appWithResponse(() =>
+    Response.json({ content: [tool, otherTool], stop_reason: "tool_use" }),
+  )
+  const first = payload([{ role: "user", content: "Read the source files." }])
+  const second = payload([
+    ...first.messages,
+    { role: "assistant", content: "I will inspect main.ts." },
+    { role: "user", content: "Keep the workspace read-only." },
+  ])
+  const run = async (request: AnthropicMessagesPayload) => {
+    const response = await post(app, "/v1/messages", beta, request, headers)
+    expect(await response.json()).toHaveProperty(
+      "safeguard_results",
+      status({ [tool.id]: allowed, [otherTool.id]: denied }),
+    )
+  }
+  await run(first)
+  await run(second)
+
+  const storedVerdict = {
+    role: "assistant" as const,
+    content: [{ ...content[0], signature: "" }, ...content.slice(1)],
+  } as AnthropicAssistantMessage
+  expect(reviewRequest.mock.calls[1][1].messages).toContainEqual(storedVerdict)
+  const [, firstReview] = reviewRequest.mock.calls[0]
+  const checkpoint = safeguardsHistoryPath(
+    headers["x-session-affinity"],
+    firstReview.model,
+    apiKey.key,
+  )
+  const prefixes = safeguardsTranscriptPrefixes(second.messages)
+  const history = await readSafeguardsHistory(
+    checkpoint,
+    prefixes,
+    JSON.stringify({ environment: permissionEvidence }),
+  )
+  expect(history?.messages).toContainEqual(storedVerdict)
+})
+
+test("keeps the transcript prefix when system text changes between a string and text blocks", () => {
+  const text = "Session instructions"
+  const shared = { role: "user" as const, content: "Read main.ts" }
+  const asBlocks = safeguardsTranscriptPrefixes([
+    shared,
+    { role: "system", content: [{ type: "text", text }] },
+  ])
+  const asString = safeguardsTranscriptPrefixes([
+    shared,
+    { role: "system", content: text },
+  ])
+  expect(asBlocks).toEqual(asString)
+  expect(
+    safeguardsTranscriptPrefixes([
+      shared,
+      { role: "system", content: "Changed instructions" },
+    ])[2],
+  ).not.toBe(asString[2])
 })
 
 test.each([
@@ -867,7 +950,7 @@ test.each([
     )
     expect(reviewRequest.mock.calls[3][1].messages.slice(0, -1)).toEqual([
       ...rebuiltReview.messages,
-      { role: "assistant", content: verdicts },
+      { role: "assistant", content: [{ type: "text", text: verdicts }] },
     ])
   },
 )

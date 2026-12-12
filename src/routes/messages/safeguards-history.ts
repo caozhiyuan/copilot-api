@@ -82,13 +82,37 @@ export function safeguardsTranscriptPrefixes(
   return [
     hash.copy().digest("hex"),
     ...messages.map((message) => {
-      const text = JSON.stringify(message, (key, value: unknown) =>
-        key === "cache_control" ? undefined : value,
-      )
+      const text = JSON.stringify({
+        role: message.role,
+        content: canonicalTranscriptContent(message.content),
+      })
       hash.update(text).update("\n")
       return hash.copy().digest("hex")
     }),
   ]
+}
+
+// Clients resend the same system text as either a string or text blocks.
+function canonicalTranscriptContent(
+  content: AnthropicInputMessage["content"],
+): unknown {
+  if (!Array.isArray(content)) return content
+  const text: Array<string> = []
+  for (const block of content) {
+    if (
+      !isRecord(block)
+      || block.type !== "text"
+      || typeof block.text !== "string"
+    ) {
+      return JSON.parse(
+        JSON.stringify(content, (key, value: unknown) =>
+          key === "cache_control" ? undefined : value,
+        ),
+      )
+    }
+    text.push(block.text)
+  }
+  return text.join("")
 }
 
 export async function withSafeguardsHistory<T>(
@@ -103,21 +127,6 @@ export async function withSafeguardsHistory<T>(
   } finally {
     if (pendingReviews.get(file) === current) pendingReviews.delete(file)
   }
-}
-
-function isStoredMessage(value: unknown): value is AnthropicMessage {
-  return (
-    isRecord(value)
-    && (value.role === "user" || value.role === "assistant")
-    && (typeof value.content === "string"
-      || (Array.isArray(value.content)
-        && value.content.every(
-          (block: unknown) =>
-            isRecord(block)
-            && block.type === "text"
-            && typeof block.text === "string",
-        )))
-  )
 }
 
 export async function readSafeguardsHistory(
@@ -146,16 +155,20 @@ export async function readSafeguardsHistory(
     ])
     const history = parseJsonObject(plaintext.toString("utf8"))
     const messages = history?.messages
+    const first: unknown = Array.isArray(messages) ? messages[0] : undefined
+    const storedEnvironment = isRecord(first) ? first.content : undefined
     if (
       typeof history?.cursor === "number"
       && typeof history.prefix === "string"
       && history.prefix === prefixes[history.cursor]
       && Array.isArray(messages)
-      && messages.every(isStoredMessage)
-      && messages[0]?.role === "user"
-      && messages[0].content === environment
+      && storedEnvironment === environment
     ) {
-      return { cursor: history.cursor, prefix: history.prefix, messages }
+      return {
+        cursor: history.cursor,
+        prefix: history.prefix,
+        messages: messages as SafeguardsHistory["messages"],
+      }
     }
   } catch {
     // A missing or unreadable checkpoint starts a fresh review thread.

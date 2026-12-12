@@ -22,6 +22,7 @@ import {
 } from "~/lib/http/sse"
 import { createHandlerLogger, debugJson } from "~/lib/logger"
 import type {
+  AnthropicAssistantMessage,
   AnthropicMessage,
   AnthropicMessagesPayload,
 } from "~/lib/types/anthropic"
@@ -163,7 +164,6 @@ function createReviewer(
               {
                 isClaudeAutoModel: true,
                 skipClaudeAutoModel: true,
-                skipModelMapping: true,
                 skipWebSearch: true,
                 requestId: timing.id,
               },
@@ -180,17 +180,7 @@ function createReviewer(
             throw new Error("Incomplete safeguards reviewer response")
           finish("completed")
           if (!Array.isArray(message?.content)) return ""
-          const text = (message.content as Array<unknown>)
-            .flatMap((block) =>
-              (
-                isRecord(block)
-                && block.type === "text"
-                && typeof block.text === "string"
-              ) ?
-                [block.text]
-              : [],
-            )
-            .join("")
+          const { text, history } = readReviewerResult(message.content)
           if (
             historyFile
             && prefixes
@@ -204,7 +194,10 @@ function createReviewer(
               {
                 cursor,
                 prefix: prefixes[cursor],
-                messages: [...messages, { role: "assistant", content: text }],
+                messages: [
+                  ...messages,
+                  { role: "assistant", content: history },
+                ],
               },
               signal,
             )
@@ -232,6 +225,35 @@ function createReviewer(
           review(instructions, data, signal),
         )
     : review
+}
+
+// Keep the response blocks unchanged. Joining text would drop cache_control.
+// The joined text is only used to read the verdict. Thinking blocks get an
+// empty signature when the upstream omitted it, matching AnthropicThinkingBlock.
+function readReviewerResult(content: Array<unknown>): {
+  text: string
+  history: AnthropicAssistantMessage["content"]
+} {
+  const text: Array<string> = []
+  const history: Array<unknown> = []
+  for (const block of content) {
+    if (!isRecord(block)) continue
+    if (block.type === "text" && typeof block.text === "string") {
+      text.push(block.text)
+      history.push(block)
+      continue
+    }
+    if (block.type === "thinking" && typeof block.thinking === "string") {
+      history.push({
+        ...block,
+        signature: typeof block.signature === "string" ? block.signature : "",
+      })
+    }
+  }
+  return {
+    text: text.join(""),
+    history: history as AnthropicAssistantMessage["content"],
+  }
 }
 
 function logReviewUsage(status: number, usage?: unknown): void {

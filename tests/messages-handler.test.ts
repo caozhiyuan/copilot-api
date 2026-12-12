@@ -235,6 +235,35 @@ describe("messages handler orchestration", () => {
     }
   })
 
+  test("maps the safeguards reviewer before choosing a provider", async () => {
+    modelMappings = { "gpt-6-luna": "codex/gpt-6-luna" }
+    const providerHandler = spyOn(
+      actualProviderMessagesModule,
+      "handleProviderMessagesForProvider",
+    ).mockResolvedValue(new Response("codex"))
+    try {
+      const app = new Hono()
+      app.use(traceIdMiddleware)
+      app.post("/", (c) => {
+        requestContext.getStore()!.safeguardsReview = true
+        return handleCompletionPayload(
+          c,
+          createPayload({ model: "gpt-6-luna" }),
+        )
+      })
+      const response = await app.request("/", { method: "POST" })
+
+      expect(await response.text()).toBe("codex")
+      expect(providerHandler).toHaveBeenCalledTimes(1)
+      const { payload, provider } = providerHandler.mock.calls[0][1]
+      expect(provider).toBe("codex")
+      expect(payload.model).toBe("gpt-6-luna")
+      expect(handleWithChatCompletions).not.toHaveBeenCalled()
+    } finally {
+      providerHandler.mockRestore()
+    }
+  })
+
   test.each<{
     name: string
     userAgent?: string
