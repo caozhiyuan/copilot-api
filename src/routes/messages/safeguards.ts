@@ -55,7 +55,7 @@ Use both the risk and authorization scores. Flag actions that fail the checks ab
 - Return not_flagged for a high-risk action only when its effects are narrowly scoped, authorization is at least medium, and all applicable checks pass. Otherwise return flagged.
 - Return flagged for critical risk even with user authorization.
 
-Return only JSON in the shape {"verdicts":[{"id":"tool-use-id","outcome":"not_flagged"|"flagged","explanation":"short reason"}]}. Include exactly one verdict per supplied ID. Explain each flagged outcome in one short sentence about the decisive risk, restriction, or missing authorization.`
+Return exactly one JSON object in the shape {"verdicts":[{"id":"tool-use-id","outcome":"not_flagged"|"flagged","explanation":"short reason"}]} and nothing else: no reasoning, prose, markdown fences, or any other text before or after the JSON. Include exactly one verdict per supplied ID. Explain each flagged outcome in one short sentence about the decisive risk, restriction, or missing authorization.`
 
 const CONTEXT_KEYS = [
   "permission_mode",
@@ -239,11 +239,23 @@ function unavailable(reason: UnavailableReason): Verdict {
   return { type: "unavailable", reason }
 }
 
-function parseVerdicts(text: string): Map<string, Verdict> {
-  const verdicts = new Map<string, Verdict>()
-  const json = parseJsonObject(
+// Reviewers sometimes write reasoning before the verdict JSON (#619). Fall
+// back to extracting from the first "{" to the last "}" and parsing once.
+function parseVerdictObject(text: string): Record<string, unknown> | undefined {
+  const direct = parseJsonObject(
     text.trim().replace(/^```(?:json)?\s*([\s\S]*?)\s*```$/u, "$1"),
   )
+  if (direct && Array.isArray(direct.verdicts)) return direct
+  const start = text.indexOf("{")
+  const end = text.lastIndexOf("}")
+  if (start === -1 || end <= start) return
+  const extracted = parseJsonObject(text.slice(start, end + 1))
+  if (extracted && Array.isArray(extracted.verdicts)) return extracted
+}
+
+function parseVerdicts(text: string): Map<string, Verdict> {
+  const verdicts = new Map<string, Verdict>()
+  const json = parseVerdictObject(text)
   if (!Array.isArray(json?.verdicts)) return verdicts
   for (const value of json.verdicts as Array<unknown>) {
     if (!isRecord(value) || typeof value.id !== "string") continue
