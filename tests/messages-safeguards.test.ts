@@ -169,22 +169,26 @@ test("sends the compaction summary to the reviewer as untrusted background", asy
   ).toEqual([5])
 })
 
-test("accepts verdicts preceded by reviewer reasoning text", async () => {
-  const context = captureSafeguardsContext(payload())!
-  const review = mock<SafeguardsReviewer>(() =>
-    Promise.resolve(
-      `The action is read-only and sends nothing externally.\n\n${verdicts}`,
-    ),
-  )
-  expect(
-    await evaluateSafeguards(
-      context,
-      [tool],
-      new AbortController().signal,
-      review,
-    ),
-  ).toEqual(status({ [tool.id]: allowed }))
-})
+test.each([
+  "The action is read-only and sends nothing externally.",
+  'The action only prints a configuration example like {"files":[]}.',
+])(
+  "accepts verdicts preceded by reviewer reasoning text (%s)",
+  async (text) => {
+    const context = captureSafeguardsContext(payload())!
+    const review = mock<SafeguardsReviewer>(() =>
+      Promise.resolve(`${text}\n\n${verdicts}`),
+    )
+    expect(
+      await evaluateSafeguards(
+        context,
+        [tool],
+        new AbortController().signal,
+        review,
+      ),
+    ).toEqual(status({ [tool.id]: allowed }))
+  },
+)
 
 test("keeps complete permission evidence and direct user text above the old budgets", async () => {
   const userText = "x".repeat(25_000)

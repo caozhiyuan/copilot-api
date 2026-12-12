@@ -524,9 +524,16 @@ function resolveTargetProviderModel(target: string): {
       }
     }
   }
-  const endpointModel = findEndpointModel(target)
+  const copilotModel =
+    (
+      alias?.provider === GITHUB_COPILOT_PROVIDER
+      && requestContext.getStore()?.safeguardsReview
+    ) ?
+      alias.model
+    : target
+  const endpointModel = findEndpointModel(copilotModel)
   return {
-    model: endpointModel?.id ?? target,
+    model: endpointModel?.id ?? copilotModel,
     provider: GITHUB_COPILOT_PROVIDER,
   }
 }

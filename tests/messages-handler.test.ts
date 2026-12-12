@@ -264,6 +264,29 @@ describe("messages handler orchestration", () => {
     }
   })
 
+  test("allows the exact Copilot reviewer on a multi-target mapping", async () => {
+    const target = "github-copilot/gpt-6-luna"
+    modelMappings = { reviewer: [target, "codex/gpt-6-luna"] }
+    const app = new Hono()
+    app.use(traceIdMiddleware)
+    app.post("/", (c) => {
+      const request = requestContext.getStore()!
+      request.safeguardsReview = true
+      request.apiKey = {
+        id: "reviewer-only",
+        key: "test-key",
+        allowedModels: [target],
+      }
+      return handleCompletionPayload(c, createPayload({ model: "reviewer" }))
+    })
+
+    const response = await app.request("/", { method: "POST" })
+
+    expect(response.status).toBe(200)
+    expect(handleWithChatCompletions).toHaveBeenCalledTimes(1)
+    expect(handleWithChatCompletions.mock.calls[0][1].model).toBe("gpt-6-luna")
+  })
+
   test.each<{
     name: string
     userAgent?: string

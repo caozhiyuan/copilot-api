@@ -239,18 +239,18 @@ function unavailable(reason: UnavailableReason): Verdict {
   return { type: "unavailable", reason }
 }
 
-// Reviewers sometimes write reasoning before the verdict JSON (#619). Fall
-// back to extracting from the first "{" to the last "}" and parsing once.
+// Reviewers sometimes write reasoning with braces before the verdict JSON.
 function parseVerdictObject(text: string): Record<string, unknown> | undefined {
   const direct = parseJsonObject(
     text.trim().replace(/^```(?:json)?\s*([\s\S]*?)\s*```$/u, "$1"),
   )
   if (direct && Array.isArray(direct.verdicts)) return direct
-  const start = text.indexOf("{")
   const end = text.lastIndexOf("}")
-  if (start === -1 || end <= start) return
-  const extracted = parseJsonObject(text.slice(start, end + 1))
-  if (extracted && Array.isArray(extracted.verdicts)) return extracted
+  for (const { index } of text.matchAll(/\{\s*"/gu)) {
+    if (index >= end) break
+    const extracted = parseJsonObject(text.slice(index, end + 1))
+    if (extracted && Array.isArray(extracted.verdicts)) return extracted
+  }
 }
 
 function parseVerdicts(text: string): Map<string, Verdict> {
