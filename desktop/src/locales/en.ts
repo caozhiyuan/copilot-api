@@ -927,6 +927,11 @@ const en = {
         description:
           'Upload Base64 images from the latest user message to GitHub and send them as attachment links in supported Copilot Chat Completions requests, regardless of request size.',
       },
+      responsesImageSoftLimit: {
+        label: 'Copilot Responses image threshold',
+        description:
+          'Block requests with this many images or more, including earlier turns and tool outputs. Compaction is exempt. Upstream limits still apply.',
+      },
       opencodeModelContextWindow: {
         label: 'OpenCode context limit',
         description:

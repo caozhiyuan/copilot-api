@@ -8,6 +8,7 @@ import {
   getAlphaSearchModel,
   getMessageApiWebSearchModel,
   getOpencodeModelContextWindow,
+  getResponsesImageSoftLimit,
   invalidateConfigCache,
   mergeConfigWithDefaults,
   reloadConfig,
@@ -171,6 +172,27 @@ test("reloadConfig refreshes and clears encrypted output model exclusions", () =
     )
   }
 })
+
+test.each([
+  { configured: undefined, expected: 45 },
+  { configured: 1, expected: 1 },
+  { configured: 52, expected: 52 },
+  { configured: 0, expected: 45 },
+  { configured: -1, expected: 45 },
+  { configured: 2.5, expected: 45 },
+  { configured: "52", expected: 45 },
+])(
+  "reads the Copilot Responses image threshold %j",
+  ({ configured, expected }) => {
+    const configPath = useTempConfigPath()
+    fs.writeFileSync(
+      configPath,
+      JSON.stringify({ responsesImageSoftLimit: configured }),
+    )
+    reloadConfig()
+    expect(getResponsesImageSoftLimit()).toBe(expected)
+  },
+)
 
 test.each([
   { configured: undefined, expected: 400_000 },

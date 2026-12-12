@@ -3,6 +3,7 @@ import type { Context } from "hono"
 import { streamSSE } from "hono/streaming"
 
 import {
+  getResponsesImageSoftLimit,
   isResponsesApiWebSearchEnabled as isConfiguredResponsesApiWebSearchEnabled,
   resolveMappedModelTargets,
 } from "@copilot-api/runtime/config"
@@ -81,6 +82,7 @@ const logger = createHandlerLogger("responses-handler")
 export const responsesHandlerDependencies = {
   createResponses: createCopilotResponses,
   findEndpointModel,
+  getResponsesImageSoftLimit,
   isResponsesApiWebSearchEnabled: isConfiguredResponsesApiWebSearchEnabled,
   resolveMappedModelTargets,
 }
@@ -427,23 +429,17 @@ const handleResponsesForTarget = async (
 const isStreamingRequested = (payload: ResponsesPayload): boolean =>
   Boolean(payload.stream)
 
-// Some Copilot models reject requests above 50 images, counting earlier turns.
-// Reporting a full context earlier makes clients such as Codex compact, and
-// compaction requests pass so the images they carry still fit.
-const INPUT_IMAGE_SOFT_LIMIT = 45
-
+// Leave room for clients such as Codex to compact the same image history.
 const getInputImageLimitMessage = (
   payload: ResponsesPayload,
 ): string | undefined => {
   const imageCount = countInputImages(payload)
-  if (
-    imageCount < INPUT_IMAGE_SOFT_LIMIT
-    || hasTerminalCompactionTrigger(payload)
-  ) {
+  const limit = responsesHandlerDependencies.getResponsesImageSoftLimit()
+  if (imageCount < limit || hasTerminalCompactionTrigger(payload)) {
     return undefined
   }
 
-  return `The Responses request has ${imageCount} images, close to the 50-image limit of some GitHub Copilot models. Compact the conversation or start a new one.`
+  return `The Responses request has ${imageCount} images, reaching the local image threshold (responsesImageSoftLimit: ${limit}). Compact the conversation or start a new one.`
 }
 
 const streamContextLengthExceeded = async function* (

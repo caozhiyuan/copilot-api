@@ -215,6 +215,24 @@ describe('Desktop config editor', () => {
       saveLabel: '保存配置',
     },
   ]) {
+    test(`validates and saves the Responses image threshold in ${language}`, async () => {
+      win.localStorage.setItem('copilot-api-lang-pref', language)
+      await render()
+      await click(section)
+      const input = field('responsesImageSoftLimit')
+      expect(input.value).toBe('45')
+      await change(input, '0')
+      expect(button(saveLabel).disabled).toBe(true)
+      await change(input, '1.5')
+      expect(button(saveLabel).disabled).toBe(true)
+      await change(input, '52')
+      await click(saveLabel)
+      expect(JSON.parse(save.mock.calls[0][0].content)).toHaveProperty(
+        'responsesImageSoftLimit',
+        52,
+      )
+    })
+
     test(`persists the opt-in Copilot image switch in ${language}`, async () => {
       win.localStorage.setItem('copilot-api-lang-pref', language)
       win.document.documentElement.classList.toggle('dark', language === 'zh')
