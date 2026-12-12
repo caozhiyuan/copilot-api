@@ -634,9 +634,11 @@ const zh: Locale = {
     tokenUsageCost: '费用',
     tokenUsageAverageFirstToken: '平均首 token',
     tokenUsageOutputSpeed: '输出速度',
-    tokenUsageDuration: '总耗时',
+    tokenUsageDuration: '耗时',
+    tokenUsageDurationBreakdown:
+      '主请求耗时 {{main}}\nSafeguard 审核耗时 {{review}}\n总耗时 {{total}}',
     tokenUsageTimingHint:
-      '从思考开始或首段有效输出计时；速度为输出 token 数除以生成耗时。仅统计有效的完整请求。',
+      '生成耗时从思考开始或首段有效输出算起，扣除 Safeguard 审核等待时间。速度为输出 token 数除以生成耗时。仅统计有效的完整请求。',
     tokenUsageEvents: '事件明细',
     tokenUsageInput: '输入',
     tokenUsageModel: '模型',

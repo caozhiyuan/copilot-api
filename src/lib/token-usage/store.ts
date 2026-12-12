@@ -76,13 +76,14 @@ export function enqueueTokenUsageWrite(event: PersistedTokenUsageEvent): void {
 
 export function enqueueTokenUsageTiming(timing: RequestTiming): void {
   if (!isTokenUsageStorageEnabled()) return
-  const { id, firstTokenMs, durationMs, outcome } = timing
+  const { id, firstTokenMs, durationMs, safeguardDurationMs, outcome } = timing
   void (async () => {
     try {
       await getUsageWorker().execute("writeTokenUsageTiming", {
         id,
         firstTokenMs,
         durationMs,
+        safeguardDurationMs,
         outcome,
       })
     } catch (error) {

@@ -2,7 +2,7 @@ import { persistApiKeyQuotaLedger } from "~/lib/auth/api-key-quota-store"
 import type { SqliteDatabase } from "~/lib/storage/sqlite"
 import type {
   PersistedTokenUsageEvent,
-  RequestTiming,
+  RequestTimingSnapshot,
 } from "@copilot-api/core/types/token-usage"
 import { readVideoUsageJob } from "~/lib/video-settlement/db"
 
@@ -40,12 +40,13 @@ function insertTokenUsageEvent(
         upstream_credential,
         first_token_ms,
         duration_ms,
+        safeguard_duration_ms,
         request_outcome,
         user_agent,
         api_key_id,
         api_key_name,
         api_key_cost_nanos
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       ON CONFLICT(source, provider_name, endpoint, upstream_request_id) DO NOTHING
     `,
     )
@@ -74,6 +75,7 @@ function insertTokenUsageEvent(
       event.upstream_credential ?? null,
       event.first_token_ms,
       event.duration_ms,
+      event.safeguard_duration_ms,
       event.request_outcome,
       event.user_agent,
       event.api_key_id ?? null,
@@ -128,7 +130,7 @@ export async function writeTokenUsageEvent(
 }
 
 export async function writeTokenUsageTiming(
-  timing: Pick<RequestTiming, "id" | "firstTokenMs" | "durationMs" | "outcome">,
+  timing: RequestTimingSnapshot,
   db?: SqliteDatabase,
 ): Promise<void> {
   const resolvedDb = db ?? (await getUsageDb())
@@ -136,11 +138,17 @@ export async function writeTokenUsageTiming(
     .prepare(
       `
     UPDATE token_usage_events
-    SET first_token_ms = ?, duration_ms = ?, request_outcome = ?
+    SET first_token_ms = ?, duration_ms = ?, safeguard_duration_ms = ?, request_outcome = ?
     WHERE request_id = ?
     `,
     )
-    .run(timing.firstTokenMs, timing.durationMs, timing.outcome, timing.id)
+    .run(
+      timing.firstTokenMs,
+      timing.durationMs,
+      timing.safeguardDurationMs,
+      timing.outcome,
+      timing.id,
+    )
 }
 
 export async function deleteExpiredUsageEvents(

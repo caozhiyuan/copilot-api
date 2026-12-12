@@ -1,13 +1,18 @@
 export type RequestOutcome = "completed" | "cancelled" | "error" | null
 
-export interface RequestTiming {
+export interface RequestTimingSnapshot {
   id: string
   firstTokenMs: number | null
   durationMs: number | null
+  safeguardDurationMs: number | null
   outcome: RequestOutcome
+}
+
+export interface RequestTiming extends RequestTimingSnapshot {
   protocolFailed?: boolean
   hasUsage: boolean
   recordFirstToken: () => void
+  startSafeguard: () => () => void
 }
 
 export type TokenUsageSource = "copilot" | "provider"
@@ -63,6 +68,7 @@ export interface TokenUsageTiming {
   request_id: string | null
   first_token_ms: number | null
   duration_ms: number | null
+  safeguard_duration_ms: number | null
   request_outcome: RequestOutcome
 }
 

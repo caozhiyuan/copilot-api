@@ -26,12 +26,24 @@ export function startRequestTiming(
   onFirstToken?: (firstTokenMs: number) => void,
 ) {
   const started = performance.now()
+  let safeguardStarted: number | undefined
+  const endSafeguard = (ended: number) => {
+    if (safeguardStarted === undefined) return
+    timing.safeguardDurationMs =
+      (timing.safeguardDurationMs ?? 0) + (ended - safeguardStarted)
+    safeguardStarted = undefined
+  }
   const timing: RequestTiming = {
     id: randomUUID(),
     firstTokenMs: null,
     durationMs: null,
+    safeguardDurationMs: null,
     outcome: null,
     hasUsage: false,
+    startSafeguard: () => {
+      safeguardStarted = performance.now()
+      return () => endSafeguard(performance.now())
+    },
     recordFirstToken: () => {
       if (timing.outcome !== null || timing.firstTokenMs !== null) return
       timing.firstTokenMs = performance.now() - started
@@ -40,7 +52,10 @@ export function startRequestTiming(
   }
   const finish = (outcome: NonNullable<RequestTiming["outcome"]>) => {
     if (timing.outcome !== null) return
-    const durationMs = performance.now() - started
+    const ended = performance.now()
+    // A disconnect can finish the parent before the review promise settles.
+    endSafeguard(ended)
+    const durationMs = ended - started
     timing.durationMs = durationMs
     timing.outcome =
       outcome === "completed" && timing.protocolFailed ? "error" : outcome

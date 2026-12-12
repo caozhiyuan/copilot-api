@@ -169,6 +169,7 @@ function toPersistedEvent(
     request_id: timing?.id ?? null,
     first_token_ms: timing?.firstTokenMs ?? null,
     duration_ms: timing?.durationMs ?? null,
+    safeguard_duration_ms: timing?.safeguardDurationMs ?? null,
     request_outcome: timing?.outcome ?? null,
     cache_creation_input_tokens: normalizeToken(
       input.cache_creation_input_tokens,

@@ -4,7 +4,7 @@ import type { UpstreamQuotaTarget } from "@copilot-api/runtime/http/request-cont
 import type { ApiKeyQuotaBucket } from "@copilot-api/core/types/api-key"
 import type {
   PersistedTokenUsageEvent,
-  RequestTiming,
+  RequestTimingSnapshot,
   TokenUsageDailySummary,
   TokenUsageEventsPage,
   TokenUsagePageInput,
@@ -56,12 +56,7 @@ export interface UsageDatabaseOperations {
     retryAt: number,
     now: number,
   ) => Promise<void>
-  writeTokenUsageTiming: (
-    timing: Pick<
-      RequestTiming,
-      "id" | "firstTokenMs" | "durationMs" | "outcome"
-    >,
-  ) => Promise<void>
+  writeTokenUsageTiming: (timing: RequestTimingSnapshot) => Promise<void>
   getTokenUsageSummary: (
     period: TokenUsagePeriod,
     nowMs: number,

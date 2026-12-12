@@ -2,6 +2,7 @@ import {
   DANGEROUS_TOOL_USE,
   isDangerousToolUseSafeguard,
 } from "~/lib/http/messages-safeguards"
+import { requestContext } from "~/lib/http/request-context"
 import type {
   AnthropicInputMessage,
   AnthropicMessagesPayload,
@@ -302,12 +303,16 @@ async function requestReview(
   const aborted = Promise.withResolvers<never>()
   const onAbort = () => aborted.reject(signal.reason)
   signal.addEventListener("abort", onAbort, { once: true })
+  const endSafeguard = requestContext
+    .getStore()
+    ?.requestTiming?.startSafeguard()
   try {
     return await Promise.race([
       aborted.promise,
       review(REVIEW_INSTRUCTIONS, data, signal),
     ])
   } finally {
+    endSafeguard?.()
     signal.removeEventListener("abort", onAbort)
   }
 }

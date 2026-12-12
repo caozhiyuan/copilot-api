@@ -99,6 +99,7 @@ function makeEvent(
     created_at_ms: createdAtMs,
     created_at_utc: new Date(createdAtMs).toISOString(),
     duration_ms: 1200,
+    safeguard_duration_ms: null,
     endpoint: "responses",
     first_token_ms: 200,
     input_tokens: 100,
@@ -189,6 +190,7 @@ describe("token usage db module", () => {
     })
     expect(columns).toContain("first_token_ms")
     expect(columns).toContain("duration_ms")
+    expect(columns).toContain("safeguard_duration_ms")
     expect(columns).toContain("request_outcome")
     expect(columns).toContain("user_agent")
   })
@@ -456,6 +458,7 @@ describe("token usage events-db and video-settlement db", () => {
     await writeTokenUsageTiming(
       {
         durationMs: 900,
+        safeguardDurationMs: null,
         firstTokenMs: 150,
         id: "req-timing",
         outcome: "completed",

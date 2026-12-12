@@ -216,6 +216,7 @@ export interface TokenUsageEventRecord {
   request_id: string | null
   first_token_ms: number | null
   duration_ms: number | null
+  safeguard_duration_ms?: number | null
   request_outcome: 'completed' | 'cancelled' | 'error' | null
   output_tokens_per_second: number | null
   id: number

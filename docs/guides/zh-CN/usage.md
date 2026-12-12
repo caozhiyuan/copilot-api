@@ -72,14 +72,16 @@ SQLite 按 provider、端点和上游任务 ID 去重，同一任务重复查询
 
 ### 请求计时
 
-桌面端与 Web 管理台的 **Token 使用 → 模型明细** 以及 Usage Viewer 的 **Model Breakdown** 显示所选时间范围的平均首 Token 延迟与输出速度。请求记录还显示每次请求的总耗时。`—` 表示没有可用的测量数据，不表示耗时为零。
+桌面端与 Web 管理台的 **Token 使用 → 模型明细** 以及 Usage Viewer 的 **Model Breakdown** 显示所选时间范围的平均首 Token 延迟与输出速度。请求记录显示主请求耗时。网关执行 Safeguard 审核时，第二行用 🛡 标出额外等待时间，悬停可查看两项耗时及总耗时。`—` 表示没有可用的测量数据。
 
 - **首 Token 延迟（TTFT）**：网关通过认证后开始计时，直到收到模型开始思考的标记或第一段有效输出。它包含上传请求、解压和等待上游的时间；不一定等到答案文字出现才结束。
 - **总耗时**：从同一个起点算起，直到响应接收完毕。
+- **审核等待时间**：仅记录网关实际等待 Safeguard 审核的时间，包括审核失败或超时前的等待。未发起审核、上游原生审核和历史记录的该字段为空，计算时按零扣除。审核模型的用量仍单独记录。
 - **输出速度**：按上游报告的输出 Token 数和生成耗时估算，计算方式如下。查看这些指标不需要启用 `COPILOT_API_PLUGINS`。
 
 ```text
-输出速度（tok/s）= output_tokens / ((duration_ms - first_token_ms) / 1000)
+主请求耗时（ms）= duration_ms - (safeguard_duration_ms ?? 0)
+输出速度（tok/s）= output_tokens * 1000 / (主请求耗时 - first_token_ms)
 ```
 
 这是请求侧的估算值，token 数采用上游报告的输出用量，思考 token 是否计入取决于上游口径。耗时包含观察到思考开始后的思考、传输和客户端读取等待。`request_outcome` 描述 HTTP/响应体完成情况，并记录流式协议失败：即使 SSE 响应以 HTTP 200 正常结束，出现 `error` 或 `response.failed` 事件也会记为 `error`；取消仍记为 `cancelled`。该字段不表示模型一定成功。
@@ -94,6 +96,6 @@ SQLite 按 provider、端点和上游任务 ID 去重，同一任务重复查询
 
 图片请求仍在 SQLite 中记录请求 ID、总耗时和完成/取消状态，不再发布网关插件事件；图片首 token 延迟仍为空。JSON 的 `model` 位于前部时直接流式转发，模型改写也按块处理；模型位于后部及 xAI 格式转换时，大请求体/字符串使用临时文件暂存，暂存请求上限为 512 MiB，使用后自动清理。verbose JSON 日志在转发过程中提取元数据，不完整缓存请求体。
 
-已有 SQLite 用量库会自动增加四个可空计时字段：`request_id`、`first_token_ms`、`duration_ms`、`request_outcome`。另增加 `user_agent TEXT NOT NULL DEFAULT ''`，保存传入 User-Agent 的前 64 个字符，与插件或计时是否启用无关；缺失请求头和历史记录使用空字符串。请求 ID 为每次 HTTP 请求单独生成，不使用调用方可能重复传入的 trace ID。原有 token、费用、session 统计方式不变，没有有效用量的请求不新增记录。用量到达时照常保存，响应结束后补齐计时；结束后才到达的用量直接携带完整计时。通过现有刷新操作查看完成后的数据，历史记录不回填。
+已有 SQLite 用量库会自动增加 `request_id`、`first_token_ms`、`duration_ms`、`safeguard_duration_ms`、`request_outcome` 五个可空计时字段。另增加 `user_agent TEXT NOT NULL DEFAULT ''`，保存传入 User-Agent 的前 64 个字符，与插件或计时是否启用无关；缺失请求头和历史记录使用空字符串。请求 ID 为每次 HTTP 请求单独生成，不使用调用方可能重复传入的 trace ID。原有 token、费用、session 统计方式不变，没有有效用量的请求不新增记录。用量到达时照常保存，响应结束后补齐计时；结束后才到达的用量直接携带完整计时。通过现有刷新操作查看完成后的数据，历史记录不回填。
 
-`/token-usage/events` 返回上述四个计时字段、`user_agent` 及可空的 `output_tokens_per_second`。`/token-usage` 和 `/token-usage/daily` 的模型条目（含每日模型数据）返回可空的 `average_first_token_ms` 和 `output_tokens_per_second`。沿用现有 usage 的模型字段聚合，即计费统计所用的实际上游目标模型。
+`/token-usage/events` 返回上述计时字段、`user_agent` 及可空的 `output_tokens_per_second`。`/token-usage` 和 `/token-usage/daily` 的模型条目（含每日模型数据）返回可空的 `average_first_token_ms` 和 `output_tokens_per_second`。沿用现有 usage 的模型字段聚合，即计费统计所用的实际上游目标模型。

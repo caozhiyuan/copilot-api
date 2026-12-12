@@ -720,6 +720,37 @@ describe('dashboard overview', () => {
 })
 
 describe('usage timing display', () => {
+  test.each([
+    [
+      'en',
+      'light',
+      'Token usage',
+      'Main request 5.00 s\nSafeguard review 3.00 s\nTotal 8.00 s',
+    ],
+    [
+      'zh',
+      'dark',
+      'Token 使用',
+      '主请求耗时 5.00 s\nSafeguard 审核耗时 3.00 s\n总耗时 8.00 s',
+    ],
+  ])('splits safeguard wait in %s (%s)', async (lang, theme, label, title) => {
+    window.localStorage.setItem('copilot-api-lang-pref', lang)
+    document.documentElement.classList.toggle('dark', theme === 'dark')
+    const events = createEventsPage(1)
+    events.items[0].duration_ms = 8000
+    events.items[0].safeguard_duration_ms = 3000
+    window.electronAPI.fetchTokenUsageEvents = mock(() =>
+      Promise.resolve(events),
+    )
+    await render()
+    await clickButton(label)
+    const trace = container.querySelector('td[title="trace-0"]')!
+    const cell = trace.closest('tr')!.querySelectorAll('td')[9]
+    expect(cell.textContent).toBe('5.00 s🛡 +3.00 s')
+    expect(cell.title).toBe(title)
+    expect(cell.querySelector('div')?.className).toContain('text-ink-faint')
+  })
+
   test('shows model timing before Total Tokens and only duration in request events', async () => {
     fetchUsageSummary.mockResolvedValue({
       ...summary,

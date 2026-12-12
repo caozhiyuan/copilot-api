@@ -130,6 +130,7 @@ export function initializeTokenUsageDb(db: SqliteDatabase): void {
   ensureColumn(db, "root_session_id", "TEXT")
   ensureColumn(db, "first_token_ms", "REAL")
   ensureColumn(db, "duration_ms", "REAL")
+  ensureColumn(db, "safeguard_duration_ms", "REAL")
   ensureColumn(db, "request_outcome", "TEXT")
   db.exec(`
     CREATE UNIQUE INDEX IF NOT EXISTS idx_token_usage_events_upstream_request

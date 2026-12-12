@@ -671,8 +671,10 @@ const en = {
     tokenUsageAverageFirstToken: 'Avg. TTFT',
     tokenUsageOutputSpeed: 'Output speed',
     tokenUsageDuration: 'Duration',
+    tokenUsageDurationBreakdown:
+      'Main request {{main}}\nSafeguard review {{review}}\nTotal {{total}}',
     tokenUsageTimingHint:
-      'Timed from thinking start or first output. Speed is output tokens divided by generation time. Only valid completed requests contribute.',
+      'Generation time starts at thinking or first output and excludes Safeguard review. Speed is output tokens divided by generation time. Only valid completed requests contribute.',
     tokenUsageEvents: 'Event details',
     tokenUsageInput: 'Input',
     tokenUsageModel: 'Model',

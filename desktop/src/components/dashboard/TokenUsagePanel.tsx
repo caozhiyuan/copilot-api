@@ -512,7 +512,7 @@ export function TokenUsagePanel({
                 </thead>
                 <tbody>
                   {eventsPage.items.map((event) => (
-                    <TokenUsageEventRow key={event.id} event={event} />
+                    <TokenUsageEventRow key={event.id} event={event} t={t} />
                   ))}
                 </tbody>
               </table>

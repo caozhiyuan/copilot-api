@@ -70,17 +70,21 @@ SQLite deduplicates by provider, endpoint, and upstream task ID, so repeated que
 
 Desktop and Web Console **Token usage → Model breakdown** and Usage Viewer **Model Breakdown** display
 average TTFT and output speed immediately before Total Tokens for the selected
-period. Request Events display total duration immediately before Total Tokens. Missing
+period. Request Events display the main request duration. When the gateway waits
+for a Safeguard review, 🛡 shows the extra wait. Hover for the breakdown and total. Missing
 measurements, including historical rows, display `—`.
 
 TTFT starts after authentication, before upload/decompression, and ends on the
 first observable thinking-start marker or eligible output. Thinking starts count
 without exposed reasoning text. Total duration ends when the response body
 finishes. Both use a monotonic clock. Timing reuses the already-parsed stream
-and works without `COPILOT_API_PLUGINS`.
+and works without `COPILOT_API_PLUGINS`. The review wait includes time spent
+waiting for failed or timed-out reviews. Skipped reviews, upstream-native reviews,
+and historical rows have no measured wait. Reviewer usage remains separate.
 
 ```text
-output_tokens_per_second = output_tokens / ((duration_ms - first_token_ms) / 1000)
+main_request_ms = duration_ms - (safeguard_duration_ms ?? 0)
+output_tokens_per_second = output_tokens * 1000 / (main_request_ms - first_token_ms)
 ```
 
 This is a request-side estimate using upstream-reported output tokens, including
@@ -112,7 +116,7 @@ success.
 Image requests also include request IDs, total duration, and completion/cancellation outcomes in SQLite, without publishing gateway plugin events. Image TTFT remains unset. JSON requests with an early `model` stream upstream, including model rewrites. Late models and xAI format conversion use temporary files for large bodies/strings, with a 512 MiB staging limit and automatic cleanup; verbose JSON logging observes the forwarding stream without buffering the full body.
 
 SQLite automatically adds nullable `request_id`, `first_token_ms`, `duration_ms`,
-and `request_outcome` columns to existing usage databases. It also adds
+`safeguard_duration_ms`, and `request_outcome` columns to existing usage databases. It also adds
 `user_agent TEXT NOT NULL DEFAULT ''`: each usage row stores the first 64
 characters of the incoming User-Agent, independently of plugin/timing activation.
 Missing headers and historical rows have an empty string. Request IDs are generated
@@ -122,7 +126,7 @@ Usage is saved as soon as it arrives, then timing is completed when the response
 ends. Usage arriving after completion carries the final timing directly. Refresh
 the existing viewer to see completed timing; old rows are not backfilled.
 
-`/token-usage/events` exposes the four timing fields, `user_agent`, and nullable
+`/token-usage/events` exposes these timing fields, `user_agent`, and nullable
 `output_tokens_per_second`. Model entries in `/token-usage` and
 `/token-usage/daily` expose nullable `average_first_token_ms` and
 `output_tokens_per_second`, including daily model buckets. Aggregation is by the
