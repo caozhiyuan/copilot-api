@@ -95,6 +95,20 @@ describe("Codex service tier price estimates", () => {
     })
   }
 
+  test("uses flat Codex rates for GPT-6.3 Astra without cache write charges", () => {
+    expect(
+      resolveTokenUsageCost({
+        ...usage,
+        input_tokens: 272_001,
+        model: "gpt-6.3-astra",
+      }),
+    ).toEqual({
+      currency: "USD",
+      source: "builtin",
+      total_cost_nanos: 2_176_824_000,
+    })
+  })
+
   test("normalizes the provider, model, and tier names", () => {
     expect(
       resolveTokenUsageCost({

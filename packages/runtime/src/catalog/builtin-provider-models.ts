@@ -110,6 +110,13 @@ export class BuiltinProviderModelRegistry {
           output: 40,
         },
       },
+      "gpt-6.3-astra": {
+        pricing: {
+          cachedInput: 0.4,
+          input: 8,
+          output: 40,
+        },
+      },
     },
   }
 

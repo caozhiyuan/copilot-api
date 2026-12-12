@@ -152,6 +152,9 @@ const bundledCodexModels = (bundledCodexCatalogJson as CodexModelsResponse)
 const bundledCodexSlugs = bundledCodexModels
   .toSorted((a, b) => a.priority - b.priority)
   .map((model) => model.slug)
+const bundledSlugsWithoutCodex = bundledCodexSlugs.filter(
+  (slug) => slug !== "gpt-6.3-astra",
+)
 const CODEX_CATALOG_ETAG = 'W/"catalog-1"'
 
 let codexCatalogModels: Array<Record<string, unknown>> =
@@ -3066,7 +3069,7 @@ describe("model routes", () => {
     expect(response.headers.get("etag")).toBeNull()
     const body = (await response.json()) as CodexModelsResponse
     expect(body.models.map((model) => model.slug)).toEqual([
-      ...bundledCodexSlugs,
+      ...bundledSlugsWithoutCodex,
       "claude-sonnet-4-6",
     ])
   })
@@ -3323,8 +3326,12 @@ describe("model routes", () => {
       )
       expect(body.data.map((model) => model.id)).toContain("codex/gpt-reserve")
       expect(body.data.map((model) => model.id)).toContain("codex/gpt-5.6-sol")
-      for (const name of ["Sol", "Astra"]) {
-        const id = `codex/gpt-6.2-${name.toLowerCase()}`
+      for (const [version, name] of [
+        ["6.2", "Sol"],
+        ["6.2", "Astra"],
+        ["6.3", "Astra"],
+      ]) {
+        const id = `codex/gpt-${version}-${name.toLowerCase()}`
         expect(body.data.find((model) => model.id === id)).toMatchObject({
           capabilities: {
             limits: {
@@ -3338,7 +3345,7 @@ describe("model routes", () => {
             },
           },
           id,
-          name: `GPT-6.2 ${name}`,
+          name: `GPT-${version} ${name}`,
         })
       }
       expect(
@@ -3611,7 +3618,7 @@ describe("model routes", () => {
       models: Array<Record<string, unknown> & { slug: string }>
     }
     expect(body.models.map((model) => model.slug)).toEqual([
-      ...bundledCodexSlugs,
+      ...bundledSlugsWithoutCodex,
       "gpt-responses-http",
       "gpt-responses-websocket",
     ])
@@ -3671,6 +3678,25 @@ describe("model routes", () => {
     })
   })
 
+  test("uses discovered Copilot capabilities for GPT-6.3 Astra without Codex", async () => {
+    const copilot = createCopilotModels(["gpt-6.3-astra"])
+    copilot.data[0].supported_endpoints = ["/responses"]
+    copilot.data[0].capabilities.supports.tool_calls = true
+    copilot.data[0].capabilities.limits.max_prompt_tokens = 120_000
+    state.models = copilot
+
+    const response = await createApp().request("/v1/models", {
+      headers: { "user-agent": "codex-cli/0.177.3" },
+    })
+    const body = (await response.json()) as CodexModelsResponse
+    expect(
+      body.models.find((model) => model.slug === "gpt-6.3-astra"),
+    ).toMatchObject({
+      context_window: 120_000,
+      service_tiers: [],
+    })
+  })
+
   test("uses model names for Copilot model descriptions", async () => {
     const copilotModels = createCopilotModels([
       "claude-sonnet-4.6",
@@ -3720,13 +3746,15 @@ describe("model routes", () => {
       (model) => model.slug === "claude-sonnet-4-6",
     )
     const template = bundledCodexModels.find(
-      (model) =>
-        model.visibility === "list" && model.supported_in_api !== false,
+      (model) => model.slug === "gpt-6.2-sol",
     )
     if (!template) {
       throw new Error("Bundled Codex catalog has no visible API model")
     }
     expect(body.models).toContainEqual(template)
+    expect(body.models.some((model) => model.slug === "gpt-6.3-astra")).toBe(
+      false,
+    )
     const gpt62Models = body.models.slice(0, 2)
     expect(gpt62Models.map((model) => model.slug)).toEqual([
       "gpt-6.2-sol",
@@ -3743,7 +3771,7 @@ describe("model routes", () => {
     }
     const gpt61Sol = body.models.find((model) => model.slug === "gpt-6.1-sol")
     expect(gpt61Sol).toMatchObject({
-      context_window: 272_000,
+      context_window: 500_000,
       default_reasoning_level: "low",
       input_modalities: ["text", "image"],
       max_context_window: 872_000,
@@ -4159,6 +4187,19 @@ describe("model routes", () => {
     expect(slugs).toContain("codex/gpt-6.1-terra")
     expect(slugs).toContain("claude-sonnet-4-6")
     expect(slugs).not.toContain("broken-model")
+    expect(slugs.slice(0, 2)).toEqual(["gpt-6.2-sol", "gpt-6.3-astra"])
+    expect(slugs).toContain("codex/gpt-6.3-astra")
+    const astra = body.models.find((model) => model.slug === "gpt-6.3-astra")
+    expect(astra).toMatchObject({
+      context_window: 272_000,
+      max_context_window: 872_000,
+      minimal_client_version: "0.177.0",
+      input_modalities: ["text", "image", "audio"],
+      additional_speed_tiers: ["fast"],
+    })
+    expect(
+      astra?.supported_reasoning_levels.map((level) => level.effort),
+    ).toEqual(["low", "medium", "high", "xhigh", "max", "ultra", "persistent"])
   })
 
   test("defaults Codex models to max or the first supported reasoning effort", async () => {
