@@ -28,6 +28,7 @@ import {
   type ResponsesReasoningEffort,
 } from "~/lib/catalog/reasoning-effort"
 import { requestContext } from "~/lib/http/request-context"
+import { hasTerminalCompactionTrigger } from "~/lib/utils"
 
 import {
   decodeMessagesCompaction,
@@ -540,17 +541,6 @@ const isContextManagementEnabledForSource = (
   }
 
   return responsesUtilsDependencies.isContextManagementEnabledForResponses()
-}
-
-export const hasTerminalCompactionTrigger = (
-  payload: ResponsesPayload,
-): boolean => {
-  const { input } = payload
-  if (!Array.isArray(input) || input.length === 0) {
-    return false
-  }
-
-  return isResponseInputItemType(input.at(-1), "compaction_trigger")
 }
 
 export const compactInputByLatestCompaction = (

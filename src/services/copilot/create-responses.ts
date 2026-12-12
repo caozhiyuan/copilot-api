@@ -39,6 +39,7 @@ import {
 import { HTTPError } from "~/lib/http/error"
 import { getResponsesContinuationSession } from "~/lib/responses-continuation"
 import { setPluginRequestActualModel } from "~/lib/http/request-context"
+import { hasTerminalCompactionTrigger } from "~/lib/utils"
 import { state } from "@copilot-api/runtime/state"
 import {
   getCopilotQuotaCredential,
@@ -144,6 +145,10 @@ export const createResponses = async (
 
   const effectiveTransport =
     compactType === COMPACT_REQUEST ? "http" : transport
+  // Only an explicit compaction can replace the discarded state with a new summary.
+  const isCompaction =
+    compactType === COMPACT_REQUEST
+    || hasTerminalCompactionTrigger(upstreamPayload)
 
   setPluginRequestActualModel(payload.model)
   if (payload.stream === true && effectiveTransport === "websocket") {
@@ -173,14 +178,18 @@ export const createResponses = async (
             )
         : undefined,
       )
-    const stream = retryRejectedInputItemState(
-      createStream(upstreamPayload),
-      () => {
-        const retryPayload = omitCopilotInputItemState(upstreamPayload)
-        return retryPayload && createStream(retryPayload)
-      },
-      clientSignal,
-    )
+    const source = createStream(upstreamPayload)
+    const stream =
+      isCompaction ?
+        retryRejectedInputItemState(
+          source,
+          () => {
+            const retryPayload = omitCopilotInputItemState(upstreamPayload)
+            return retryPayload && createStream(retryPayload)
+          },
+          clientSignal,
+        )
+      : source
     const credential = await getCopilotQuotaCredential(payload.model)
     return credential ? observeResponsesQuota(stream, credential) : stream
   }
@@ -190,7 +199,7 @@ export const createResponses = async (
     upstreamPayload,
     headers,
     clientSignal,
-    true,
+    isCompaction,
   )
 }
 

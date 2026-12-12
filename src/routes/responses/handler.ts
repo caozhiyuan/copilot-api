@@ -29,6 +29,7 @@ import {
 import {
   generateRequestIdFromPayload,
   getUUID,
+  hasTerminalCompactionTrigger,
   isResponsesStream,
 } from "~/lib/utils"
 import type {
@@ -64,7 +65,6 @@ import {
   filterReasoningForTransport,
   getResponsesTransportForModel,
   getResponsesRequestOptions,
-  hasTerminalCompactionTrigger,
   normalizeGuardianAgentMessages,
   normalizeInputImageDetails,
   normalizeResponsesReasoningContext,

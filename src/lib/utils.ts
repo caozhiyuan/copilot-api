@@ -2,7 +2,7 @@ import type { Context } from "hono"
 
 import { createHash, randomUUID } from "node:crypto"
 
-import type { ResponsesStream } from "~/lib/types/responses"
+import type { ResponsesPayload, ResponsesStream } from "~/lib/types/responses"
 
 import { state } from "@copilot-api/runtime/state"
 import { requestContext } from "./http/request-context"
@@ -21,6 +21,11 @@ export const isAsyncIterable = <T>(value: unknown): value is AsyncIterable<T> =>
 
 export const isResponsesStream = (value: unknown): value is ResponsesStream =>
   isAsyncIterable<unknown>(value)
+
+export const hasTerminalCompactionTrigger = ({
+  input,
+}: ResponsesPayload): boolean =>
+  Array.isArray(input) && input.at(-1)?.type === "compaction_trigger"
 
 interface PayloadMessage {
   role?: string

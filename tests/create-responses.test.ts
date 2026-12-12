@@ -11,7 +11,10 @@ import {
   prepareForCompact,
   prepareInteractionHeaders,
 } from "@copilot-api/runtime/providers/api-config"
-import { COMPACT_REQUEST } from "@copilot-api/runtime/http/compact"
+import {
+  COMPACT_AUTO_CONTINUE,
+  COMPACT_REQUEST,
+} from "@copilot-api/runtime/http/compact"
 import { getConfig, invalidateConfigCache } from "@copilot-api/runtime/config"
 import { PATHS } from "@copilot-api/runtime/storage/paths"
 import { state } from "@copilot-api/runtime/state"
@@ -262,13 +265,15 @@ describe("createResponses", () => {
     "input item ID does not belong to this connection",
     "input item does not belong to this connection",
   ])(
-    "retries an HTTP request once without Copilot input item state after %p",
+    "retries explicit HTTP compaction without Copilot input item state after %p",
     async (message) => {
       fetchMock.mockImplementationOnce(() =>
         Promise.resolve(rejectedInputItemResponse(message)),
       )
+      const trigger = { type: "compaction_trigger" }
+      const input = [...replayedCopilotInput, trigger]
       const payload: ResponsesPayload = {
-        input: structuredClone(replayedCopilotInput),
+        input: structuredClone(input),
         model: "gpt-test",
       }
 
@@ -283,10 +288,44 @@ describe("createResponses", () => {
         ([, init]) => JSON.parse(init?.body as string) as ResponsesPayload,
       )
       expect(bodies.map((body) => body.input)).toEqual([
-        replayedCopilotInput,
-        replayedCopilotInputWithoutState,
+        input,
+        [...replayedCopilotInputWithoutState, trigger],
       ])
-      expect(payload.input).toEqual(replayedCopilotInput)
+      expect(payload.input).toEqual(input)
+    },
+  )
+
+  test.each([
+    { compactType: undefined, attempts: 1 },
+    { compactType: COMPACT_AUTO_CONTINUE, attempts: 1 },
+    { compactType: COMPACT_REQUEST, attempts: 2 },
+  ])(
+    "retries rejected history only for an explicit compact request %j",
+    async ({ compactType, attempts }) => {
+      const message = "input item ID does not belong to this connection"
+      for (let i = 0; i < attempts; i++) {
+        fetchMock.mockImplementationOnce(() =>
+          Promise.resolve(rejectedInputItemResponse(message)),
+        )
+      }
+      const error: unknown = await createResponses(
+        {
+          input: structuredClone(replayedCopilotInput),
+          model: "gpt-test",
+          context_management: [{ type: "compaction", compact_threshold: 1000 }],
+        },
+        {
+          compactType,
+          initiator: "user",
+          requestId: "replayed",
+          vision: false,
+        },
+      ).catch((caught: unknown) => caught)
+      expect(fetchMock).toHaveBeenCalledTimes(attempts)
+      expect(error).toBeInstanceOf(HTTPError)
+      expect(await (error as HTTPError).response.json()).toEqual({
+        error: { message, code: "" },
+      })
     },
   )
 
@@ -317,6 +356,7 @@ describe("createResponses", () => {
         {
           initiator: "user",
           requestId: "request-other-error",
+          compactType: COMPACT_REQUEST,
           vision: false,
         },
       ).catch((caught: unknown) => caught)

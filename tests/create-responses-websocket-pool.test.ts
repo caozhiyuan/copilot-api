@@ -488,10 +488,12 @@ const emitRejectedInputItemError = (websocket?: MockWebSocket): void => {
   )
 }
 
-test("Responses websocket retries rejected replayed items once without Copilot item state", async () => {
+test("Responses websocket retries explicit compaction once without rejected item state", async () => {
   MockWebSocket.autoComplete = false
+  const trigger = { type: "compaction_trigger" }
+  const input = [...replayedCopilotInput, trigger]
   const payload: ResponsesPayload = {
-    input: structuredClone(replayedCopilotInput),
+    input: structuredClone(input),
     model: "gpt-test",
     stream: true,
   }
@@ -514,23 +516,46 @@ test("Responses websocket retries rejected replayed items once without Copilot i
   const [first, retry] = MockWebSocket.instances.map(
     (websocket) => JSON.parse(websocket.sent[0] ?? "") as ResponsesPayload,
   )
-  expect(first?.input).toEqual(replayedCopilotInput)
-  expect(retry?.input).toEqual(replayedCopilotInputWithoutState)
-  expect(payload.input).toEqual(replayedCopilotInput)
+  expect(first?.input).toEqual(input)
+  expect(retry?.input).toEqual([...replayedCopilotInputWithoutState, trigger])
+  expect(payload.input).toEqual(input)
 })
 
-test("Responses websocket forwards rejected replayed items when no Copilot item state remains", async () => {
-  MockWebSocket.autoComplete = false
-  const chunksPromise = collectStreamChunks(
-    await startResponsesStream("request-rejected-plain-input"),
-  )
-  await waitFor(() => MockWebSocket.instances[0]?.sent.length === 1)
-  emitRejectedInputItemError(MockWebSocket.instances[0])
+test.each([
+  {
+    name: "ordinary turn with a previous summary",
+    input: replayedCopilotInput,
+  },
+  {
+    name: "nonterminal trigger",
+    input: [{ type: "compaction_trigger" }, ...replayedCopilotInput],
+  },
+  {
+    name: "compaction without item state",
+    input: [
+      ...replayedCopilotInputWithoutState,
+      { type: "compaction_trigger" },
+    ],
+  },
+])(
+  "Responses websocket forwards rejected input without retry for $name",
+  async ({ input }) => {
+    MockWebSocket.autoComplete = false
+    const chunksPromise = collectStreamChunks(
+      await startResponsesStream("request-rejected-input", [...input]),
+    )
+    await waitFor(() => MockWebSocket.instances[0]?.sent.length === 1)
+    MockWebSocket.autoComplete = true
+    emitRejectedInputItemError(MockWebSocket.instances[0])
 
-  const chunks = await chunksPromise
-  expect(chunks.map((chunk) => chunk.event)).toEqual(["error"])
-  expect(MockWebSocket.instances).toHaveLength(1)
-})
+    const chunks = await chunksPromise
+    expect(chunks.map((chunk) => chunk.event)).toEqual(["error"])
+    expect(chunks[0].data).toContain(
+      "input item ID does not belong to this connection",
+    )
+    expect(MockWebSocket.instances).toHaveLength(1)
+  },
+)
 
 test("Responses websocket discards a connection after a response.failed event", async () => {
   MockWebSocket.autoComplete = false
@@ -1258,10 +1283,11 @@ const getRejectedError = async (promise: Promise<unknown>): Promise<Error> => {
 
 const startResponsesStream = async (
   requestId: string,
+  input: ResponsesPayload["input"] = "hello",
 ): Promise<AsyncIterable<unknown>> =>
   (await createResponses(
     {
-      input: "hello",
+      input,
       model: "gpt-test",
       stream: true,
     },
