@@ -19,7 +19,7 @@ import {
   recordResponsesFirstToken,
 } from "~/lib/http/first-token"
 import { GITHUB_COPILOT_PROVIDER } from "@copilot-api/runtime/providers/github-copilot-provider"
-import { debugJson, debugJsonTail, debugLazy } from "~/lib/logger"
+import { debugJson, debugLazy } from "~/lib/logger"
 import { writeSSEIfConnected } from "~/lib/http/sse"
 import { resolveResponsesToolSearchName } from "~/lib/cli/tool-search"
 import {
@@ -591,10 +591,7 @@ export const handleWithMessagesApi = async (
     })
   }
 
-  debugJsonTail(logger, "Non-streaming Messages result:", {
-    value: response,
-    tailLength: 400,
-  })
+  debugJson(logger, "Non-streaming Messages result:", response)
   recordUsage({
     ...normalizeAnthropicUsage(response.usage),
     ...normalizeCopilotUsage(response.copilot_usage),

@@ -29,6 +29,7 @@ import type {
 } from "~/lib/types/anthropic"
 
 import { handleCompletionPayload } from "./handler"
+import { applyLastMessageCacheControl } from "./preprocess"
 import {
   captureSafeguardsContext,
   evaluateSafeguards,
@@ -128,7 +129,6 @@ function createReviewer(
               transcript: userText,
               ...(historyOmitted && { historyOmitted: true }),
             }),
-            ...(!previous && { cache_control: { type: "ephemeral" } }),
           },
         ],
       })
@@ -165,6 +165,8 @@ function createReviewer(
       ],
       messages: historyFile ? structuredClone(messages) : messages,
     }
+    // Mark only the outgoing tail so past breakpoints never accumulate in history.
+    applyLastMessageCacheControl(payload, undefined)
     const { timing, finish } = startRequestTiming()
     return await requestContext.run(
       {

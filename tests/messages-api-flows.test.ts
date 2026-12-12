@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, expect, mock, test } from "bun:test"
+import { afterEach, beforeEach, expect, mock, spyOn, test } from "bun:test"
 import { Hono } from "hono"
 import { HTTPError } from "~/lib/http/error"
 import { requestContext } from "~/lib/http/request-context"
@@ -24,6 +24,7 @@ import type {
 } from "~/lib/types/responses"
 
 import { COMPACT_REQUEST } from "@copilot-api/runtime/http/compact"
+import { state } from "@copilot-api/runtime/state"
 import { installModelsDevCatalog } from "@copilot-api/runtime/catalog/models-dev-cache"
 import { closeUsageStore, getTokenUsageEventsPage } from "~/lib/token-usage"
 
@@ -1129,6 +1130,33 @@ test("messages Messages flow ends without an error event on normal completion", 
 
   expect(eventTypes).toContain("message_stop")
   expect(eventTypes).not.toContain("error")
+})
+
+test("logs the full non-streaming Messages result in verbose mode", async () => {
+  const result = createMessagesResult("claude-haiku-5.5")
+  result.content = [{ type: "text", text: "x".repeat(500) }]
+  createMessages.mockResolvedValueOnce(result)
+  const debug = spyOn(logger, "debug")
+  const verbose = state.verbose
+  try {
+    state.verbose = true
+    await handleWithMessagesApi(
+      createContext(),
+      {
+        model: result.model,
+        max_tokens: 128,
+        messages: [{ role: "user", content: "hello" }],
+      },
+      { logger, requestId: "log-result" },
+    )
+    expect(debug).toHaveBeenCalledWith(
+      "Non-streaming Messages result:",
+      JSON.stringify(result),
+    )
+  } finally {
+    state.verbose = verbose
+    debug.mockRestore()
+  }
 })
 
 test("messages Messages flow records Copilot AIU from non-streaming response", async () => {

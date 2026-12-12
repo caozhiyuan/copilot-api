@@ -664,10 +664,10 @@ test.each([
     "Return flagged for critical risk even with user authorization.",
   )
   expect(messages[0].content).not.toHaveProperty("0.cache_control")
-  expect(messages[1].content).toHaveProperty("0.cache_control", {
+  expect(messages[1].content).not.toHaveProperty("0.cache_control")
+  expect(messages[2].content).toHaveProperty("0.cache_control", {
     type: "ephemeral",
   })
-  expect(messages[2].content).not.toHaveProperty("0.cache_control")
   expect(readReviewData()).toEqual({
     transcript: [{ message: 0, userText: "Read main.ts" }],
     environment: permissionEvidence,
@@ -685,7 +685,18 @@ test.each([
   expect(reviewRequest.mock.calls[0]?.[2]?.skipModelMapping).toBeFalsy()
 })
 
-test("replays the exact review prefix from disk and appends only new evidence", async () => {
+function expectedReviewHistory(review: AnthropicMessagesPayload) {
+  const messages = structuredClone(review.messages)
+  const content = messages.at(-1)?.content
+  const tail = Array.isArray(content) ? content.at(-1) : undefined
+  if (tail?.type !== "text") throw new Error("Expected a review action block")
+  expect(tail.text).toContain('"actions":')
+  expect(tail.cache_control).toEqual({ type: "ephemeral" })
+  delete tail.cache_control
+  return messages
+}
+
+test("moves the cache marker to the latest actions without changing the saved review prefix", async () => {
   const initial = {
     role: "user" as const,
     content: [{ type: "text" as const, text: "Read the source files." }],
@@ -737,7 +748,7 @@ test("replays the exact review prefix from disk and appends only new evidence", 
   const [, after] = reviewRequest.mock.calls[1]
   expect(after.system).toEqual(before.system)
   expect(after.messages.slice(0, before.messages.length + 1)).toEqual([
-    ...before.messages,
+    ...expectedReviewHistory(before),
     previousVerdict,
   ])
   const [newTranscript, newActions] = after.messages.slice(
@@ -770,7 +781,7 @@ test("replays the exact review prefix from disk and appends only new evidence", 
     await readSafeguardsHistory(checkpoint, prefixes, environment),
   ).toMatchObject({
     cursor: second.messages.length,
-    messages: [...after.messages, previousVerdict],
+    messages: [...expectedReviewHistory(after), previousVerdict],
   })
   const fork = Bun.spawnSync(
     [
@@ -955,7 +966,7 @@ test.each([
         0,
         initialReview.messages.length,
       ),
-    ).toEqual(initialReview.messages)
+    ).toEqual(expectedReviewHistory(initialReview))
     const discarded = await readFile(file, "utf8").catch(
       (error: unknown) => error,
     )
@@ -990,7 +1001,7 @@ test.each([
       ]),
     )
     expect(reviewRequest.mock.calls[3][1].messages.slice(0, -1)).toEqual([
-      ...rebuiltReview.messages,
+      ...expectedReviewHistory(rebuiltReview),
       { role: "assistant", content: [{ type: "text", text: verdicts }] },
     ])
   },
