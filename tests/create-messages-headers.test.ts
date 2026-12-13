@@ -246,8 +246,8 @@ describe("Messages proxy request headers", () => {
         "VScode-SessionId": "vscode-session-1",
         "VScode-MachineId": "machine-1",
         "Editor-Device-Id": "device-1",
-        "Editor-Plugin-Version": "copilot-chat/1.144.0",
-        "Editor-Version": "vscode/1.144.0",
+        "Editor-Plugin-Version": "copilot-chat/1.150.0",
+        "Editor-Version": "vscode/1.150.0",
       })
       expect(getRequestHeaders()["X-Request-Id"]).not.toBe(
         "original-request-id",
@@ -357,7 +357,7 @@ describe("Standard Copilot Messages request compatibility", () => {
     })
 
     expect(getRequestHeaders().Authorization).toBe("Bearer test-copilot-token")
-    expect(getRequestHeaders()["user-agent"]).toBe("GitHubCopilotChat/0.72.0")
+    expect(getRequestHeaders()["user-agent"]).toBe("GitHubCopilotChat/0.78.0")
     expect(new Headers(getRequestHeaders()).has("anthropic-version")).toBe(
       false,
     )

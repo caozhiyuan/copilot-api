@@ -28,6 +28,7 @@ const originalState = {
   copilotApiUrl: state.copilotApiUrl,
   codexAccessToken: state.codexAccessToken,
   codexAccountId: state.codexAccountId,
+  vsCodeVersion: state.vsCodeVersion,
 }
 const originalConfigPath = PATHS.CONFIG_PATH
 const originalDependencies = { ...imageRouteDependencies }
@@ -85,6 +86,7 @@ beforeEach(() => {
     copilotToken: "different-chat-token",
     accountType: "individual",
     copilotApiUrl: undefined,
+    vsCodeVersion: undefined,
     verbose: false,
   })
   configure(true)
@@ -161,13 +163,16 @@ describe("Copilot images routing", () => {
           accept: "application/json",
           "copilot-integration-id": "vscode-chat",
           "copilot-harness-id": "copilot-sdk",
-          "editor-version": "copilot/1.0.103-unstable.r40031404408.gba6c003",
+          "copilot-harness-version": "1.0.122-unstable.r48192117278.g64d038d",
+          "editor-version": "vscode/1.150.0",
           "openai-intent": "conversation-agent",
           "x-initiator": "agent",
           "x-github-api-version": "2026-08-01",
           "x-client-machine-id": state.vsCodeDeviceId,
         })
-        expect(headers.get("user-agent")).toContain("client/vscode-agent-host")
+        expect(headers.get("user-agent")).toBe(
+          `copilot/1.0.122-unstable.r48192117278.g64d038d (${process.platform} unknown) term/unknown client/vscode-agent-host`,
+        )
         expect(headers.get("x-interaction-id")).toMatch(
           /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/u,
         )
@@ -238,6 +243,19 @@ describe("Copilot images routing", () => {
       },
     )
   }
+
+  test("uses the runtime VS Code version when already initialized", async () => {
+    state.vsCodeVersion = "1.151.0"
+    const response = await post("/v1/images/generations", {
+      model: alias,
+      prompt: "cat",
+    })
+    expect(response.status).toBe(200)
+    expect(
+      new Headers(fetchMock.mock.calls[0][1]?.headers).get("editor-version"),
+    ).toBe("vscode/1.151.0")
+    await response.text()
+  })
 
   test("supplies JSON content type when generations omit it", async () => {
     const response = await app().request("/v1/images/generations", {

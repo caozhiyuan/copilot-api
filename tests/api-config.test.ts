@@ -5,6 +5,7 @@ import type { State } from "@copilot-api/runtime/state"
 import {
   copilotBaseUrl,
   copilotHeaders,
+  copilotModelsHeaders,
   githubHeaders,
   githubUserHeaders,
   prepareForCompact,
@@ -27,7 +28,7 @@ const proxyState = {
   copilotApiUrl: "https://api.individual.githubcopilot.com",
   githubToken: "test-github-token",
   copilotToken: "test-copilot-token",
-  vsCodeVersion: "1.144.0",
+  vsCodeVersion: "1.150.0",
   vsCodeDeviceId: "device-1",
   vsCodeSessionId: "session-1",
   macMachineId: "machine-1",
@@ -106,25 +107,36 @@ test("prepareMessageProxyHeaders uses the captured casing and GitHub credentials
     "VScode-SessionId": "session-1",
     "VScode-MachineId": "machine-1",
     "Editor-Device-Id": "device-1",
-    "Editor-Plugin-Version": "copilot-chat/1.144.0",
-    "Editor-Version": "vscode/1.144.0",
+    "Editor-Plugin-Version": "copilot-chat/1.150.0",
+    "Editor-Version": "vscode/1.150.0",
   })
   expect(headers["X-Request-Id"]).not.toBe("original-request-id")
 })
 
 test("Copilot requests use the upgraded VS Code and Copilot Chat versions", async () => {
   const vsCodeVersion = await getVSCodeVersion()
-  const headers = copilotHeaders({ ...proxyState, vsCodeVersion })
+  const nextState = { ...proxyState, vsCodeVersion }
+  const headers = copilotHeaders(nextState)
 
-  expect(headers["editor-version"]).toBe("vscode/1.144.0")
-  expect(headers["editor-plugin-version"]).toBe("copilot-chat/0.72.0")
-  expect(headers["user-agent"]).toBe("GitHubCopilotChat/0.72.0")
-  expect(githubHeaders(proxyState)["user-agent"]).toBe(
-    "GitHubCopilotChat/0.72.0",
-  )
+  expect(headers["editor-version"]).toBe("vscode/1.150.0")
+  expect(headers["editor-plugin-version"]).toBe("copilot-chat/0.78.0")
+  expect(headers["user-agent"]).toBe("GitHubCopilotChat/0.78.0")
+  expect(githubHeaders(proxyState)).toMatchObject({
+    "user-agent": "GitHubCopilotChat/0.78.0",
+    "x-github-api-version": "2025-04-01",
+    "x-vscode-user-agent-library-version": "electron-fetch",
+  })
   expect(githubUserHeaders(proxyState)["user-agent"]).toBe(
-    "GitHubCopilotChat/0.72.0",
+    "GitHubCopilotChat/0.78.0",
   )
+  expect(copilotModelsHeaders(nextState)).toMatchObject({
+    "editor-version": "vscode/1.150.0",
+    "editor-plugin-version": "copilot-chat/0.78.0",
+    "user-agent": "GitHubCopilotChat/0.78.0",
+    "x-github-api-version": "2026-08-01",
+    "openai-intent": "model-access",
+    "x-interaction-type": "model-access",
+  })
 })
 
 test("reads the alpha search Codex priority setting", () => {

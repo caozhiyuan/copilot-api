@@ -19,11 +19,13 @@ import {
   resolveCopilotRequestRuntime,
 } from "~/services/copilot/runtime"
 import { createTimeoutDispatcher } from "~/lib/http/timeout-dispatcher"
+import { getVSCodeVersion } from "~/services/get-vscode-version"
 
 export const DEFAULT_COPILOT_IMAGE_MODEL =
   DEFAULT_IMAGE_MODELS["github-copilot"]
 
-const COPILOT_CLIENT_VERSION = "copilot/1.0.103-unstable.r40031404408.gba6c003"
+const COPILOT_HARNESS_VERSION = "1.0.122-unstable.r48192117278.g64d038d"
+const COPILOT_CLIENT_VERSION = `copilot/${COPILOT_HARNESS_VERSION}`
 const COPILOT_IMAGES_TIMEOUT_MS = 15 * 60 * 1000
 const copilotImagesDispatcher = createTimeoutDispatcher(
   COPILOT_IMAGES_TIMEOUT_MS,
@@ -69,6 +71,7 @@ export async function forwardCopilotImages(
   }
 
   rememberCopilotCredential(runtime.userName)
+  const vsCodeVersion = runtime.vsCodeVersion ?? (await getVSCodeVersion())
   const init: RequestInit & { duplex: "half" } = {
     method: "POST",
     headers: {
@@ -77,7 +80,8 @@ export async function forwardCopilotImages(
       accept: request.headers.get("accept") ?? "application/json",
       "copilot-integration-id": "vscode-chat",
       "copilot-harness-id": "copilot-sdk",
-      "editor-version": COPILOT_CLIENT_VERSION,
+      "copilot-harness-version": COPILOT_HARNESS_VERSION,
+      "editor-version": `vscode/${vsCodeVersion}`,
       "user-agent": `${COPILOT_CLIENT_VERSION} (${process.platform} unknown) term/unknown client/vscode-agent-host`,
       "openai-intent": "conversation-agent",
       "x-initiator": "agent",
