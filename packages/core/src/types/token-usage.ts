@@ -20,6 +20,7 @@ export type TokenUsageSource = "copilot" | "provider"
 export type TokenUsageEndpoint =
   | "alpha_search"
   | "chat_completions"
+  | "decisions"
   | "embeddings"
   | "generate_content"
   | "images_generations"

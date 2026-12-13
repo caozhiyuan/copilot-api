@@ -18,6 +18,7 @@ import {
   isGitHubCopilotEnabled,
 } from "@copilot-api/runtime/providers/github-copilot-provider"
 import { createHandlerLogger } from "~/lib/logger"
+import { isDecisionModel } from "~/lib/catalog/decision-models"
 import { withModelDisplayName } from "~/lib/catalog/model-display-name"
 import { toClientModelId } from "~/lib/catalog/models"
 import { getModelsDevModel } from "@copilot-api/runtime/catalog/models-dev-cache"
@@ -184,6 +185,7 @@ function normalizeProviderModel(
   model: unknown,
   config?: ProviderConfig | null,
   includeImageModels = false,
+  includeDecisionModels = false,
 ): ClientModel | null {
   if (!isRecord(model)) {
     return null
@@ -194,6 +196,7 @@ function normalizeProviderModel(
     !rawId
     || !isProviderModelVisible(provider, rawId, config)
     || (!includeImageModels && isImageOnlyModel(provider, rawId, model, config))
+    || (!includeDecisionModels && isDecisionModel(model))
   ) {
     return null
   }
@@ -220,10 +223,17 @@ function normalizeProviderModels(
   models: Array<unknown>,
   config?: ProviderConfig | null,
   includeImageModels = false,
+  includeDecisionModels = false,
 ): Array<ClientModel> {
   return models
     .map((model) =>
-      normalizeProviderModel(provider, model, config, includeImageModels),
+      normalizeProviderModel(
+        provider,
+        model,
+        config,
+        includeImageModels,
+        includeDecisionModels,
+      ),
     )
     .filter((model): model is ClientModel => model !== null)
 }
@@ -268,6 +278,7 @@ type ProviderModelSelector = (
 ) => Array<unknown>
 
 interface ModelSelectors {
+  includeDecisionModels?: boolean
   includeImageModels?: boolean
   includeUnlistedModelMappings?: boolean
   selectCopilotModels?: (models: Array<Model>) => Array<Model>
@@ -329,6 +340,7 @@ async function getProviderModels(
   requestHeaders: Headers,
   selectModels?: ProviderModelSelector,
   includeImageModels = false,
+  includeDecisionModels = false,
 ): Promise<Array<ClientModel>> {
   try {
     const providerConfig = await resolveProviderConfig(provider, undefined, {
@@ -349,6 +361,7 @@ async function getProviderModels(
       selectModels?.(providerConfig, models) ?? models,
       providerConfig,
       includeImageModels,
+      includeDecisionModels,
     )
   } catch (error) {
     if (provider === "codex") {
@@ -365,6 +378,7 @@ async function getProviderModels(
       selectModels?.(providerConfig, fallbackModels) ?? fallbackModels,
       providerConfig,
       includeImageModels,
+      includeDecisionModels,
     )
   }
 }
@@ -482,7 +496,11 @@ export async function getAggregatedModels(
   const copilotModels = (
     selectors.selectCopilotModels?.(rawCopilotModels) ?? rawCopilotModels
   )
-    .filter((model) => !isCopilotImage(model))
+    .filter(
+      (model) =>
+        !isCopilotImage(model)
+        && (selectors.includeDecisionModels || !isDecisionModel(model)),
+    )
     .map(normalizeCopilotModel)
   const rawCopilotImages =
     selectors.includeImageModels && isGitHubCopilotAvailable() ?
@@ -519,6 +537,7 @@ export async function getAggregatedModels(
         requestHeaders,
         selectors.selectProviderModels,
         selectors.includeImageModels,
+        selectors.includeDecisionModels,
       ),
     ),
   )
@@ -558,9 +577,13 @@ function selectAgentProviderModels(
 
 export async function getAgentModels(
   requestHeaders: Headers,
-  options: { includeImageModels?: boolean } = {},
+  options: {
+    includeDecisionModels?: boolean
+    includeImageModels?: boolean
+  } = {},
 ): Promise<Array<ClientModel>> {
   return getAggregatedModels(requestHeaders, {
+    includeDecisionModels: options.includeDecisionModels,
     includeImageModels: options.includeImageModels,
     selectCopilotModels: selectAgentCopilotModels,
     selectProviderModels: selectAgentProviderModels,

@@ -29,6 +29,7 @@ import { requestEventsMiddleware } from "./lib/http/request-events"
 import { alphaSearchRoutes } from "./routes/alpha-search/route"
 import { completionRoutes } from "./routes/chat-completions/route"
 import { configRoutes } from "./routes/admin/config/route"
+import { decisionRoutes } from "./routes/decisions/route"
 import { embeddingRoutes } from "./routes/embeddings/route"
 import { googleRoutes } from "./routes/google/route"
 import { imageRoutes } from "./routes/images/route"
@@ -192,6 +193,7 @@ export function createServer(options: CreateServerOptions = {}): Hono {
   )
   server.route("/models", modelRoutes)
   server.route("/admin/models", modelRoutes)
+  server.route("/decisions", decisionRoutes)
   server.route("/embeddings", embeddingRoutes)
   server.route("/usage", usageRoute)
   server.route("/admin/usage", usageRoute)
@@ -207,6 +209,7 @@ export function createServer(options: CreateServerOptions = {}): Hono {
   // Compatibility with tools that expect v1/ prefix
   server.route("/v1/chat/completions", completionRoutes)
   server.route("/v1/models", modelRoutes)
+  server.route("/v1/decisions", decisionRoutes)
   server.route("/v1/embeddings", embeddingRoutes)
   server.route("/v1/responses", responsesRoutes)
   server.route("/v1/alpha/search", alphaSearchRoutes)

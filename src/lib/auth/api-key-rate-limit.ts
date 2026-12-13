@@ -12,7 +12,7 @@ const RATE_LIMIT_WINDOW_MS = RATE_LIMIT_WINDOW_SECONDS * 1000
 const IDLE_STATE_TTL_MS = RATE_LIMIT_WINDOW_MS * 2
 
 const RATE_LIMITED_PATH =
-  /^(?:(?:\/[^/]+)?(?:\/v1)?\/(?:chat\/completions|responses|messages|embeddings|alpha\/search|images\/(?:generations|edits)|videos\/generations)|\/v1beta\/models\/[\s\S]+:(?:streamGenerateContent|generateContent))\/?$/u
+  /^(?:(?:\/[^/]+)?(?:\/v1)?\/(?:chat\/completions|responses|messages|embeddings|decisions|alpha\/search|images\/(?:generations|edits)|videos\/generations)|\/v1beta\/models\/[\s\S]+:(?:streamGenerateContent|generateContent))\/?$/u
 
 export type ApiKeyRateLimitReason = "concurrency" | "rpm" | "tpm"
 

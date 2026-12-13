@@ -13,7 +13,10 @@ export async function handleDefaultModels(c: Context): Promise<Response> {
   const getModels = isDeepSeekClient ? getAgentModels : getAggregatedModels
   const models = await getModels(
     stripInternalRequestHeaders(c.req.raw.headers),
-    { includeImageModels: !isDeepSeekClient },
+    {
+      includeDecisionModels: !isDeepSeekClient,
+      includeImageModels: !isDeepSeekClient,
+    },
   )
   return createModelListResponse(c, models)
 }

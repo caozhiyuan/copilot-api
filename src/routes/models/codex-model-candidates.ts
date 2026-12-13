@@ -5,6 +5,7 @@ import {
   type ResolvedProviderConfig,
 } from "@copilot-api/runtime/config"
 import { createHandlerLogger } from "~/lib/logger"
+import { isDecisionModel } from "~/lib/catalog/decision-models"
 import { toClientModelId } from "~/lib/catalog/models"
 import { isProviderModelVisible } from "@copilot-api/runtime/catalog/provider-model-catalog"
 import { getProviderAgentModels } from "@copilot-api/runtime/config/provider-management"
@@ -78,6 +79,7 @@ function isCopilotCodexCandidate(model: Model): boolean {
   const endpoints = model.supported_endpoints ?? []
   return (
     !isImageOnlyModel("github-copilot", model.id, model)
+    && !isDecisionModel(model)
     && endpoints.some(
       (endpoint) =>
         endpoint === MESSAGES_ENDPOINT
@@ -141,7 +143,10 @@ async function getProviderCodexCandidates(
     for (const modelId of modelIds) {
       if (!isProviderModelVisible(provider, modelId, providerConfig)) continue
       const remoteModel = modelsById.get(modelId)
-      if (isImageOnlyModel(provider, modelId, remoteModel, providerConfig)) {
+      if (
+        isImageOnlyModel(provider, modelId, remoteModel, providerConfig)
+        || isDecisionModel(remoteModel)
+      ) {
         continue
       }
       const effectiveType = resolveEffectiveProviderType(

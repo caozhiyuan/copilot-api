@@ -1,6 +1,7 @@
 import consola from "consola"
 
 import { state } from "@copilot-api/runtime/state"
+import { isDecisionModel } from "~/lib/catalog/decision-models"
 import { getModels as getCopilotModels } from "~/services/copilot/get-models"
 import type { ModelsResponse } from "@copilot-api/core/types/models"
 
@@ -41,7 +42,8 @@ export function filterCopilotModels(models: ModelsResponse): ModelsResponse {
       (model) =>
         model.policy?.state !== "disabled"
         && (model.model_picker_enabled
-          || model.capabilities.type === "embeddings"),
+          || model.capabilities.type === "embeddings"
+          || isDecisionModel(model)),
     ),
   }
 }
