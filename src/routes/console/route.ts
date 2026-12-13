@@ -1,4 +1,4 @@
-import { Hono } from "hono"
+import { Hono, type Context } from "hono"
 import fs from "node:fs"
 import fsPromises from "node:fs/promises"
 import path from "node:path"
@@ -185,6 +185,14 @@ export function createConsoleRoutes(options: ConsoleRouteOptions = {}): Hono {
 
     return serveIndex()
   })
+
+  const methodNotAllowed = (c: Context) => {
+    c.header("Allow", "GET, HEAD")
+    return c.text("Method Not Allowed", 405)
+  }
+
+  routes.all("/", methodNotAllowed)
+  routes.all("/*", methodNotAllowed)
 
   return routes
 }

@@ -695,6 +695,17 @@ describe("usage viewer cost metrics", () => {
       expect(
         sessionPanel().querySelector('[data-session-page="0"]'),
       ).not.toBeNull()
+
+      state.tokenUsageSessionsError = null
+      state.tokenUsageSessionsPage = {
+        items: [],
+        page: '<img src=x onerror="window.__xss=1">',
+        total: 0,
+        total_pages: "<svg onload=alert(1)>",
+      }
+      win.document.body.innerHTML = viewer.renderTokenUsageSection()
+      expect(sessionPanel().querySelector("img, svg")).toBeNull()
+      expect(sessionPanel().textContent).toContain("Page 0 / 0 - 0 sessions")
     } finally {
       await win.happyDOM.close()
     }

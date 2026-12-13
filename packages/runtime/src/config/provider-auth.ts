@@ -62,13 +62,20 @@ export function assertCustomProviderName(providerName: string): void {
     )
   }
 
+  const normalized = providerName.toLowerCase()
   if (
-    providerName === "copilot"
-    || providerName === "github-copilot"
-    || providerName === "codex"
+    normalized === "copilot"
+    || normalized === "github-copilot"
+    || normalized === "codex"
   ) {
     throw new Error(
       `Provider name '${providerName}' is reserved for a builtin provider`,
+    )
+  }
+
+  if (normalized === "console" || normalized === "admin") {
+    throw new Error(
+      `Provider name '${providerName}' is reserved for a gateway route`,
     )
   }
 }

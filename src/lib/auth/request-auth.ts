@@ -15,7 +15,7 @@ interface AuthMiddlewareOptions {
   allowUnauthenticatedPaths?: Array<string>
   allowOptionsBypass?: boolean
   allowWhenNoApiKeys?: boolean
-  shouldSkipPath?: (path: string) => boolean
+  shouldSkipPath?: (path: string, method: string) => boolean
 }
 
 export function getConfiguredApiKeys(): Array<string> {
@@ -111,7 +111,7 @@ export function createAuthMiddleware(
   return async (c, next) => {
     if (
       (allowOptionsBypass && c.req.method === "OPTIONS")
-      || shouldSkipPath(c.req.path)
+      || shouldSkipPath(c.req.path, c.req.method)
       || allowUnauthenticatedPaths.includes(c.req.path)
     ) {
       return next()

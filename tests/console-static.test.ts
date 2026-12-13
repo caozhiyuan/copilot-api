@@ -99,6 +99,45 @@ describe("console static hosting", () => {
     // Legacy /usage-viewer remains intact.
     const usageViewer = await app.request("/usage-viewer")
     expect(usageViewer.status).toBe(200)
+    expect(usageViewer.headers.get("x-content-type-options")).toBe("nosniff")
+    expect(usageViewer.headers.get("x-frame-options")).toBe("DENY")
+  })
+
+  test("requires auth and blocks non-GET requests under /console from reaching provider routes", async () => {
+    const app = createServer({ networkExposed: true, consoleWebDir: webDir })
+
+    // HEAD remains allowed for static console assets without auth.
+    const headRes = await app.request("/console", { method: "HEAD" })
+    expect(headRes.status).toBe(200)
+
+    // Unauthenticated non-GET requests under /console must be rejected with 401.
+    for (const reqPath of [
+      "/console",
+      "/console/v1/responses",
+      "/console/responses",
+      "/console/v1/messages",
+    ]) {
+      const res = await app.request(reqPath, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ model: "test" }),
+      })
+      expect(res.status).toBe(401)
+    }
+
+    // Authenticated non-GET requests under /console return 405 instead of falling through to /:provider/*.
+    for (const reqPath of ["/console", "/console/v1/responses"]) {
+      const res = await app.request(reqPath, {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          "x-api-key": "client-key",
+        },
+        body: JSON.stringify({ model: "test" }),
+      })
+      expect(res.status).toBe(405)
+      expect(res.headers.get("allow")).toBe("GET, HEAD")
+    }
   })
 
   test("rejects path traversal and malformed encodings under /console", async () => {

@@ -366,6 +366,13 @@ export function listEnabledProviders(): Array<string> {
   )
 }
 
+const RESERVED_PROVIDER_NAMES = new Set([
+  "copilot",
+  "github-copilot",
+  "console",
+  "admin",
+])
+
 export function isReservedProviderName(name: string): boolean {
-  return name.trim() === "copilot" || name.trim() === "github-copilot"
+  return RESERVED_PROVIDER_NAMES.has(name.trim().toLowerCase())
 }

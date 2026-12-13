@@ -1,10 +1,12 @@
 import { describe, expect, test } from "bun:test"
 
 import {
+  isReservedProviderName,
   normalizeProviderBaseUrl,
   resolveProviderAuthType,
   type ResolvedProviderConfig,
 } from "@copilot-api/runtime/config"
+import { assertCustomProviderName } from "@copilot-api/runtime/config/provider-auth"
 
 import {
   buildProviderUpstreamHeaders,
@@ -124,6 +126,33 @@ describe("resolveProviderAuthType", () => {
     expect(
       resolveProviderAuthType("custom", "oauth2", "openai-responses"),
     ).toBe("authorization")
+  })
+
+  test("reserves builtin and gateway route provider names", () => {
+    for (const reserved of [
+      "copilot",
+      "github-copilot",
+      "console",
+      "CONSOLE",
+      "admin",
+      "ADMIN",
+    ]) {
+      expect(isReservedProviderName(reserved)).toBe(true)
+    }
+    expect(isReservedProviderName("custom")).toBe(false)
+
+    expect(() => assertCustomProviderName("console")).toThrow(
+      "reserved for a gateway route",
+    )
+    expect(() => assertCustomProviderName("CONSOLE")).toThrow(
+      "reserved for a gateway route",
+    )
+    expect(() => assertCustomProviderName("admin")).toThrow(
+      "reserved for a gateway route",
+    )
+    expect(() => assertCustomProviderName("codex")).toThrow(
+      "reserved for a builtin provider",
+    )
   })
 })
 

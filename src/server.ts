@@ -139,10 +139,10 @@ export function createServer(options: CreateServerOptions = {}): Hono {
         "/usage-viewer",
         "/usage-viewer/",
       ],
-      shouldSkipPath: (path) =>
+      shouldSkipPath: (path, method) =>
         path.startsWith("/admin/")
-        || path === "/console"
-        || path.startsWith("/console/"),
+        || ((method === "GET" || method === "HEAD")
+          && (path === "/console" || path.startsWith("/console/"))),
       allowWhenNoApiKeys: !networkExposed,
     }),
   )
@@ -168,7 +168,11 @@ export function createServer(options: CreateServerOptions = {}): Hono {
 
   server.get("/", (c) => c.text("Server running"))
   server.route("/health", createHealthRoute({ startedAtMs: serverStartedAtMs }))
-  server.get("/usage-viewer", async (c) => c.html(await readUsageViewerHtml()))
+  server.get("/usage-viewer", async (c) => {
+    c.header("X-Content-Type-Options", "nosniff")
+    c.header("X-Frame-Options", "DENY")
+    return c.html(await readUsageViewerHtml())
+  })
   server.get("/usage-viewer/", (c) => c.redirect("/usage-viewer", 301))
   server.route(
     "/console",

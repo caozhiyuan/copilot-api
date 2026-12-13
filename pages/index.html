@@ -2037,7 +2037,7 @@
                   <div class="panel-header">
                     <div>
                       <p class="panel-title">${renderCollapseToggle("sessionBreakdown", "<span>Session Breakdown</span>")}</p>
-                      <p class="panel-meta">${sessionsPage ? `Page ${sessionsPage.page} / ${sessionsPage.total_pages} - ${formatNumber(sessionsPage.total)} sessions` : "No session rows loaded."}</p>
+                      <p class="panel-meta">${sessionsPage ? `Page ${formatNumber(sessionsPage.page)} / ${formatNumber(sessionsPage.total_pages)} - ${formatNumber(sessionsPage.total)} sessions` : "No session rows loaded."}</p>
                     </div>
                     <div class="flex items-center gap-2">
                       <button type="button" data-session-page="-1" class="pill-button px-3 py-1.5 text-xs font-semibold" ${!sessionsPage || state.isSessionsLoading || sessionsPage.page <= 1 ? "disabled" : ""}>Previous</button>
