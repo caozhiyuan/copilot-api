@@ -192,6 +192,9 @@ export const copilotBaseUrl = (state: State) => {
     : `https://api.${state.accountType}.githubcopilot.com`
 }
 
+const VSCODE_SESSION_UUID_PREFIX =
+  /^([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\d+$/iu
+
 export const prepareMessageProxyHeaders = (
   headers: Record<string, string>,
   state: State,
@@ -207,6 +210,10 @@ export const prepareMessageProxyHeaders = (
   const source = createHeaderResolver(headers)
   const proxyHeaders: Record<string, string> = {
     "anthropic-version": source("anthropic-version", "2023-06-01"),
+  }
+
+  setPreparedHeader(proxyHeaders, "anthropic-beta", headers, "anthropic-beta")
+  Object.assign(proxyHeaders, {
     "User-Agent": CLAUDE_AGENT_USER_AGENT,
     "Content-Type": source("content-type", "application/json"),
     Authorization: `Bearer ${state.githubToken}`,
@@ -214,15 +221,17 @@ export const prepareMessageProxyHeaders = (
     "X-GitHub-Api-Version": API_VERSION,
     "OpenAI-Intent": "messages-proxy",
     "X-Interaction-Type": "messages-proxy",
-  }
+  })
 
-  setPreparedHeader(proxyHeaders, "anthropic-beta", headers, "anthropic-beta")
-  setPreparedHeader(
-    proxyHeaders,
-    "VScode-SessionId",
-    headers,
-    "vscode-sessionid",
-  )
+  const proxySessionId =
+    state.agentHostSessionId
+    ?? getPreparedHeader(headers, "vscode-sessionid")?.replace(
+      VSCODE_SESSION_UUID_PREFIX,
+      "$1",
+    )
+  if (proxySessionId) {
+    proxyHeaders["VScode-SessionId"] = proxySessionId
+  }
   setPreparedHeader(
     proxyHeaders,
     "VScode-MachineId",

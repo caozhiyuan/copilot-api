@@ -19,10 +19,16 @@ import { isAlphaSearchCodexPriorityEnabled } from "@copilot-api/runtime/config"
 import { requestContext } from "~/lib/http/request-context"
 import { state } from "@copilot-api/runtime/state"
 import { getVSCodeVersion } from "~/services/get-vscode-version"
+import {
+  cacheVsCodeSessionId,
+  stopVsCodeSessionRefreshLoop,
+} from "~/services/vscode-env"
 
 const originalOauthApp = process.env.COPILOT_API_OAUTH_APP
 const originalEnterpriseUrl = process.env.COPILOT_API_ENTERPRISE_URL
 const originalUpstreamBaseUrl = process.env.GITHUB_COPILOT_PROVIDER_BASE_URL
+const originalVsCodeSessionId = state.vsCodeSessionId
+const originalAgentHostSessionId = state.agentHostSessionId
 const proxyState = {
   accountType: "individual",
   copilotApiUrl: "https://api.individual.githubcopilot.com",
@@ -30,7 +36,8 @@ const proxyState = {
   copilotToken: "test-copilot-token",
   vsCodeVersion: "1.150.0",
   vsCodeDeviceId: "device-1",
-  vsCodeSessionId: "session-1",
+  vsCodeSessionId: "7337445d-876e-4f80-9ca6-3bc3e130f7451797120280165",
+  agentHostSessionId: "b1785e78-bdf5-48bc-99c9-e775aa63386a",
   macMachineId: "machine-1",
   showToken: false,
   verbose: false,
@@ -43,6 +50,9 @@ beforeEach(() => {
 })
 
 afterEach(() => {
+  stopVsCodeSessionRefreshLoop()
+  state.vsCodeSessionId = originalVsCodeSessionId
+  state.agentHostSessionId = originalAgentHostSessionId
   if (originalUpstreamBaseUrl === undefined) {
     delete process.env.GITHUB_COPILOT_PROVIDER_BASE_URL
   } else {
@@ -104,13 +114,61 @@ test("prepareMessageProxyHeaders uses the captured casing and GitHub credentials
     "X-GitHub-Api-Version": "2026-08-01",
     "OpenAI-Intent": "messages-proxy",
     "X-Interaction-Type": "messages-proxy",
-    "VScode-SessionId": "session-1",
+    "VScode-SessionId": "b1785e78-bdf5-48bc-99c9-e775aa63386a",
     "VScode-MachineId": "machine-1",
     "Editor-Device-Id": "device-1",
     "Editor-Plugin-Version": "copilot-chat/1.150.0",
     "Editor-Version": "vscode/1.150.0",
   })
+  expect(Object.keys(headers)).toEqual([
+    "anthropic-version",
+    "anthropic-beta",
+    "User-Agent",
+    "Content-Type",
+    "Authorization",
+    "X-Request-Id",
+    "X-GitHub-Api-Version",
+    "OpenAI-Intent",
+    "X-Interaction-Type",
+    "VScode-SessionId",
+    "VScode-MachineId",
+    "Editor-Device-Id",
+    "Editor-Plugin-Version",
+    "Editor-Version",
+  ])
   expect(headers["X-Request-Id"]).not.toBe("original-request-id")
+})
+
+test("prepareMessageProxyHeaders strips trailing timestamp when agentHostSessionId is unset", () => {
+  const headers: Record<string, string> = {
+    ...copilotHeaders({ ...proxyState, agentHostSessionId: undefined }),
+  }
+
+  prepareMessageProxyHeaders(headers, {
+    ...proxyState,
+    agentHostSessionId: undefined,
+  })
+
+  expect(headers["VScode-SessionId"]).toBe(
+    "7337445d-876e-4f80-9ca6-3bc3e130f745",
+  )
+})
+
+test("cacheVsCodeSessionId generates an independent pure UUID for agentHostSessionId", () => {
+  cacheVsCodeSessionId()
+  try {
+    expect(state.agentHostSessionId).toMatch(
+      /^[a-f\d]{8}-[a-f\d]{4}-4[a-f\d]{3}-[89ab][a-f\d]{3}-[a-f\d]{12}$/u,
+    )
+    expect(state.vsCodeSessionId).toMatch(
+      /^[a-f\d]{8}-[a-f\d]{4}-4[a-f\d]{3}-[89ab][a-f\d]{3}-[a-f\d]{12}\d+$/u,
+    )
+    expect(
+      state.vsCodeSessionId?.startsWith(state.agentHostSessionId ?? ""),
+    ).toBe(false)
+  } finally {
+    stopVsCodeSessionRefreshLoop()
+  }
 })
 
 test("Copilot requests use the upgraded VS Code and Copilot Chat versions", async () => {

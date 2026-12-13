@@ -59,7 +59,9 @@ let vsCodeSessionRefreshTimer: ReturnType<typeof setTimeout> | null = null
 
 const generateSessionId = () => {
   state.vsCodeSessionId = randomUUID() + Date.now().toString()
+  state.agentHostSessionId = randomUUID()
   consola.debug(`Generated VSCode session ID: ${state.vsCodeSessionId}`)
+  consola.debug(`Generated agent host session ID: ${state.agentHostSessionId}`)
 }
 
 export const stopVsCodeSessionRefreshLoop = () => {

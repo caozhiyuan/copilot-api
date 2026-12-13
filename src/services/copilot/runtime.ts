@@ -177,6 +177,7 @@ export async function prepareCopilotRuntime(
     verbose: state.verbose,
     vsCodeDeviceId: state.vsCodeDeviceId,
     vsCodeSessionId: state.vsCodeSessionId,
+    agentHostSessionId: state.agentHostSessionId,
     vsCodeVersion: state.vsCodeVersion,
     githubToken,
     githubTokenSource: source,
