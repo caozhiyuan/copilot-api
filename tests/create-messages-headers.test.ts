@@ -394,14 +394,26 @@ describe("Standard Copilot Messages request compatibility", () => {
     await createClaudeMessages(createPayload(), undefined, {
       anthropicVersionHeader: "client-selected-version",
       requestId: "request-1",
+      sessionId: "session-1",
     })
 
-    expect(getRequestHeaders().Authorization).toBe("Bearer test-copilot-token")
-    expect(getRequestHeaders()["User-Agent"]).toStartWith("opencode/")
-    expect(getRequestHeaders()["Openai-Intent"]).toBe("conversation-edits")
-    expect(new Headers(getRequestHeaders()).has("anthropic-version")).toBe(
-      false,
-    )
+    expect(getRequestHeaders()).toEqual({
+      Authorization: "Bearer test-copilot-token",
+      "Content-Type": "application/json",
+      "User-Agent": "opencode/latest/2.5.1/cli",
+      "Openai-Intent": "conversation-edits",
+      "X-GitHub-Api-Version": "2026-08-01",
+      "X-Interaction-Type": "conversation-agent",
+      "X-Interaction-Id": "native-root",
+      "x-opencode-session-id": "native-root",
+      "x-session-affinity": "native-root",
+      "X-Session-Id": "native-root",
+      "x-opencode-session": "native-root",
+      "x-opencode-project": "global",
+      "x-opencode-client": "cli",
+      "x-initiator": "user",
+      "anthropic-version": "2023-06-01",
+    })
     expect(getRequestHeaders()["X-Request-Id"]).toBeUndefined()
   })
 

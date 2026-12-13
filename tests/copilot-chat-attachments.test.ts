@@ -452,7 +452,7 @@ test("uploads images with OpenCode headers when using the OpenCode OAuth app", a
   expect(uploads[0].headers.get("content-type")).toBe(
     "application/octet-stream",
   )
-  expect(uploads[0].headers.get("user-agent")).toMatch(/^opencode\//u)
+  expect(uploads[0].headers.get("user-agent")).toBe("opencode/latest/2.5.1/cli")
   expect(
     uploads[0].headers.get("x-vscode-user-agent-library-version"),
   ).toBeNull()

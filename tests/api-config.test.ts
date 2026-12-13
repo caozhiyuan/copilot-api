@@ -6,9 +6,15 @@ import {
   copilotBaseUrl,
   copilotHeaders,
   copilotModelsHeaders,
+  copilotWebSocketHeaders,
+  formatOpencodeUserAgent,
+  getOauthAppConfig,
+  getOpencodeVersion,
+  githubCopilotChatAttachmentHeaders,
   githubHeaders,
   githubUserHeaders,
   prepareForCompact,
+  prepareInteractionHeaders,
   prepareMessageProxyHeaders,
 } from "@copilot-api/runtime/providers/api-config"
 import {
@@ -218,13 +224,103 @@ test("prepareMessageProxyHeaders leaves opencode headers untouched", () => {
 })
 
 test.each([
-  ["opencode/latest/2.0.18/cli", "opencode/latest/2.0.18/cli"],
-  ["  opencode/latest/2.0.18/cli  ", "opencode/latest/2.0.18/cli"],
-  ["opencode/latest/2.0.18/desktop", "opencode/latest/2.0.18/desktop"],
-  ["opencode/latest", "opencode/latest"],
-  ["opencode/1.18.32", "opencode/1.18.32, opencode/1.18.32"],
-  ["opencode/1.18.32, opencode/1.18.32", "opencode/1.18.32, opencode/1.18.32"],
-])("copilotHeaders normalizes UA %s to %s", (userAgent, expected) => {
+  [undefined, "opencode/latest/2.5.1/cli"],
+  ["", "opencode/latest/2.5.1/cli"],
+  ["   ", "opencode/latest/2.5.1/cli"],
+  ["2.5.1", "opencode/latest/2.5.1/cli"],
+  [" 2.6.0 ", "opencode/latest/2.6.0/cli"],
+  ["1.19.5", "opencode/latest/2.5.1/cli"],
+  ["invalid", "opencode/latest/2.5.1/cli"],
+])("formatOpencodeUserAgent formats %j as %s", (version, expected) => {
+  expect(formatOpencodeUserAgent(version)).toBe(expected)
+})
+
+test("getOpencodeVersion formats the built-in OpenCode v2 User-Agent", () => {
+  expect(getOpencodeVersion()).toBe("opencode/latest/2.5.1/cli")
+})
+
+test("opencode OAuth and GitHub API headers align with OpenCode v2", () => {
+  process.env.COPILOT_API_OAUTH_APP = "opencode"
+
+  const oauthConfig = getOauthAppConfig()
+  expect(oauthConfig).toEqual({
+    clientId: "Ov23li8tweQw6odWQebz",
+    scope: "read:user",
+    headers: {
+      Accept: "application/json",
+      "Content-Type": "application/json",
+      "User-Agent": "opencode/latest/2.5.1/cli",
+    },
+  })
+
+  const ghHeaders = githubHeaders(proxyState)
+  expect(ghHeaders).toEqual({
+    Accept: "application/json",
+    Authorization: "Bearer test-github-token",
+    "User-Agent": "opencode/latest/2.5.1/cli",
+    "X-GitHub-Api-Version": "2025-04-01",
+  })
+  expect(ghHeaders["Content-Type"]).toBeUndefined()
+  expect("content-type" in ghHeaders).toBe(false)
+
+  expect(githubUserHeaders(proxyState)).toEqual({
+    Accept: "application/json",
+    Authorization: "Bearer test-github-token",
+    "User-Agent": "opencode/latest/2.5.1/cli",
+  })
+
+  expect(copilotModelsHeaders(proxyState)).toEqual({
+    Authorization: "Bearer test-copilot-token",
+    "User-Agent": "opencode/latest/2.5.1/cli",
+    "X-GitHub-Api-Version": "2026-08-01",
+  })
+
+  expect(githubCopilotChatAttachmentHeaders("test-github-token")).toEqual({
+    Authorization: "Bearer test-github-token",
+    "Content-Type": "application/octet-stream",
+    Accept: "application/json",
+    "User-Agent": "opencode/latest/2.5.1/cli",
+  })
+})
+
+test("copilotHeaders aligns OpenCode v2 request headers and vision flag", () => {
+  process.env.COPILOT_API_OAUTH_APP = "opencode"
+
+  const headers = copilotHeaders(proxyState)
+  expect(headers).toEqual({
+    Authorization: "Bearer test-copilot-token",
+    "Content-Type": "application/json",
+    "User-Agent": "opencode/latest/2.5.1/cli",
+    "Openai-Intent": "conversation-edits",
+    "X-GitHub-Api-Version": "2026-08-01",
+    "X-Interaction-Type": "conversation-agent",
+    "x-opencode-project": "global",
+    "x-opencode-client": "cli",
+  })
+  expect(headers.Accept).toBeUndefined()
+
+  const visionHeaders = copilotHeaders(proxyState, undefined, true)
+  expect(visionHeaders["Copilot-Vision-Request"]).toBe("true")
+})
+
+test.each([
+  ["opencode/latest/2.0.18/cli", "opencode/latest/2.0.18/cli", "cli"],
+  ["  opencode/latest/2.0.18/cli  ", "opencode/latest/2.0.18/cli", "cli"],
+  [
+    "opencode/latest/2.0.18/desktop",
+    "opencode/latest/2.0.18/desktop",
+    "desktop",
+  ],
+  ["opencode/beta/2.5.1/cli", "opencode/beta/2.5.1/cli", "cli"],
+  ["opencode/local/local/cli", "opencode/local/local/cli", "cli"],
+  ["opencode/latest", "opencode/latest", "cli"],
+  ["opencode/1.18.32", "opencode/1.18.32, opencode/1.18.32", "cli"],
+  [
+    "opencode/1.18.32, opencode/1.18.32",
+    "opencode/1.18.32, opencode/1.18.32",
+    "cli",
+  ],
+])("copilotHeaders normalizes UA %s to %s", (userAgent, expected, client) => {
   process.env.COPILOT_API_OAUTH_APP = "opencode"
 
   const headers = requestContext.run(
@@ -239,8 +335,159 @@ test.each([
   )
 
   expect(headers["User-Agent"]).toBe(expected)
-  expect(headers["x-session-affinity"]).toBe("child-session")
+  expect(headers["x-opencode-session-id"]).toBe("child-session")
+  expect(headers["x-opencode-parent-session-id"]).toBe("parent-session")
+  expect(headers["x-session-affinity"]).toBe("parent-session")
+  expect(headers["X-Session-Id"]).toBe("parent-session")
+  expect(headers["x-opencode-session"]).toBe("parent-session")
   expect(headers["x-parent-session-id"]).toBe("parent-session")
+  expect(headers["x-opencode-project"]).toBe("global")
+  expect(headers["x-opencode-client"]).toBe(client)
+})
+
+test("copilotHeaders keeps current session in x-opencode-session-id and root session in affinity headers", () => {
+  process.env.COPILOT_API_OAUTH_APP = "opencode"
+
+  const v2ChildHeaders = requestContext.run(
+    {
+      traceId: "test-trace",
+      startTime: Date.now(),
+      userAgent: "opencode/latest/2.5.1/desktop",
+      rootSessionId: "root-session",
+      sessionAffinity: "leaf-session",
+      parentSessionId: "parent-session",
+    },
+    () => copilotHeaders(proxyState),
+  )
+
+  expect(v2ChildHeaders["x-opencode-session-id"]).toBe("leaf-session")
+  expect(v2ChildHeaders["x-session-affinity"]).toBe("root-session")
+  expect(v2ChildHeaders["X-Session-Id"]).toBe("root-session")
+  expect(v2ChildHeaders["x-opencode-session"]).toBe("root-session")
+  expect(v2ChildHeaders["x-parent-session-id"]).toBe("parent-session")
+  expect(v2ChildHeaders["x-opencode-parent-session-id"]).toBe("parent-session")
+  expect(v2ChildHeaders["x-opencode-project"]).toBe("global")
+  expect(v2ChildHeaders["x-opencode-client"]).toBe("desktop")
+
+  const inferredParentHeaders = requestContext.run(
+    {
+      traceId: "test-trace",
+      startTime: Date.now(),
+      userAgent: "Claude Code/2.1",
+      rootSessionId: "root-session",
+      sessionAffinity: "root-session:child",
+      parentSessionId: undefined,
+    },
+    () => copilotHeaders(proxyState),
+  )
+
+  expect(inferredParentHeaders["x-opencode-session-id"]).toBe(
+    "root-session:child",
+  )
+  expect(inferredParentHeaders["x-session-affinity"]).toBe("root-session")
+  expect(inferredParentHeaders["X-Session-Id"]).toBe("root-session")
+  expect(inferredParentHeaders["x-opencode-session"]).toBe("root-session")
+  expect(inferredParentHeaders["x-parent-session-id"]).toBe("root-session")
+  expect(inferredParentHeaders["x-opencode-parent-session-id"]).toBe(
+    "root-session",
+  )
+  expect(inferredParentHeaders["x-opencode-project"]).toBe("global")
+  expect(inferredParentHeaders["x-opencode-client"]).toBe("cli")
+
+  const rootOnlyHeaders = requestContext.run(
+    {
+      traceId: "test-trace",
+      startTime: Date.now(),
+      userAgent: "Claude Code/2.1",
+      rootSessionId: "root-only",
+      sessionAffinity: undefined,
+      parentSessionId: undefined,
+    },
+    () => copilotHeaders(proxyState),
+  )
+
+  expect(rootOnlyHeaders["x-opencode-session-id"]).toBe("root-only")
+  expect(rootOnlyHeaders["x-session-affinity"]).toBe("root-only")
+  expect(rootOnlyHeaders["X-Session-Id"]).toBe("root-only")
+  expect(rootOnlyHeaders["x-opencode-session"]).toBe("root-only")
+  expect(rootOnlyHeaders["X-Interaction-Id"]).toBe("root-only")
+  expect(rootOnlyHeaders["x-parent-session-id"]).toBeUndefined()
+  expect(rootOnlyHeaders["x-opencode-parent-session-id"]).toBeUndefined()
+})
+
+test("prepareInteractionHeaders and prepareForCompact align OpenCode v2 headers without mixed-case duplicates", () => {
+  process.env.COPILOT_API_OAUTH_APP = "opencode"
+
+  const mainHeaders = copilotHeaders(proxyState)
+  prepareInteractionHeaders("session-1", false, mainHeaders)
+  expect(mainHeaders["X-Interaction-Id"]).toBe("session-1")
+  expect(mainHeaders["X-Interaction-Type"]).toBe("conversation-agent")
+  expect(mainHeaders["x-opencode-session-id"]).toBe("session-1")
+  expect(mainHeaders["x-session-affinity"]).toBe("session-1")
+  expect(mainHeaders["X-Session-Id"]).toBe("session-1")
+  expect(mainHeaders["x-opencode-session"]).toBe("session-1")
+  expect(mainHeaders["x-parent-session-id"]).toBeUndefined()
+  expect(mainHeaders["x-opencode-parent-session-id"]).toBeUndefined()
+  expect(mainHeaders["x-initiator"]).toBeUndefined()
+  expect("x-interaction-id" in mainHeaders).toBe(false)
+  expect("x-interaction-type" in mainHeaders).toBe(false)
+
+  const childWithContextHeaders = requestContext.run(
+    {
+      traceId: "test-trace",
+      startTime: Date.now(),
+      userAgent: "opencode/latest/2.5.1/cli",
+      rootSessionId: "root-1",
+      sessionAffinity: "child-1",
+      parentSessionId: "root-1",
+    },
+    () => copilotHeaders(proxyState),
+  )
+  prepareInteractionHeaders("hashed-uuid", true, childWithContextHeaders)
+  expect(childWithContextHeaders["X-Interaction-Id"]).toBe("root-1")
+  expect(childWithContextHeaders["X-Interaction-Type"]).toBe(
+    "conversation-subagent",
+  )
+  expect(childWithContextHeaders["x-opencode-session-id"]).toBe("child-1")
+  expect(childWithContextHeaders["x-session-affinity"]).toBe("root-1")
+  expect(childWithContextHeaders["X-Session-Id"]).toBe("root-1")
+  expect(childWithContextHeaders["x-opencode-session"]).toBe("root-1")
+  expect(childWithContextHeaders["x-parent-session-id"]).toBe("root-1")
+  expect(childWithContextHeaders["x-opencode-parent-session-id"]).toBe("root-1")
+
+  const subagentHeaders = copilotHeaders(proxyState)
+  prepareInteractionHeaders("parent-1", true, subagentHeaders)
+  expect(subagentHeaders["x-initiator"]).toBe("agent")
+  expect(subagentHeaders["X-Interaction-Type"]).toBe("conversation-subagent")
+  expect(subagentHeaders["X-Interaction-Id"]).toBe("parent-1")
+  expect(subagentHeaders["x-opencode-session-id"]).toBe("parent-1")
+  expect(subagentHeaders["x-parent-session-id"]).toBeUndefined()
+  expect(subagentHeaders["x-opencode-parent-session-id"]).toBeUndefined()
+  expect("x-interaction-id" in subagentHeaders).toBe(false)
+  expect("x-interaction-type" in subagentHeaders).toBe(false)
+
+  const compactHeaders = copilotHeaders(proxyState)
+  prepareInteractionHeaders("session-1", false, compactHeaders)
+  prepareForCompact(compactHeaders, COMPACT_REQUEST)
+  expect(compactHeaders["x-initiator"]).toBe("agent")
+  expect(compactHeaders["X-Interaction-Type"]).toBe("conversation-compaction")
+  expect(compactHeaders["X-Interaction-Id"]).toBe("session-1")
+  expect(compactHeaders["Openai-Intent"]).toBe("conversation-edits")
+  expect("x-interaction-type" in compactHeaders).toBe(false)
+  expect("x-interaction-id" in compactHeaders).toBe(false)
+  expect("openai-intent" in compactHeaders).toBe(false)
+
+  const autoContinueHeaders = copilotHeaders(proxyState)
+  prepareForCompact(autoContinueHeaders, COMPACT_AUTO_CONTINUE)
+  expect(autoContinueHeaders["x-initiator"]).toBe("agent")
+  expect(autoContinueHeaders["X-Interaction-Type"]).toBe("conversation-agent")
+  expect(autoContinueHeaders["Openai-Intent"]).toBe("conversation-edits")
+
+  const wsHeaders = copilotWebSocketHeaders(compactHeaders)
+  expect(wsHeaders["x-initiator"]).toBeUndefined()
+  expect(wsHeaders["Content-Type"]).toBeUndefined()
+  expect(wsHeaders["X-Interaction-Type"]).toBe("conversation-compaction")
+  expect(wsHeaders["X-Interaction-Id"]).toBe("session-1")
 })
 
 test("prepareForCompact marks compact traffic as agent initiated", () => {
@@ -253,6 +500,8 @@ test("prepareForCompact marks compact traffic as agent initiated", () => {
   prepareForCompact(normalHeaders, 0)
 
   expect(compactHeaders["x-initiator"]).toBe("agent")
+  expect(compactHeaders["x-interaction-type"]).toBe("conversation-compaction")
+  expect(compactHeaders["openai-intent"]).toBe("conversation-agent")
   expect(autoContinueHeaders["x-initiator"]).toBe("agent")
   expect(normalHeaders["x-initiator"]).toBe("user")
 })

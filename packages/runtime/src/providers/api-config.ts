@@ -46,17 +46,41 @@ const getOpencodeOauthHeaders = (): Record<string, string> => {
   }
 }
 
-const getOpencodeLLMHeaders = (): Record<string, string> => {
-  return {
-    Accept: "application/json",
-    "Content-Type": "application/json",
-    "User-Agent": OPENCODE_LLM_USER_AGENT,
+const setOpencodeSessionHeaders = (
+  headers: Record<string, string>,
+  sessionId?: string,
+  rootSessionId?: string,
+  parentSessionId?: string,
+) => {
+  const root = rootSessionId || parentSessionId || sessionId
+  const current = sessionId || root
+  const parent = parentSessionId || (root !== current ? root : undefined)
+
+  if (current) {
+    headers["x-opencode-session-id"] = current
+  }
+
+  if (parent) {
+    headers["x-opencode-parent-session-id"] = parent
+    headers["x-parent-session-id"] = parent
+  }
+
+  if (root) {
+    headers["x-session-affinity"] = root
+    headers["X-Session-Id"] = root
+    headers["x-opencode-session"] = root
+    headers["X-Interaction-Id"] = root
   }
 }
 
 const normalizeOpencodeUserAgent = (userAgent: string): string => {
   const candidate = userAgent.trim()
-  if (candidate.startsWith("opencode/latest")) return candidate
+  if (
+    candidate.startsWith("opencode/latest")
+    || OPENCODE_V2_USER_AGENT_PATTERN.test(candidate)
+  ) {
+    return candidate
+  }
 
   const opencodeProduct = candidate.match(/^opencode\/[^\s,]+/u)?.[0]
 
@@ -107,9 +131,13 @@ export const prepareForCompact = (
 ) => {
   if (compactType) {
     headers["x-initiator"] = "agent"
-    if (!isOpencodeOauthApp() && compactType === COMPACT_REQUEST) {
-      headers["x-interaction-type"] = "conversation-compaction"
-      headers["openai-intent"] = "conversation-agent"
+    if (compactType === COMPACT_REQUEST) {
+      if (isOpencodeOauthApp()) {
+        headers["X-Interaction-Type"] = "conversation-compaction"
+      } else {
+        headers["x-interaction-type"] = "conversation-compaction"
+        headers["openai-intent"] = "conversation-agent"
+      }
     }
   }
 }
@@ -119,16 +147,25 @@ export const prepareInteractionHeaders = (
   isSubagent: boolean,
   headers: Record<string, string>,
 ) => {
-  const sendInteractionHeaders = !isOpencodeOauthApp()
+  if (isOpencodeOauthApp()) {
+    if (isSubagent) {
+      headers["x-initiator"] = "agent"
+      headers["X-Interaction-Type"] = "conversation-subagent"
+    }
+
+    if (!headers["X-Interaction-Id"] && sessionId) {
+      setOpencodeSessionHeaders(headers, sessionId)
+    }
+
+    return
+  }
 
   if (isSubagent) {
     headers["x-initiator"] = "agent"
-    if (sendInteractionHeaders) {
-      headers["x-interaction-type"] = "conversation-subagent"
-    }
+    headers["x-interaction-type"] = "conversation-subagent"
   }
 
-  if (sessionId && sendInteractionHeaders) {
+  if (sessionId) {
     headers["x-interaction-id"] = sessionId
   }
 }
@@ -138,17 +175,32 @@ export const standardHeaders = () => ({
   accept: "application/json",
 })
 
-export const getOpencodeVersion = () => {
-  const version = getCachedOpencodeVersion()
-  if (version) {
-    return "opencode/" + version
-  }
-  return OPENCODE_VERSION
+export const formatOpencodeUserAgent = (version?: string): string => {
+  const trimmed = version?.trim() ?? ""
+  const major = Number.parseInt(trimmed.split(".")[0] ?? "", 10)
+  const resolvedVersion =
+    trimmed && Number.isFinite(major) && major >= 2 ?
+      trimmed
+    : OPENCODE_DEFAULT_VERSION
+
+  return `opencode/${OPENCODE_USER_AGENT_CHANNEL}/${resolvedVersion}/${OPENCODE_USER_AGENT_CLIENT}`
 }
 
-const OPENCODE_VERSION = "opencode/1.14.29"
-const OPENCODE_LLM_USER_AGENT =
-  "opencode/1.14.29 ai-sdk/provider-utils/4.0.23 runtime/bun/1.3.13, opencode/1.14.29"
+export const getOpencodeVersion = () => {
+  return formatOpencodeUserAgent(getCachedOpencodeVersion())
+}
+
+const OPENCODE_DEFAULT_VERSION = "2.5.1"
+const OPENCODE_DEFAULT_PROJECT = "global"
+const OPENCODE_USER_AGENT_CHANNEL = "latest"
+const OPENCODE_USER_AGENT_CLIENT = "cli"
+const OPENCODE_V2_USER_AGENT_PATTERN =
+  /^opencode\/[^/\s,]+\/[^/\s,]+\/([^/\s,]+)$/u
+const USER_API_VERSION = "2025-04-01"
+
+const extractOpencodeClient = (userAgent: string): string =>
+  userAgent.match(OPENCODE_V2_USER_AGENT_PATTERN)?.[1]
+  ?? OPENCODE_USER_AGENT_CLIENT
 
 const COPILOT_VERSION = "0.78.0"
 const EDITOR_PLUGIN_VERSION = `copilot-chat/${COPILOT_VERSION}`
@@ -253,6 +305,7 @@ export const prepareMessageProxyHeaders = (
 export const githubUserHeaders = (state: State): Record<string, string> => {
   if (isOpencodeOauthApp()) {
     return {
+      Accept: "application/json",
       Authorization: `Bearer ${state.githubToken}`,
       "User-Agent": getOpencodeVersion(),
     }
@@ -272,6 +325,7 @@ export const copilotModelsHeaders = (state: State) => {
     return {
       Authorization: `Bearer ${state.copilotToken}`,
       "User-Agent": getOpencodeVersion(),
+      "X-GitHub-Api-Version": API_VERSION,
     }
   }
   const headers = githubCopilotHeaders(state)
@@ -290,27 +344,32 @@ export const copilotHeaders = (
   assertGitHubCopilotEnabled()
   rememberCopilotCredential(state.userName)
   if (isOpencodeOauthApp()) {
-    const headers: Record<string, string> = {
-      Authorization: `Bearer ${state.copilotToken}`,
-      ...getOpencodeLLMHeaders(),
-      "Openai-Intent": "conversation-edits",
-    }
-
     const store = requestContext.getStore()
-    const userAgent = store?.userAgent.trim()
+    const userAgent = store?.userAgent.trim() ?? ""
     // Real opencode traffic already carries a versioned opencode/* UA,
     // so prefer the inbound header to keep upstream behavior aligned.
-    if (userAgent?.startsWith("opencode/")) {
-      headers["User-Agent"] = normalizeOpencodeUserAgent(userAgent)
+    const resolvedUserAgent =
+      userAgent.startsWith("opencode/") ?
+        normalizeOpencodeUserAgent(userAgent)
+      : getOpencodeVersion()
+
+    const headers: Record<string, string> = {
+      Authorization: `Bearer ${state.copilotToken}`,
+      "Content-Type": "application/json",
+      "User-Agent": resolvedUserAgent,
+      "Openai-Intent": "conversation-edits",
+      "X-GitHub-Api-Version": API_VERSION,
+      "X-Interaction-Type": "conversation-agent",
+      "x-opencode-project": OPENCODE_DEFAULT_PROJECT,
+      "x-opencode-client": extractOpencodeClient(resolvedUserAgent),
     }
 
-    if (store?.sessionAffinity) {
-      headers["x-session-affinity"] = store.sessionAffinity
-    }
-
-    if (store?.parentSessionId) {
-      headers["x-parent-session-id"] = store.parentSessionId
-    }
+    setOpencodeSessionHeaders(
+      headers,
+      store?.sessionAffinity?.trim(),
+      store?.rootSessionId?.trim(),
+      store?.parentSessionId?.trim(),
+    )
 
     if (vision) headers["Copilot-Vision-Request"] = "true"
 
@@ -325,7 +384,7 @@ export const copilotWebSocketHeaders = (
 ) => {
   assertGitHubCopilotEnabled()
   if (isOpencodeOauthApp()) {
-    return omitHeader(preparedHeaders, "x-initiator")
+    return omitHeaders(preparedHeaders, ["x-initiator", "content-type"])
   }
 
   const requestId =
@@ -409,14 +468,16 @@ const setPreparedHeader = (
   }
 }
 
-const omitHeader = (
+const omitHeaders = (
   headers: Record<string, string>,
-  headerName: string,
+  headerNames: ReadonlyArray<string>,
 ): Record<string, string> => {
-  const normalizedHeaderName = headerName.toLowerCase()
+  const normalizedHeaderNames = new Set(
+    headerNames.map((headerName) => headerName.toLowerCase()),
+  )
   return Object.fromEntries(
     Object.entries(headers).filter(
-      ([key]) => key.toLowerCase() !== normalizedHeaderName,
+      ([key]) => !normalizedHeaderNames.has(key.toLowerCase()),
     ),
   )
 }
@@ -480,14 +541,16 @@ export const githubCopilotChatAttachmentHeaders = (
 export const githubHeaders = (state: State): Record<string, string> => {
   if (isOpencodeOauthApp()) {
     return {
+      Accept: "application/json",
       Authorization: `Bearer ${state.githubToken}`,
-      ...getOpencodeOauthHeaders(),
+      "User-Agent": getOpencodeVersion(),
+      "X-GitHub-Api-Version": USER_API_VERSION,
     }
   }
   return {
     authorization: `token ${state.githubToken}`,
     "user-agent": USER_AGENT,
-    "x-github-api-version": "2025-04-01",
+    "x-github-api-version": USER_API_VERSION,
     "x-vscode-user-agent-library-version": VS_CODE_FETCHER,
   }
 }

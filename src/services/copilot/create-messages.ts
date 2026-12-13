@@ -135,7 +135,9 @@ export const createMessages = async (
     headers["anthropic-beta"] = anthropicBeta
   }
 
-  if (requestContext.getStore()?.isClaudeCode && !isOpencodeOauthApp()) {
+  if (isOpencodeOauthApp()) {
+    headers["anthropic-version"] = "2023-06-01"
+  } else if (requestContext.getStore()?.isClaudeCode) {
     headers["anthropic-version"] =
       options.anthropicVersionHeader ?? "2023-06-01"
     prepareMessageProxyHeaders(headers, runtime)

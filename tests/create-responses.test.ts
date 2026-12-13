@@ -589,14 +589,26 @@ describe("createResponses", () => {
     )
 
     expect(request.payload.initiator).toBe("agent")
-    expect(request.headers).toMatchObject({
+    expect(request.headers).toEqual({
       Authorization: "Bearer test-token",
+      "User-Agent": "opencode/latest/2.5.1/cli",
       "Openai-Intent": "conversation-edits",
+      "X-GitHub-Api-Version": "2026-08-01",
+      "X-Interaction-Type": "conversation-compaction",
+      "X-Interaction-Id": "interaction-1",
+      "x-opencode-session-id": "interaction-1",
+      "x-session-affinity": "interaction-1",
+      "X-Session-Id": "interaction-1",
+      "x-opencode-session": "interaction-1",
+      "x-opencode-project": "global",
+      "x-opencode-client": "cli",
     })
-    expect(request.headers["User-Agent"]).toStartWith("opencode/")
     expect(request.headers["x-initiator"]).toBeUndefined()
+    expect(request.headers["Content-Type"]).toBeUndefined()
     expect(request.headers["X-Request-Id"]).toBeUndefined()
     expect(request.headers["x-interaction-id"]).toBeUndefined()
+    expect(request.headers["x-parent-session-id"]).toBeUndefined()
+    expect(request.headers["x-opencode-parent-session-id"]).toBeUndefined()
   })
 
   test("websocket pool key separates model request and subagent context", () => {
