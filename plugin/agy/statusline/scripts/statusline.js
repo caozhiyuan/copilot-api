@@ -268,21 +268,19 @@ function render(s, env = process.env) {
   const line1 = `${CYAN}🤖 ${name}${RESET}  ${stateColor}${state}${RESET}` +
     `  ${DIM}SUB ${running} RUN | ${total} FOUND${workflows}${RESET}`;
 
-  const used = cw.used_percentage == null ? NaN : Number(cw.used_percentage);
-  const size = num(cw.context_window_size);
-  const shade = used >= 90 ? RED : used >= 70 ? YELLOW : GREEN;
-  const line2 = Number.isFinite(used) && size > 0
-    ? `${DIM}CTX${RESET} ${shade}${bar(used)}${RESET} ` +
-      `${used.toFixed(1)}% ${DIM}(${fmt(used * size / 100)}/${fmt(size)})${RESET}`
-    : `${DIM}CTX${RESET} N/A`;
-
   const latest = cw.current_usage;
-  let lastHit = 'N/A';
-  if (latest) {
-    const prompt = num(latest.input_tokens) + num(latest.cache_read_input_tokens) +
-      num(latest.cache_creation_input_tokens);
-    if (prompt > 0) lastHit = `${(num(latest.cache_read_input_tokens) / prompt * 100).toFixed(1)}%`;
-  }
+  const latestCached = latest ? num(latest.cache_read_input_tokens ?? latest.cache_read_tokens) : 0;
+  const latestPrompt = latest
+    ? num(latest.input_tokens) + latestCached + num(latest.cache_creation_input_tokens)
+    : 0;
+  const lastHit = latestPrompt > 0 ? `${(latestCached / latestPrompt * 100).toFixed(1)}%` : 'N/A';
+
+  const used = cw.used_percentage == null || cw.used_percentage === '' ? NaN : Number(cw.used_percentage);
+  const shade = used >= 90 ? RED : used >= 70 ? YELLOW : GREEN;
+  const latestLabel = latestPrompt > 0 ? ` ${DIM}(${fmt(latestPrompt)})${RESET}` : '';
+  const line2 = Number.isFinite(used) && used >= 0
+    ? `${DIM}CTX${RESET} ${shade}${bar(used)}${RESET} ${used.toFixed(1)}%${latestLabel}`
+    : `${DIM}CTX${RESET} N/A`;
 
   let input = 'N/A', output = 'N/A', sessionHit = 'N/A';
   if (tree?.calls) {

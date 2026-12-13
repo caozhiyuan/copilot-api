@@ -76,7 +76,7 @@ Use the installer in a source checkout for local development. It registers the s
 
 ```text
 🤖 Gemini 4 Argon (Medium)  WORKING  SUB 2 RUN | 5 FOUND | WORKFLOW AGENTS 8
-CTX [##------------] 14.2% (149K/1.0M) | IN 2.4M | OUT 161K
+CTX [##------------] 14.2% (149K) | IN 2.4M | OUT 161K
 CACHE HIT  Last request 96.2% | Session 93.8%
 QUOTA gemini-weekly: 94%
 ```
@@ -88,7 +88,7 @@ The numbers above are illustrative.
 | `SUB N RUN` | Running subagents reported in the current AGY statusline JSON |
 | `N FOUND` | Distinct regular subagent conversations found in local metadata and transcripts, including nested agents |
 | `WORKFLOW AGENTS N` | Distinct Workflow Agent conversations found in local task logs and reports |
-| `CTX` | Main agent's native context usage; **not** an automatic compaction threshold |
+| `CTX` | Main agent's context usage reported by AGY (`used_percentage`), paired with the latest request's prompt tokens when available |
 | `IN / OUT` | Aggregated transcript usage of the main agent and discovered subagents and Workflow Agents |
 | `CACHE HIT` · `Last request` | Cache hit rate of the last main-agent model request |
 | `CACHE HIT` · `Session` | Cache hit rate across available logs for this conversation, including its subagents and Workflow Agents |
