@@ -267,11 +267,11 @@ Codex CLI 显式 feature 配置可能优先于已记录的会话版本和模型�
 }
 ```
 
-向 `/google/v1/messages` 发送 Anthropic Messages 请求，使用 `model: "gemini-3.8-flash"`；也可以向 `/v1/messages` 发送 `model: "google/gemini-3.8-flash"`。网关会转换文本、system、base64 图片/PDF、工具调用及结果、结构化输出、采样参数和 thinking 设置。普通响应和 SSE 都返回 Anthropic Messages 格式。Google 原生模型列表会转换为网关的模型发现格式，`/v1/responses` 也可复用现有 Messages 适配。Google provider 不提供 `/v1/chat/completions`；`count_tokens` 继续使用本地估算。
+向 `/google/v1/messages` 发送 Anthropic Messages 请求，使用 `model: "gemini-4-neon"`；也可以向 `/v1/messages` 发送 `model: "google/gemini-4-neon"`。网关会转换文本、system、base64 图片/PDF、工具调用及结果、结构化输出、采样参数和 thinking 设置。普通响应和 SSE 都返回 Anthropic Messages 格式。Google 原生模型列表会转换为网关的模型发现格式，`/v1/responses` 也可复用现有 Messages 适配。Google provider 不提供 `/v1/chat/completions`；`count_tokens` 继续使用本地估算。
 
-Google 思考签名保存在 Anthropic thinking block 的不透明 `signature` 中，包括关联文本或工具调用的仅签名 block。客户端在后续工具结果请求中需要保留这些 assistant 历史 block。用量统计包含缓存读取输入和思考输出 token。Anthropic `cache_control` 不会发往 Google；已有 Gemini 3.8 Flash 缓存可通过 `models.<id>.extraBody.cachedContent` 指定。Gemini 4 Argon 仅支持隐式缓存。Google 特有默认参数可放入 `extraBody.generationConfig`，请求转换得到的同名字段优先。
+Google 思考签名保存在 Anthropic thinking block 的不透明 `signature` 中，包括关联文本或工具调用的仅签名 block。客户端在后续工具结果请求中需要保留这些 assistant 历史 block。用量统计包含缓存读取输入和思考输出 token。Anthropic `cache_control` 不会发往 Google；Gemini 4 Neon 仅支持隐式缓存。对于支持显式缓存的模型，可通过 `models.<id>.extraBody.cachedContent` 指定已有缓存。Google 特有默认参数可放入 `extraBody.generationConfig`，请求转换得到的同名字段优先。
 
-适配维护范围为 Gemini 3.8 Flash 和 Gemini 4.0+ 文本模型。当前官方模型 ID 为 [`gemini-3.8-flash`](https://ai.google.dev/gemini-api/docs/models/gemini-3.8-flash) 和 [`gemini-4-argon`](https://ai.google.dev/gemini-api/docs/models/gemini-4-argon)。两者统一使用 `thinkingLevel: LOW / MEDIUM / HIGH`，不发送 `MINIMAL` 或原生 `thinkingBudget`。后续 Gemini 主版本、次版本沿用相同的等级转换；未识别的模型 ID 保留上游思考默认行为。
+示例使用 [`gemini-4-neon`](https://aistudio.google.com/docs/models/gemini-4-neon)，其思考设置使用 `thinkingLevel: LOW / MEDIUM / HIGH`，不发送 `MINIMAL` 或原生 `thinkingBudget`。后续 Gemini 主版本、次版本沿用相同的等级转换；未识别的模型 ID 保留上游思考默认行为。
 
 即使 Responses 客户端只传 `reasoning.effort`（适配为 `output_config.effort`），思考参数转换也会生效。优先级为显式 `thinking: disabled`、显式 Anthropic `thinking.budget_tokens`、effort。`disabled` 会隐藏思考摘要并选择 `LOW`，不会真正关闭模型推理。effort 的 `low`/`medium` 分别映射到 `LOW`/`MEDIUM`，`high`/`xhigh`/`max` 映射到 `HIGH`。
 
