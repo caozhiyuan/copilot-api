@@ -9,7 +9,7 @@ import {
   verifyAdminKey,
   type AdminStatusResponse,
 } from '../lib/web-api'
-import { resolveLanguage } from '../locales'
+import LanguageSelect from './LanguageSelect'
 import { CheckboxSwitch } from './ui/FormControls'
 
 interface WebConsoleLoginProps {
@@ -21,9 +21,8 @@ export default function WebConsoleLogin({
   initialError = '',
   onAuthenticated,
 }: WebConsoleLoginProps) {
-  const { langPref, setLangPref, t } = useLanguage()
+  const { t } = useLanguage()
   const { resolvedTheme, setThemePref } = useTheme()
-  const isZh = resolveLanguage(langPref, navigator.language) === 'zh'
   const [adminKey, setAdminKey] = useState('')
   const [showKey, setShowKey] = useState(false)
   const [remember, setRemember] = useState(false)
@@ -68,13 +67,7 @@ export default function WebConsoleLogin({
             t('settings.themeLight')
           : t('settings.themeDark')}
         </button>
-        <button
-          type="button"
-          onClick={() => setLangPref(isZh ? 'en' : 'zh')}
-          className="rounded-md border border-line bg-surface px-2.5 py-1 text-xs text-ink-soft hover:bg-sunken hover:text-ink transition-colors"
-        >
-          {isZh ? 'English' : '中文'}
-        </button>
+        <LanguageSelect className="pl-2.5 pr-6 py-1 text-xs" />
       </div>
 
       <div className="flex flex-1 items-center justify-center px-4 pb-12">

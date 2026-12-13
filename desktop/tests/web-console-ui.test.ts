@@ -52,6 +52,24 @@ function setInputValue(input: HTMLInputElement, value: string) {
   input.dispatchEvent(new Event('change', { bubbles: true }))
 }
 
+function setSelectValue(select: HTMLSelectElement, value: string) {
+  const descriptor = Object.getOwnPropertyDescriptor(
+    win.HTMLSelectElement.prototype,
+    'value',
+  )
+  descriptor?.set?.call(select, value)
+  select.dispatchEvent(new Event('input', { bubbles: true }))
+  select.dispatchEvent(new Event('change', { bubbles: true }))
+}
+
+function findLanguageSelect() {
+  return Array.from(
+    container.querySelectorAll<HTMLSelectElement>('select'),
+  ).find((select) =>
+    /Language|语言/.test(select.getAttribute('aria-label') ?? ''),
+  )
+}
+
 beforeEach(async () => {
   ;({ win, root, container, cleanup: cleanupDom } = await createTestDom())
   setWebConsoleMode(true)
@@ -104,17 +122,21 @@ describe('WebConsoleLogin and Web Console shell', () => {
     })
     await flush()
 
-    // Toggle theme and language controls on login page.
+    // Toggle theme and switch language via dropdown on login page.
     const topButtons = Array.from(container.querySelectorAll('button'))
     const themeBtn = topButtons.find((btn) =>
       /Dark|Light|深色|浅色/i.test(btn.textContent ?? ''),
     )
-    const langBtn = topButtons.find(
-      (btn) => btn.textContent === '中文' || btn.textContent === 'English',
-    )
+    const langSelect = findLanguageSelect()
+    expect(langSelect).toBeDefined()
+    expect([...langSelect!.options].map((option) => option.value)).toEqual([
+      'auto',
+      'en',
+      'zh',
+    ])
     await act(async () => {
       themeBtn?.click()
-      langBtn?.click()
+      setSelectValue(langSelect!, 'zh')
     })
 
     const form = container.querySelector('form')!
@@ -181,7 +203,7 @@ describe('WebConsoleLogin and Web Console shell', () => {
     )
   })
 
-  test('toggles both .dark and .light classes on root element and handles zh-CN auto locale toggle on first click', async () => {
+  test('toggles both .dark and .light classes on root element and handles zh-CN auto locale dropdown selection on first change', async () => {
     Object.defineProperty(navigator, 'language', {
       configurable: true,
       value: 'zh-CN',
@@ -199,15 +221,15 @@ describe('WebConsoleLogin and Web Console shell', () => {
     })
     await flush()
 
-    // Under zh-CN with default auto locale, UI is Chinese so the button offers "English".
-    const langBtn = Array.from(container.querySelectorAll('button')).find(
-      (btn) => btn.textContent === 'English',
-    )
-    expect(langBtn).toBeDefined()
+    // Under zh-CN with default auto locale, UI is Chinese and the dropdown starts on "auto".
+    const langSelect = findLanguageSelect()
+    expect(langSelect).toBeDefined()
+    expect(langSelect!.value).toBe('auto')
     await act(async () => {
-      langBtn!.click()
+      setSelectValue(langSelect!, 'en')
     })
     expect(container.textContent).toContain('Copilot API Web Console')
+    expect(findLanguageSelect()!.value).toBe('en')
 
     // Theme switching toggles both .dark and .light classes.
     const themeBtn = Array.from(container.querySelectorAll('button')).find(
@@ -494,14 +516,18 @@ describe('WebConsoleLogin and Web Console shell', () => {
     const themeBtn = buttons.find((btn) =>
       /Dark|Light|深色|浅色/i.test(btn.textContent ?? ''),
     )
-    const langBtn = buttons.find(
-      (btn) => btn.textContent === '中文' || btn.textContent === 'English',
-    )
+    const langSelect = findLanguageSelect()
+    expect(langSelect).toBeDefined()
+    expect([...langSelect!.options].map((option) => option.value)).toEqual([
+      'auto',
+      'en',
+      'zh',
+    ])
     expect(reloadBtn).toBeDefined()
     await act(async () => {
       reloadBtn!.click()
       themeBtn?.click()
-      langBtn?.click()
+      setSelectValue(langSelect!, langSelect!.value === 'zh' ? 'en' : 'zh')
     })
     await flush()
     expect(reloadCalled).toHaveBeenCalledTimes(1)

@@ -809,6 +809,7 @@ const zh: Locale = {
     showTokenDesc: '在日志中打印 GitHub/Copilot Token 值',
     sectionLanguage: '语言',
     langAuto: '跟随系统',
+    langAutoShort: '自动',
     langEn: 'English',
     langZh: '中文',
     sectionTheme: '主题',

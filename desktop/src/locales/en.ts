@@ -856,6 +856,7 @@ const en = {
     showTokenDesc: 'Print GitHub/Copilot token values in logs',
     sectionLanguage: 'Language',
     langAuto: 'Follow system',
+    langAutoShort: 'Auto',
     langEn: 'English',
     langZh: '中文',
     sectionTheme: 'Theme',

@@ -7,13 +7,13 @@ import {
   type CSSProperties,
 } from 'react'
 import AppUpdatePanel from './AppUpdatePanel'
+import LanguageSelect from './LanguageSelect'
 import TitleBarMenu from './TitleBarMenu'
 import WindowControls from './WindowControls'
 import { useLanguage } from '../contexts/LanguageContext'
 import { useTheme } from '../contexts/ThemeContext'
 import { getRuntimeCapabilities } from '../lib/runtime-mode'
 import { isRemoteHttpConsole, reloadGatewayConfig } from '../lib/web-api'
-import { resolveLanguage } from '../locales'
 
 const SettingsModal = lazy(() => import('./SettingsModal'))
 const ProviderManagementModal = lazy(() => import('./ProviderManagementModal'))
@@ -32,9 +32,8 @@ function WebHeaderActions({
   onChangeAuth?: () => void
   onSignOut?: () => void
 }) {
-  const { langPref, setLangPref, t } = useLanguage()
+  const { t } = useLanguage()
   const { resolvedTheme, setThemePref } = useTheme()
-  const isZh = resolveLanguage(langPref, navigator.language) === 'zh'
   const [reloading, setReloading] = useState(false)
   const [reloadState, setReloadState] = useState<'idle' | 'ok' | 'error'>(
     'idle',
@@ -142,13 +141,7 @@ function WebHeaderActions({
         </span>
       </button>
 
-      <button
-        type="button"
-        onClick={() => setLangPref(isZh ? 'en' : 'zh')}
-        className="px-2.5 py-1 text-[13px] border border-line text-ink-soft rounded-md hover:bg-sunken hover:text-ink transition-colors"
-      >
-        {isZh ? 'English' : '中文'}
-      </button>
+      <LanguageSelect className="pl-2.5 pr-6 py-1 text-[13px]" />
 
       {onSignOut && (
         <button
