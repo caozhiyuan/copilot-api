@@ -141,7 +141,7 @@ function WebHeaderActions({
         </span>
       </button>
 
-      <LanguageSelect className="pl-2.5 pr-6 py-1 text-[13px]" />
+      <LanguageSelect className="pl-2.5 pr-5 py-1 text-[13px]" />
 
       {onSignOut && (
         <button

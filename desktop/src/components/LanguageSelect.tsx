@@ -2,7 +2,7 @@ import { useLanguage } from '../contexts/LanguageContext'
 import type { LangPreference } from '../locales'
 
 const languageSelectBaseClass =
-  'max-w-24 truncate cursor-pointer rounded-md border border-line bg-surface text-ink-soft transition-colors hover:bg-sunken hover:text-ink focus:outline-none focus:ring-2 focus:ring-brand/25'
+  'cursor-pointer rounded-md border border-line bg-surface text-ink-soft transition-colors hover:bg-sunken hover:text-ink focus:outline-none focus:ring-2 focus:ring-brand/25'
 
 export default function LanguageSelect({
   className = '',

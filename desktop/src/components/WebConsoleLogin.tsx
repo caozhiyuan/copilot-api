@@ -67,7 +67,7 @@ export default function WebConsoleLogin({
             t('settings.themeLight')
           : t('settings.themeDark')}
         </button>
-        <LanguageSelect className="pl-2.5 pr-6 py-1 text-xs" />
+        <LanguageSelect className="pl-2.5 pr-5 py-1 text-xs" />
       </div>
 
       <div className="flex flex-1 items-center justify-center px-4 pb-12">
