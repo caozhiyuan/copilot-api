@@ -1,8 +1,4 @@
 import { getUpstreamTransportConfig } from "@copilot-api/runtime/config"
-import {
-  copilotBaseUrl,
-  copilotHeaders,
-} from "@copilot-api/runtime/providers/api-config"
 import { logCopilotRateLimits } from "@copilot-api/runtime/providers/copilot-rate-limit"
 import {
   assertGitHubCopilotEnabled,
@@ -20,6 +16,10 @@ import {
   translateDecisionsToSystemOneRequest,
   translateSystemOneToDecisionsResponse,
 } from "~/routes/decisions/systemone-translation"
+import {
+  createCopilotAgentHostHeaders,
+  resolveCopilotAgentHostUrl,
+} from "~/services/copilot/agent-host"
 import {
   observeCopilotHttpQuota,
   resolveCopilotRequestRuntime,
@@ -49,8 +49,6 @@ export async function createDecisions(
   setRequestUpstreamQuotaTarget(modelId)
 
   const runtime = await resolveCopilotRequestRuntime()
-  if (!runtime.copilotToken) throw new Error("Copilot token not found")
-
   const target = resolveCopilotDecisionRoute(modelId, runtime.models?.data)
   setPluginRequestActualModel(target.modelId, undefined, "decisions")
 
@@ -61,12 +59,12 @@ export async function createDecisions(
     : { ...payload, model: target.modelId }
   const vision = !isSystemOne && hasDecisionInputImages(payload.input)
 
-  const headers = copilotHeaders(runtime, undefined, vision)
-  headers["X-Initiator"] = "user"
+  const headers = await createCopilotAgentHostHeaders(runtime, { vision })
+  const upstreamUrl = resolveCopilotAgentHostUrl(target.upstreamPath, runtime)
 
   const transportConfig = getUpstreamTransportConfig()
   const response = await fetchUpstreamWithLifecycle(
-    `${copilotBaseUrl(runtime)}${target.upstreamPath}`,
+    upstreamUrl,
     {
       method: "POST",
       headers,

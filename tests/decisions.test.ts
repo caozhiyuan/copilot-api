@@ -926,8 +926,26 @@ describe("POST /v1/decisions and POST /decisions routes", () => {
     })
 
     expect(res.status).toBe(200)
-    expect(capturedUrl).toBe("https://api.githubcopilot.com/v1/decisions")
-    expect(capturedHeaders["x-initiator"]).toBe("user")
+    expect(capturedUrl).toBe(
+      "https://api.individual.githubcopilot.com/v1/decisions",
+    )
+    expect(capturedHeaders.authorization).toBe("Bearer gho_test_token")
+    expect(capturedHeaders["copilot-integration-id"]).toBe("vscode-chat")
+    expect(capturedHeaders["copilot-harness-id"]).toBe("copilot-sdk")
+    expect(capturedHeaders["copilot-harness-version"]).toBe(
+      "1.0.122-unstable.r48192117278.g64d038d",
+    )
+    expect(capturedHeaders["editor-version"]).toBe("vscode/1.120.0")
+    expect(capturedHeaders["user-agent"]).toBe(
+      `copilot/1.0.122-unstable.r48192117278.g64d038d (${process.platform} unknown) term/unknown client/vscode-agent-host`,
+    )
+    expect(capturedHeaders["openai-intent"]).toBe("conversation-agent")
+    expect(capturedHeaders["x-initiator"]).toBe("agent")
+    expect(capturedHeaders["x-github-api-version"]).toBe("2026-08-01")
+    expect(capturedHeaders["x-client-machine-id"]).toBe("device-test-id")
+    expect(capturedHeaders["x-interaction-id"]).toMatch(
+      /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/u,
+    )
     expect(capturedHeaders["copilot-vision-request"]).toBe("true")
     expect((capturedBody as { model: string }).model).toBe(
       "gpt-6-luna-decisions",
@@ -998,7 +1016,9 @@ describe("POST /v1/decisions and POST /decisions routes", () => {
     })
 
     expect(res.status).toBe(200)
-    expect(capturedUrl).toBe("https://api.githubcopilot.com/v1/systemone")
+    expect(capturedUrl).toBe(
+      "https://api.individual.githubcopilot.com/v1/systemone",
+    )
     expect(capturedBody).toEqual({
       model: "microsoft-decision-1-1",
       state: "Double billed on invoice #99",
@@ -1102,8 +1122,8 @@ describe("POST /v1/decisions and POST /decisions routes", () => {
     }
     expect(upstreamErrBody.error.message).toBe("Too many questions")
 
-    // Missing Copilot token returns 500
-    state.copilotToken = undefined
+    // Missing GitHub token returns 401
+    state.githubToken = undefined
     const missingTokenRes = await app.request("/v1/decisions", {
       method: "POST",
       headers: { "content-type": "application/json" },
@@ -1113,7 +1133,7 @@ describe("POST /v1/decisions and POST /decisions routes", () => {
         questions: [{ type: "predicate", name: "q", instructions: "ok?" }],
       }),
     })
-    expect(missingTokenRes.status).toBe(500)
+    expect(missingTokenRes.status).toBe(401)
   })
 
   test("applies rate limiting and unpriced Copilot currency rules to decisions endpoint", () => {
