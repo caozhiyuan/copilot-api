@@ -1,12 +1,22 @@
 import { useEffect, useRef, useState } from 'react'
-import { isValidCostAmount } from '@copilot-api/core/currency'
+import {
+  isValidCostAmount,
+  listSupportedCurrencies,
+  sanitizeConfiguredExchangeRates,
+  type ExchangeRatesConfig,
+} from '@copilot-api/core/currency'
 import { copyTextToClipboard, generateRandomId } from '../lib/browser-compat'
 import { primaryButtonClass } from '../lib/button-styles'
 import { formatCostAmount } from '../lib/token-usage-format'
 import { useLanguage } from '../contexts/LanguageContext'
 import { resolveLanguage } from '../locales'
-import type { ApiKeyQuotaUsage, GatewayApiKeyConfig } from '../types/ipc'
+import type {
+  ApiKeyQuotaCurrency,
+  ApiKeyQuotaUsage,
+  GatewayApiKeyConfig,
+} from '../types/ipc'
 import ApiKeyExpiryPicker from './ApiKeyExpiryPicker'
+import ExchangeRatesModal from './ExchangeRatesModal'
 import { CheckboxSwitch } from './ui/FormControls'
 
 function generateSecret(): string {
@@ -52,6 +62,7 @@ export default function ApiKeyManager() {
   const [period, setPeriod] = useState<'none' | 'day' | 'month' | 'lifetime'>(
     'none',
   )
+  const [quotaCurrency, setQuotaCurrency] = useState<ApiKeyQuotaCurrency>('USD')
   const [limit, setLimit] = useState('')
   const [rpm, setRpm] = useState('')
   const [tpm, setTpm] = useState('')
@@ -59,7 +70,27 @@ export default function ApiKeyManager() {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const [usageIsolation, setUsageIsolation] = useState<boolean | null>(null)
+  const [configuredExchangeRates, setConfiguredExchangeRates] = useState<
+    ExchangeRatesConfig | undefined
+  >(undefined)
+  const [exchangeRatesOpen, setExchangeRatesOpen] = useState(false)
+  const mountedRef = useRef(true)
+  const usageRequestSeqRef = useRef(0)
+  const refreshQuotaUsage = async () => {
+    const seq = ++usageRequestSeqRef.current
+    try {
+      const value = await window.electronAPI.getApiKeyQuotaUsage()
+      if (mountedRef.current && seq === usageRequestSeqRef.current) {
+        setUsage(value)
+      }
+    } catch {
+      if (mountedRef.current && seq === usageRequestSeqRef.current) {
+        setUsage(null)
+      }
+    }
+  }
   useEffect(() => {
+    mountedRef.current = true
     let active = true
     void (async () => {
       try {
@@ -70,22 +101,18 @@ export default function ApiKeyManager() {
         if (active) {
           setKeys(value)
           setUsageIsolation(auth.isolateApiKeyUsage === true)
+          setConfiguredExchangeRates(
+            sanitizeConfiguredExchangeRates(auth.exchangeRates),
+          )
         }
       } catch {
         if (active) setError(tRef.current('apiKeys.loadError'))
       }
     })()
-    const refresh = async () => {
-      try {
-        const value = await window.electronAPI.getApiKeyQuotaUsage()
-        if (active) setUsage(value)
-      } catch {
-        if (active) setUsage(null)
-      }
-    }
-    void refresh()
-    const timer = setInterval(() => void refresh(), 5000)
+    void refreshQuotaUsage()
+    const timer = setInterval(() => void refreshQuotaUsage(), 5000)
     return () => {
+      mountedRef.current = false
       active = false
       clearInterval(timer)
     }
@@ -111,6 +138,7 @@ export default function ApiKeyManager() {
     setModels(key.allowedModels?.join('\n') ?? '')
     setRestricted(key.allowedModels !== undefined)
     setPeriod(key.quota?.period ?? 'none')
+    setQuotaCurrency(key.quota?.currency ?? 'USD')
     setLimit(key.quota ? String(key.quota.amount) : '')
     setRpm(key.rateLimit?.rpm !== undefined ? String(key.rateLimit.rpm) : '')
     setTpm(key.rateLimit?.tpm !== undefined ? String(key.rateLimit.tpm) : '')
@@ -181,12 +209,22 @@ export default function ApiKeyManager() {
             ],
           }
         : {}),
-        ...(period === 'none' ? {} : { quota: { period, amount } }),
+        ...(period === 'none' ?
+          {}
+        : {
+            quota: {
+              period,
+              amount,
+              ...(quotaCurrency !== 'USD' || draft.quota?.currency === 'USD' ?
+                { currency: quotaCurrency }
+              : {}),
+            },
+          }),
         ...(Object.keys(rateLimit).length > 0 ? { rateLimit } : {}),
       }
       setKeys(await window.electronAPI.saveManagedApiKey(key))
       setDraft(null)
-      setUsage(await window.electronAPI.getApiKeyQuotaUsage().catch(() => null))
+      await refreshQuotaUsage()
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : t('apiKeys.saveError'))
       try {
@@ -210,6 +248,16 @@ export default function ApiKeyManager() {
       setBusy(false)
     }
   }
+  const supportedCurrencies = listSupportedCurrencies(configuredExchangeRates)
+  const quotaCurrencyOptions =
+    supportedCurrencies.includes(quotaCurrency) ? supportedCurrencies : (
+      [...supportedCurrencies, quotaCurrency]
+    )
+  const inUseCurrencies = new Set(
+    keys
+      .map((key) => key.quota?.currency)
+      .filter((code): code is string => Boolean(code)),
+  )
   const field =
     'block min-w-0 w-full rounded-lg border border-line bg-canvas px-3 py-2 text-[13px] text-ink outline-none focus:border-blue-400 focus:ring-2 focus:ring-blue-400/15 disabled:opacity-50'
   const button =
@@ -229,20 +277,30 @@ export default function ApiKeyManager() {
             {t('apiKeys.immediate')}
           </p>
         </div>
-        <button
-          type="button"
-          className={primaryButton}
-          disabled={busy || draft !== null}
-          onClick={() =>
-            edit({
-              id: 'key_' + generateRandomId(),
-              key: generateSecret(),
-              enabled: true,
-            })
-          }
-        >
-          {t('apiKeys.add')}
-        </button>
+        <div className="flex shrink-0 items-center gap-2">
+          <button
+            type="button"
+            className={button}
+            disabled={busy || configuredExchangeRates === undefined}
+            onClick={() => setExchangeRatesOpen(true)}
+          >
+            {t('apiKeys.exchangeRates')}
+          </button>
+          <button
+            type="button"
+            className={primaryButton}
+            disabled={busy || draft !== null}
+            onClick={() =>
+              edit({
+                id: 'key_' + generateRandomId(),
+                key: generateSecret(),
+                enabled: true,
+              })
+            }
+          >
+            {t('apiKeys.add')}
+          </button>
+        </div>
       </div>
       {error && (
         <p
@@ -276,6 +334,8 @@ export default function ApiKeyManager() {
         )}
         {keys.map((key) => {
           const current = usage?.find((item) => item.id === key.id)
+          const quotaCurrency = key.quota?.currency ?? 'USD'
+          const usageCurrency = current?.currency ?? 'USD'
           const expired =
             key.expiresAt !== undefined
             && Date.parse(key.expiresAt) <= Date.now()
@@ -303,16 +363,19 @@ export default function ApiKeyManager() {
               </div>
               <div className="mt-1 text-ink-faint">
                 {t('apiKeys.usage')}:{' '}
-                {current ? formatCostAmount('USD', current.usedAmount) : '—'} /{' '}
+                {current ?
+                  formatCostAmount(usageCurrency, current.usedAmount)
+                : '—'}{' '}
+                /{' '}
                 {key.quota ?
-                  formatCostAmount('USD', key.quota.amount)
+                  formatCostAmount(quotaCurrency, key.quota.amount)
                 : t('apiKeys.unlimited')}
                 {current?.remainingAmount !== null
                   && current?.remainingAmount !== undefined && (
                     <span>
                       {' '}
                       · {t('apiKeys.remaining')}:{' '}
-                      {formatCostAmount('USD', current.remainingAmount)}
+                      {formatCostAmount(usageCurrency, current.remainingAmount)}
                     </span>
                   )}
               </div>
@@ -489,43 +552,72 @@ export default function ApiKeyManager() {
               <span className="text-ink-faint">{t('apiKeys.modelsHint')}</span>
             </label>
           )}
-          <label className="block text-xs text-ink-soft">
-            {t('apiKeys.quota')}
-            <select
-              aria-label={t('apiKeys.quota')}
-              className={`mt-1.5 ${field}`}
-              value={period}
-              onChange={(event) =>
-                setPeriod(event.target.value as typeof period)
-              }
-            >
-              {(['none', 'day', 'month', 'lifetime'] as const).map((value) => (
-                <option key={value} value={value}>
-                  {t(
-                    value === 'none' ? 'apiKeys.unlimited'
-                    : value === 'day' ? 'apiKeys.day'
-                    : value === 'month' ? 'apiKeys.month'
-                    : 'apiKeys.lifetime',
-                  )}
-                </option>
-              ))}
-            </select>
-          </label>
-          {period !== 'none' && (
+          <div className="grid gap-4 sm:col-span-2 sm:grid-cols-3">
             <label className="block text-xs text-ink-soft">
-              {t('apiKeys.limit')}
-              <input
-                aria-label={t('apiKeys.limit')}
-                type="number"
-                min="0"
-                step="any"
-                required
+              {t('apiKeys.quota')}
+              <select
+                aria-label={t('apiKeys.quota')}
                 className={`mt-1.5 ${field}`}
-                value={limit}
-                onChange={(event) => setLimit(event.target.value)}
-              />
+                value={period}
+                onChange={(event) =>
+                  setPeriod(event.target.value as typeof period)
+                }
+              >
+                {(['none', 'day', 'month', 'lifetime'] as const).map(
+                  (value) => (
+                    <option key={value} value={value}>
+                      {t(
+                        value === 'none' ? 'apiKeys.unlimited'
+                        : value === 'day' ? 'apiKeys.day'
+                        : value === 'month' ? 'apiKeys.month'
+                        : 'apiKeys.lifetime',
+                      )}
+                    </option>
+                  ),
+                )}
+              </select>
             </label>
-          )}
+            {period !== 'none' && (
+              <>
+                <label className="block text-xs text-ink-soft">
+                  {t('apiKeys.quotaCurrency')}
+                  <select
+                    aria-label={t('apiKeys.quotaCurrency')}
+                    className={`mt-1.5 ${field}`}
+                    value={quotaCurrency}
+                    onChange={(event) => setQuotaCurrency(event.target.value)}
+                  >
+                    {quotaCurrencyOptions.map((code) => (
+                      <option key={code} value={code}>
+                        {code === 'USD' ?
+                          'USD ($)'
+                        : code === 'CNY' ?
+                          'CNY (¥)'
+                        : code === 'EUR' ?
+                          'EUR (€)'
+                        : code === 'JPY' ?
+                          'JPY (JP¥)'
+                        : code}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <label className="block text-xs text-ink-soft">
+                  {t('apiKeys.limit')}
+                  <input
+                    aria-label={t('apiKeys.limit')}
+                    type="number"
+                    min="0"
+                    step="any"
+                    required
+                    className={`mt-1.5 ${field}`}
+                    value={limit}
+                    onChange={(event) => setLimit(event.target.value)}
+                  />
+                </label>
+              </>
+            )}
+          </div>
           <div className="grid gap-4 sm:col-span-2 sm:grid-cols-3">
             <label className="block text-xs text-ink-soft">
               {t('apiKeys.rpm')}
@@ -578,6 +670,19 @@ export default function ApiKeyManager() {
             </button>
           </div>
         </form>
+      )}
+      {exchangeRatesOpen && (
+        <ExchangeRatesModal
+          exchangeRates={configuredExchangeRates ?? {}}
+          inUseCurrencies={inUseCurrencies}
+          onSync={(persisted) => setConfiguredExchangeRates(persisted)}
+          onSaved={async (nextRates) => {
+            setConfiguredExchangeRates(nextRates)
+            setExchangeRatesOpen(false)
+            await refreshQuotaUsage()
+          }}
+          onClose={() => setExchangeRatesOpen(false)}
+        />
       )}
     </section>
   )

@@ -37,6 +37,7 @@ export interface ProviderPricingInfo {
 
 export interface ProviderPricingSnapshot {
   catalogLoaded: boolean
+  exchangeRates?: Record<string, number>
   providers: Record<string, ProviderPricingInfo>
 }
 

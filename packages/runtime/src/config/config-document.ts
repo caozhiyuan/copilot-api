@@ -2,6 +2,7 @@ import { createHash } from "node:crypto"
 import fs from "node:fs"
 import { z } from "zod"
 
+import { DEFAULT_EXCHANGE_RATES } from "@copilot-api/core/currency"
 import { PATHS } from "../storage/paths"
 import { validateConfigContent } from "@copilot-api/core/config-editor"
 import {
@@ -55,6 +56,7 @@ export function readAppConfigDocument(): AppConfigDocument {
     defaultContent: JSON.stringify({
       ...defaultConfig,
       claudeTokenMultiplier: 1.15,
+      exchangeRates: { ...DEFAULT_EXCHANGE_RATES },
     }),
   }
 }

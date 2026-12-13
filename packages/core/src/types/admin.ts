@@ -115,6 +115,7 @@ export interface ServerKeysConfig {
   apiKeys: Array<string>
   adminApiKey: string
   isolateApiKeyUsage?: boolean
+  exchangeRates?: Record<string, number>
 }
 
 export interface ServerKeysConfigUpdate {
@@ -122,6 +123,8 @@ export interface ServerKeysConfigUpdate {
   isolateApiKeyUsage?: boolean
   // undefined = leave the field untouched, '' or null = remove the admin key
   adminApiKey?: string | null
+  // undefined = leave untouched, null or {} = clear overrides and fall back to defaults
+  exchangeRates?: Record<string, number> | null
 }
 
 export interface ServerLogRecord {

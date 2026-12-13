@@ -53,6 +53,12 @@ export const configFields = [
     step: '0.01',
   },
   {
+    id: 'exchangeRates',
+    path: 'exchangeRates',
+    section: 'general',
+    type: 'json',
+  },
+  {
     id: 'tokenUsageRetentionDays',
     path: 'tokenUsageRetentionDays',
     section: 'general',

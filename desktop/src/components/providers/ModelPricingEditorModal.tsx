@@ -1,10 +1,16 @@
 import { useEffect, useId, useState } from 'react'
+import {
+  normalizeExchangeRates,
+  resolveUsdRate,
+  type ExchangeRatesConfig,
+} from '@copilot-api/core/currency'
 import type { TokenUsagePricingConfig } from '@copilot-api/core/types/pricing'
 import { useLanguage } from '../../contexts/LanguageContext'
 import { primaryButtonClass } from '../../lib/button-styles'
 import {
   createEmptyPeakWindowRow,
   createEmptyTierRow,
+  formatPriceNumber,
   formatUnitPrice,
   formStateToPricingConfig,
   getPrimaryDisplayRates,
@@ -20,6 +26,7 @@ import { formFieldClass, secondaryButtonClass } from '../ui/FormControls'
 
 interface Props {
   currency: string | null
+  exchangeRates?: ExchangeRatesConfig
   entry?: ProviderModelPricingEntry
   suggestedModels: string[]
   onApply: (modelId: string, pricing: TokenUsagePricingConfig) => void
@@ -44,6 +51,7 @@ const RATE_FIELD_KEYS = [
 
 export default function ModelPricingEditorModal({
   currency,
+  exchangeRates,
   entry,
   suggestedModels,
   onApply,
@@ -54,7 +62,19 @@ export default function ModelPricingEditorModal({
   const rawModelListId = useId()
   const modelListId = `pricing-models-${rawModelListId.replace(/[^a-zA-Z0-9_-]/gu, '')}`
   const isEditing = entry !== undefined
-  const defaultPrefill = resolvePrefillDefaultPricing(entry, currency)
+  const effectiveRates = normalizeExchangeRates(exchangeRates)
+  const defaultPrefill = resolvePrefillDefaultPricing(
+    entry,
+    currency,
+    effectiveRates,
+  )
+  const conversionRateText = (() => {
+    if (!defaultPrefill?.converted) return ''
+    const fromRate = resolveUsdRate(defaultPrefill.fromCurrency, effectiveRates)
+    const toRate = resolveUsdRate(defaultPrefill.toCurrency, effectiveRates)
+    if (fromRate === undefined || toRate === undefined) return ''
+    return formatPriceNumber(fromRate / toRate)
+  })()
   const initialPricing = entry?.configuredPricing ?? defaultPrefill?.pricing
   const [form, setForm] = useState<PricingFormState>(() =>
     pricingConfigToFormState(entry?.modelId ?? '', initialPricing),
@@ -301,6 +321,8 @@ export default function ModelPricingEditorModal({
                   <p className="text-[11px] text-ink-faint">
                     {t('providerPricing.defaultConvertedHint', {
                       currency: defaultPrefill.toCurrency,
+                      from: defaultPrefill.fromCurrency,
+                      rate: conversionRateText,
                     })}
                   </p>
                 )}

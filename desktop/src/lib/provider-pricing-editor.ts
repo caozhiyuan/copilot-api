@@ -1,3 +1,4 @@
+import type { ExchangeRatesConfig } from '@copilot-api/core/currency'
 import {
   arePricingConfigsEqual,
   convertPricingCurrency,
@@ -90,6 +91,7 @@ export function resolvePrefillDefaultPricing(
     | Pick<ProviderModelPricingEntry, 'defaultCurrency' | 'defaultPricing'>
     | undefined,
   targetCurrency: string | null | undefined,
+  exchangeRates?: ExchangeRatesConfig,
 ): PrefillDefaultPricingResult | null {
   if (!entry?.defaultPricing) return null
   const fromCurrency = normalizePricingCurrency(entry.defaultCurrency) ?? 'USD'
@@ -107,6 +109,7 @@ export function resolvePrefillDefaultPricing(
     entry.defaultPricing,
     fromCurrency,
     toCurrency,
+    exchangeRates,
   )
   if (!converted) {
     return {
@@ -129,6 +132,8 @@ export function getCurrencySymbol(currency: string | null | undefined): string {
   const normalized = normalizePricingCurrency(currency)
   if (normalized === 'USD') return '$'
   if (normalized === 'CNY') return '¥'
+  if (normalized === 'EUR') return '€'
+  if (normalized === 'JPY') return 'JP¥'
   return normalized ? `${normalized} ` : ''
 }
 

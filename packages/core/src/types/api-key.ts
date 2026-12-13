@@ -1,5 +1,7 @@
 export type ApiKeyQuotaPeriod = "day" | "month" | "lifetime"
 
+export type ApiKeyQuotaCurrency = string
+
 export interface ApiKeyRateLimitConfig {
   rpm?: number
   tpm?: number
@@ -33,6 +35,7 @@ export interface GatewayApiKeyConfig {
   quota?: {
     period: ApiKeyQuotaPeriod
     amount: number
+    currency?: ApiKeyQuotaCurrency
   }
   rateLimit?: ApiKeyRateLimitConfig
 }
@@ -46,6 +49,7 @@ export interface ApiKeyQuotaBucket {
 
 export interface ApiKeyQuotaUsage {
   id: string
+  currency?: ApiKeyQuotaCurrency
   usedAmount: number
   remainingAmount: number | null
   resetsAt: number | null

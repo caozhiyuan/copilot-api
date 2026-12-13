@@ -1,6 +1,6 @@
 import { z } from "zod"
 
-import { resolveUsdRate } from "./currency"
+import { resolveUsdRate, type ExchangeRatesConfig } from "./currency"
 import type {
   BuiltinImagePricingSummary,
   TokenUsagePeakWindow,
@@ -205,13 +205,14 @@ export function convertPricingCurrency(
   pricing: TokenUsagePricingConfig,
   fromCurrency: string | null | undefined,
   toCurrency: string | null | undefined,
+  exchangeRates?: ExchangeRatesConfig,
 ): TokenUsagePricingConfig | null {
   const from = normalizePricingCurrency(fromCurrency)
   const to = normalizePricingCurrency(toCurrency)
   if (!from || !to) return null
   if (from === to) return stripEmptyPricingFields(pricing)
-  const fromRate = resolveUsdRate(from)
-  const toRate = resolveUsdRate(to)
+  const fromRate = resolveUsdRate(from, exchangeRates)
+  const toRate = resolveUsdRate(to, exchangeRates)
   if (fromRate === undefined || toRate === undefined) return null
   return scalePricingConfig(pricing, fromRate / toRate)
 }

@@ -37,6 +37,7 @@ import type {
   XaiLoginInput,
 } from '@copilot-api/core/types/admin'
 import type {
+  ApiKeyQuotaCurrency,
   ApiKeyQuotaUsage,
   GatewayApiKeyConfig,
 } from '@copilot-api/core/types/api-key'
@@ -91,6 +92,7 @@ import type {
 export type {
   AdminDiagnosticsResponse,
   AdminStatusResponse,
+  ApiKeyQuotaCurrency,
   ApiKeyQuotaUsage,
   AppConfigDocument,
   AppConfigSaveResult,

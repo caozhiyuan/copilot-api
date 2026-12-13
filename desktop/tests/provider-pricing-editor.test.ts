@@ -30,7 +30,9 @@ describe('provider pricing editor helpers', () => {
   test('formats currencies, prices, primary tier rates, and UTC times', () => {
     expect(getCurrencySymbol('USD')).toBe('$')
     expect(getCurrencySymbol('CNY')).toBe('¥')
-    expect(getCurrencySymbol('EUR')).toBe('EUR ')
+    expect(getCurrencySymbol('EUR')).toBe('€')
+    expect(getCurrencySymbol('JPY')).toBe('JP¥')
+    expect(getCurrencySymbol('CHF')).toBe('CHF ')
     expect(getCurrencySymbol(null)).toBe('')
 
     expect(formatPriceNumber(0.30000000000004)).toBe('0.3')
@@ -300,10 +302,33 @@ describe('provider pricing editor helpers', () => {
       toCurrency: 'CNY',
     })
     expect(resolvePrefillDefaultPricing(usdEntry, 'EUR')).toEqual({
+      pricing: { input: 1.84, output: 5.52, cachedInput: 0.46 },
+      converted: true,
+      unconvertible: false,
+      fromCurrency: 'USD',
+      toCurrency: 'EUR',
+    })
+    expect(resolvePrefillDefaultPricing(usdEntry, 'JPY')).toEqual({
+      pricing: { input: 300, output: 900, cachedInput: 75 },
+      converted: true,
+      unconvertible: false,
+      fromCurrency: 'USD',
+      toCurrency: 'JPY',
+    })
+    expect(resolvePrefillDefaultPricing(usdEntry, 'GBP', { GBP: 0.8 })).toEqual(
+      {
+        pricing: { input: 1.6, output: 4.8, cachedInput: 0.4 },
+        converted: true,
+        unconvertible: false,
+        fromCurrency: 'USD',
+        toCurrency: 'GBP',
+      },
+    )
+    expect(resolvePrefillDefaultPricing(usdEntry, 'CHF')).toEqual({
       converted: false,
       unconvertible: true,
       fromCurrency: 'USD',
-      toCurrency: 'EUR',
+      toCurrency: 'CHF',
     })
     expect(resolvePrefillDefaultPricing(undefined, 'USD')).toBeNull()
 

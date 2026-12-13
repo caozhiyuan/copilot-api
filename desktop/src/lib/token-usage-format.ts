@@ -28,6 +28,8 @@ export function formatCostAmount(currency: string, amount: number): string {
   const symbol =
     normalizedCurrency === 'USD' ? '$'
     : normalizedCurrency === 'CNY' ? '¥'
+    : normalizedCurrency === 'EUR' ? '€'
+    : normalizedCurrency === 'JPY' ? 'JP¥'
     : ''
   return symbol ?
       `${symbol}${amount.toFixed(6)}`

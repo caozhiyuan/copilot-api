@@ -2,7 +2,10 @@ import type { Cost, CostTier, Limit, ModelCost } from "@opencode-ai/models"
 import type { Context } from "hono"
 
 import { builtinProviderModelRegistry } from "@copilot-api/runtime/catalog/builtin-provider-models"
-import { getRawProviderConfig } from "@copilot-api/runtime/config"
+import {
+  getExchangeRates,
+  getRawProviderConfig,
+} from "@copilot-api/runtime/config"
 import { getOpencodeModelContextWindow } from "@copilot-api/runtime/config/config-store"
 import { GITHUB_COPILOT_PROVIDER } from "@copilot-api/runtime/providers/github-copilot-provider"
 import { stripInternalRequestHeaders } from "~/lib/http/internal-headers"
@@ -176,14 +179,17 @@ function toOpencodeModel(
   )
   if (supportPdf && !input.includes("pdf")) input.push("pdf")
   const efforts = normalizeEffortValues(metadata.reasoningEfforts)
-  // OpenCode's cost schema is USD-only; CNY prices are converted at the fixed
-  // shared currency rate, while unsupported currencies fall through to the USD
-  // models.dev catalog.
+  // OpenCode's cost schema is USD-only; non-USD prices are converted using the
+  // configured exchangeRates (default includes CNY: 6.7), while currencies
+  // without a configured rate fall through to the USD models.dev catalog.
+  const exchangeRates = getExchangeRates()
   const configuredRate = resolveUsdRate(
     resolveProviderCurrency(provider, config?.pricingCurrency),
+    exchangeRates,
   )
   const builtinRate = resolveUsdRate(
     resolveProviderCurrency(provider, undefined),
+    exchangeRates,
   )
   const cost =
     modelConfig?.pricing && configuredRate !== undefined ?

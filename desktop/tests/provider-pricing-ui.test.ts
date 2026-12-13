@@ -642,14 +642,16 @@ describe('provider pricing management UI', () => {
       '[role="dialog"] input[aria-label="Input"]',
     )!
     expect(inputField.value).toBe('13.4')
-    expect(container.textContent).toContain('Converted to CNY using fixed rate')
+    expect(container.textContent).toContain(
+      'Converted to CNY using 6.7 CNY/USD.',
+    )
     await act(async () => {
       dialogButton('Cancel').click()
     })
 
-    // Unconvertible custom currency (EUR) leaves fields empty and disables Fill default.
-    const eurFixture = structuredClone(pricingFixture)
-    eurFixture.providers.dashscope.configuredCurrency = 'EUR'
+    // Unconvertible custom currency (CHF) leaves fields empty and disables Fill default.
+    const chfFixture = structuredClone(pricingFixture)
+    chfFixture.providers.dashscope.configuredCurrency = 'CHF'
     await act(async () => {
       root.unmount()
     })
@@ -669,7 +671,7 @@ describe('provider pricing management UI', () => {
           Promise.resolve({ dashscope: ['qwen3.8-max'] }),
         ),
         getProviderPricing: mock(() =>
-          Promise.resolve(structuredClone(eurFixture)),
+          Promise.resolve(structuredClone(chfFixture)),
         ),
         getModelsDevPricingTemplates: getTemplates,
         fetchModels: mock(() => Promise.resolve({ data: [] })),
@@ -680,18 +682,18 @@ describe('provider pricing management UI', () => {
     await act(async () => {
       getTabButton('Pricing')!.click()
     })
-    const eurEditBtn = container.querySelector<HTMLButtonElement>(
+    const chfEditBtn = container.querySelector<HTMLButtonElement>(
       'button[aria-label="qwen3.8-max: Edit"]',
     )!
     await act(async () => {
-      eurEditBtn.click()
+      chfEditBtn.click()
     })
-    const eurInput = container.querySelector<HTMLInputElement>(
+    const chfInput = container.querySelector<HTMLInputElement>(
       '[role="dialog"] input[aria-label="Input"]',
     )!
-    expect(eurInput.value).toBe('')
+    expect(chfInput.value).toBe('')
     expect(container.textContent).toContain(
-      'No automatic conversion from USD to EUR; enter rates in EUR manually.',
+      'No automatic conversion from USD to CHF; enter rates in CHF manually.',
     )
     expect(container.textContent).not.toContain('{{')
     expect(dialogButton('Fill default').disabled).toBe(true)
@@ -740,7 +742,9 @@ describe('provider pricing management UI', () => {
     await act(async () => {
       dialogButton('Fill default').click()
     })
-    expect(container.textContent).toContain('Converted to CNY using fixed rate')
+    expect(container.textContent).toContain(
+      'Converted to CNY using 6.7 CNY/USD.',
+    )
   })
 
   test('blocks editing when pricing fails to load and recovers on Retry, and ignores stale template responses', async () => {
@@ -850,5 +854,66 @@ describe('provider pricing management UI', () => {
     })
     expect(container.textContent).toContain('fast-model')
     expect(container.textContent).not.toContain('stale-slow-model')
+  })
+
+  test('uses configured exchangeRates in pricing hints, default prefill conversion, and import presets', async () => {
+    Object.defineProperty(win, 'electronAPI', {
+      configurable: true,
+      value: createMockElectronApi({
+        getProviderPricing: mock(() =>
+          Promise.resolve({
+            ...structuredClone(pricingFixture),
+            exchangeRates: { CNY: 7.2, EUR: 0.92, JPY: 150, GBP: 0.8 },
+          }),
+        ),
+      }),
+    })
+
+    await renderPanel()
+    await selectProvider('dashscope')
+    await act(async () => {
+      getTabButton('Pricing')!.click()
+    })
+
+    expect(container.textContent).toContain('7.2 CNY/USD')
+    expect(container.textContent).toContain('EUR')
+    expect(container.textContent).toContain('JPY')
+    expect(container.textContent).toContain('GBP')
+
+    const editBtn = [
+      ...container.querySelectorAll<HTMLButtonElement>('button'),
+    ].find((btn) => btn.textContent === 'Edit')!
+    await act(async () => {
+      editBtn.click()
+    })
+    expect(container.textContent).toContain('7.2 CNY/USD')
+    expect(
+      container.querySelector<HTMLInputElement>(
+        '[role="dialog"] input[aria-label="Input"]',
+      )?.value,
+    ).toBe('14.4')
+
+    const cancelBtn = [
+      ...container.querySelectorAll<HTMLButtonElement>(
+        '[role="dialog"] button',
+      ),
+    ].find((btn) => btn.textContent === 'Cancel')!
+    await act(async () => {
+      cancelBtn.click()
+    })
+
+    const importBtn = [
+      ...container.querySelectorAll<HTMLButtonElement>('button'),
+    ].find((btn) => btn.textContent === 'Import from models.dev')!
+    await act(async () => {
+      importBtn.click()
+    })
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 10))
+    })
+    expect(container.textContent).toContain('7.2x (USD→CNY)')
+    expect(container.textContent).toContain('0.92x (USD→EUR)')
+    expect(container.textContent).toContain('150x (USD→JPY)')
+    expect(container.textContent).toContain('0.8x (USD→GBP)')
   })
 })

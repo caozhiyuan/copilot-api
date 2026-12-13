@@ -1,8 +1,17 @@
 import consola from "consola"
 
+import { getExchangeRates } from "@copilot-api/runtime/config"
 import type { GatewayApiKeyConfig } from "@copilot-api/runtime/config/api-key-config"
 import type { SqliteDatabase } from "~/lib/storage/sqlite"
-import { COST_NANOS_PER_UNIT, toCostNanos } from "@copilot-api/core/currency"
+import {
+  COST_NANOS_PER_UNIT,
+  fromUsdCostNanos,
+  getExchangeRatePerUsd,
+  normalizeCurrencyCode,
+  toCostNanos,
+  toUsdCostNanos,
+  type ExchangeRatesConfig,
+} from "@copilot-api/core/currency"
 import { getUsageDb } from "~/lib/token-usage/db"
 import {
   getUsageWorker,
@@ -14,6 +23,7 @@ import {
 } from "~/lib/token-usage/runtime"
 import type {
   ApiKeyQuotaBucket,
+  ApiKeyQuotaCurrency,
   ApiKeyQuotaUsage,
 } from "@copilot-api/core/types/api-key"
 
@@ -145,6 +155,25 @@ export async function flushApiKeyQuotas(): Promise<void> {
   await getUsageWorker().execute("flushApiKeyQuotas")
 }
 
+function resolveQuotaLimitUsdNanos(
+  quota: GatewayApiKeyConfig["quota"],
+  exchangeRates: ExchangeRatesConfig,
+): number | null {
+  if (!quota) return null
+  const currency = normalizeCurrencyCode(quota.currency) ?? "USD"
+  const amountNanos = toCostNanos(quota.amount)
+  if (currency === "USD") return amountNanos
+  if (getExchangeRatePerUsd(currency, exchangeRates) === undefined) {
+    throw new Error(
+      `Exchange rate for currency '${currency}' is not configured`,
+    )
+  }
+  return (
+    toUsdCostNanos(currency, amountNanos, exchangeRates)
+    ?? Number.MAX_SAFE_INTEGER
+  )
+}
+
 function readQuotaBalance(
   state: QuotaState,
   key: GatewayApiKeyConfig,
@@ -154,13 +183,21 @@ function readQuotaBalance(
     throw new Error("API key usage could not be persisted")
   const quota = key.quota
   const period = quota?.period ?? "lifetime"
+  const currency: ApiKeyQuotaCurrency =
+    normalizeCurrencyCode(quota?.currency) ?? "USD"
+  const exchangeRates = getExchangeRates()
   const window = apiKeyQuotaWindow(period, now)
   const usedCostNanos = state.ledger.used(key.id, period, window)
+  const limitUsdNanos = resolveQuotaLimitUsdNanos(quota, exchangeRates)
   return {
     ...window,
+    currency,
+    exchangeRates,
     usedCostNanos,
     remainingCostNanos:
-      quota ? Math.max(0, toCostNanos(quota.amount) - usedCostNanos) : null,
+      limitUsdNanos === null ? null : (
+        Math.max(0, limitUsdNanos - usedCostNanos)
+      ),
   }
 }
 
@@ -183,9 +220,26 @@ async function readSettledQuotaBalance(
 export async function getApiKeyQuotaUsage(
   key: GatewayApiKeyConfig,
 ): Promise<Omit<ApiKeyQuotaUsage, "id">> {
-  const { usedCostNanos, remainingCostNanos, endMs } =
+  const { currency, exchangeRates, usedCostNanos, remainingCostNanos, endMs } =
     await readSettledQuotaBalance(key)
+  if (currency !== "USD") {
+    const usedNanos =
+      fromUsdCostNanos(currency, usedCostNanos, exchangeRates)
+      ?? Number.MAX_SAFE_INTEGER
+    const remainingAmount =
+      remainingCostNanos === null || !key.quota ? null
+      : remainingCostNanos === 0 ? 0
+      : Math.max(0, toCostNanos(key.quota.amount) - usedNanos)
+        / COST_NANOS_PER_UNIT
+    return {
+      currency,
+      usedAmount: usedNanos / COST_NANOS_PER_UNIT,
+      remainingAmount,
+      resetsAt: endMs,
+    }
+  }
   return {
+    currency,
     usedAmount: usedCostNanos / COST_NANOS_PER_UNIT,
     remainingAmount:
       remainingCostNanos === null ? null : (

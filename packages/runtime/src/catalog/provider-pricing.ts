@@ -17,7 +17,10 @@ import type {
   ProviderPricingSnapshot,
 } from "@copilot-api/core/types/provider-management"
 
-import { readEditableConfigFromDisk } from "../config/config-store"
+import {
+  getExchangeRates,
+  readEditableConfigFromDisk,
+} from "../config/config-store"
 import { GITHUB_COPILOT_PROVIDER } from "../providers/github-copilot-provider"
 import {
   builtinProviderModelRegistry,
@@ -281,6 +284,7 @@ export function buildProviderPricingSnapshot(
 
   return {
     catalogLoaded: hasModelsDevCatalog(),
+    exchangeRates: getExchangeRates(config),
     providers: Object.fromEntries(
       entries.map(([name, provider]) => [
         name,

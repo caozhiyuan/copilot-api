@@ -57,6 +57,7 @@ beforeEach(async () => {
     defaultContent: JSON.stringify({
       ...defaultConfig,
       claudeTokenMultiplier: 1.15,
+      exchangeRates: { CNY: 6.7, EUR: 0.92, JPY: 150 },
     }),
   }
   read = mock(() => Promise.resolve(structuredClone(documentFixture)))
@@ -1520,5 +1521,25 @@ describe('Desktop config editor', () => {
     await click('Request settings')
     expect(field('useMessagesApi').disabled).toBe(false)
     expect(field('useMessagesApi').checked).toBe(false)
+  })
+
+  test('edits and validates exchangeRates in Request settings with built-in defaults', async () => {
+    await render()
+    await click('Request settings')
+    expect(field('exchangeRates').value).toContain('"CNY": 6.7')
+    expect(field('exchangeRates').value).toContain('"EUR": 0.92')
+    expect(field('exchangeRates').value).toContain('"JPY": 150')
+
+    await change(field('exchangeRates'), '{"CNY": 0.001}')
+    expect(button('Save configuration').disabled).toBe(true)
+
+    await change(field('exchangeRates'), '{"CNY": 7.2, "GBP": 0.79}')
+    expect(button('Save configuration').disabled).toBe(false)
+    await click('Save configuration')
+    expect(save).toHaveBeenCalledTimes(1)
+    expect(JSON.parse(save.mock.calls[0][0].content)).toHaveProperty(
+      'exchangeRates',
+      { CNY: 7.2, GBP: 0.79 },
+    )
   })
 })

@@ -1,4 +1,9 @@
 import { useId, useMemo, useState } from 'react'
+import {
+  listSupportedCurrencies,
+  normalizeExchangeRates,
+  type ExchangeRatesConfig,
+} from '@copilot-api/core/currency'
 import { CODEX_BUILTIN_IMAGE_PRICING } from '@copilot-api/core/pricing'
 import type { TokenUsagePricingConfig } from '@copilot-api/core/types/pricing'
 import { useLanguage } from '../../contexts/LanguageContext'
@@ -29,6 +34,7 @@ interface Props {
   providerName: string
   pricingInfo?: ProviderPricingInfo
   catalogLoaded: boolean
+  exchangeRates?: ExchangeRatesConfig
   loading: boolean
   loadError: boolean
   draft?: ProviderPricingDraft
@@ -64,6 +70,7 @@ export default function ProviderPricingTab({
   providerName,
   pricingInfo,
   catalogLoaded,
+  exchangeRates,
   loading,
   loadError,
   draft,
@@ -105,12 +112,19 @@ export default function ProviderPricingTab({
     })
   }, [view.models, search, filter])
 
+  const effectiveRates = useMemo(
+    () => normalizeExchangeRates(exchangeRates),
+    [exchangeRates],
+  )
+  const supportedCurrencies = useMemo(
+    () => listSupportedCurrencies(effectiveRates),
+    [effectiveRates],
+  )
   const currencySelectValue = view.configuredCurrency ?? '__default__'
   const extraCurrency =
     (
       view.configuredCurrency
-      && view.configuredCurrency !== 'USD'
-      && view.configuredCurrency !== 'CNY'
+      && !supportedCurrencies.includes(view.configuredCurrency)
     ) ?
       view.configuredCurrency
     : null
@@ -140,6 +154,8 @@ export default function ProviderPricingTab({
       t('providerPricing.sourceBuiltinCodex')
     : t('providerPricing.sourceNone')
 
+  const supportedCurrenciesText = supportedCurrencies.join(', ')
+  const effectiveCnyPerUsdText = formatPriceNumber(effectiveRates.CNY)
   const isCodex = providerName.trim().toLowerCase() === 'codex'
 
   if (loading && !pricingInfo) {
@@ -206,8 +222,19 @@ export default function ProviderPricingTab({
                   })
                 : t('providerPricing.currencyUnsetOption')}
               </option>
-              <option value="USD">USD ($)</option>
-              <option value="CNY">CNY (¥)</option>
+              {supportedCurrencies.map((code) => (
+                <option key={code} value={code}>
+                  {code === 'USD' ?
+                    'USD ($)'
+                  : code === 'CNY' ?
+                    'CNY (¥)'
+                  : code === 'EUR' ?
+                    'EUR (€)'
+                  : code === 'JPY' ?
+                    'JPY (JP¥)'
+                  : code}
+                </option>
+              ))}
               {extraCurrency && (
                 <option value={extraCurrency}>{extraCurrency}</option>
               )}
@@ -215,7 +242,10 @@ export default function ProviderPricingTab({
           </div>
         </div>
         <p id={currencyHelpId} className="text-[11px] leading-4 text-ink-faint">
-          {t('providerPricing.currencyHelp')}
+          {t('providerPricing.currencyHelp', {
+            currencies: supportedCurrenciesText,
+            rate: effectiveCnyPerUsdText,
+          })}
         </p>
         {isCodex && (
           <p className="rounded-lg border border-indigo-200/70 bg-indigo-50/70 px-3 py-2 text-[11px] leading-4 text-indigo-800 dark:border-indigo-500/25 dark:bg-indigo-500/10 dark:text-indigo-300">
@@ -424,6 +454,7 @@ export default function ProviderPricingTab({
       {editingEntry !== null && (
         <ModelPricingEditorModal
           currency={view.effectiveCustomCurrency}
+          exchangeRates={effectiveRates}
           entry={editingEntry === 'new' ? undefined : editingEntry}
           suggestedModels={view.models.map((entry) => entry.modelId)}
           onApply={(modelId, pricing) => {
@@ -438,6 +469,7 @@ export default function ProviderPricingTab({
         <ModelsDevPricingImportModal
           existingModelIds={view.models.map((entry) => entry.modelId)}
           targetCurrency={view.effectiveCustomCurrency}
+          exchangeRates={effectiveRates}
           onImport={(models, options) => {
             onTemplateImport(models, options)
             setImportOpen(false)

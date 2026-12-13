@@ -1,8 +1,14 @@
 import { useEffect, useId, useMemo, useRef, useState } from 'react'
+import {
+  listSupportedCurrencies,
+  normalizeExchangeRates,
+  type ExchangeRatesConfig,
+} from '@copilot-api/core/currency'
 import { scalePricingConfig } from '@copilot-api/core/pricing'
 import { useLanguage } from '../../contexts/LanguageContext'
 import { primaryButtonClass } from '../../lib/button-styles'
 import {
+  formatPriceNumber,
   formatUnitPrice,
   getPrimaryDisplayRates,
 } from '../../lib/provider-pricing-editor'
@@ -19,6 +25,7 @@ import {
 interface Props {
   existingModelIds: string[]
   targetCurrency: string | null
+  exchangeRates?: ExchangeRatesConfig
   onImport: (
     models: ModelsDevPricingTemplateModel[],
     options: { multiplier: number; mode: 'fill-missing' | 'overwrite' },
@@ -26,19 +33,37 @@ interface Props {
   onClose: () => void
 }
 
-const MULTIPLIER_PRESETS = [
-  { label: '1x', value: '1' },
-  { label: '0.5x', value: '0.5' },
-  { label: '6.7x (USD→CNY)', value: '6.7' },
-] as const
-
 export default function ModelsDevPricingImportModal({
   existingModelIds,
   targetCurrency,
+  exchangeRates,
   onImport,
   onClose,
 }: Props) {
   const { t } = useLanguage()
+  const effectiveRates = normalizeExchangeRates(exchangeRates)
+  const nonUsdCurrencies = listSupportedCurrencies(effectiveRates).filter(
+    (code) => code !== 'USD',
+  )
+  const orderedCurrencies =
+    targetCurrency && nonUsdCurrencies.includes(targetCurrency) ?
+      [
+        targetCurrency,
+        ...nonUsdCurrencies.filter((code) => code !== targetCurrency),
+      ]
+    : nonUsdCurrencies
+  const effectiveCnyPerUsdText = formatPriceNumber(effectiveRates.CNY)
+  const multiplierPresets = [
+    { label: '1x', value: '1' },
+    { label: '0.5x', value: '0.5' },
+    ...orderedCurrencies.map((code) => {
+      const rateText = formatPriceNumber(effectiveRates[code])
+      return {
+        label: `${rateText}x (USD→${code})`,
+        value: rateText,
+      }
+    }),
+  ]
   const titleId = useId()
   const mountedRef = useRef(true)
   const selectRequestSeqRef = useRef(0)
@@ -272,9 +297,9 @@ export default function ModelsDevPricingImportModal({
                 />
               </label>
               <div className="flex flex-wrap gap-1.5">
-                {MULTIPLIER_PRESETS.map((preset) => (
+                {multiplierPresets.map((preset) => (
                   <button
-                    key={preset.value}
+                    key={preset.label}
                     type="button"
                     onClick={() => {
                       setMultiplierInput(preset.value)
@@ -290,7 +315,9 @@ export default function ModelsDevPricingImportModal({
           </div>
 
           <p className="text-[11px] leading-4 text-ink-faint">
-            {t('providerPricing.importMultiplierHelp')}
+            {t('providerPricing.importMultiplierHelp', {
+              rate: effectiveCnyPerUsdText,
+            })}
           </p>
 
           <div className="flex flex-wrap items-center gap-3 text-[12px] text-ink-soft">

@@ -26,12 +26,13 @@ const zh: Locale = {
     restrictModels: '限制模型',
     modelsHint:
       '每行一个模型或规则，例如 codex/*。启用限制后，空列表表示不允许任何模型。',
-    quota: '金额额度（美元）',
+    quota: '金额额度',
+    quotaCurrency: '币种',
     unlimited: '不限',
     day: '每日',
     month: '每月',
     lifetime: '累计',
-    limit: '金额上限（美元）',
+    limit: '金额上限',
     usage: '已用 / 上限',
     remaining: '剩余',
     resets: '下次重置',
@@ -47,10 +48,28 @@ const zh: Locale = {
     isolateUsage: 'API Key 仅查看自己的用量',
     isolateUsageHint:
       '默认关闭，所有 Key 可查看全部用量和历史数据。开启后仅能查看各自用量，网页端隐藏订阅额度页。保存后立即生效，网页刷新后更新。',
+    exchangeRates: '汇率设置',
+    exchangeRatesTitle: '汇率设置',
+    exchangeRatesSubtitle: '以 1 USD 为基准配置各币种换算汇率。',
+    exchangeRatesNote:
+      '汇率同步用于 API Key 消费限额、Provider 定价和 OpenCode 模型目录；内置币种留空则使用默认值，不影响已记录的历史账单。',
+    exchangeRateDefaultHint: '默认：1 USD = {{rate}} {{currency}}',
+    customCurrencyHint: '自定义币种',
+    currencyInUseHint: '已被 API Key 消费限额使用，暂不可删除',
+    addCustomCurrency: '添加自定义币种',
+    currencyCode: '币种代码',
+    currencyRate: '换算汇率',
+    addCurrency: '添加',
+    resetRate: '重置',
+    saveRate: '保存',
+    invalidCurrencyCode:
+      '请输入除 USD 外的 3 位 ISO 币种代码（例如 GBP、HKD）。',
+    duplicateCurrency: '{{currency}} 已在列表中。',
+    invalidExchangeRate: '汇率必须为 0.01 到 100000 之间的数字。',
     allKeys: '全部 Key',
     unattributed: '未归属历史',
     keyFilter: 'API Key',
-    required: '请填写密钥和非负的美元金额。',
+    required: '请填写密钥和非负金额。',
     rateLimit: '速率限制',
     rpm: 'RPM（每分钟请求数）',
     tpm: 'TPM（每分钟 Token 数）',
@@ -348,7 +367,7 @@ const zh: Locale = {
       'Codex 费用估算会在运行时按服务档位自动乘以倍率（priority/fast 2x，ultrafast 3x/6x）。内置图像模型使用独立的文/图模态单价。',
     currencyLabel: '自定义价格币种',
     currencyHelp:
-      '仅对下方自定义覆盖价格生效；models.dev 默认价格固定为 USD。限额 API Key 按 USD 结算，CNY 按固定汇率 6.7 折算，其他币种不支持消费限额。',
+      '仅对下方自定义覆盖价格生效；models.dev 默认价格固定为 USD。限额 API Key 支持 {{currencies}}（如 {{rate}} CNY/USD），未配置汇率的币种不支持消费限额。',
     currencyDefaultOption: '默认（{{currency}}）',
     currencyUnsetOption: '未设置（自定义时自动设为 USD）',
     effectiveScopeHint:
@@ -387,7 +406,8 @@ const zh: Locale = {
     modelIdLabel: '模型 ID',
     modelIdPlaceholder: '例如 gpt-5.4 或 claude-sonnet-4-5',
     defaultRefHint: '默认价（{{source}} · {{currency}}）：{{summary}}',
-    defaultConvertedHint: '已按固定汇率（6.7 CNY/USD）折算为 {{currency}}。',
+    defaultConvertedHint:
+      '已按汇率（{{rate}} {{currency}}/{{from}}）折算为 {{currency}}。',
     defaultUnconvertibleHint:
       '暂不支持 {{from}} 到 {{to}} 自动换算，请手动按 {{to}} 填写。',
     fillDefault: '填入默认价',
@@ -446,7 +466,7 @@ const zh: Locale = {
     importSelectProvider: '请选择源 Provider…',
     importMultiplier: '价格倍率',
     importMultiplierHelp:
-      '对导入的 USD 原价乘以倍率（如 0.5 表示 5 折，6.7 可折算为 CNY），同步作用于基础价、阶梯价和非高峰价。',
+      '对导入的 USD 原价乘以倍率（如 0.5 表示 5 折，{{rate}} 可折算为 CNY），同步作用于基础价、阶梯价和非高峰价。',
     importModeLabel: '冲突处理',
     importModeFillMissing: '仅补充尚未自定义的模型',
     importModeOverwrite: '覆盖已有的自定义价格',
@@ -889,6 +909,11 @@ const zh: Locale = {
       claudeTokenMultiplier: {
         label: 'Claude Token 估算系数',
         description: '仅用于本地 Claude count_tokens 估算。',
+      },
+      exchangeRates: {
+        label: '币种汇率映射',
+        description:
+          '配置 3 位 ISO 币种相对 1 USD 的汇率（内置默认：CNY 6.7、EUR 0.92、JPY 150），用于 API Key 限额、Provider 定价和 OpenCode 模型目录。',
       },
       tokenUsageRetentionDays: {
         label: 'Token 用量保留天数',

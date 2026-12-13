@@ -14,6 +14,7 @@ import {
 import type { GatewayApiKeyConfig } from '../src/types/ipc'
 
 interface ConfigFileShape {
+  exchangeRates?: Record<string, number>
   auth?: {
     apiKeys?: string[]
     apiKeyConfigs?: GatewayApiKeyConfig[]
@@ -302,6 +303,78 @@ describe('desktop server-auth-config', () => {
           { isolateApiKeyUsage: 'true' },
         ])
       }).toThrow('Usage isolation must be a boolean')
+    } finally {
+      await fs.rm(homeDir, { force: true, recursive: true })
+    }
+  })
+
+  test('reads, updates, clears, and validates exchangeRates alongside quota currency', async () => {
+    const homeDir = await fs.mkdtemp(
+      path.join(os.tmpdir(), 'copilot-api-server-auth-'),
+    )
+    try {
+      useTempHome(homeDir)
+      await writeConfig(homeDir, {
+        exchangeRates: { CNY: 7.2, GBP: 0.79 },
+        auth: {
+          apiKeyConfigs: [
+            {
+              id: 'gbp-key',
+              key: 'key-1',
+              quota: { period: 'month', amount: 50, currency: 'GBP' },
+            },
+          ],
+          adminApiKey: 'admin',
+        },
+      })
+      expect((await readServerKeysConfig()).exchangeRates).toEqual({
+        CNY: 7.2,
+        GBP: 0.79,
+      })
+      expect(
+        parseApiKeyQuotaUsage([
+          {
+            id: 'k1',
+            currency: 'GBP',
+            usedAmount: 14.4,
+            remainingAmount: 85.6,
+            resetsAt: null,
+          },
+        ]),
+      ).toEqual([
+        {
+          id: 'k1',
+          currency: 'GBP',
+          usedAmount: 14.4,
+          remainingAmount: 85.6,
+          resetsAt: null,
+        },
+      ])
+
+      const updated = writeServerKeysConfig({
+        exchangeRates: { CNY: 7.35, GBP: 0.8 },
+      })
+      expect(updated.exchangeRates).toEqual({ CNY: 7.35, GBP: 0.8 })
+
+      // Removing GBP while referenced by a key quota fails.
+      expect(() => writeServerKeysConfig({ exchangeRates: null })).toThrow(
+        "Cannot remove currency 'GBP'",
+      )
+
+      // Removing the referencing key lets us clear exchangeRates.
+      writeServerKeysConfig({ apiKeys: [] })
+      const cleared = writeServerKeysConfig({ exchangeRates: null })
+      expect(cleared.exchangeRates).toBeUndefined()
+
+      expect(() =>
+        writeServerKeysConfig({ exchangeRates: { CNY: 0 } }),
+      ).toThrow('between 0.01 and 100000')
+      expect(() =>
+        writeServerKeysConfig({ exchangeRates: { USD: 1 } }),
+      ).toThrow("Invalid currency 'USD'")
+      expect(() =>
+        writeServerKeysConfig({ exchangeRates: { JPY: 100_001 } }),
+      ).toThrow('between 0.01 and 100000')
     } finally {
       await fs.rm(homeDir, { force: true, recursive: true })
     }

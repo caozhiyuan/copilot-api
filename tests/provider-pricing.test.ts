@@ -687,12 +687,46 @@ describe("admin providers pricing routes and runtime pricing consistency", () =>
       convertPricingCurrency({ input: 2, output: 6 }, "USD", "CNY"),
     ).toEqual({ input: 13.4, output: 40.2 })
     expect(
+      convertPricingCurrency({ input: 2, output: 6 }, "USD", "CNY", {
+        CNY: 7.2,
+      }),
+    ).toEqual({ input: 14.4, output: 43.2 })
+    expect(
+      convertPricingCurrency({ input: 2, output: 6 }, "USD", "EUR"),
+    ).toEqual({ input: 1.84, output: 5.52 })
+    expect(
+      convertPricingCurrency({ input: 2, output: 6 }, "USD", "JPY"),
+    ).toEqual({ input: 300, output: 900 })
+    expect(
+      convertPricingCurrency({ input: 2, output: 6 }, "USD", "GBP", {
+        GBP: 0.8,
+      }),
+    ).toEqual({ input: 1.6, output: 4.8 })
+    expect(
       convertPricingCurrency({ input: 13.4, output: 40.2 }, "CNY", "USD"),
+    ).toEqual({ input: 2, output: 6 })
+    expect(
+      convertPricingCurrency({ input: 14.4, output: 43.2 }, "CNY", "USD", {
+        CNY: 7.2,
+      }),
     ).toEqual({ input: 2, output: 6 })
     expect(convertPricingCurrency({ input: 2 }, "USD", "USD")).toEqual({
       input: 2,
     })
-    expect(convertPricingCurrency({ input: 2 }, "USD", "EUR")).toBeNull()
+    expect(convertPricingCurrency({ input: 2 }, "USD", "CHF")).toBeNull()
+    expect(
+      buildProviderPricingSnapshot({
+        exchangeRates: { CNY: 7.2, GBP: 0.8 },
+        providers: {},
+      }).exchangeRates,
+    ).toEqual({ CNY: 7.2, EUR: 0.92, JPY: 150, GBP: 0.8 })
+    expect(
+      buildProviderPricingSnapshot({ providers: {} }).exchangeRates,
+    ).toEqual({
+      CNY: 6.7,
+      EUR: 0.92,
+      JPY: 150,
+    })
 
     // Raw JSON "__proto__" key is rejected before Zod strips it.
     const rawProtoUpdate = JSON.parse(

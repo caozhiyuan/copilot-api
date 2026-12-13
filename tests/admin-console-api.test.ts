@@ -244,6 +244,7 @@ describe("admin console APIs", () => {
         isolateApiKeyUsage: true,
         apiKeys: ["sk-team-a", "sk-team-b"],
         adminApiKey: "admin-secret-2",
+        exchangeRates: { CNY: 7.2, GBP: 0.79 },
       }),
     })
     expect(updateServerKeys.status).toBe(200)
@@ -251,12 +252,70 @@ describe("admin console APIs", () => {
       apiKeys: ["sk-team-a", "sk-team-b"],
       adminApiKey: "admin-secret-2",
       isolateApiKeyUsage: true,
+      exchangeRates: { CNY: 7.2, GBP: 0.79 },
     })
 
     const nextHeaders = {
       "x-api-key": "admin-secret-2",
       "content-type": "application/json",
     }
+
+    const badRateRes = await app.request("/admin/api-keys/server-keys", {
+      method: "PUT",
+      headers: nextHeaders,
+      body: JSON.stringify({ exchangeRates: { CNY: 0 } }),
+    })
+    expect(badRateRes.status).toBe(400)
+
+    const unconfiguredKeyRes = await app.request("/admin/api-keys", {
+      method: "PUT",
+      headers: nextHeaders,
+      body: JSON.stringify({
+        id: "team-chf",
+        key: "sk-team-chf",
+        quota: { period: "month", amount: 50, currency: "CHF" },
+      }),
+    })
+    expect(unconfiguredKeyRes.status).toBe(400)
+
+    const configuredKeyRes = await app.request("/admin/api-keys", {
+      method: "PUT",
+      headers: nextHeaders,
+      body: JSON.stringify({
+        id: "team-gbp",
+        key: "sk-team-gbp",
+        quota: { period: "month", amount: 50, currency: "GBP" },
+      }),
+    })
+    expect(configuredKeyRes.status).toBe(200)
+
+    // Removing a currency still referenced by a key's spending limit returns 400.
+    const removeInUseRateRes = await app.request(
+      "/admin/api-keys/server-keys",
+      {
+        method: "PUT",
+        headers: nextHeaders,
+        body: JSON.stringify({ exchangeRates: null }),
+      },
+    )
+    expect(removeInUseRateRes.status).toBe(400)
+
+    await app.request("/admin/api-keys/team-gbp", {
+      method: "DELETE",
+      headers: nextHeaders,
+    })
+
+    const clearRateRes = await app.request("/admin/api-keys/server-keys", {
+      method: "PUT",
+      headers: nextHeaders,
+      body: JSON.stringify({ exchangeRates: null }),
+    })
+    expect(clearRateRes.status).toBe(200)
+    expect(await clearRateRes.json()).toEqual({
+      apiKeys: ["sk-team-a", "sk-team-b"],
+      adminApiKey: "admin-secret-2",
+      isolateApiKeyUsage: true,
+    })
 
     const deleteRes = await app.request("/admin/api-keys/team-a", {
       method: "DELETE",

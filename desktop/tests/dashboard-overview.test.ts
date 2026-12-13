@@ -683,7 +683,18 @@ describe('dashboard overview', () => {
       costs: [
         { currency: 'EUR', amount: 2.5, total_cost_nanos: 2_500_000_000 },
       ],
-      expected: [{ label: 'Cost (EUR)', value: 'EUR 2.500000' }],
+      expected: [{ label: 'Cost (EUR)', value: '€2.500000' }],
+    },
+    {
+      name: 'JPY and custom currency',
+      costs: [
+        { currency: 'JPY', amount: 300, total_cost_nanos: 300_000_000_000 },
+        { currency: 'GBP', amount: 1.5, total_cost_nanos: 1_500_000_000 },
+      ],
+      expected: [
+        { label: 'Cost (JPY)', value: 'JP¥300.000000' },
+        { label: 'Cost (GBP)', value: 'GBP 1.500000' },
+      ],
     },
     {
       name: 'no recorded costs',

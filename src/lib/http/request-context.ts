@@ -1,3 +1,4 @@
+import { getExchangeRates } from "@copilot-api/runtime/config"
 import { isApiKeyModelAllowed } from "@copilot-api/runtime/config/api-key-config"
 import { HTTPError } from "@copilot-api/runtime/http/http-error"
 import { getRawProviderConfig } from "@copilot-api/runtime/config/provider-config"
@@ -66,7 +67,7 @@ export function getApiKeyModelAccessError(
       baseUrl: config?.baseUrl,
       modelsDevProviderId: config?.modelsDevProviderId,
     })
-    if (resolveUsdRate(currency) === undefined) {
+    if (resolveUsdRate(currency, getExchangeRates()) === undefined) {
       return new HTTPError(
         "Model pricing unavailable for this spending limit",
         Response.json(

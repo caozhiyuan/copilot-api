@@ -854,6 +854,7 @@ describe("apiKeyPolicyMiddleware rate limiting", () => {
     expect(await uncappedRes.json()).toEqual([
       {
         id: "k-rl-only",
+        currency: "USD",
         usedAmount: 0,
         remainingAmount: null,
         resetsAt: null,

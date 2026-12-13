@@ -1,10 +1,18 @@
 import { Hono } from "hono"
 import { z } from "zod"
 
+import {
+  getExchangeRatePerUsd,
+  normalizeExchangeRates,
+  parseConfiguredExchangeRates,
+  sanitizeConfiguredExchangeRates,
+  type ExchangeRatesConfig,
+} from "@copilot-api/core/currency"
 import { getApiKeyQuotaUsage } from "~/lib/auth/api-key-quota-runtime"
 import { getApiKeyRateLimitUsage } from "~/lib/auth/api-key-rate-limit"
 import {
   getConfig,
+  getExchangeRates,
   readEditableConfigFromDisk,
   removeConfiguredApiKey,
   upsertConfiguredApiKey,
@@ -23,6 +31,7 @@ import type {
   ServerKeysConfig,
   ServerKeysConfigUpdate,
 } from "@copilot-api/core/types/admin"
+import type { AppConfig } from "@copilot-api/core/types/config"
 import type {
   ApiKeyQuotaUsage,
   GatewayApiKeyConfig,
@@ -33,13 +42,16 @@ const serverKeysUpdateSchema: z.ZodType<ServerKeysConfigUpdate> = z
     apiKeys: z.array(z.string()).optional(),
     adminApiKey: z.string().nullable().optional(),
     isolateApiKeyUsage: z.boolean().optional(),
+    exchangeRates: z.record(z.string(), z.number()).nullable().optional(),
   })
   .strict()
 
 function buildServerKeysConfig(): ServerKeysConfig {
-  const auth = readEditableConfigFromDisk().auth
+  const config = readEditableConfigFromDisk()
+  const auth = config.auth
   const adminApiKey =
     typeof auth?.adminApiKey === "string" ? auth.adminApiKey.trim() : ""
+  const exchangeRates = sanitizeConfiguredExchangeRates(config.exchangeRates)
   return {
     apiKeys: normalizeApiKeyRecords(auth?.apiKeyConfigs)
       .filter((key) => isApiKeyActive(key))
@@ -48,6 +60,7 @@ function buildServerKeysConfig(): ServerKeysConfig {
     ...(auth?.isolateApiKeyUsage === undefined ?
       {}
     : { isolateApiKeyUsage: auth.isolateApiKeyUsage === true }),
+    ...(Object.keys(exchangeRates).length > 0 ? { exchangeRates } : {}),
   }
 }
 
@@ -68,6 +81,7 @@ apiKeyUsageRoutes.get("/", async (c) => {
       } catch (error) {
         if (key.quota) throw error
         quotaUsage = {
+          currency: "USD",
           usedAmount: 0,
           remainingAmount: null,
           resetsAt: null,
@@ -127,22 +141,31 @@ apiKeyAdminRoutes.put("/", async (c) => {
   }
 
   try {
-    const saved = await withConfigMutation(() => {
+    const mutationError = await withConfigMutation(() => {
       if (
         readManagedKeys().some(
           (entry) => entry.id !== record.id && entry.key === record.key,
         )
       ) {
-        return false
+        return "API key is already configured"
+      }
+      if (
+        record.quota?.currency
+        && getExchangeRatePerUsd(
+          record.quota.currency,
+          getExchangeRates(readEditableConfigFromDisk()),
+        ) === undefined
+      ) {
+        return `Exchange rate for currency '${record.quota.currency}' is not configured`
       }
       upsertConfiguredApiKey(record)
-      return true
+      return null
     })
-    if (!saved) {
+    if (mutationError) {
       return c.json(
         {
           error: {
-            message: "API key is already configured",
+            message: mutationError,
             type: "invalid_request_error",
           },
         },
@@ -217,8 +240,32 @@ apiKeyAdminRoutes.put("/server-keys", async (c) => {
     )
   }
 
+  let parsedExchangeRates: ExchangeRatesConfig | null | undefined
+  if (parsed.data.exchangeRates === null) {
+    parsedExchangeRates = null
+  } else if (parsed.data.exchangeRates !== undefined) {
+    try {
+      parsedExchangeRates = parseConfiguredExchangeRates(
+        parsed.data.exchangeRates,
+      )
+    } catch (error) {
+      return c.json(
+        {
+          error: {
+            message:
+              error instanceof Error ?
+                error.message
+              : "Invalid exchange rates.",
+            type: "invalid_request_error",
+          },
+        },
+        400,
+      )
+    }
+  }
+
   try {
-    await withConfigMutation(() => {
+    const mutationError = await withConfigMutation(() => {
       const editableConfig = readEditableConfigFromDisk()
       const auth = { ...editableConfig.auth }
       const update = parsed.data
@@ -246,8 +293,44 @@ apiKeyAdminRoutes.put("/server-keys", async (c) => {
         }
       }
 
-      writeConfigToDisk({ ...editableConfig, auth })
+      const nextConfig: AppConfig = { ...editableConfig, auth }
+      if (parsedExchangeRates !== undefined) {
+        const effectiveNextRates = normalizeExchangeRates(
+          parsedExchangeRates ?? undefined,
+        )
+        const referencedKey = normalizeApiKeyRecords(auth.apiKeyConfigs).find(
+          (entry) =>
+            entry.quota?.currency
+            && getExchangeRatePerUsd(entry.quota.currency, effectiveNextRates)
+              === undefined,
+        )
+        if (referencedKey?.quota?.currency) {
+          return `Cannot remove currency '${referencedKey.quota.currency}' while it is used by an API key spending limit`
+        }
+        if (
+          parsedExchangeRates === null
+          || Object.keys(parsedExchangeRates).length === 0
+        ) {
+          delete nextConfig.exchangeRates
+        } else {
+          nextConfig.exchangeRates = parsedExchangeRates
+        }
+      }
+
+      writeConfigToDisk(nextConfig)
+      return null
     })
+    if (mutationError) {
+      return c.json(
+        {
+          error: {
+            message: mutationError,
+            type: "invalid_request_error",
+          },
+        },
+        400,
+      )
+    }
     await reloadServerConfig()
     return c.json(buildServerKeysConfig())
   } catch (error) {

@@ -26,12 +26,13 @@ const en = {
     restrictModels: 'Restrict models',
     modelsHint:
       'One model or pattern per line, for example codex/*. An empty restricted list denies every model.',
-    quota: 'Spending limit (USD)',
+    quota: 'Spending limit',
+    quotaCurrency: 'Currency',
     unlimited: 'Unlimited',
     day: 'Daily',
     month: 'Monthly',
     lifetime: 'Lifetime',
-    limit: 'Amount (USD)',
+    limit: 'Amount',
     usage: 'Used / limit',
     remaining: 'Remaining',
     resets: 'Next reset',
@@ -48,10 +49,29 @@ const en = {
     isolateUsage: 'Restrict keys to their own usage',
     isolateUsageHint:
       'Off by default: keys can view all usage and history. When enabled, each key sees only its own usage and the web Subscriptions tab is hidden. Applies when saved; refresh the web page to update.',
+    exchangeRates: 'Exchange rates',
+    exchangeRatesTitle: 'Exchange rates',
+    exchangeRatesSubtitle: 'Configure currency conversion rates against 1 USD.',
+    exchangeRatesNote:
+      'Rates apply across API key spending limits, provider pricing, and OpenCode model catalogs. Leave built-in currencies empty to use defaults. Historical records are not recalculated.',
+    exchangeRateDefaultHint: 'Default: 1 USD = {{rate}} {{currency}}',
+    customCurrencyHint: 'Custom currency',
+    currencyInUseHint: 'In use by an API key spending limit',
+    addCustomCurrency: 'Add custom currency',
+    currencyCode: 'Currency code',
+    currencyRate: 'Exchange rate',
+    addCurrency: 'Add',
+    resetRate: 'Reset',
+    saveRate: 'Save',
+    invalidCurrencyCode:
+      'Enter a 3-letter ISO currency code other than USD (e.g. GBP, HKD).',
+    duplicateCurrency: '{{currency}} is already in the list.',
+    invalidExchangeRate:
+      'Exchange rate must be a number between 0.01 and 100000.',
     allKeys: 'All keys',
     unattributed: 'Unattributed history',
     keyFilter: 'API key',
-    required: 'Enter a key and a non-negative USD amount.',
+    required: 'Enter a key and a non-negative amount.',
     rateLimit: 'Rate limit',
     rpm: 'RPM (requests/min)',
     tpm: 'TPM (tokens/min)',
@@ -371,7 +391,7 @@ const en = {
       'Codex estimates apply priority/fast (2x) and ultrafast (3x/6x) service-tier multipliers at runtime. Built-in image models use separate text/image modality rates.',
     currencyLabel: 'Custom pricing currency',
     currencyHelp:
-      'Applies to custom model overrides below. models.dev defaults are always USD. Capped API keys convert CNY at 6.7 CNY/USD; other currencies cannot be used with spending limits.',
+      'Applies to custom model overrides below. models.dev defaults are always USD. Capped API keys support {{currencies}} (e.g. {{rate}} CNY/USD); unconfigured currencies cannot be used with spending limits.',
     currencyDefaultOption: 'Default ({{currency}})',
     currencyUnsetOption: 'Not set (auto USD on override)',
     effectiveScopeHint:
@@ -411,7 +431,7 @@ const en = {
     modelIdPlaceholder: 'e.g. gpt-5.4 or claude-sonnet-4-5',
     defaultRefHint: 'Default ({{source}} · {{currency}}): {{summary}}',
     defaultConvertedHint:
-      'Converted to {{currency}} using fixed rate (6.7 CNY/USD).',
+      'Converted to {{currency}} using {{rate}} {{currency}}/{{from}}.',
     defaultUnconvertibleHint:
       'No automatic conversion from {{from}} to {{to}}; enter rates in {{to}} manually.',
     fillDefault: 'Fill default',
@@ -473,7 +493,7 @@ const en = {
     importSelectProvider: 'Select a provider…',
     importMultiplier: 'Multiplier',
     importMultiplierHelp:
-      'Scale imported USD rates (e.g. 0.5 for 50% off, or 6.7 to convert to CNY). Applied to base, tier, and off-peak rates.',
+      'Scale imported USD rates (e.g. 0.5 for 50% off, or {{rate}} to convert to CNY). Applied to base, tier, and off-peak rates.',
     importModeLabel: 'Conflict handling',
     importModeFillMissing: 'Only fill models without custom pricing',
     importModeOverwrite: 'Overwrite existing custom pricing',
@@ -945,6 +965,11 @@ const en = {
       claudeTokenMultiplier: {
         label: 'Claude token multiplier',
         description: 'Used only for local Claude count_tokens estimation.',
+      },
+      exchangeRates: {
+        label: 'Currency exchange rates',
+        description:
+          'Map 3-letter ISO currencies to units per 1 USD (built-in defaults: CNY 6.7, EUR 0.92, JPY 150) for API key limits, provider pricing, and OpenCode model discovery.',
       },
       tokenUsageRetentionDays: {
         label: 'Token usage retention',

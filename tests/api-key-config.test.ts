@@ -90,6 +90,8 @@ describe("API key configuration", () => {
       key: "x",
       quota: { period: "day", amount: Number.MAX_SAFE_INTEGER + 1 },
     },
+    { key: "x", quota: { period: "day", amount: 10, currency: "EURO" } },
+    { key: "x", quota: { period: "day", amount: 10, currency: 123 } },
     { key: "x", rateLimit: null },
     { key: "x", rateLimit: [] },
     { key: "x", rateLimit: { rpm: 0 } },
@@ -162,6 +164,91 @@ describe("API key configuration", () => {
                 id: "limited",
                 key: "sk-1",
                 rateLimit: { tpm: 0 },
+              },
+            ],
+          },
+        }),
+      ),
+    ).toThrow()
+  })
+
+  test("normalizes quota currency and validates exchangeRates in config JSON", () => {
+    expect(
+      normalizeApiKeyRecord({
+        id: "cny-key",
+        key: "sk-cny",
+        quota: { period: "month", amount: 100, currency: " cny " },
+      }),
+    ).toEqual({
+      id: "cny-key",
+      key: "sk-cny",
+      quota: { period: "month", amount: 100, currency: "CNY" },
+    })
+    expect(
+      normalizeApiKeyRecord({
+        id: "eur-key",
+        key: "sk-eur",
+        quota: { period: "day", amount: 10, currency: " eur " },
+      }),
+    ).toEqual({
+      id: "eur-key",
+      key: "sk-eur",
+      quota: { period: "day", amount: 10, currency: "EUR" },
+    })
+    expect(() =>
+      validateConfigContent(
+        JSON.stringify({
+          exchangeRates: { CNY: 7.2, GBP: 0.79 },
+          auth: {
+            apiKeyConfigs: [
+              {
+                id: "cny-key",
+                key: "sk-1",
+                quota: { period: "month", amount: 100, currency: " cny " },
+              },
+              {
+                id: "gbp-key",
+                key: "sk-2",
+                quota: { period: "month", amount: 50, currency: "GBP" },
+              },
+              {
+                id: "jpy-key",
+                key: "sk-3",
+                quota: { period: "month", amount: 5000, currency: "JPY" },
+              },
+            ],
+          },
+        }),
+      ),
+    ).not.toThrow()
+    expect(() =>
+      validateConfigContent(JSON.stringify({ exchangeRates: { CNY: 0 } })),
+    ).toThrow()
+    expect(() =>
+      validateConfigContent(JSON.stringify({ exchangeRates: { CNY: 0.001 } })),
+    ).toThrow()
+    expect(() =>
+      validateConfigContent(
+        JSON.stringify({ exchangeRates: { JPY: 100_001 } }),
+      ),
+    ).toThrow()
+    expect(() =>
+      validateConfigContent(JSON.stringify({ exchangeRates: { USD: 1 } })),
+    ).toThrow()
+    expect(() =>
+      validateConfigContent(
+        JSON.stringify({ exchangeRates: { gbp: 0.79, GBP: 0.8 } }),
+      ),
+    ).toThrow()
+    expect(() =>
+      validateConfigContent(
+        JSON.stringify({
+          auth: {
+            apiKeyConfigs: [
+              {
+                id: "unconfigured-currency",
+                key: "sk-1",
+                quota: { period: "month", amount: 100, currency: "CHF" },
               },
             ],
           },

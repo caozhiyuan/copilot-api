@@ -2,6 +2,11 @@ import consola from "consola"
 import { randomBytes } from "node:crypto"
 import fs from "node:fs"
 
+import {
+  getExchangeRatePerUsd,
+  normalizeExchangeRates,
+  type ExchangeRatesConfig,
+} from "@copilot-api/core/currency"
 import { writeFileAtomically } from "../storage/atomic-file"
 import {
   normalizeApiKeyRecord,
@@ -632,6 +637,12 @@ export function getClaudeTokenMultiplier(): number {
   return config.claudeTokenMultiplier ?? 1.15
 }
 
+export function getExchangeRates(
+  config: AppConfig = getConfig(),
+): ExchangeRatesConfig {
+  return normalizeExchangeRates(config.exchangeRates)
+}
+
 // Retain the old field for reference. Presence of the new field, including an
 // empty array, means migration has finished and old keys must never be revived.
 export function migrateApiKeyConfig(config: AppConfig): AppConfig {
@@ -656,6 +667,15 @@ export function upsertConfiguredApiKey(
 ): GatewayApiKeyConfig {
   const key = normalizeApiKeyRecord(value)
   const config = readEditableConfigFromDisk()
+  if (
+    key.quota?.currency
+    && getExchangeRatePerUsd(key.quota.currency, getExchangeRates(config))
+      === undefined
+  ) {
+    throw new Error(
+      `Exchange rate for currency '${key.quota.currency}' is not configured`,
+    )
+  }
   const entries = normalizeApiKeyRecords(config.auth?.apiKeyConfigs)
   if (entries.some((entry) => entry.id !== key.id && entry.key === key.key))
     throw new Error("API key is already configured")

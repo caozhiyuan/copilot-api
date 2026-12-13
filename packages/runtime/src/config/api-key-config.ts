@@ -1,12 +1,17 @@
 import consola from "consola"
 import { createHash } from "node:crypto"
 
-import { isValidCostAmount } from "@copilot-api/core/currency"
+import {
+  isValidCostAmount,
+  normalizeCurrencyCode,
+} from "@copilot-api/core/currency"
 import type {
+  ApiKeyQuotaCurrency,
   ApiKeyRateLimitConfig,
   GatewayApiKeyConfig,
 } from "@copilot-api/core/types/api-key"
 export type {
+  ApiKeyQuotaCurrency,
   ApiKeyQuotaPeriod,
   ApiKeyRateLimitConfig,
   GatewayApiKeyConfig,
@@ -121,7 +126,21 @@ export function normalizeApiKeyRecord(value: unknown): GatewayApiKeyConfig {
         "API key amount must be non-negative and fit in cost nanos",
       )
     }
-    result.quota = { period: quota.period, amount: quota.amount }
+    let currency: ApiKeyQuotaCurrency | undefined
+    if (quota.currency !== undefined) {
+      const normalizedCurrency = normalizeCurrencyCode(quota.currency)
+      if (!normalizedCurrency) {
+        throw new Error(
+          "API key quota currency must be a 3-letter ISO currency code",
+        )
+      }
+      currency = normalizedCurrency
+    }
+    result.quota = {
+      period: quota.period,
+      amount: quota.amount,
+      ...(currency ? { currency } : {}),
+    }
   }
   if (input.rateLimit !== undefined) {
     const rateLimit = record(input.rateLimit)

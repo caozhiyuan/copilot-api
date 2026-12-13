@@ -165,6 +165,8 @@ export interface AppConfig {
   // When omitted, use the current provider's small model. An empty string disables gateway review.
   claudeSafeguardsModel?: string
   claudeTokenMultiplier?: number
+  // Custom currency exchange rates expressed per 1 USD (default includes CNY: 6.7).
+  exchangeRates?: Record<string, number>
   // Days of token_usage_events to keep. Unset means keep every row.
   tokenUsageRetentionDays?: number
 }

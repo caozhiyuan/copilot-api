@@ -629,6 +629,7 @@ export default function ProviderManagementPanel({
                   providerName={current.name}
                   pricingInfo={pricingSnapshot?.providers[current.name]}
                   catalogLoaded={pricingSnapshot?.catalogLoaded ?? false}
+                  exchangeRates={pricingSnapshot?.exchangeRates}
                   loading={pricingLoading}
                   loadError={pricingError}
                   draft={pricingDrafts[current.name]}

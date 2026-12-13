@@ -1723,6 +1723,56 @@ describe("model routes", () => {
     ])
   })
 
+  test("converts CNY and custom currency provider pricing using configured exchangeRates for OpenCode", async () => {
+    setRouteConfig({ exchangeRates: { CNY: 7.2, GBP: 0.8 } })
+    enabledProviders = ["custom"]
+    providerConfigs.custom = {
+      ...createProviderConfig("custom", "https://custom.example"),
+      pricingCurrency: "CNY",
+      agentsModels: ["model-cny"],
+      models: {
+        "model-cny": {
+          pricing: { input: 7.2, output: 14.4, cachedInput: 0.72 },
+        },
+      },
+    }
+    const response = await createApp().request("/v1/models", {
+      headers: { "user-agent": "opencode" },
+    })
+    const { data } = (await response.json()) as { data: Array<OpencodeModel> }
+    expect(data[0].cost).toEqual([
+      {
+        input: 1,
+        output: 2,
+        cache: { read: 0.1, write: 0 },
+      },
+    ])
+
+    providerConfigs.custom = {
+      ...createProviderConfig("custom", "https://custom.example"),
+      pricingCurrency: "GBP",
+      agentsModels: ["model-gbp"],
+      models: {
+        "model-gbp": {
+          pricing: { input: 0.8, output: 1.6 },
+        },
+      },
+    }
+    const gbpResponse = await createApp().request("/v1/models", {
+      headers: { "user-agent": "opencode" },
+    })
+    const { data: gbpData } = (await gbpResponse.json()) as {
+      data: Array<OpencodeModel>
+    }
+    expect(gbpData[0].cost).toEqual([
+      {
+        input: 1,
+        output: 2,
+        cache: { read: 0, write: 0 },
+      },
+    ])
+  })
+
   test("tolerates malformed models.dev metadata and unsupported efforts", async () => {
     enabledProviders = ["custom"]
     providerConfigs.custom = createProviderConfig(
