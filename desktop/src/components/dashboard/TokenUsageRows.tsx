@@ -151,13 +151,13 @@ export function TokenUsageEventRow({
         )}
       </td>
       <td
-        className="max-w-[180px] truncate px-2.5 py-1.5 text-ink"
+        className="max-w-[140px] truncate px-2.5 py-1.5 text-ink"
         title={event.model}
       >
         {event.model}
       </td>
       <td
-        className="max-w-[240px] truncate px-2.5 py-1.5 font-mono text-ink-soft"
+        className="max-w-[210px] truncate px-2.5 py-1.5 font-mono text-ink-soft"
         title={formatCellText(event.session_id)}
       >
         {formatCellText(event.session_id)}

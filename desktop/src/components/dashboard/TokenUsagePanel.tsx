@@ -492,16 +492,16 @@ export function TokenUsagePanel({
                     <th className="px-2.5 py-1.5 text-right font-semibold">
                       {t('dashboard.tokenUsageOutput')}
                     </th>
-                    <th className="px-2.5 py-1.5 text-right font-semibold">
+                    <th className="whitespace-nowrap px-2.5 py-1.5 text-right font-semibold">
                       {t('dashboard.tokenUsageCacheRead')}
                     </th>
-                    <th className="px-2.5 py-1.5 text-right font-semibold">
+                    <th className="whitespace-nowrap px-2.5 py-1.5 text-right font-semibold">
                       {t('dashboard.tokenUsageCacheWrite')}
                     </th>
                     <th className="px-2.5 py-1.5 text-right font-semibold">
                       {t('dashboard.tokenUsageDuration')}
                     </th>
-                    <th className="px-2.5 py-1.5 text-right font-semibold">
+                    <th className="whitespace-nowrap px-2.5 py-1.5 text-right font-semibold">
                       {t('dashboard.tokenUsageTotalTokens')}
                     </th>
                     <th className="px-2.5 py-1.5 text-right font-semibold">
