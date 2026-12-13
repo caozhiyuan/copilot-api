@@ -1,6 +1,7 @@
 import { useRef } from 'react'
 
 import { getProviderTypeLabel } from '../../lib/provider-type-labels'
+import { getRuntimeCapabilities } from '../../lib/runtime-mode'
 import {
   formatCacheHitRate,
   formatTokenCosts,
@@ -52,7 +53,7 @@ export function ServerStartForm({
 }) {
   return (
     <div className="h-full flex flex-col items-center justify-center gap-4 px-6">
-      <div className="w-11 h-11 bg-sunken rounded-xl flex items-center justify-center text-ink-soft dark:bg-brand dark:text-white">
+      <div className="w-11 h-11 bg-accent-soft rounded-xl flex items-center justify-center text-accent">
         <IconLaunch />
       </div>
       <div className="text-center">
@@ -140,6 +141,7 @@ export function DashboardOverviewTab({
   tokenUsageSettled: boolean
 }) {
   const diagnosticsDialog = useRef<HTMLDialogElement>(null)
+  const capabilities = getRuntimeCapabilities()
   const providers = providerConfig?.providers ?? []
   const providerHealthByName = new Map<string, ProviderHealthSummary>(
     (diagnostics?.providers ?? []).map((item) => [item.name, item]),
@@ -162,15 +164,23 @@ export function DashboardOverviewTab({
       : top,
     undefined,
   )
-  const serverAuthHeaderName = serverAuthInfo.headerName ?? ''
-  const serverAuthHeaderValue = serverAuthInfo.headerValue ?? ''
   const serverAuthHeader =
-    serverAuthHeaderName && serverAuthHeaderValue ?
-      `${serverAuthHeaderName}: ${serverAuthHeaderValue}`
+    (
+      serverAuthInfo.enabled
+      && serverAuthInfo.headerName
+      && serverAuthInfo.headerValue
+    ) ?
+      `${serverAuthInfo.headerName}: ${serverAuthInfo.headerValue}`
     : ''
+  // Desktop keeps the legacy masked auth-header block; the Web Console
+  // instead gets the compact copy button in the heading row below.
   const maskedServerAuthHeader =
-    serverAuthHeaderName && serverAuthHeaderValue ?
-      `${serverAuthHeaderName}: ${maskSecret(serverAuthHeaderValue)}`
+    (
+      serverAuthInfo.enabled
+      && serverAuthInfo.headerName
+      && serverAuthInfo.headerValue
+    ) ?
+      `${serverAuthInfo.headerName}: ${maskSecret(serverAuthInfo.headerValue)}`
     : ''
 
   const dashboardOverviewItems: Array<{
@@ -273,7 +283,7 @@ export function DashboardOverviewTab({
           />
         </dialog>
       )}
-      <div className="grid min-h-0 flex-1 items-start gap-3 md:grid-cols-[minmax(0,1fr)_340px] md:grid-rows-[minmax(0,1fr)]">
+      <div className="grid min-h-0 flex-none items-start gap-3 md:flex-1 md:grid-cols-[minmax(0,1fr)_340px] md:grid-rows-[minmax(0,1fr)]">
         <div className="flex min-h-0 min-w-0 flex-col gap-3 overflow-y-auto md:h-full">
           {/* Usage snapshot */}
           <div className="shrink-0 bg-surface border border-line rounded-xl p-3">
@@ -391,7 +401,7 @@ export function DashboardOverviewTab({
                 </div>
               </div>
               <div
-                className="h-[140px] min-h-8 space-y-1 overflow-y-auto"
+                className="max-h-[140px] min-h-[104px] space-y-1 overflow-y-auto md:[@media(height<650px)]:min-h-8"
                 aria-label={
                   providerConfig === null ? t('dashboard.loading') : undefined
                 }
@@ -481,9 +491,22 @@ export function DashboardOverviewTab({
 
           {/* Service endpoints */}
           <div className="shrink-0 bg-surface border border-line rounded-xl px-2.5 py-[15px]">
-            <h3 className="text-[13px] font-semibold text-ink-faint uppercase tracking-wide mb-1.5">
-              {t('dashboard.serviceAddress')}
-            </h3>
+            <div className="mb-1.5 flex items-center justify-between gap-2">
+              <h3 className="text-[13px] font-semibold text-ink-faint uppercase tracking-wide">
+                {t('dashboard.serviceAddress')}
+              </h3>
+              {!capabilities.isDesktop && serverAuthHeader && (
+                <button
+                  type="button"
+                  onClick={() => onCopy(serverAuthHeader, 'auth-header')}
+                  className="shrink-0 text-[13px] text-accent hover:text-accent"
+                >
+                  {copied === 'auth-header' ?
+                    '✓'
+                  : t('dashboard.copyAuthHeader')}
+                </button>
+              )}
+            </div>
             <div className="space-y-1">
               {[
                 {
@@ -520,26 +543,24 @@ export function DashboardOverviewTab({
                 </div>
               ))}
             </div>
-            {serverAuthInfo.enabled
-              && serverAuthInfo.headerName
-              && serverAuthInfo.headerValue && (
-                <div className="mt-2 pt-2 border-t border-line-soft">
-                  <h4 className="text-[13px] font-semibold text-ink-faint uppercase tracking-wide mb-1">
-                    {t('dashboard.authHeader')}
-                  </h4>
-                  <div className="flex items-start gap-2 px-2.5 py-1 bg-amber-50 dark:bg-amber-500/15 border border-amber-200 dark:border-amber-500/30 rounded-lg">
-                    <span className="text-[13px] font-mono text-amber-900 dark:text-amber-400 break-all flex-1">
-                      {maskedServerAuthHeader}
-                    </span>
-                    <button
-                      onClick={() => onCopy(serverAuthHeader, 'auth-header')}
-                      className="shrink-0 text-[13px] text-accent hover:text-accent"
-                    >
-                      {copied === 'auth-header' ? '✓' : t('dashboard.copy')}
-                    </button>
-                  </div>
+            {capabilities.isDesktop && maskedServerAuthHeader && (
+              <div className="mt-2 pt-2 border-t border-line-soft">
+                <h4 className="text-[13px] font-semibold text-ink-faint uppercase tracking-wide mb-1">
+                  {t('dashboard.authHeader')}
+                </h4>
+                <div className="flex items-start gap-2 px-2.5 py-1 bg-amber-50 dark:bg-amber-500/15 border border-amber-200 dark:border-amber-500/30 rounded-lg">
+                  <span className="text-[13px] font-mono text-amber-900 dark:text-amber-400 break-all flex-1">
+                    {maskedServerAuthHeader}
+                  </span>
+                  <button
+                    onClick={() => onCopy(serverAuthHeader, 'auth-header')}
+                    className="shrink-0 text-[13px] text-accent hover:text-accent"
+                  >
+                    {copied === 'auth-header' ? '✓' : t('dashboard.copy')}
+                  </button>
                 </div>
-              )}
+              </div>
+            )}
           </div>
         </div>
 

@@ -57,7 +57,6 @@ function UpstreamCredentialFilter({
 
   return (
     <label className="flex min-w-0 items-center gap-2 text-[13px] text-ink-soft">
-      <span className="shrink-0">{t('dashboard.upstreamCredential')}</span>
       <select
         aria-label={t('dashboard.upstreamCredential')}
         className="min-w-0 max-w-56 rounded-md border border-line bg-surface px-2 py-1 text-ink"

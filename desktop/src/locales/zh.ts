@@ -600,6 +600,7 @@ const zh: Locale = {
     diagnosticsProviderDegraded: '{{cooling}}/{{total}} 冷却中',
     serviceAddress: '服务地址',
     authHeader: '认证 Header',
+    copyAuthHeader: '复制 Auth Header',
     copy: '复制',
     subscriptionQuota: '订阅额度',
     tabSubscriptions: '订阅额度',

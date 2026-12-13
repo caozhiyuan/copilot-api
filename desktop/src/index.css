@@ -12,10 +12,10 @@
   --color-ink: #18181b;
   --color-ink-soft: #52525b;
   --color-ink-faint: #71717a;
-  --color-accent: #3f3f46;
-  --color-accent-strong: #18181b;
-  --color-accent-soft: #f4f4f5;
-  --color-brand: #18181b;
+  --color-accent: #2563eb;
+  --color-accent-strong: #1d4ed8;
+  --color-accent-soft: #eff6ff;
+  --color-brand: #2563eb;
   --color-chart-input: #2563eb;
   --color-chart-output: #16a34a;
   --color-chart-cache-read: #0891b2;
@@ -37,9 +37,9 @@ html {
   --color-ink: #f4f4f5;
   --color-ink-soft: #b4b4bd;
   --color-ink-faint: #92929e;
-  --color-accent: #e4e4e7;
+  --color-accent: #60a5fa;
   --color-accent-strong: #3b82f6;
-  --color-accent-soft: #232329;
+  --color-accent-soft: #172554;
   --color-brand: #3b82f6;
   --color-chart-input: #60a5fa;
   --color-chart-output: #4ade80;
@@ -143,6 +143,15 @@ body {
 
 ::-webkit-scrollbar-corner {
   background: transparent;
+}
+
+/* Horizontally scrollable tab bar without a visible scrollbar */
+.no-scrollbar {
+  scrollbar-width: none;
+}
+
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
 }
 
 /* Subscription allowance workspace. Provider SVGs are bundled from models.dev. */

@@ -86,9 +86,12 @@ function WebHeaderActions({
         <button
           type="button"
           onClick={onChangeAuth}
-          className="px-2.5 py-1 text-[13px] border border-line text-ink-soft rounded-md hover:bg-sunken hover:text-ink transition-colors"
+          aria-label={t('header.changeAuth')}
+          title={t('header.changeAuth')}
+          className="inline-flex items-center gap-1.5 px-2.5 py-1 text-[13px] border border-line text-ink-soft rounded-md hover:bg-sunken hover:text-ink transition-colors"
         >
-          {t('header.changeAuth')}
+          <IconAuthConfig />
+          <span className="hidden md:inline">{t('header.changeAuth')}</span>
         </button>
       )}
 
@@ -117,11 +120,26 @@ function WebHeaderActions({
         onClick={() =>
           setThemePref(resolvedTheme === 'dark' ? 'light' : 'dark')
         }
-        className="px-2.5 py-1 text-[13px] border border-line text-ink-soft rounded-md hover:bg-sunken hover:text-ink transition-colors"
+        aria-label={
+          resolvedTheme === 'dark' ?
+            t('settings.themeLight')
+          : t('settings.themeDark')
+        }
+        title={
+          resolvedTheme === 'dark' ?
+            t('settings.themeLight')
+          : t('settings.themeDark')
+        }
+        className="inline-flex items-center gap-1.5 px-2.5 py-1 text-[13px] border border-line text-ink-soft rounded-md hover:bg-sunken hover:text-ink transition-colors"
       >
         {resolvedTheme === 'dark' ?
-          t('settings.themeLight')
-        : t('settings.themeDark')}
+          <IconSun />
+        : <IconMoon />}
+        <span className="hidden md:inline">
+          {resolvedTheme === 'dark' ?
+            t('settings.themeLight')
+          : t('settings.themeDark')}
+        </span>
       </button>
 
       <button
@@ -136,9 +154,12 @@ function WebHeaderActions({
         <button
           type="button"
           onClick={onSignOut}
-          className="px-2.5 py-1 text-[13px] border border-line text-ink-soft rounded-md hover:bg-sunken hover:text-ink transition-colors"
+          aria-label={t('webConsole.signOut')}
+          title={t('webConsole.signOut')}
+          className="inline-flex items-center gap-1.5 px-2.5 py-1 text-[13px] border border-line text-ink-soft rounded-md hover:bg-sunken hover:text-ink transition-colors"
         >
-          {t('webConsole.signOut')}
+          <IconSignOut />
+          <span className="hidden md:inline">{t('webConsole.signOut')}</span>
         </button>
       )}
     </div>
@@ -173,6 +194,47 @@ const IconStop = () => (
     aria-hidden="true"
   >
     <rect x="6" y="6" width="12" height="12" rx="2" />
+  </svg>
+)
+
+const headerIconProps = {
+  xmlns: 'http://www.w3.org/2000/svg',
+  width: 14,
+  height: 14,
+  viewBox: '0 0 24 24',
+  fill: 'none',
+  stroke: 'currentColor',
+  strokeWidth: 2,
+  strokeLinecap: 'round',
+  strokeLinejoin: 'round',
+  'aria-hidden': true,
+} as const
+
+const IconAuthConfig = () => (
+  <svg {...headerIconProps}>
+    <path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z" />
+    <path d="m9 12 2 2 4-4" />
+  </svg>
+)
+
+const IconSun = () => (
+  <svg {...headerIconProps}>
+    <circle cx="12" cy="12" r="4" />
+    <path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41" />
+  </svg>
+)
+
+const IconMoon = () => (
+  <svg {...headerIconProps}>
+    <path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z" />
+  </svg>
+)
+
+const IconSignOut = () => (
+  <svg {...headerIconProps}>
+    <path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4" />
+    <path d="m16 17 5-5-5-5" />
+    <path d="M21 12H9" />
   </svg>
 )
 

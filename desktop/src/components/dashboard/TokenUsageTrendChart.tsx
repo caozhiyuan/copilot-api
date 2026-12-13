@@ -52,7 +52,7 @@ export function TokenUsageTrendChart({
     label: string
   }> = [
     {
-      color: 'var(--color-accent)',
+      color: 'var(--color-ink)',
       key: 'total_tokens',
       label: t('dashboard.tokenUsageTotal'),
     },

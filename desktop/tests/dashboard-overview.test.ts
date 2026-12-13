@@ -408,6 +408,9 @@ describe('dashboard overview', () => {
     expect(providerCard.parentElement?.children[1]).toBe(providerCard)
     expect(modelsCard.parentElement?.firstElementChild).toBe(modelsCard)
     expect(providerCard.parentElement).not.toBe(modelsCard.parentElement)
+    const grid = modelsCard.parentElement?.parentElement
+    expect(grid?.classList.contains('flex-none')).toBe(true)
+    expect(grid?.classList.contains('md:flex-1')).toBe(true)
     expect(
       [...container.querySelectorAll('h3')].map((node) => node.textContent),
     ).not.toContain('Token usage')
@@ -488,11 +491,10 @@ describe('dashboard overview', () => {
 
     const providerCard = cardByTitle('Providers')
     expect(providerCard.textContent).not.toContain('dashscope')
-    expect(
-      [...providerCard.querySelectorAll('div')].some((node) =>
-        node.className.includes('h-[140px]'),
-      ),
-    ).toBe(true)
+    const list = providerCard.querySelector('[aria-label="Loading…"]')
+    expect(list?.className).toContain('max-h-[140px]')
+    expect(list?.className).toContain('min-h-[104px]')
+    expect(list?.className).toContain('md:[@media(height<650px)]:min-h-8')
     expect(
       [...(usageCard.parentElement?.children ?? [])].map(
         (node) => node.querySelector('h3')?.textContent,

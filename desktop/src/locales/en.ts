@@ -634,6 +634,7 @@ const en = {
     diagnosticsProviderDegraded: '{{cooling}}/{{total}} cooling',
     serviceAddress: 'Service address',
     authHeader: 'Auth header',
+    copyAuthHeader: 'Copy auth header',
     copy: 'Copy',
     subscriptionQuota: 'Subscription quota',
     tabSubscriptions: 'Subscriptions',
