@@ -53,6 +53,7 @@ jobs:
             desktop/release/*.dmg.blockmap
             desktop/release/latest-mac.yml
           if-no-files-found: error
+          retention-days: 1
 
   # ─── Windows ─────────────────────────────────────────────────────────────
   build-win:
@@ -98,6 +99,7 @@ jobs:
             desktop/release/*.blockmap
             desktop/release/latest.yml
           if-no-files-found: error
+          retention-days: 1
 
   # ─── Linux (x64) ────────────────────────────────────────────────────────
   build-linux-x64:
@@ -136,6 +138,7 @@ jobs:
             desktop/release/*.AppImage
             desktop/release/latest-linux.yml
           if-no-files-found: error
+          retention-days: 1
 
   # ─── Upload all artifacts to the GitHub Release ──────────────────────────
   release-upload:
