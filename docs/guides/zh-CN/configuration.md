@@ -46,7 +46,8 @@
       "websocketOpenTimeoutMs": 30000,
       "websocketPoolIdleTimeoutMs": 270000,
       "websocketMaxBufferedBytes": 8388608,
-      "websocketMaxBufferedMessages": 1024
+      "websocketMaxBufferedMessages": 1024,
+      "zstdMaxOutputBytes": 67108864
     },
     "useResponsesApiWebSearch": true,
     "alphaSearchCodexPriority": true,
@@ -187,7 +188,7 @@
 
 - **useResponsesApiWebSocket：** 当为 `true` 时，Copilot Responses 请求会对声明了 `ws:/responses` 的模型使用 WebSocket；仅声明 `/responses` 的模型使用 HTTP。内置 `codex` provider 的流式 Responses 请求只要启用了该配置就会使用 WebSocket，非流式 Codex 请求始终使用 HTTP。设为 `false` 后，Copilot 会在所选模型声明了 `/responses` 时使用 HTTP，Codex 的流式 Responses 请求也会改走 HTTP。Copilot 请求以 `compaction_trigger` 结尾、待发送的 WebSocket 消息超过 16 MiB、模型支持 HTTP 且全量请求体不超过 32 MiB 时，可在发送 WebSocket 消息前改走 HTTP。默认值为 `true`。如果代理、VPN 或网络会阻断或干扰 WebSocket 流量，请关闭该配置或切换网络。
 
-- **upstreamTransport：** 网关等待上游响应的时间限制，以及 WebSocket 缓冲区上限。数值必须为正整数，无效值、零或负数使用上面的默认值。
+- **upstreamTransport：** 网关等待上游响应的时间限制、WebSocket 缓冲区上限以及 zstd 解压大小上限。数值必须为正整数，无效值、零或负数使用上面的默认值。
 
   | 配置项 | 作用 |
   | --- | --- |
@@ -198,6 +199,7 @@
   | `websocketPoolIdleTimeoutMs` | 已完成请求、可复用的连接最多空闲多久。 |
   | `websocketMaxBufferedBytes` | 待处理 WebSocket 数据的字节数上限。 |
   | `websocketMaxBufferedMessages` | 待处理 WebSocket 消息数上限。 |
+  | `zstdMaxOutputBytes` | `Content-Encoding: zstd` 的 `/responses` 请求解压后的最大字节数（默认 `67108864`，即 64 MiB）；超出后返回 HTTP `400`。 |
 
   缓冲区超过任一上限时，会结束当前请求并关闭该连接，不会丢弃部分消息后继续使用。
 
