@@ -1,5 +1,6 @@
 import { ipcMain, shell } from 'electron'
 
+import { parseExternalUrl } from '../window-security'
 import type { IpcHandlerContext } from './shared'
 
 export function registerWindowAndShellIpcHandlers({
@@ -7,8 +8,12 @@ export function registerWindowAndShellIpcHandlers({
   options,
 }: IpcHandlerContext): void {
   // Shell: Open the system browser
-  ipcMain.handle('shell:open-url', async (_event, url: string) => {
-    await shell.openExternal(url)
+  ipcMain.handle('shell:open-url', async (_event, url: unknown) => {
+    const safeUrl = parseExternalUrl(url)
+    if (!safeUrl) {
+      throw new Error('Blocked disallowed external URL')
+    }
+    await shell.openExternal(safeUrl)
   })
 
   // Window controls (used by the custom title bar menu)
