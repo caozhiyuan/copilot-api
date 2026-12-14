@@ -1029,6 +1029,11 @@ const en = {
         description:
           'Used for search-only Messages requests; an empty string disables it.',
       },
+      codexCatalogTimeoutMs: {
+        label: 'Codex model catalog timeout',
+        description:
+          'How long the gateway waits for the upstream catalog. Keep this below 5000 ms so the Codex client has time to receive the result.',
+      },
       headersTimeoutMs: {
         label: 'Response headers timeout',
         description:

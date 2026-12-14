@@ -3858,14 +3858,15 @@ describe("model routes", () => {
   })
 
   test.each([
-    ["/v1/models", "headers"],
-    ["/v1/models", "body"],
-    ["/codex/v1/models", "headers"],
-    ["/codex/v1/models", "body"],
+    ["/v1/models", "headers", undefined],
+    ["/v1/models", "body", 4_500],
+    ["/codex/v1/models", "headers", 3_500],
+    ["/codex/v1/models", "body", undefined],
   ])(
     "%s falls back to the bundled Codex catalog when %s time out",
-    async (endpoint, phase) => {
+    async (endpoint, phase, codexCatalogTimeoutMs) => {
       enableCodexCatalog()
+      setRouteConfig({ upstreamTransport: { codexCatalogTimeoutMs } })
       state.codexAccountId = "cold-catalog-account"
       const copilotModels = createCopilotModels(["claude-sonnet-4.6"])
       copilotModels.data[0].supported_endpoints = ["/v1/messages"]
@@ -3912,7 +3913,7 @@ describe("model routes", () => {
 
         expect(response.status).toBe(200)
         expect(receivedHeaders).toBe(phase === "body")
-        expect(timeoutSpy).toHaveBeenCalledWith(3_000)
+        expect(timeoutSpy).toHaveBeenCalledWith(codexCatalogTimeoutMs ?? 4_000)
         expect(fetchMock.mock.calls[0]?.[1]?.signal?.aborted).toBe(true)
         const body = (await response.json()) as CodexModelsResponse
         const slugs = body.models.map((model) => model.slug)

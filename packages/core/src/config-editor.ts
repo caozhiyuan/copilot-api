@@ -191,6 +191,7 @@ export const appConfigSchema = z
     noEncryptedOutputModels: z.array(nonEmptyString).optional(),
     upstreamTransport: z
       .looseObject({
+        codexCatalogTimeoutMs: positiveInteger.optional(),
         headersTimeoutMs: positiveInteger.optional(),
         streamInactivityTimeoutMs: positiveInteger.optional(),
         websocketMaxBufferedBytes: positiveInteger.optional(),
@@ -294,6 +295,7 @@ function legacyField(path: Array<PropertyKey>): Array<string> | undefined {
   if (
     keys[0] === "upstreamTransport"
     && [
+      "codexCatalogTimeoutMs",
       "headersTimeoutMs",
       "streamInactivityTimeoutMs",
       "websocketMaxBufferedBytes",

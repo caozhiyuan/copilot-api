@@ -968,6 +968,11 @@ const zh: Locale = {
         label: 'Messages 网页搜索模型',
         description: '供只包含服务端 web_search 工具的请求使用；空字符串禁用。',
       },
+      codexCatalogTimeoutMs: {
+        label: 'Codex 模型目录超时',
+        description:
+          '网关获取上游模型目录的最长等待时间。建议低于 5000 毫秒，给 Codex 客户端留出接收结果的时间。',
+      },
       headersTimeoutMs: {
         label: '等待响应头超时',
         description: '从连接建立到收到响应头的上限，单位毫秒。',

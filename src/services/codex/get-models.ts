@@ -1,4 +1,5 @@
 import type { Model, ModelsResponse } from "@copilot-api/core/types/models"
+import { getUpstreamTransportConfig } from "@copilot-api/runtime/config"
 import { CODEX_API_BASE_URL } from "~/services/codex/constants"
 import {
   buildCodexRequestHeaders,
@@ -114,7 +115,6 @@ const CODEX_MODELS: Array<CodexModelDefinition> = [
 ]
 
 const CODEX_MODELS_URL = `${CODEX_API_BASE_URL}/codex/models`
-const CODEX_MODELS_TIMEOUT_MS = 3_000
 
 export function resolveCodexModelsUrl(requestUrl: string): string {
   const upstreamUrl = new URL(CODEX_MODELS_URL)
@@ -135,7 +135,9 @@ export async function forwardCodexModels(
   return await fetch(resolveCodexModelsUrl(requestUrl), {
     method: "GET",
     headers,
-    signal: AbortSignal.timeout(CODEX_MODELS_TIMEOUT_MS),
+    signal: AbortSignal.timeout(
+      getUpstreamTransportConfig().codexCatalogTimeoutMs,
+    ),
   })
 }
 

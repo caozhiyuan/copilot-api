@@ -37,6 +37,7 @@ export type {
 } from "@copilot-api/core/types/config"
 
 export const defaultUpstreamTransportConfig = {
+  codexCatalogTimeoutMs: 4_000,
   headersTimeoutMs: 5 * 60 * 1000,
   streamInactivityTimeoutMs: 5 * 60 * 1000,
   websocketMaxBufferedBytes: 8 * 1024 * 1024,
@@ -573,6 +574,10 @@ export function getUpstreamTransportConfig(): Required<UpstreamTransportConfig> 
 export const normalizeUpstreamTransportConfig = (
   configured: UpstreamTransportConfig | undefined,
 ): Required<UpstreamTransportConfig> => ({
+  codexCatalogTimeoutMs: positiveIntegerOrDefault(
+    configured?.codexCatalogTimeoutMs,
+    defaultUpstreamTransportConfig.codexCatalogTimeoutMs,
+  ),
   headersTimeoutMs: positiveIntegerOrDefault(
     configured?.headersTimeoutMs,
     defaultUpstreamTransportConfig.headersTimeoutMs,

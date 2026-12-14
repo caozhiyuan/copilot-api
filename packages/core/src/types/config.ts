@@ -26,6 +26,7 @@ export interface ContextManagementConfig {
 }
 
 export interface UpstreamTransportConfig {
+  codexCatalogTimeoutMs?: number
   headersTimeoutMs?: number
   streamInactivityTimeoutMs?: number
   websocketMaxBufferedBytes?: number

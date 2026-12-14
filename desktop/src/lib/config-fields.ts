@@ -121,6 +121,13 @@ export const configFields = [
     type: 'string',
   },
   {
+    id: 'codexCatalogTimeoutMs',
+    path: 'upstreamTransport.codexCatalogTimeoutMs',
+    section: 'transport',
+    type: 'number',
+    unit: 'ms',
+  },
+  {
     id: 'headersTimeoutMs',
     path: 'upstreamTransport.headersTimeoutMs',
     section: 'transport',

@@ -40,6 +40,7 @@
     "codexMultiAgentV1": false,
     "noEncryptedOutputModels": [],
     "upstreamTransport": {
+      "codexCatalogTimeoutMs": 4000,
       "headersTimeoutMs": 300000,
       "streamInactivityTimeoutMs": 300000,
       "websocketOpenTimeoutMs": 30000,
@@ -186,10 +187,11 @@
 
 - **useResponsesApiWebSocket：** 当为 `true` 时，Copilot Responses 请求会对声明了 `ws:/responses` 的模型使用 WebSocket；仅声明 `/responses` 的模型使用 HTTP。内置 `codex` provider 的流式 Responses 请求只要启用了该配置就会使用 WebSocket，非流式 Codex 请求始终使用 HTTP。设为 `false` 后，Copilot 会在所选模型声明了 `/responses` 时使用 HTTP，Codex 的流式 Responses 请求也会改走 HTTP。Copilot 请求以 `compaction_trigger` 结尾、待发送的 WebSocket 消息超过 16 MiB、模型支持 HTTP 且全量请求体不超过 32 MiB 时，可在发送 WebSocket 消息前改走 HTTP。默认值为 `true`。如果代理、VPN 或网络会阻断或干扰 WebSocket 流量，请关闭该配置或切换网络。
 
-- **upstreamTransport：** 网关等待上游响应的时间限制，以及 WebSocket 缓冲区上限。Chat Completions、Responses 和 Messages 共用这些设置。数值必须为正整数，无效值、零或负数使用上面的默认值。
+- **upstreamTransport：** 网关等待上游响应的时间限制，以及 WebSocket 缓冲区上限。数值必须为正整数，无效值、零或负数使用上面的默认值。
 
   | 配置项 | 作用 |
   | --- | --- |
+  | `codexCatalogTimeoutMs` | 仅限网关获取 Codex 上游模型目录。超时后使用匹配的缓存或内置目录。建议低于客户端的 5000 毫秒超时，给返回结果留出时间。 |
   | `headersTimeoutMs` | 从建立连接到收到 HTTP 响应头的等待时间，不是整个生成过程的时限。 |
   | `streamInactivityTimeoutMs` | 两次收到数据之间最多等待多久。每收到一个 HTTP 数据块或 WebSocket 消息都会重新计时，持续有数据的长请求不会因此中断。 |
   | `websocketOpenTimeoutMs` | WebSocket 握手等待时间。 |
