@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, expect, mock, spyOn, test } from "bun:test"
 import { Hono } from "hono"
+import { createFallbackModel } from "~/lib/catalog/provider-model"
 import { HTTPError } from "~/lib/http/error"
 import { requestContext } from "~/lib/http/request-context"
 
@@ -140,6 +141,45 @@ afterEach(async () => {
   await closeUsageStore()
   Reflect.deleteProperty(process.env, DB_PATH_ENV)
 })
+
+const updatesBeta = "thinking-display-updates-2026-08-18"
+
+test.each([
+  {
+    beta: `unknown, ${updatesBeta} ,other`,
+    display: "updates",
+    expected: "updates",
+  },
+  { beta: undefined, display: "updates", expected: "summarized" },
+  { beta: `${updatesBeta}-other`, display: "updates", expected: "summarized" },
+  { beta: updatesBeta, display: "omitted", expected: "summarized" },
+  { beta: updatesBeta, display: undefined, expected: "summarized" },
+])(
+  "gates adaptive thinking updates on an explicit display and beta %j",
+  async ({ beta, display, expected }) => {
+    const selectedModel = createFallbackModel("claude-opus-4.8")
+    selectedModel.capabilities.supports.adaptive_thinking = true
+    await handleWithMessagesApi(
+      createContext(),
+      {
+        model: selectedModel.id,
+        max_tokens: 128,
+        messages: [{ role: "user", content: "hello" }],
+        thinking: display ? { type: "adaptive", display } : undefined,
+      },
+      {
+        logger,
+        selectedModel,
+        requestId: "thinking-updates",
+        anthropicBetaHeader: beta,
+      },
+    )
+    expect(createMessages.mock.calls[0][0].thinking).toEqual({
+      type: "adaptive",
+      display: expected,
+    })
+  },
+)
 
 test("Messages flow passes the inbound anthropic-version to the Copilot request", async () => {
   const app = new Hono()

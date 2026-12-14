@@ -8,6 +8,21 @@ import {
   createMessages,
 } from "~/services/copilot/create-messages"
 
+test("only forwards the exact thinking updates beta when supplied", () => {
+  const beta = "thinking-display-updates-2026-08-18"
+  const thinking = { type: "adaptive", display: "updates" } as const
+  expect(
+    buildAnthropicBetaHeader(
+      `unknown, ${beta} ,${beta}-other`,
+      thinking,
+      "claude-sonnet-5",
+    ),
+  ).toBe(beta)
+  expect(
+    buildAnthropicBetaHeader(undefined, thinking, "claude-sonnet-5"),
+  ).toBeUndefined()
+})
+
 test("forwards the extended-cache-ttl beta requested by the client", () => {
   const header = buildAnthropicBetaHeader(
     "extended-cache-ttl-2025-04-11",

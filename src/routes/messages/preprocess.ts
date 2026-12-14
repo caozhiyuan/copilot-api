@@ -917,13 +917,12 @@ export const appendClaudeContinuationMessage = (
 export const prepareMessagesApiPayload = (
   payload: AnthropicMessagesPayload,
   selectedModel?: Model,
+  allowThinkingUpdates = false,
 ): void => {
   stripCacheControl(payload)
   applyTopLevelCacheControl(payload)
   stripToolEagerInputStreaming(payload)
   filterAssistantThinkingBlocks(payload)
-
-  const hasThinking = Boolean(payload.thinking)
 
   // https://platform.claude.com/docs/en/build-with-claude/extended-thinking#extended-thinking-with-tool-use
   // Using tool_choice: {"type": "any"} or tool_choice: {"type": "tool", "name": "..."} will result in an error because these options force tool use, which is incompatible with extended thinking.
@@ -931,14 +930,14 @@ export const prepareMessagesApiPayload = (
   const disableThink = toolChoice?.type === "any" || toolChoice?.type === "tool"
 
   if (selectedModel?.capabilities.supports.adaptive_thinking && !disableThink) {
-    payload.thinking = {
-      type: "adaptive",
-    }
-    // align with vscode copilot
-    if (!hasThinking) {
-      payload.thinking.display = "summarized"
-    }
-    if (shouldSummarizeThinkingDisplayForModel(payload.model)) {
+    const thinking = payload.thinking
+    payload.thinking = { type: "adaptive" }
+    if (allowThinkingUpdates && thinking?.display === "updates") {
+      payload.thinking.display = "updates"
+    } else if (
+      !thinking
+      || shouldSummarizeThinkingDisplayForModel(payload.model)
+    ) {
       payload.thinking.display = "summarized"
     }
     let effort =

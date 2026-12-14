@@ -36,7 +36,9 @@ export type CreateMessagesReturn = AnthropicResponse | MessagesStream
 const INTERLEAVED_THINKING_BETA = "interleaved-thinking-2025-05-14"
 const ADVANCED_TOOL_USE_BETA = "advanced-tool-use-2025-11-20"
 const EXTENDED_CACHE_TTL_BETA = "extended-cache-ttl-2025-04-11"
+const THINKING_DISPLAY_UPDATES_BETA = "thinking-display-updates-2026-08-18"
 const allowedAnthropicBetas = new Set([
+  THINKING_DISPLAY_UPDATES_BETA,
   INTERLEAVED_THINKING_BETA,
   "context-management-2025-06-27",
   ADVANCED_TOOL_USE_BETA,
@@ -46,6 +48,15 @@ const allowedAnthropicBetas = new Set([
   "per-turn-control-2026-07-01",
 ])
 
+const parseAnthropicBetas = (header: string) =>
+  header.split(",").map((item) => item.trim())
+
+export const hasThinkingDisplayUpdatesBeta = (header?: string): boolean =>
+  Boolean(
+    header
+    && parseAnthropicBetas(header).includes(THINKING_DISPLAY_UPDATES_BETA),
+  )
+
 export const buildAnthropicBetaHeader = (
   anthropicBetaHeader: string | undefined,
   thinking: AnthropicMessagesPayload["thinking"],
@@ -54,20 +65,10 @@ export const buildAnthropicBetaHeader = (
   const isAdaptiveThinking = thinking?.type === "adaptive"
 
   if (anthropicBetaHeader) {
-    const filteredBeta = anthropicBetaHeader
-      .split(",")
-      .map((item) => item.trim())
-      .filter((item) => item.length > 0)
-      .filter((item) => allowedAnthropicBetas.has(item))
-
-    // in vscode copilot extension, advanced-tool-use is enabled by default
-    // align header with vscode copilot extension
-    const uniqueFilteredBetas = [...filteredBeta]
-    if (uniqueFilteredBetas.length > 0) {
-      return uniqueFilteredBetas.join(",")
-    }
-
-    return undefined
+    const filtered = parseAnthropicBetas(anthropicBetaHeader).filter((item) =>
+      allowedAnthropicBetas.has(item),
+    )
+    return filtered.length > 0 ? filtered.join(",") : undefined
   }
 
   if (thinking?.budget_tokens && !isAdaptiveThinking) {
