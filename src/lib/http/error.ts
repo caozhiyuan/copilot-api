@@ -87,12 +87,24 @@ export async function forwardError(
   return c.json(
     {
       error: {
-        message: error instanceof Error ? error.message : String(error),
+        message: getErrorMessage(error),
         type: "error",
       },
     },
     500,
   )
+}
+
+function getErrorMessage(error: unknown): string {
+  try {
+    if (typeof error === "object" && error !== null && "message" in error) {
+      const { message } = error
+      if (typeof message === "string") return message
+    }
+    return String(error)
+  } catch {
+    return "Unknown error"
+  }
 }
 
 const isAbortError = (error: unknown): boolean =>

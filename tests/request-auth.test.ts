@@ -209,7 +209,27 @@ describe("request auth middleware", () => {
     expect(constantTimeEqual("", "a")).toBe(false)
   })
 
-  test("matches later configured api keys without short-circuiting", async () => {
+  test("reads every configured api key even when the first key matches", async () => {
+    const reads: Array<number> = []
+    regularApiKeys = ["first-key", "second-key", "third-key"]
+    regularApiKeys.forEach((key, index) => {
+      Object.defineProperty(regularApiKeys, index, {
+        get() {
+          reads.push(index)
+          return key
+        },
+      })
+    })
+
+    const response = await createApp().request("/models", {
+      headers: { "x-api-key": "first-key" },
+    })
+
+    expect(response.status).toBe(200)
+    expect(reads).toEqual([0, 1, 2])
+  })
+
+  test("accepts a later configured api key and rejects an unknown key", async () => {
     regularApiKeys = ["first-key", "second-key", "third-key"]
     const app = createApp()
 

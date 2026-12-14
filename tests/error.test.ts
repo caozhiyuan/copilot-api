@@ -162,6 +162,9 @@ describe("upstream error forwarding", () => {
     ["string error", "string error"],
     [42, "42"],
     [null, "null"],
+    [{ message: "failed" }, "failed"],
+    [{ message: "failed", toString: null }, "failed"],
+    [Object.create(null) as unknown, "Unknown error"],
   ])(
     "formats non-Error throws (%p) with a string message",
     async (thrown, expected) => {
