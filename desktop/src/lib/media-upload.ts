@@ -1,4 +1,7 @@
-import { VIDEO_IMAGE_MAX_BYTES, type MediaUpload } from '../types/media'
+import {
+  VIDEO_IMAGE_MAX_BYTES,
+  type MediaUpload,
+} from '../../shared/types/media'
 
 function jpegName(name: string): string {
   const stem = name.trim().replace(/\.[^.]+$/u, '')

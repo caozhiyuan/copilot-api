@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState } from 'react'
 import { isWebConsoleMode } from '../lib/runtime-mode'
-import { buildServerBaseUrl } from '../lib/server-url'
-import type { LocaleKey } from '../locales'
-import type { ServerAuthInfo, ServerStatus } from '../types/ipc'
+import { buildServerBaseUrl } from '../../shared/server-url'
+import type { LocaleKey } from '../../shared/locales'
+import type { ServerAuthInfo, ServerStatus } from '../../shared/types/ipc'
 
 type TranslateFn = (
   key: LocaleKey,

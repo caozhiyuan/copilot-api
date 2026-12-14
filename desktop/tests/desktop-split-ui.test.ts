@@ -25,7 +25,7 @@ import type {
   TokenUsageDailySummary,
   TokenUsageModelSummary,
   TokenUsageTotals,
-} from '../src/types/ipc'
+} from '../shared/types/ipc'
 
 import { createTestDom } from './helpers/dom'
 

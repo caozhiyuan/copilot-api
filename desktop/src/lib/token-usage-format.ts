@@ -1,4 +1,4 @@
-import type { TokenUsageTotals } from '../types/ipc'
+import type { TokenUsageTotals } from '../../shared/types/ipc'
 
 const COST_NANOS_PER_UNIT = 1_000_000_000
 

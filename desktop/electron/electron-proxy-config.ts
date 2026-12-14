@@ -1,4 +1,4 @@
-import type { DesktopProxySettings } from '../src/types/ipc'
+import type { DesktopProxySettings } from '../shared/types/ipc'
 
 const PROXY_ENV_KEYS = [
   'ALL_PROXY',

@@ -80,7 +80,7 @@ import type {
   ClientRestoreResult,
   ClientSetupInput,
   ClientSetupResult,
-} from '../../shared/client-integrations'
+} from '../client-integrations'
 import type {
   CreatedImage,
   ImageCreationInput,

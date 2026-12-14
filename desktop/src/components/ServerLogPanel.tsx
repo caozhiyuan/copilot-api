@@ -2,7 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 
 import { useLanguage } from '../contexts/LanguageContext'
 import { mergeServerLogs } from '../../shared/server-logs'
-import type { ServerLogRecord } from '../types/ipc'
+import type { ServerLogRecord } from '../../shared/types/ipc'
 import { InlineLoading } from './ui/LoadingState'
 
 function usePinnedLogScroll(logs: ReadonlyArray<unknown>, ready: boolean) {

@@ -1,5 +1,5 @@
 import type { AdminStatusResponse } from '@copilot-api/core/types/admin'
-import type { DesktopSettings, ServerStatus } from '../types/ipc'
+import type { DesktopSettings, ServerStatus } from '../../shared/types/ipc'
 import { setWebConsoleMode } from './runtime-mode'
 import { adminJson } from './web-api/client'
 import { createWebClientsAndMediaAPI } from './web-api/clients-media'

@@ -1,4 +1,4 @@
-import type { AuthResult, AuthStatus } from '../types/ipc'
+import type { AuthResult, AuthStatus } from '../../shared/types/ipc'
 
 // Re-enabling a stored provider can make the initial authorization screen usable
 // without restarting the desktop application.

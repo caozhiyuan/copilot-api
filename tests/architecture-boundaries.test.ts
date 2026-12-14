@@ -342,6 +342,34 @@ describe("architecture boundaries", () => {
     expect(violations).toEqual([])
   })
 
+  test("desktop electron and desktop/shared never import from desktop/src, and desktop/shared never imports desktop/electron", () => {
+    const violations: Array<string> = []
+    for (const rootDir of [DESKTOP_ELECTRON_ROOT, DESKTOP_SHARED_ROOT]) {
+      for (const filePath of collectTsFiles(rootDir)) {
+        const from = toRepoRelative(filePath)
+        const content = readFileSync(filePath, "utf8")
+        for (const specifier of extractImportSpecifiers(content)) {
+          if (specifier.startsWith(".")) {
+            const target = toRepoRelative(resolve(dirname(filePath), specifier))
+            if (
+              target.startsWith("desktop/src/")
+              || (rootDir === DESKTOP_SHARED_ROOT
+                && target.startsWith("desktop/electron/"))
+            ) {
+              violations.push(`${from} -> ${specifier}`)
+            }
+          }
+        }
+      }
+    }
+    expect(violations).toEqual([])
+
+    const desktopNodeTsconfig = JSON.parse(
+      readFileSync(join(REPO_ROOT, "desktop/tsconfig.node.json"), "utf8"),
+    ) as { include?: Array<string> }
+    expect(desktopNodeTsconfig.include ?? []).not.toContain("src/**/*")
+  })
+
   test("desktop renderer and desktop/shared never import @copilot-api/runtime", () => {
     const violations: Array<string> = []
     for (const rootDir of [DESKTOP_SRC_ROOT, DESKTOP_SHARED_ROOT]) {
@@ -389,11 +417,12 @@ describe("architecture boundaries", () => {
     expect(violations).toEqual([])
   })
 
-  test("root and desktop packages stay version-aligned and share unified tooling pins", () => {
+  test("root and desktop packages stay version-aligned and share unified dependency pins", () => {
     const readPackageJson = (relPath: string) =>
       JSON.parse(readFileSync(join(REPO_ROOT, relPath), "utf8")) as {
         version?: string
         private?: boolean
+        dependencies?: Record<string, string>
         devDependencies?: Record<string, string>
       }
 
@@ -406,12 +435,40 @@ describe("architecture boundaries", () => {
     expect(desktopPkg.version).toBe(rootPkg.version)
     expect(corePkg.private).toBe(true)
     expect(runtimePkg.private).toBe(true)
-    expect(rootPkg.devDependencies?.prettier).toBe(
-      desktopPkg.devDependencies?.prettier,
-    )
-    expect(rootPkg.devDependencies?.["@types/bun"]).toBe(
-      desktopPkg.devDependencies?.["@types/bun"],
-    )
+
+    const packages = [
+      ["package.json", rootPkg],
+      ["packages/core/package.json", corePkg],
+      ["packages/runtime/package.json", runtimePkg],
+      ["desktop/package.json", desktopPkg],
+    ] as const
+    const seenVersions = new Map<string, Map<string, Array<string>>>()
+
+    for (const [pkgPath, pkg] of packages) {
+      for (const field of ["dependencies", "devDependencies"] as const) {
+        for (const [dep, version] of Object.entries(pkg[field] ?? {})) {
+          let versions = seenVersions.get(dep)
+          if (!versions) {
+            versions = new Map()
+            seenVersions.set(dep, versions)
+          }
+          const holders = versions.get(version) ?? []
+          holders.push(`${pkgPath}:${field}`)
+          versions.set(version, holders)
+        }
+      }
+    }
+
+    const mismatches: Array<string> = []
+    for (const [dep, versions] of seenVersions) {
+      if (versions.size > 1) {
+        const detail = [...versions.entries()]
+          .map(([ver, holders]) => `${ver} (${holders.join(", ")})`)
+          .join(" vs ")
+        mismatches.push(`${dep}: ${detail}`)
+      }
+    }
+    expect(mismatches).toEqual([])
   })
 
   test("bump.config targets root and desktop package.json and adds bun.lock to updatedFiles", () => {

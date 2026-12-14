@@ -5,7 +5,7 @@ import type {
 import type {
   ProviderManagementConfig,
   ProviderManagementUpdate,
-} from '../types/ipc'
+} from '../../shared/types/ipc'
 import type { ProviderPricingDraft } from './provider-pricing-editor'
 
 export type ModelSelectionMode = 'auto' | 'selected' | 'none'

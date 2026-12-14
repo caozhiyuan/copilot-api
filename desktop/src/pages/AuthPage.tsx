@@ -30,7 +30,7 @@ import type {
   ProviderAuthInput,
   ProviderAuthTypeInput,
   ProviderType,
-} from '../types/ipc'
+} from '../../shared/types/ipc'
 
 interface AuthPageProps {
   backTarget?: 'home' | 'providers'

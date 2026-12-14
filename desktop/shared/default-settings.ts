@@ -1,4 +1,4 @@
-import type { DesktopSettings } from '../src/types/ipc'
+import type { DesktopSettings } from './types/ipc'
 
 export function createDefaultSettings(): DesktopSettings {
   return {

@@ -3,7 +3,7 @@ import {
   buildProviderManagementUpdate,
   createProviderDrafts,
 } from '../src/lib/provider-management-editor'
-import type { ProviderManagementConfig } from '../src/types/ipc'
+import type { ProviderManagementConfig } from '../shared/types/ipc'
 
 const config: ProviderManagementConfig = {
   configPath: 'config.json',

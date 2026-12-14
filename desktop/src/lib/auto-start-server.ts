@@ -3,7 +3,7 @@ import type {
   DesktopAuthMode,
   DesktopSettings,
   ServerStatus,
-} from '../types/ipc'
+} from '../../shared/types/ipc'
 
 export async function autoStartServer(
   settings: Pick<DesktopSettings, 'autoStartServer' | 'lastPort' | 'host'>,

@@ -58,8 +58,8 @@
     "pre-commit": "bunx lint-staged"
   },
   "lint-staged": {
-    "*": "bun run lint --fix",
-    "desktop/**/*": "eslint --config desktop/eslint.config.mjs --cache --fix"
+    "{*.{ts,tsx,js,mjs,cjs},!(desktop|plugin)/**/*.{ts,tsx,js,mjs,cjs}}": "bun run lint --fix",
+    "desktop/**/*.{ts,tsx,js,mjs,cjs}": "eslint --config desktop/eslint.config.mjs --cache --cache-location desktop/.eslintcache --fix"
   },
   "overrides": {
     "@hono/node-server": "^1.19.15"

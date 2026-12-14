@@ -5,7 +5,7 @@ import {
   createUpdateManager,
   type DesktopUpdater,
 } from '../electron/update-manager'
-import type { AppUpdateStatus } from '../src/types/ipc'
+import type { AppUpdateStatus } from '../shared/types/ipc'
 
 function setup(
   options: {

@@ -1,7 +1,7 @@
-import { VIDEO_IMAGE_MAX_BYTES, type MediaUpload } from '../src/types/media'
+import { VIDEO_IMAGE_MAX_BYTES, type MediaUpload } from '../shared/types/media'
 
 /** xAI's media proxy rejects larger base64 image-to-video bodies. */
-export { VIDEO_IMAGE_MAX_BYTES } from '../src/types/media'
+export { VIDEO_IMAGE_MAX_BYTES } from '../shared/types/media'
 
 export interface CompressibleImage {
   isEmpty(): boolean

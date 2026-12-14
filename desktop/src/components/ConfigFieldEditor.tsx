@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { useLanguage } from '../contexts/LanguageContext'
 import { equalConfigValue } from '@copilot-api/core/config-editor'
-import type { ConfigField } from '../lib/config-fields'
+import type { ConfigField } from '../../shared/config-fields'
 import { CheckboxSwitch, formFieldBaseClass } from './ui/FormControls'
 
 const fieldBaseClass = `${formFieldBaseClass} px-2.5 py-1.5`

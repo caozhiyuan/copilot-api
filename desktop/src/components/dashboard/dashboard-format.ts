@@ -3,7 +3,7 @@ import type {
   TokenUsageDailySummary,
   TokenUsagePeriod,
   TokenUsageTotals,
-} from '../../types/ipc'
+} from '../../../shared/types/ipc'
 
 export type DashboardTranslateFn = ReturnType<typeof useLanguage>['t']
 

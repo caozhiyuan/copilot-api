@@ -9,7 +9,7 @@ import {
   buildServerBaseUrl,
   isValidServerHost,
   resolveDisplayHost,
-} from "../desktop/src/lib/server-url"
+} from "../desktop/shared/server-url"
 
 // Guards the contract between the gateway (Node, node:net) and the desktop
 // renderer (web bundle, no node:*): both sides share

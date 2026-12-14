@@ -14,7 +14,7 @@ import type {
   TokenUsageModelSummary,
   TokenUsagePeriod,
   TokenUsageSummary,
-} from '../../types/ipc'
+} from '../../../shared/types/ipc'
 import ServerLogPanel from '../ServerLogPanel'
 import { TokenUsageCostMetric, TokenUsageMetric } from '../TokenUsageMetric'
 

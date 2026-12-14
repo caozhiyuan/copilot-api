@@ -22,12 +22,12 @@ import {
 } from '../server-manager'
 import { readSettings } from '../settings-store'
 import { isApiKeyActive } from '@copilot-api/runtime/config/api-key-config'
-import { buildServerBaseUrl } from '../../src/lib/server-url'
+import { buildServerBaseUrl } from '../../shared/server-url'
 import type {
   ImageCreationInput,
   SaveMediaInput,
   VideoCreationInput,
-} from '../../src/types/media'
+} from '../../shared/types/media'
 
 import { getServerRequestHeaders, type IpcHandlerContext } from './shared'
 

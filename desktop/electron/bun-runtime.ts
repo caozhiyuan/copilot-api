@@ -4,7 +4,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { promisify } from 'node:util'
 
-import type { BunRuntimeStatus } from '../src/types/ipc'
+import type { BunRuntimeStatus } from '../shared/types/ipc'
 
 const execFileAsync = promisify(execFile)
 

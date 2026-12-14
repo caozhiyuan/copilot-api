@@ -64,7 +64,7 @@ import type {
   ProviderAuthInput,
   ServerKeysConfigUpdate,
   XaiLoginInput,
-} from '../../src/types/ipc'
+} from '../../shared/types/ipc'
 
 import { getServerRequestHeaders, type IpcHandlerContext } from './shared'
 

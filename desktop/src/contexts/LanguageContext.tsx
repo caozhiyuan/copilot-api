@@ -12,7 +12,7 @@ import {
   translate,
   type LangPreference,
   type LocaleKey,
-} from '../locales'
+} from '../../shared/locales'
 
 const LANG_STORAGE_KEY = 'copilot-api-lang-pref'
 

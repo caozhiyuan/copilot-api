@@ -8,7 +8,7 @@ import type {
   TokenUsageSessionsPage,
   TokenUsageSummary,
   TokenUsageUpstreamCredential,
-} from '../types/ipc'
+} from '../../shared/types/ipc'
 
 const TOKEN_USAGE_EVENTS_PAGE_SIZE = 10
 const TOKEN_USAGE_SESSIONS_PAGE_SIZE = 5

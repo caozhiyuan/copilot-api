@@ -8,7 +8,7 @@ import type {
   ProviderManagementConfig,
   ProviderModelOptions,
   ProviderPricingSnapshot,
-} from '../types/ipc'
+} from '../../shared/types/ipc'
 import {
   buildProviderManagementUpdate,
   createProviderDrafts,

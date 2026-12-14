@@ -24,13 +24,13 @@ import { readSettings, writeSettings } from '../settings-store'
 import {
   isValidServerHost,
   resolveEffectiveServerHost,
-} from '../../src/lib/server-url'
+} from '../../shared/server-url'
 import type {
   DesktopAuthMode,
   SubscriptionProvider,
   SubscriptionUsage,
   TokenUsageUpstreamCredential,
-} from '../../src/types/ipc'
+} from '../../shared/types/ipc'
 
 import {
   getServerAuthInfo,

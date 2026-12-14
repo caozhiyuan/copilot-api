@@ -2,7 +2,7 @@ import type {
   AdminDiagnosticsResponse,
   UpstreamCooldownReason,
   UsageStoreHealthStatus,
-} from '../../types/ipc'
+} from '../../../shared/types/ipc'
 import type { DashboardTranslateFn } from './dashboard-format'
 
 export function formatDiagnosticDuration(totalSeconds: number): string {

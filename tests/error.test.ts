@@ -157,4 +157,20 @@ describe("upstream error forwarding", () => {
       error: { message: "Unexpected failure", type: "error" },
     })
   })
+
+  test.each([
+    ["string error", "string error"],
+    [42, "42"],
+    [null, "null"],
+  ])(
+    "formats non-Error throws (%p) with a string message",
+    async (thrown, expected) => {
+      const response = await forward(thrown)
+
+      expect(response.status).toBe(500)
+      expect(await response.json()).toEqual({
+        error: { message: expected, type: "error" },
+      })
+    },
+  )
 })

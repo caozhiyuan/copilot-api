@@ -12,7 +12,7 @@ import {
   type ClientSetupInput,
   type ClientIntegrationStatus,
 } from '../shared/client-integrations'
-import type { ClientIntegrationReply } from '../src/types/ipc'
+import type { ClientIntegrationReply } from '../shared/types/ipc'
 
 let dom: Awaited<ReturnType<typeof createTestDom>>
 let state: ClientIntegrationsState

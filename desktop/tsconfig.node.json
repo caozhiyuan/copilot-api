@@ -4,13 +4,10 @@
     "electron.vite.config.*",
     "vite.web.config.ts",
     "electron/**/*",
-    "shared/**/*",
-    "src/**/*",
-    "tests/**/*"
+    "shared/**/*"
   ],
-  "exclude": ["src/main.tsx", "src/vite-env.d.ts"],
   "compilerOptions": {
     "composite": true,
-    "types": ["electron-vite/node", "node", "bun"]
+    "types": ["electron-vite/node", "node"]
   }
 }

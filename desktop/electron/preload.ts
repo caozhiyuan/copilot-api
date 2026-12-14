@@ -7,12 +7,12 @@ import type {
   ThemePreference,
   TokenUsageUpstreamCredential,
   XaiAuthInfo,
-} from '../src/types/ipc'
+} from '../shared/types/ipc'
 import type {
   ImageCreationInput,
   SaveMediaInput,
   VideoCreationInput,
-} from '../src/types/media'
+} from '../shared/types/media'
 
 contextBridge.exposeInMainWorld('electronAPI', {
   getAuthStatus: () => ipcRenderer.invoke('auth:get-status'),

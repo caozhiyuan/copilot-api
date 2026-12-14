@@ -27,9 +27,6 @@ jobs:
       - name: Install workspace dependencies
         run: bun install --frozen-lockfile
 
-      - name: Build server
-        run: bun run build:desktop
-
       - name: Typecheck desktop
         working-directory: desktop
         run: bun run typecheck
@@ -75,9 +72,6 @@ jobs:
       - name: Install workspace dependencies
         run: bun install --frozen-lockfile
 
-      - name: Build server
-        run: bun run build:desktop
-
       - name: Typecheck desktop
         working-directory: desktop
         run: bun run typecheck
@@ -122,9 +116,6 @@ jobs:
 
       - name: Install workspace dependencies
         run: bun install --frozen-lockfile
-
-      - name: Build server
-        run: bun run build:desktop
 
       - name: Typecheck desktop
         working-directory: desktop

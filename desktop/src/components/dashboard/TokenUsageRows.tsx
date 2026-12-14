@@ -9,7 +9,7 @@ import type {
   TokenUsageEventRecord,
   TokenUsageModelSummary,
   TokenUsageSessionSummary,
-} from '../../types/ipc'
+} from '../../../shared/types/ipc'
 import { TokenUsageValueLines } from '../TokenUsageMetric'
 
 import {

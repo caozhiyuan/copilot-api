@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 
 import { useLanguage } from '../contexts/LanguageContext'
-import type { AppUpdateStatus } from '../types/ipc'
+import type { AppUpdateStatus } from '../../shared/types/ipc'
 import { secondaryButtonBaseClass } from './ui/FormControls'
 
 export default function AppUpdatePanel({

@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test'
 
-import en from '../src/locales/en'
-import zh from '../src/locales/zh'
+import en from '../shared/locales/en'
+import zh from '../shared/locales/zh'
 
 function flattenLocaleLeaves(
   source: Record<string, unknown>,

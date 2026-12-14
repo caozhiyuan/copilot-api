@@ -14,7 +14,7 @@ import type {
   AppUpdateStatus,
   ServerKeysConfig,
   ServerKeysConfigUpdate,
-} from '../src/types/ipc'
+} from '../shared/types/ipc'
 
 const initialSettings: DesktopSettings = {
   serverRuntime: 'bun',

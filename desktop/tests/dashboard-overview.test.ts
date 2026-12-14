@@ -6,7 +6,7 @@ import { createTestDom } from './helpers/dom'
 
 import App from '../src/App'
 import { LanguageProvider, useLanguage } from '../src/contexts/LanguageContext'
-import type { LangPreference } from '../src/locales'
+import type { LangPreference } from '../shared/locales'
 import DashboardPage from '../src/pages/DashboardPage'
 import type {
   AppUpdateStatus,
@@ -19,7 +19,7 @@ import type {
   TokenUsagePeriod,
   TokenUsageSessionsPage,
   TokenUsageSummary,
-} from '../src/types/ipc'
+} from '../shared/types/ipc'
 
 const summary: TokenUsageSummary = {
   period: 'today',

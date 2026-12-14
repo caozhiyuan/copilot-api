@@ -1,6 +1,6 @@
 import { useEffect, useId, useRef, useState } from 'react'
 import { useLanguage } from '../contexts/LanguageContext'
-import type { Language } from '../locales'
+import type { Language } from '../../shared/locales'
 
 interface Props {
   locale: Language

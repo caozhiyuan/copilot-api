@@ -1,6 +1,6 @@
 import { app, session } from 'electron'
 
-import type { DesktopProxySettings } from '../src/types/ipc'
+import type { DesktopProxySettings } from '../shared/types/ipc'
 import {
   resolveElectronProxyConfigFromSettings,
   type ElectronProxyConfig,

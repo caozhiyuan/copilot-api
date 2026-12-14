@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react'
 import SubscriptionQuotaCard from '../components/SubscriptionQuotaCard'
 import { PageLoadingSkeleton } from '../components/ui/LoadingState'
 import { useLanguage } from '../contexts/LanguageContext'
-import type { SubscriptionProvider } from '../types/ipc'
+import type { SubscriptionProvider } from '../../shared/types/ipc'
 
 const providerOrder: SubscriptionProvider[] = [
   'github-copilot',

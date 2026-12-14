@@ -17,7 +17,7 @@ import type {
   DesktopProxySettings,
   DesktopSettings,
   ThemePreference,
-} from '../src/types/ipc'
+} from '../shared/types/ipc'
 import { createBeforeQuitController, resolveLiveWindow } from './app-lifecycle'
 import {
   applyElectronProxy,

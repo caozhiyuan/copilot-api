@@ -18,7 +18,7 @@ import type {
   ModelsDevPricingTemplateModel,
   ProviderModelPricingEntry,
   ProviderPricingInfo,
-} from '../types/ipc'
+} from '../../shared/types/ipc'
 
 export interface ProviderPricingDraft {
   pricingCurrency?: string | null

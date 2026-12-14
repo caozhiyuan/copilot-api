@@ -1,5 +1,8 @@
 import { createDefaultSettings } from '../../../shared/default-settings'
-import type { AppUpdateStatus, DesktopSettings } from '../../types/ipc'
+import type {
+  AppUpdateStatus,
+  DesktopSettings,
+} from '../../../shared/types/ipc'
 
 const WEB_SETTINGS_STORAGE_KEY = 'copilot-api.console.settings'
 const THEME_STORAGE_KEY = 'copilot-api-theme-pref'

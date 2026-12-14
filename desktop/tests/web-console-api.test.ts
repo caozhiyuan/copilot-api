@@ -31,7 +31,7 @@ import {
   setStoredAdminKey,
   verifyAdminKey,
 } from '../src/lib/web-api'
-import type { ServerLogRecord } from '../src/types/ipc'
+import type { ServerLogRecord } from '../shared/types/ipc'
 
 let cleanupDom: () => Promise<void>
 const originalFetch = globalThis.fetch

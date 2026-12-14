@@ -19,7 +19,7 @@ import type {
   ProviderModelPricingEntry,
   ProviderPricingInfo,
   ProviderPricingSource,
-} from '../../types/ipc'
+} from '../../../shared/types/ipc'
 import {
   formFieldClass,
   formSelectClass,

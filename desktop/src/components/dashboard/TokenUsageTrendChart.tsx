@@ -4,7 +4,7 @@ import type {
   TokenUsageDailySummary,
   TokenUsageModelSummary,
   TokenUsagePeriod,
-} from '../../types/ipc'
+} from '../../../shared/types/ipc'
 
 import {
   ALL_METRICS_VALUE,

@@ -9,7 +9,7 @@ import WebConsoleLogin from '../src/components/WebConsoleLogin'
 import { LanguageProvider } from '../src/contexts/LanguageContext'
 import { ThemeProvider } from '../src/contexts/ThemeContext'
 import { setWebConsoleMode } from '../src/lib/runtime-mode'
-import type { AppConfigUpdate } from '../src/types/ipc'
+import type { AppConfigUpdate } from '../shared/types/ipc'
 import {
   clearStoredAdminKey,
   createWebElectronAPI,

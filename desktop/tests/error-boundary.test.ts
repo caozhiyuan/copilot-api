@@ -6,7 +6,7 @@ import {
 } from '../src/components/ErrorBoundary'
 import { LanguageProvider, useLanguage } from '../src/contexts/LanguageContext'
 import { ThemeProvider, useTheme } from '../src/contexts/ThemeContext'
-import type { LangPreference } from '../src/locales'
+import type { LangPreference } from '../shared/locales'
 import { createTestDom } from './helpers/dom'
 
 let dom: Awaited<ReturnType<typeof createTestDom>>

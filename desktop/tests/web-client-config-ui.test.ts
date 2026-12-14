@@ -7,10 +7,10 @@ import { createTestDom } from './helpers/dom'
 import ApiKeyManager from '../src/components/ApiKeyManager'
 import ConfigFieldEditor from '../src/components/ConfigFieldEditor'
 import { LanguageProvider } from '../src/contexts/LanguageContext'
-import { configFields } from '../src/lib/config-fields'
+import { configFields } from '../shared/config-fields'
 import WebClientConfigPage from '../src/pages/WebClientConfigPage'
 import type { ClientModelOption } from '../shared/client-integrations'
-import type { GatewayApiKeyConfig } from '../src/types/ipc'
+import type { GatewayApiKeyConfig } from '../shared/types/ipc'
 
 let win: Window
 let container: HTMLDivElement

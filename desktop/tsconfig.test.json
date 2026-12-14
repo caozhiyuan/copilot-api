@@ -1,0 +1,10 @@
+{
+  "extends": "./tsconfig.base.json",
+  "include": ["tests/**/*", "electron/**/*", "shared/**/*", "src/**/*"],
+  "exclude": ["src/main.tsx", "src/vite-env.d.ts"],
+  "compilerOptions": {
+    "composite": true,
+    "lib": ["ESNext", "DOM", "DOM.Iterable"],
+    "types": ["electron-vite/node", "node", "bun"]
+  }
+}

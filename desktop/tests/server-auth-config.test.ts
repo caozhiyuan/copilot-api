@@ -11,7 +11,7 @@ import {
   readServerKeysConfig,
   writeServerKeysConfig,
 } from '../electron/server-auth-config'
-import type { GatewayApiKeyConfig } from '../src/types/ipc'
+import type { GatewayApiKeyConfig } from '../shared/types/ipc'
 
 interface ConfigFileShape {
   exchangeRates?: Record<string, number>

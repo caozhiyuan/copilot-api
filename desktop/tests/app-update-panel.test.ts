@@ -6,7 +6,7 @@ import { createTestDom } from './helpers/dom'
 
 import AppUpdatePanel from '../src/components/AppUpdatePanel'
 import { LanguageProvider } from '../src/contexts/LanguageContext'
-import type { AppUpdateStatus } from '../src/types/ipc'
+import type { AppUpdateStatus } from '../shared/types/ipc'
 
 const initial: AppUpdateStatus = {
   phase: 'idle',

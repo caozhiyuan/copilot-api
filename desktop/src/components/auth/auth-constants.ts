@@ -3,7 +3,7 @@ import type {
   ProviderAuthTypeInput,
   ProviderType,
   QuickProviderName,
-} from '../../types/ipc'
+} from '../../../shared/types/ipc'
 
 export type AuthTranslateFn = ReturnType<typeof useLanguage>['t']
 export type ProviderChoice = QuickProviderName | 'custom'

@@ -21,8 +21,8 @@ import { getHost, getPort, isRunning, startServer } from '../server-manager'
 import { shouldRestartServerForSettings } from '../settings-runtime'
 import { readSettings, writeSettings } from '../settings-store'
 import { runSettingsTransaction } from '../settings-transaction'
-import { isValidServerHost } from '../../src/lib/server-url'
-import type { DesktopSettings, ThemePreference } from '../../src/types/ipc'
+import { isValidServerHost } from '../../shared/server-url'
+import type { DesktopSettings, ThemePreference } from '../../shared/types/ipc'
 
 import {
   fetchModelMappingsConfig,

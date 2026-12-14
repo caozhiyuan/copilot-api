@@ -10,7 +10,7 @@ import SubscriptionQuotaCard, {
 } from '../src/components/SubscriptionQuotaCard'
 import SubscriptionsPage from '../src/pages/SubscriptionsPage'
 import { LanguageProvider } from '../src/contexts/LanguageContext'
-import type { SubscriptionUsage } from '../src/types/ipc'
+import type { SubscriptionUsage } from '../shared/types/ipc'
 
 let win: Window
 let root: Root

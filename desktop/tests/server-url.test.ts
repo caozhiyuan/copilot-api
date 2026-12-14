@@ -5,7 +5,7 @@ import {
   isValidServerHost,
   resolveDisplayHost,
   resolveEffectiveServerHost,
-} from '../src/lib/server-url'
+} from '../shared/server-url'
 
 test('maps wildcard binds back to loopback for display', () => {
   expect(resolveDisplayHost('')).toBe('localhost')

@@ -18,7 +18,7 @@ import type {
   ImageCreationInput,
   VideoCreationInput,
   VideoCreationResult,
-} from '../src/types/media'
+} from '../shared/types/media'
 
 let win: Window
 let root: Root

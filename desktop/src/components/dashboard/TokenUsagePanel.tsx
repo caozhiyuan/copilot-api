@@ -7,7 +7,7 @@ import type {
   TokenUsageSessionsPage,
   TokenUsageSummary,
   TokenUsageUpstreamCredential,
-} from '../../types/ipc'
+} from '../../../shared/types/ipc'
 
 import {
   ALL_MODELS_VALUE,

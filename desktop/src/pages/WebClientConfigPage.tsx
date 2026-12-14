@@ -25,7 +25,7 @@ import {
   type WebClientAgent,
   type WebClientConfigInput,
 } from '../lib/web-client-config'
-import type { GatewayApiKeyConfig } from '../types/ipc'
+import type { GatewayApiKeyConfig } from '../../shared/types/ipc'
 
 const AGENT_PREF_KEY = 'copilot-api-web-client-agent'
 const CUSTOM_KEY_SENTINEL = '__custom__'

@@ -2,7 +2,7 @@ import type {
   ModelsDevProviderOption,
   ProviderAuthTypeInput,
   ProviderType,
-} from '../../types/ipc'
+} from '../../../shared/types/ipc'
 
 import {
   getQuickProviderLabel,

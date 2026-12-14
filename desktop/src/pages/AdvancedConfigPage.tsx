@@ -28,14 +28,17 @@ import {
   configFields,
   configSections,
   type ConfigSection,
-} from '../lib/config-fields'
+} from '../../shared/config-fields'
 import {
   buildModelMappingsFromRows,
   modelMappingsToRows,
   readModelMappingStrategy,
   type ModelMappingRow,
 } from '../lib/model-mappings-editor'
-import type { AppConfigDocument, AppConfigSaveResult } from '../types/ipc'
+import type {
+  AppConfigDocument,
+  AppConfigSaveResult,
+} from '../../shared/types/ipc'
 import ModelMappingsPage from './ModelMappingsPage'
 
 const buttonClass = `${secondaryButtonClass} px-3 py-1.5 text-[13px]`

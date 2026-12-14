@@ -3,12 +3,12 @@ import { act, createElement, useEffect } from 'react'
 import { createTestDom } from './helpers/dom'
 import ApiKeyManager from '../src/components/ApiKeyManager'
 import { LanguageProvider, useLanguage } from '../src/contexts/LanguageContext'
-import type { LangPreference } from '../src/locales'
+import type { LangPreference } from '../shared/locales'
 import type {
   GatewayApiKeyConfig,
   ServerKeysConfig,
   ServerKeysConfigUpdate,
-} from '../src/types/ipc'
+} from '../shared/types/ipc'
 
 let dom: Awaited<ReturnType<typeof createTestDom>>
 let keys: GatewayApiKeyConfig[]

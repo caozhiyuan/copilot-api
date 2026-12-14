@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test"
 import { readFile } from "node:fs/promises"
 import { runInNewContext } from "node:vm"
 import { Window, type HTMLButtonElement } from "happy-dom"
-import type { TokenUsageSummary } from "../desktop/src/types/ipc"
+import type { TokenUsageSummary } from "../desktop/shared/types/ipc"
 
 const pagePath = new URL("../pages/index.html", import.meta.url)
 

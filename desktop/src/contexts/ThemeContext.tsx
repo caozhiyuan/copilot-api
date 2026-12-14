@@ -8,7 +8,7 @@ import {
   useCallback,
   type ReactNode,
 } from 'react'
-import type { ThemePreference } from '../types/ipc'
+import type { ThemePreference } from '../../shared/types/ipc'
 
 type ResolvedTheme = 'light' | 'dark'
 

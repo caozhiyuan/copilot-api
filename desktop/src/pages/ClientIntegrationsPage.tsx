@@ -14,8 +14,8 @@ import {
   WEB_CLIENT_AGENTS,
   type ShellPlatform,
 } from '../lib/web-client-config'
-import type { LocaleKey } from '../locales'
-import type { ClientIntegrationReply } from '../types/ipc'
+import type { LocaleKey } from '../../shared/locales'
+import type { ClientIntegrationReply } from '../../shared/types/ipc'
 import {
   CLIENT_ERROR_CODES,
   CODEX_APPROVAL_REVIEWERS,

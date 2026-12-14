@@ -1,5 +1,5 @@
 import { useLanguage } from '../contexts/LanguageContext'
-import type { LangPreference } from '../locales'
+import type { LangPreference } from '../../shared/locales'
 
 const languageSelectBaseClass =
   'cursor-pointer rounded-md border border-line bg-surface text-ink-soft transition-colors hover:bg-sunken hover:text-ink focus:outline-none focus:ring-2 focus:ring-brand/25'

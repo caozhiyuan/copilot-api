@@ -1,8 +1,8 @@
-import type { ConfigFieldId, ConfigSection } from '../lib/config-fields'
+import type { ConfigFieldId, ConfigSection } from '../config-fields'
 import type {
   ClientErrorCode,
   CodexClientOptions,
-} from '../../shared/client-integrations'
+} from '../client-integrations'
 import en from './en'
 import zh from './zh'
 

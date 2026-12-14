@@ -38,7 +38,7 @@ import type {
   DesktopAuthMode,
   ProviderManagementConfig,
   ServerStatus,
-} from '../types/ipc'
+} from '../../shared/types/ipc'
 
 const ApiKeyManager = lazy(() => import('../components/ApiKeyManager'))
 const TokenUsagePanel = lazy(() =>

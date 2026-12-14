@@ -2,14 +2,14 @@ import { afterEach, beforeEach, describe, expect, mock, test } from 'bun:test'
 import { act, createElement } from 'react'
 import { useServerLifecycle } from '../src/hooks/useServerLifecycle'
 import { useTokenUsage } from '../src/hooks/useTokenUsage'
-import { translate, type LocaleKey } from '../src/locales'
+import { translate, type LocaleKey } from '../shared/locales'
 import type {
   ServerStatus,
   TokenUsageDailySummary,
   TokenUsageEventsPage,
   TokenUsageSessionsPage,
   TokenUsageSummary,
-} from '../src/types/ipc'
+} from '../shared/types/ipc'
 import { createTestDom } from './helpers/dom'
 
 let dom: Awaited<ReturnType<typeof createTestDom>>

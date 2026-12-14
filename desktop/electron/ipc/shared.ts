@@ -10,7 +10,7 @@ import type {
   ModelMappingsConfig,
   ServerAuthInfo,
   ThemePreference,
-} from '../../src/types/ipc'
+} from '../../shared/types/ipc'
 
 interface ConfigApiErrorResponse {
   error?: {

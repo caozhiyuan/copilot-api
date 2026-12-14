@@ -8,7 +8,7 @@ import { fileURLToPath } from 'node:url'
 
 import { normalizeSettings } from '../electron/settings-store'
 import { createUpdateManager } from '../electron/update-manager'
-import type { ServerStatus } from '../src/types/ipc'
+import type { ServerStatus } from '../shared/types/ipc'
 
 interface FakeProcess extends EventEmitter {
   stdout: PassThrough | null

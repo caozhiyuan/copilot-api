@@ -15,7 +15,7 @@ import {
 import type {
   ModelsDevPricingTemplateModel,
   ModelsDevPricingTemplateProvider,
-} from '../../types/ipc'
+} from '../../../shared/types/ipc'
 import {
   formFieldClass,
   formSelectClass,

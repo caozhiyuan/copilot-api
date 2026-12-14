@@ -8,7 +8,7 @@ import {
   type DeviceFlowTokenDependencies,
 } from '../electron/device-flow'
 import { normalizeSettings } from '../electron/settings-store'
-import type { DesktopSettings } from '../src/types/ipc'
+import type { DesktopSettings } from '../shared/types/ipc'
 
 const createDeviceCode = (code: string): DeviceCodeResponse => ({
   device_code: `device-${code}`,

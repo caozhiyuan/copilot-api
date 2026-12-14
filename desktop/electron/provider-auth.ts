@@ -21,7 +21,7 @@ import type {
   CodexAccountSummary,
   DesktopAuthMode,
   ProviderAuthInput,
-} from '../src/types/ipc'
+} from '../shared/types/ipc'
 import { getGitHubUser, readToken } from './auth'
 
 interface AuthStatusDependencies {

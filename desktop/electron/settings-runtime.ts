@@ -1,4 +1,4 @@
-import type { DesktopSettings } from '../src/types/ipc'
+import type { DesktopSettings } from '../shared/types/ipc'
 
 export function shouldRestartServerForSettings(
   previous: DesktopSettings,

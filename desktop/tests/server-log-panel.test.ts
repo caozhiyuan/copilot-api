@@ -6,7 +6,7 @@ import { createTestDom } from './helpers/dom'
 
 import ServerLogPanel from '../src/components/ServerLogPanel'
 import { LanguageProvider } from '../src/contexts/LanguageContext'
-import type { ServerLogRecord } from '../src/types/ipc'
+import type { ServerLogRecord } from '../shared/types/ipc'
 
 let win: Window
 let root: Root

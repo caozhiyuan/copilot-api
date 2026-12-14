@@ -1,4 +1,4 @@
-import type { CodexAccountSummary } from '../../types/ipc'
+import type { CodexAccountSummary } from '../../../shared/types/ipc'
 
 import {
   formatAccountId,

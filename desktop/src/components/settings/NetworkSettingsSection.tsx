@@ -1,7 +1,10 @@
 import type { Dispatch, SetStateAction } from 'react'
 import { useLanguage } from '../../contexts/LanguageContext'
-import { isValidServerHost } from '../../lib/server-url'
-import type { DesktopProxyMode, DesktopSettings } from '../../types/ipc'
+import { isValidServerHost } from '../../../shared/server-url'
+import type {
+  DesktopProxyMode,
+  DesktopSettings,
+} from '../../../shared/types/ipc'
 import {
   inputClass,
   segmentedButtonClass,

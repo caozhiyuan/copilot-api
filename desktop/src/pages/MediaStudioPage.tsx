@@ -24,7 +24,7 @@ import {
   type ImageCreationInput,
   type VideoCreationInput,
   type VideoCreationResult,
-} from '../types/media'
+} from '../../shared/types/media'
 
 type Mode = 'generate' | 'edit' | 'video'
 type StudioResult =

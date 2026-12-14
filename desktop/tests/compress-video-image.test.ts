@@ -6,7 +6,7 @@ import {
   compressVideoImage,
   type CompressibleImage,
 } from '../electron/compress-video-image'
-import type { MediaUpload } from '../src/types/media'
+import type { MediaUpload } from '../shared/types/media'
 
 function fakeImage(
   width: number,

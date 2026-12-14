@@ -1,7 +1,10 @@
 import type { Dispatch, ReactNode, SetStateAction } from 'react'
 import { useLanguage } from '../../contexts/LanguageContext'
-import type { LangPreference } from '../../locales'
-import type { DesktopSettings, ThemePreference } from '../../types/ipc'
+import type { LangPreference } from '../../../shared/locales'
+import type {
+  DesktopSettings,
+  ThemePreference,
+} from '../../../shared/types/ipc'
 import {
   IconMonitor,
   IconMoon,

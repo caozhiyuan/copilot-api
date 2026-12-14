@@ -10,7 +10,7 @@ import type {
   ServerLogRecord,
   ServerRuntime,
   ServerStatus,
-} from '../src/types/ipc'
+} from '../shared/types/ipc'
 import {
   DEFAULT_SERVER_HOST,
   formatServerUrl,

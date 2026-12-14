@@ -17,7 +17,7 @@ import type {
   TokenUsagePeriod,
   TokenUsageSessionsPage,
   TokenUsageSummary,
-} from '../src/types/ipc'
+} from '../shared/types/ipc'
 
 const fixture: ProviderManagementConfig = {
   configPath: 'config.json',

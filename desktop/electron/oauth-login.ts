@@ -1,4 +1,4 @@
-import type { AuthResult } from '../src/types/ipc'
+import type { AuthResult } from '../shared/types/ipc'
 
 interface OAuthLoginDependencies<Input, AuthInfo> {
   login: (

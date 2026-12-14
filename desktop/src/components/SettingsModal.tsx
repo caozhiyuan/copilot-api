@@ -2,15 +2,15 @@ import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { createDefaultSettings } from '../../shared/default-settings'
 import { useLanguage } from '../contexts/LanguageContext'
 import { useTheme } from '../contexts/ThemeContext'
-import { isValidServerHost } from '../lib/server-url'
-import { translate } from '../locales'
+import { isValidServerHost } from '../../shared/server-url'
+import { translate } from '../../shared/locales'
 import type {
   BunRuntimeStatus,
   DesktopSettings,
   ServerKeysConfig,
   ServerKeysConfigUpdate,
   ThemePreference,
-} from '../types/ipc'
+} from '../../shared/types/ipc'
 import AppUpdatePanel from './AppUpdatePanel'
 import { GeneralSettingsSection } from './settings/GeneralSettingsSection'
 import { NetworkSettingsSection } from './settings/NetworkSettingsSection'

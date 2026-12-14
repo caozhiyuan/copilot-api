@@ -1,0 +1,35 @@
+name: Setup Workspace
+description: Install Node.js, Bun, and workspace dependencies for CI jobs
+
+inputs:
+  node-version:
+    description: Node.js version to install
+    required: false
+    default: "22.23.4"
+  bun-version:
+    description: Bun version to install
+    required: false
+    default: "1.4.4"
+  skip-electron-download:
+    description: Skip downloading the Electron binary during install
+    required: false
+    default: "1"
+
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-node@v4
+      with:
+        node-version: ${{ inputs.node-version }}
+
+    - uses: oven-sh/setup-bun@v2
+      with:
+        bun-version: ${{ inputs.bun-version }}
+
+    - name: Install dependencies
+      shell: bash
+      run: |
+        if [[ "${{ inputs.skip-electron-download }}" == "1" || "${{ inputs.skip-electron-download }}" == "true" ]]; then
+          export ELECTRON_SKIP_BINARY_DOWNLOAD=1
+        fi
+        bun install --frozen-lockfile

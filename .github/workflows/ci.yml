@@ -1,45 +1,60 @@
 name: CI
 
+permissions:
+  contents: read
+
 on:
   push:
-    branches: [ "main", "dev" ]
+    branches: ["main", "dev"]
   pull_request:
     types: [opened, synchronize, reopened]
 
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
+  lint-gateway:
+    name: Lint (gateway)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/setup-workspace
+
+      - name: Run gateway linter
+        run: bun run lint
+
+  lint-desktop:
+    name: Lint (desktop)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/setup-workspace
+
+      - name: Run desktop linter
+        run: bun run lint:desktop
+
+  typecheck-build:
+    name: Typecheck & Build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/setup-workspace
+
+      - name: Run type checks
+        run: bun run typecheck:all
+
+      - name: Build
+        run: bun run build
+
   test:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-
-      - uses: actions/setup-node@v4
-        with:
-          node-version: "22.23.4"
+      - uses: ./.github/actions/setup-workspace
 
       - name: Verify Node sqlite support
         run: node -e "import('node:sqlite').then(() => console.log('node:sqlite ok')).catch((error) => { console.error(error); process.exit(1) })"
 
-      - uses: oven-sh/setup-bun@v2
-        with:
-          bun-version: "1.4.4"
-
-      - name: Install dependencies
-        run: bun install --frozen-lockfile
-        env:
-          ELECTRON_SKIP_BINARY_DOWNLOAD: "1"
-
-      - name: Run linter
-        run: bun run lint:all
-
-      - name: Run type check
-        run: bun run typecheck
-
-      - name: Run desktop type check
-        working-directory: desktop
-        run: bun run typecheck
-
       - name: Run tests
         run: bun run test:full
-
-      - name: Build
-        run: bun run build

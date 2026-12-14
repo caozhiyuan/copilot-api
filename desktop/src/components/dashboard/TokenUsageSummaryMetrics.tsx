@@ -3,7 +3,7 @@ import {
   formatTokenCost,
   formatTokenCosts,
 } from '../../lib/token-usage-format'
-import type { TokenUsageTotals } from '../../types/ipc'
+import type { TokenUsageTotals } from '../../../shared/types/ipc'
 import { TokenUsageCostMetric, TokenUsageMetric } from '../TokenUsageMetric'
 
 import {

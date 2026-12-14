@@ -9,12 +9,12 @@ import { copyTextToClipboard, generateRandomId } from '../lib/browser-compat'
 import { primaryButtonClass } from '../lib/button-styles'
 import { formatCostAmount } from '../lib/token-usage-format'
 import { useLanguage } from '../contexts/LanguageContext'
-import { resolveLanguage } from '../locales'
+import { resolveLanguage } from '../../shared/locales'
 import type {
   ApiKeyQuotaCurrency,
   ApiKeyQuotaUsage,
   GatewayApiKeyConfig,
-} from '../types/ipc'
+} from '../../shared/types/ipc'
 import ApiKeyExpiryPicker from './ApiKeyExpiryPicker'
 import ExchangeRatesModal from './ExchangeRatesModal'
 import { CheckboxSwitch } from './ui/FormControls'

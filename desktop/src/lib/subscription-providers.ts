@@ -1,4 +1,4 @@
-import type { SubscriptionProvider } from '../types/ipc'
+import type { SubscriptionProvider } from '../../shared/types/ipc'
 
 // Provider SVGs from https://github.com/anomalyco/models.dev/tree/dev/providers.
 // Bundled from the models.dev logo catalog for offline use.

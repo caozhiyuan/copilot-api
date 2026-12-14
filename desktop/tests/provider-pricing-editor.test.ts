@@ -24,7 +24,7 @@ import {
 import type {
   ProviderManagementConfig,
   ProviderPricingInfo,
-} from '../src/types/ipc'
+} from '../shared/types/ipc'
 
 describe('provider pricing editor helpers', () => {
   test('formats currencies, prices, primary tier rates, and UTC times', () => {

@@ -5,7 +5,7 @@ import {
   serializeMediaFile,
   serializeVideoMediaFile,
 } from '../src/lib/media-upload'
-import { VIDEO_IMAGE_MAX_BYTES } from '../src/types/media'
+import { VIDEO_IMAGE_MAX_BYTES } from '../shared/types/media'
 
 let win: Window
 const previousGlobals = new Map<string, PropertyDescriptor | undefined>()

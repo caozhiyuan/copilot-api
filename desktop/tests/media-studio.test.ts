@@ -15,7 +15,7 @@ import type {
   ImageCreationInput,
   MediaUpload,
   VideoCreationInput,
-} from '../src/types/media'
+} from '../shared/types/media'
 
 const image: MediaUpload = {
   name: 'source.png',

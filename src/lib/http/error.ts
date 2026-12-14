@@ -87,7 +87,7 @@ export async function forwardError(
   return c.json(
     {
       error: {
-        message: (error as Error).message,
+        message: error instanceof Error ? error.message : String(error),
         type: "error",
       },
     },

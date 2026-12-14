@@ -1,4 +1,4 @@
-import type { ProviderModelOptions } from '../types/ipc'
+import type { ProviderModelOptions } from '../../shared/types/ipc'
 
 export function parseModelSelection(value: string): string[] {
   return [

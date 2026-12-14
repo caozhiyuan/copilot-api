@@ -6,7 +6,7 @@ import {
 } from '@copilot-api/runtime/config/config-document'
 import { ConfigEditorError } from '@copilot-api/core/config-editor-errors'
 import { withConfigMutation } from '@copilot-api/runtime/config/config-mutation'
-import type { AppConfigSaveResult } from '../src/types/ipc'
+import type { AppConfigSaveResult } from '../shared/types/ipc'
 import type { createConfigRefresher } from './config-refresh'
 
 const REVISION_PATTERN = /^[a-f0-9]{64}$/

@@ -1,6 +1,6 @@
 import { app } from 'electron'
 
-import { translate, type LocaleKey, type LocaleVars } from '../src/locales'
+import { translate, type LocaleKey, type LocaleVars } from '../shared/locales'
 import { readSettings } from './settings-store'
 
 function getSystemLocale(): string {

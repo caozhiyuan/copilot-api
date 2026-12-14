@@ -2,7 +2,7 @@ import { describe, expect, test } from 'bun:test'
 
 import { shouldRestartServerForSettings } from '../electron/settings-runtime'
 import { normalizeSettings } from '../electron/settings-store'
-import type { DesktopSettings } from '../src/types/ipc'
+import type { DesktopSettings } from '../shared/types/ipc'
 
 describe('automatic server restart for startup settings', () => {
   test.each<Partial<DesktopSettings>>([

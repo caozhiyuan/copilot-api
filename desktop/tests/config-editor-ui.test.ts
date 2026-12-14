@@ -11,7 +11,7 @@ import type {
   AppConfigUpdate,
   ProviderManagementConfig,
   ProviderModelOptions,
-} from '../src/types/ipc'
+} from '../shared/types/ipc'
 import {
   defaultConfig,
   type AppConfig,

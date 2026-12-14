@@ -1,6 +1,6 @@
 import { describe, expect, mock, test } from 'bun:test'
 import { createOAuthLoginFlow } from '../electron/oauth-login'
-import type { AuthResult } from '../src/types/ipc'
+import type { AuthResult } from '../shared/types/ipc'
 
 function setup() {
   const pending = Promise.withResolvers<AuthResult>()

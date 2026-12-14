@@ -29,7 +29,7 @@ import type {
   DesktopSettings,
   ServerKeysConfigUpdate,
   XaiAuthInfo,
-} from '../src/types/ipc'
+} from '../shared/types/ipc'
 
 type IpcHandler = (event: unknown, ...parameters: unknown[]) => unknown
 const handlers = new Map<string, IpcHandler>()

@@ -1,6 +1,6 @@
 import type { AdminClientModelOption } from '@copilot-api/core/types/admin'
-import type { ClientIntegrationReply } from '../../types/ipc'
-import type { SaveMediaInput } from '../../types/media'
+import type { ClientIntegrationReply } from '../../../shared/types/ipc'
+import type { SaveMediaInput } from '../../../shared/types/media'
 import { adminJson } from './client'
 import { unsupportedInWeb } from './settings'
 

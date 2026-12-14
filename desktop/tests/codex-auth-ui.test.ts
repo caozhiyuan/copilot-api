@@ -18,7 +18,7 @@ import type {
   AuthResult,
   CodexAccountSummary,
   XaiAuthInfo,
-} from '../src/types/ipc'
+} from '../shared/types/ipc'
 
 const authUrl =
   'https://auth.openai.com/oauth/authorize?state=test&code_challenge=test'

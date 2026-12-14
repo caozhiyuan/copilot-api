@@ -1,4 +1,5 @@
 import type { Context, MiddlewareHandler } from "hono"
+import { createHash, timingSafeEqual } from "node:crypto"
 
 import { getConfig } from "@copilot-api/runtime/config"
 import {
@@ -97,6 +98,12 @@ function createUnauthorizedResponse(c: Context): Response {
   )
 }
 
+export function constantTimeEqual(left: string, right: string): boolean {
+  const leftDigest = createHash("sha256").update(left, "utf8").digest()
+  const rightDigest = createHash("sha256").update(right, "utf8").digest()
+  return timingSafeEqual(leftDigest, rightDigest)
+}
+
 export function createAuthMiddleware(
   options: AuthMiddlewareOptions = {},
 ): MiddlewareHandler {
@@ -127,16 +134,22 @@ export function createAuthMiddleware(
     const requestApiKey = extractRequestApiKey(c)
     if (!requestApiKey) return createUnauthorizedResponse(c)
 
-    const key = apiKeys.find((entry) => {
-      if (typeof entry === "string") return entry === requestApiKey
-      return !getApiKeys && entry.key === requestApiKey
-    })
-    if (key === undefined) return createUnauthorizedResponse(c)
-    if (typeof key === "string") return next()
-    if (!isApiKeyActive(key)) return createUnauthorizedResponse(c)
+    let matchedKey: (typeof apiKeys)[number] | undefined
+    for (const entry of apiKeys) {
+      const candidate = typeof entry === "string" ? entry : entry.key
+      if (
+        constantTimeEqual(candidate, requestApiKey)
+        && matchedKey === undefined
+      ) {
+        matchedKey = entry
+      }
+    }
+    if (matchedKey === undefined) return createUnauthorizedResponse(c)
+    if (typeof matchedKey === "string") return next()
+    if (!isApiKeyActive(matchedKey)) return createUnauthorizedResponse(c)
 
     const context = requestContext.getStore()
-    if (context) context.apiKey = key
+    if (context) context.apiKey = matchedKey
     c.header(
       "X-API-Key-Usage-Isolated",
       String(auth?.isolateApiKeyUsage === true),

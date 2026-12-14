@@ -11,7 +11,7 @@ import {
   normalizeSettings,
   setLaunchAtLoginFallback,
 } from '../electron/settings-store'
-import type { DesktopProxySettings } from '../src/types/ipc'
+import type { DesktopProxySettings } from '../shared/types/ipc'
 
 function createProxySettings(
   overrides: Partial<DesktopProxySettings> = {},
@@ -230,7 +230,9 @@ describe('desktop proxy config', () => {
   })
 
   test('normalizes theme preference with fallback to auto', () => {
-    type PartialSettings = Partial<import('../src/types/ipc').DesktopSettings>
+    type PartialSettings = Partial<
+      import('../shared/types/ipc').DesktopSettings
+    >
     expect(normalizeSettings({ theme: 'dark' }).theme).toBe('dark')
     expect(normalizeSettings({ theme: 'light' }).theme).toBe('light')
     expect(normalizeSettings({ theme: 'auto' }).theme).toBe('auto')

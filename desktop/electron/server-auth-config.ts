@@ -22,7 +22,7 @@ import type {
   ApiKeyQuotaUsage,
   ServerKeysConfig,
   ServerKeysConfigUpdate,
-} from '../src/types/ipc'
+} from '../shared/types/ipc'
 
 const apiKeyRateLimitUsageSchema = z.looseObject({
   requestsInWindow: z.number(),

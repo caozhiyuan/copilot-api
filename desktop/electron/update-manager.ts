@@ -1,6 +1,6 @@
 import type { AppUpdater } from 'electron-updater'
 
-import type { AppUpdateStatus } from '../src/types/ipc'
+import type { AppUpdateStatus } from '../shared/types/ipc'
 import { RELEASES_URL, type ReleaseUpdate } from './release-update'
 
 export type DesktopUpdater = Pick<

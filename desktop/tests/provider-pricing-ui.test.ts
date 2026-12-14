@@ -10,7 +10,7 @@ import type {
   ProviderManagementUpdate,
   ProviderModelOptions,
   ProviderPricingSnapshot,
-} from '../src/types/ipc'
+} from '../shared/types/ipc'
 import { createTestDom } from './helpers/dom'
 
 const configFixture: ProviderManagementConfig = {

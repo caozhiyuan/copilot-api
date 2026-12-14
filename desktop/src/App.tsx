@@ -13,7 +13,11 @@ import {
   verifyAdminKey,
   type AdminStatusResponse,
 } from './lib/web-api'
-import type { AuthResult, DesktopAuthMode, ServerStatus } from './types/ipc'
+import type {
+  AuthResult,
+  DesktopAuthMode,
+  ServerStatus,
+} from '../shared/types/ipc'
 
 export type Page = 'auth' | 'dashboard' | 'webLogin'
 

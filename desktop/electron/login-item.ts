@@ -2,7 +2,7 @@ import fs from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 
-import type { DesktopSettings } from '../src/types/ipc'
+import type { DesktopSettings } from '../shared/types/ipc'
 
 export const LOGIN_ITEM_ARG = '--launch-at-login'
 const WINDOWS_LOGIN_ITEM_NAME = 'com.copilot-api.desktop'

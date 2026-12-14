@@ -1,5 +1,5 @@
 import type { DeviceCodeResponse } from '@copilot-api/runtime/auth/github/get-device-code'
-import type { DesktopSettings } from '../src/types/ipc'
+import type { DesktopSettings } from '../shared/types/ipc'
 
 export interface DeviceFlowDependencies {
   getDeviceCode: () => Promise<DeviceCodeResponse>

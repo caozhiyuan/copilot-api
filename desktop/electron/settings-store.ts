@@ -3,7 +3,7 @@ import fs from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 
-import type { DesktopProxySettings, DesktopSettings } from '../src/types/ipc'
+import type { DesktopProxySettings, DesktopSettings } from '../shared/types/ipc'
 import { createDefaultSettings } from '../shared/default-settings'
 
 function getSettingsPath(): string {

@@ -10,7 +10,7 @@ import {
   RuntimeDiagnosticsCard,
 } from '../src/components/dashboard/RuntimeDiagnosticsCard'
 import { LanguageProvider, useLanguage } from '../src/contexts/LanguageContext'
-import type { LangPreference } from '../src/locales'
+import type { LangPreference } from '../shared/locales'
 import { createWebElectronAPI, setStoredAdminKey } from '../src/lib/web-api'
 import DashboardPage from '../src/pages/DashboardPage'
 import type {
@@ -18,7 +18,7 @@ import type {
   AppUpdateStatus,
   ProviderManagementConfig,
   ServerStatus,
-} from '../src/types/ipc'
+} from '../shared/types/ipc'
 
 let win: HappyDomWindow
 let root: Root

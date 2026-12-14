@@ -21,7 +21,7 @@ import {
   type PricingRateStrings,
   type PricingTierFormRow,
 } from '../../lib/provider-pricing-editor'
-import type { ProviderModelPricingEntry } from '../../types/ipc'
+import type { ProviderModelPricingEntry } from '../../../shared/types/ipc'
 import { formFieldClass, secondaryButtonClass } from '../ui/FormControls'
 
 interface Props {

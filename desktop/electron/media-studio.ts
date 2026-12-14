@@ -29,7 +29,7 @@ import {
   type SaveMediaInput,
   type VideoCreationInput,
   type VideoCreationResult,
-} from '../src/types/media'
+} from '../shared/types/media'
 
 // Match the Codex CLI client identity on Desktop image requests.
 export const CODEX_CLI_VERSION = '0.166.0'
