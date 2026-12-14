@@ -336,6 +336,7 @@ export function translateInputItems(
         break
       }
       case "additional_tools":
+      case "configuration_update":
       case "web_search_call": {
         break
       }
