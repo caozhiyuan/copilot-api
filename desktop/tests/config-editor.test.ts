@@ -99,6 +99,15 @@ describe('desktop configuration document', () => {
     expect(() =>
       validateConfigContent('{"tokenUsageRetentionDays":1.5}'),
     ).toThrow('tokenUsageRetentionDays')
+
+    expect(
+      validateConfigContent(
+        '{"upstreamTransport":{"zstdMaxOutputBytes":1048576}}',
+      ).upstreamTransport,
+    ).toEqual({ zstdMaxOutputBytes: 1048576 })
+    expect(() =>
+      validateConfigContent('{"upstreamTransport":{"zstdMaxOutputBytes":0}}'),
+    ).toThrow('zstdMaxOutputBytes')
   })
 
   test('preserves tolerated legacy values only when unchanged from the current disk revision', () => {

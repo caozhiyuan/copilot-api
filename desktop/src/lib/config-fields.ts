@@ -168,6 +168,13 @@ export const configFields = [
     section: 'transport',
     type: 'number',
   },
+  {
+    id: 'zstdMaxOutputBytes',
+    path: 'upstreamTransport.zstdMaxOutputBytes',
+    section: 'transport',
+    type: 'number',
+    unit: 'bytes',
+  },
 ] as const
 export type ConfigField = (typeof configFields)[number]
 export type ConfigFieldId = ConfigField['id']

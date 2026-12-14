@@ -1,24 +1,13 @@
 import type { MiddlewareHandler } from "hono"
 
-import { decompress as decompressFallback } from "fzstd"
+import { zstdDecompress } from "node:zlib"
+
+import { getUpstreamTransportConfig } from "@copilot-api/runtime/config"
 
 type BinaryData = ArrayBuffer | ArrayBufferView
 
-type BunRuntime = {
-  zstdDecompress?: (input: Uint8Array) => BinaryData | Promise<BinaryData>
-}
-
-type NodeZlibModule = {
-  zstdDecompress?: (
-    input: Uint8Array,
-    callback: (error: Error | null, result: Uint8Array) => void,
-  ) => void
-}
-
 const ZSTD_CONTENT_ENCODING = "zstd"
 const INVALID_BODY_STATUS = 400
-
-let nodeZlibPromise: Promise<NodeZlibModule | null> | null = null
 
 export const zstdDecompressionMiddleware: MiddlewareHandler = async (
   c,
@@ -30,8 +19,12 @@ export const zstdDecompressionMiddleware: MiddlewareHandler = async (
   }
 
   try {
+    const maxOutputLength = getUpstreamTransportConfig().zstdMaxOutputBytes
     const compressedBody = new Uint8Array(await c.req.raw.arrayBuffer())
-    const decompressedBody = await decompressZstd(compressedBody)
+    const decompressedBody = await decompressZstd(
+      compressedBody,
+      maxOutputLength,
+    )
     const headers = new Headers(c.req.raw.headers)
     headers.delete("content-encoding")
     headers.delete("content-length")
@@ -58,41 +51,20 @@ export const zstdDecompressionMiddleware: MiddlewareHandler = async (
   return next()
 }
 
-const decompressZstd = async (
+const decompressZstd = (
   input: Uint8Array,
-): Promise<Uint8Array<ArrayBuffer>> => {
-  const bun = getBunRuntime()
-  if (bun?.zstdDecompress) {
-    return toUint8Array(await bun.zstdDecompress(input))
-  }
+  maxOutputLength: number,
+): Promise<Uint8Array<ArrayBuffer>> =>
+  new Promise((resolve, reject) => {
+    zstdDecompress(input, { maxOutputLength }, (error, result) => {
+      if (error) {
+        reject(error)
+        return
+      }
 
-  const nodeZlib = await getNodeZlib()
-  if (nodeZlib?.zstdDecompress) {
-    return new Promise((resolve, reject) => {
-      nodeZlib.zstdDecompress?.(input, (error, result) => {
-        if (error) {
-          reject(error)
-          return
-        }
-
-        resolve(toUint8Array(result))
-      })
+      resolve(toUint8Array(result))
     })
-  }
-
-  return toUint8Array(decompressFallback(input))
-}
-
-const getBunRuntime = (): BunRuntime | undefined =>
-  (globalThis as { Bun?: BunRuntime }).Bun
-
-const getNodeZlib = async (): Promise<NodeZlibModule | null> => {
-  nodeZlibPromise ??= import("node:zlib")
-    .then((module) => module as NodeZlibModule)
-    .catch(() => null)
-
-  return nodeZlibPromise
-}
+  })
 
 export const toUint8Array = (data: BinaryData): Uint8Array<ArrayBuffer> => {
   if (data instanceof Uint8Array && data.buffer instanceof ArrayBuffer) {

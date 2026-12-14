@@ -997,6 +997,10 @@ const zh: Locale = {
         label: 'WebSocket 缓冲消息数',
         description: '与字节数限制同时生效。',
       },
+      zstdMaxOutputBytes: {
+        label: 'Zstd 解压大小上限',
+        description: 'zstd 压缩 /responses 请求解压后的最大字节数。',
+      },
     },
   },
   advancedConfig: {

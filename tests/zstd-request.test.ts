@@ -1,6 +1,7 @@
-import { describe, expect, test } from "bun:test"
+import { describe, expect, spyOn, test } from "bun:test"
 import { Hono } from "hono"
 
+import * as config from "@copilot-api/runtime/config"
 import {
   toUint8Array,
   zstdDecompressionMiddleware,
@@ -116,5 +117,47 @@ describe("zstd request middleware", () => {
     const fromShared = toUint8Array(sharedView)
     expect(fromShared.buffer).toBeInstanceOf(ArrayBuffer)
     expect(Array.from(fromShared)).toEqual([11, 12, 13])
+  })
+
+  test("rejects zstd bodies exceeding configured zstdMaxOutputBytes", async () => {
+    const app = createApp()
+    const body = await Bun.zstdCompress(
+      JSON.stringify({ pad: "a".repeat(2048) }),
+    )
+    const spy = spyOn(config, "getUpstreamTransportConfig").mockReturnValue({
+      ...config.defaultUpstreamTransportConfig,
+      zstdMaxOutputBytes: 128,
+    })
+
+    try {
+      const response = await app.request("/echo", {
+        body,
+        headers: {
+          "content-encoding": "zstd",
+          "content-type": "application/json",
+        },
+        method: "POST",
+      })
+
+      expect(response.status).toBe(400)
+      expect(await response.json()).toEqual({
+        error: {
+          message: "Failed to decompress zstd request body.",
+          type: "invalid_request_error",
+        },
+      })
+      const smallBody = await Bun.zstdCompress(JSON.stringify({ ok: true }))
+      const allowed = await app.request("/echo", {
+        body: smallBody,
+        headers: {
+          "content-encoding": "zstd",
+          "content-type": "application/json",
+        },
+        method: "POST",
+      })
+      expect(allowed.status).toBe(200)
+    } finally {
+      spy.mockRestore()
+    }
   })
 })

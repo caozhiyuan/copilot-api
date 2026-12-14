@@ -1061,6 +1061,11 @@ const en = {
         label: 'WebSocket buffered messages',
         description: 'Applied together with the byte limit.',
       },
+      zstdMaxOutputBytes: {
+        label: 'Zstd max output bytes',
+        description:
+          'Maximum decompressed bytes accepted for zstd /responses requests.',
+      },
     },
   },
   advancedConfig: {

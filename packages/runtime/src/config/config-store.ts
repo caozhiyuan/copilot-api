@@ -44,6 +44,7 @@ export const defaultUpstreamTransportConfig = {
   websocketMaxBufferedMessages: 1024,
   websocketOpenTimeoutMs: 30_000,
   websocketPoolIdleTimeoutMs: 270_000,
+  zstdMaxOutputBytes: 64 * 1024 * 1024,
 } satisfies Required<UpstreamTransportConfig>
 
 export const SUPPORTED_PROVIDER_TYPES = [
@@ -601,6 +602,10 @@ export const normalizeUpstreamTransportConfig = (
   websocketPoolIdleTimeoutMs: positiveIntegerOrDefault(
     configured?.websocketPoolIdleTimeoutMs,
     defaultUpstreamTransportConfig.websocketPoolIdleTimeoutMs,
+  ),
+  zstdMaxOutputBytes: positiveIntegerOrDefault(
+    configured?.zstdMaxOutputBytes,
+    defaultUpstreamTransportConfig.zstdMaxOutputBytes,
   ),
 })
 
