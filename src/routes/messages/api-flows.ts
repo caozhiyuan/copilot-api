@@ -60,7 +60,10 @@ import type {
 } from "~/lib/types/responses"
 import { isCodexUserAgent } from "~/routes/models/codex-models"
 import { createChatCompletions as createCopilotChatCompletions } from "~/services/copilot/create-chat-completions"
-import { createMessages as createCopilotMessages } from "~/services/copilot/create-messages"
+import {
+  createMessages as createCopilotMessages,
+  hasThinkingDisplayUpdatesBeta,
+} from "~/services/copilot/create-messages"
 import { createResponses as createCopilotResponses } from "~/services/copilot/create-responses"
 import { peekResponsesStreamForFailover } from "~/services/upstream-failover"
 
@@ -498,7 +501,11 @@ export const handleWithMessagesApi = async (
     selectedModel,
     forwardStructuredOutput,
   )
-  prepareMessagesApiPayload(anthropicPayload, selectedModel)
+  prepareMessagesApiPayload(
+    anthropicPayload,
+    selectedModel,
+    hasThinkingDisplayUpdatesBeta(anthropicBetaHeader),
+  )
   const recordUsage = createCopilotUsageRecorder({
     endpoint: options.usageEndpoint ?? "messages",
     fallbackSessionId: sessionId,
