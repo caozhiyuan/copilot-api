@@ -33,37 +33,6 @@ Copilot API is a local AI gateway that connects Claude Code, OpenCode, Codex, An
 - **Streaming & WebSocket**: SSE streaming for all four client-facing protocols, with WebSocket used upstream automatically where supported.
 - **Desktop App, Web Console & Cost Control**: Electron GUI plus a built-in browser **Web Console** (`/console`) for Docker, NAS, and CLI deployments — manage providers, subscription quotas, API keys with USD spending limits, token usage analytics, advanced config, live logs, and coding agent setup without editing `config.json` by hand.
 
-## Desktop App
-
-Prefer a GUI? Download the Electron desktop app to sign in to GitHub Copilot, OpenAI Codex, or xAI, configure API-key providers (Kimi, DeepSeek, DashScope, OpenRouter, or a custom provider from models.dev), connect your coding agents in one click, and track subscriptions, token usage, API key spending limits, media creation, and logs in one window.
-
-https://github.com/user-attachments/assets/c1d32e76-2e16-42a0-8599-0a4eb07ddbc4
-
-<details>
-<summary>Screenshots (Dashboard, Client Integrations, Token Usage, API Keys)</summary>
-
-<p align="center">
-  <img src="docs/screenshots/desktop-dashboard.png" alt="Copilot API desktop app dashboard" width="49%" />
-  <img src="docs/screenshots/desktop-client-integrations.png" alt="Copilot API one-click coding client integrations" width="49%" />
-</p>
-<p align="center">
-  <img src="docs/screenshots/desktop-token-usage.png" alt="Copilot API desktop app token usage view" width="49%" />
-  <img src="docs/screenshots/desktop-api-keys.png" alt="Copilot API gateway API keys and USD spending limits" width="49%" />
-</p>
-
-</details>
-
-Windows x64 (`.exe`), macOS Apple Silicon (`.dmg`), and Linux x64 (`.AppImage`) packages are published in [GitHub Releases](https://github.com/caozhiyuan/copilot-api/releases). Later updates use differential downloads when possible. See [Electron Desktop App](docs/guides/en/desktop.md#electron-desktop-app) for full setup and advanced configuration.
-
-## Built-in Web Console
-
-Open the built-in Web Console at `http://localhost:4141/console` on the same machine as the gateway. For remote access, including Docker and NAS deployments, use an HTTPS reverse proxy such as `https://gateway.example.com/console` with your own domain. The console displays a warning on remote HTTP connections because the Admin Key travels in plaintext.
-
-- **Admin Key login (fail-closed):** Sign in with `auth.adminApiKey` from your gateway `config.json` (in Docker, inside the mounted `/data` volume). All `/admin/*` endpoints require a valid Admin API Key.
-- **Full remote management:** Configure providers and model visibility, view subscription quotas and token usage analytics, manage client API keys and USD budgets, edit `config.json` visually or in JSON with live reload, and stream gateway logs.
-- **Coding Agent config generator:** Visually generate copyable and downloadable configs and cross-platform terminal commands (`macOS / Linux` and `Windows PowerShell`) for **Codex**, **Claude Code**, **OpenCode**, **DeepSeek Harness**, and **AGY CLI** — without touching server files. To use the optional Agent Skills, run the generated environment commands before starting Codex or Claude Code.
-- **Pre-built & source runs:** npm packages and Docker images ship with the Web Console pre-built. When running from source, use `bun run start:web` (or run `bun run build:web` once before `bun run start start`). For read-only token usage viewing without Admin Key access, `/usage-viewer` remains available as before.
-
 ## Quick Start
 
 Use **Node.js 22.x, 24.x, or 26.x with the security updates below** (npx) or **Bun >= 1.4.4**. A Copilot subscription is needed only for the GitHub Copilot provider; other configured providers can run independently.
@@ -99,6 +68,38 @@ curl http://localhost:4141/v1/models
 ```
 
 Continue with [Claude Code](docs/guides/en/claude-code.md#using-with-claude-code), [OpenCode](docs/guides/en/opencode.md#using-with-opencode), [Codex](docs/guides/en/codex.md#using-with-codex), [Antigravity CLI](docs/guides/en/agy-cli.md#connect-to-copilot-api), [DeepSeek Harness](docs/guides/en/dsh.md#using-with-deepseek-harness), or [Docker](docs/guides/en/docker.md#using-with-docker).
+
+## Desktop App and Built-in Web Console
+
+Both interfaces let you configure providers, choose which models clients can see, check subscription quotas and token usage, set USD spending limits per API key, edit settings, and stream logs.
+
+### Desktop App
+
+[Download the desktop app](https://github.com/caozhiyuan/copilot-api/releases) for Windows x64 (`.exe`), macOS Apple Silicon (`.dmg`), or Linux x64 (`.AppImage`). Sign in or enter a provider API key to start the local gateway, connect coding agents in one click, and generate images and videos. See the [desktop setup guide](docs/guides/en/desktop.md#electron-desktop-app).
+
+https://github.com/user-attachments/assets/f8698a67-6a53-4446-934d-cd5748daf0b6
+
+<details>
+<summary>Screenshots (Dashboard, Client Integrations, Token Usage, API Keys)</summary>
+
+<p align="center">
+  <img src="docs/screenshots/desktop-dashboard.png" alt="Copilot API desktop app dashboard" width="49%" />
+  <img src="docs/screenshots/desktop-client-integrations.png" alt="Copilot API one-click coding client integrations" width="49%" />
+</p>
+<p align="center">
+  <img src="docs/screenshots/desktop-token-usage.png" alt="Copilot API desktop app token usage view" width="49%" />
+  <img src="docs/screenshots/desktop-api-keys.png" alt="Copilot API gateway API keys and USD spending limits" width="49%" />
+</p>
+
+</details>
+
+### Built-in Web Console
+
+On the gateway machine, open <http://localhost:4141/console> and sign in with `auth.adminApiKey` from `config.json` (`/data/config.json` in Docker). For read-only usage reports, open `/usage-viewer`.
+
+- **Remote access** — Use an HTTPS reverse proxy such as `https://gateway.example.com/console`. Remote HTTP sends the Admin Key in plaintext.
+- **Coding agent setup** — Copy or download configs and terminal commands for Codex, Claude Code, OpenCode, DeepSeek Harness, and AGY CLI. To use Agent Skills, run the generated environment commands before launching Codex or Claude Code.
+- **Running from source** — Use `bun run start:web` to build the console and start the gateway. npm packages and Docker images already include the console.
 
 ## Compatibility
 

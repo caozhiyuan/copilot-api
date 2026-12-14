@@ -35,41 +35,6 @@ Copilot API 是一个本地 AI 网关。你可以把 Claude Code、OpenCode、Co
 - **流式输出与 WebSocket**：四种接口都支持 SSE 流式输出，上游支持 WebSocket 时网关会自动使用。
 - **桌面应用、内置 Web 管理台与用量管控**：提供 Electron 桌面端，并内置面向 Docker / 服务器 / CLI 用户的 **Web 管理台**（`/console`），无需手改 `config.json` 即可管理模型服务、订阅额度、带美元上限的 API Key、Token 用量分析、高级配置、实时日志与编程助手配置。
 
-<a id="desktop-app"></a>
-
-## 桌面应用
-
-更喜欢图形界面？下载安装桌面应用后，就可以登录账号或填写 API Key、一键接入编程客户端、一键启停本地服务，并在同一窗口查看订阅额度、Token 用量、API Key 预算上限、图片/视频创作与请求日志。
-
-https://github.com/user-attachments/assets/c1d32e76-2e16-42a0-8599-0a4eb07ddbc4
-
-<details>
-<summary>查看桌面端高清截图（首页、客户端接入、Token 用量、API Key 限额）</summary>
-
-<p align="center">
-  <img src="docs/screenshots/desktop-dashboard.png" alt="Copilot API 桌面应用首页" width="49%" />
-  <img src="docs/screenshots/desktop-client-integrations.png" alt="Copilot API 桌面应用一键接入编程客户端" width="49%" />
-</p>
-<p align="center">
-  <img src="docs/screenshots/desktop-token-usage.png" alt="Copilot API 桌面应用 Token 用量页" width="49%" />
-  <img src="docs/screenshots/desktop-api-keys.png" alt="Copilot API 桌面应用 API Key 与美元消费上限管理" width="49%" />
-</p>
-
-</details>
-
-Windows x64（`.exe`）、macOS Apple Silicon（`.dmg`）和 Linux x64（`.AppImage`）安装包发布在 [GitHub Releases](https://github.com/caozhiyuan/copilot-api/releases)。后续更新会尽量使用增量下载。完整配置与高级设置见 [Electron 桌面应用](docs/guides/zh-CN/desktop.md#electron-desktop-app)。
-
-<a id="web-console"></a>
-
-## 内置 Web 管理台
-
-在网关所在的机器上，打开 `http://localhost:4141/console`。从其他设备访问 Docker、服务器或 NAS 上的网关时，建议通过 HTTPS 反向代理访问，例如 `https://gateway.example.com/console`。远程 HTTP 会明文传输 Admin Key，管理台会显示提示。
-
-- **Admin Key 登录（默认安全关闭）：** 使用 `config.json` 中的 `auth.adminApiKey` 登录（Docker 部署在挂载的 `/data` 目录内）；所有 `/admin/*` 管理接口均严格校验 Admin API Key。
-- **远程一站式管理：** 网页端即可启停与配置 Provider、查看订阅额度与 Token 用量统计、管理客户端 API Key 与美元限额、可视化或 JSON 编辑 `config.json` 并热重载配置，以及实时查看网关日志。
-- **可视化 Coding Agent 配置生成：** 支持 **Codex、Claude Code、OpenCode、DeepSeek Harness、AGY CLI**，自动带出网关地址、API Key 和可用模型列表，一键复制或下载配置文件及跨平台终端命令（`macOS / Linux` 与 `Windows PowerShell`），不修改服务器本地文件。使用可选的 Agent Skills 时，请先运行生成的环境变量命令，再启动 Codex 或 Claude Code。
-- **开箱即用与源码运行：** npm 发布包与 Docker 镜像均已预构建前端资源；本地从源码启动可使用 `bun run start:web`（或先执行 `bun run build:web` 再运行 `bun run start start`）。原有的只读用量看板 `/usage-viewer` 保持兼容不变。
-
 <a id="quick-start"></a>
 
 ## 快速开始
@@ -107,6 +72,42 @@ curl http://localhost:4141/v1/models
 ```
 
 接下来可选择 [Claude Code](docs/guides/zh-CN/claude-code.md#using-with-claude-code)、[OpenCode](docs/guides/zh-CN/opencode.md#using-with-opencode)、[Codex](docs/guides/zh-CN/codex.md#using-with-codex)、[Antigravity CLI](docs/guides/zh-CN/agy-cli.md#接入-copilot-api) 或 [DeepSeek Harness](docs/guides/zh-CN/dsh.md#using-with-deepseek-harness) 的接入指南，也可通过 [Docker](docs/guides/zh-CN/docker.md#using-with-docker) 运行。
+
+## 桌面应用与内置 Web 管理台
+
+两种界面都能配置模型服务、选择可用模型、查看订阅额度和 Token 用量、为每个 API Key 设置美元消费上限，还能在线编辑配置并实时查看日志。
+
+<a id="desktop-app"></a>
+
+### 桌面应用
+
+从 [GitHub Releases](https://github.com/caozhiyuan/copilot-api/releases) 下载桌面应用，支持 Windows x64（`.exe`）、macOS Apple Silicon（`.dmg`）和 Linux x64（`.AppImage`）。登录账号或填写 API Key 后，即可启动本地网关、一键接入编程助手，或在应用内生成图片和视频。详见[桌面应用指南](docs/guides/zh-CN/desktop.md#electron-desktop-app)。
+
+https://github.com/user-attachments/assets/f8698a67-6a53-4446-934d-cd5748daf0b6
+
+<details>
+<summary>查看桌面端高清截图（首页、客户端接入、Token 用量、API Key 限额）</summary>
+
+<p align="center">
+  <img src="docs/screenshots/desktop-dashboard.png" alt="Copilot API 桌面应用首页" width="49%" />
+  <img src="docs/screenshots/desktop-client-integrations.png" alt="Copilot API 桌面应用一键接入编程客户端" width="49%" />
+</p>
+<p align="center">
+  <img src="docs/screenshots/desktop-token-usage.png" alt="Copilot API 桌面应用 Token 用量页" width="49%" />
+  <img src="docs/screenshots/desktop-api-keys.png" alt="Copilot API 桌面应用 API Key 与美元消费上限管理" width="49%" />
+</p>
+
+</details>
+
+<a id="web-console"></a>
+
+### 内置 Web 管理台
+
+在网关所在的机器上打开 <http://localhost:4141/console>，使用 `config.json` 中的 `auth.adminApiKey` 登录。Docker 部署的配置文件位于 `/data/config.json`。如果只需查看用量，可以打开 `/usage-viewer`。
+
+- **远程访问**时，请使用 HTTPS 反向代理，例如 `https://gateway.example.com/console`。通过 HTTP 远程登录会明文传输 Admin Key。
+- **接入编程助手**时，可复制或下载 Codex、Claude Code、OpenCode、DeepSeek Harness 和 AGY CLI 的配置及终端命令。使用 Agent Skills 前，请先运行生成的环境变量命令，再启动 Codex 或 Claude Code。
+- **从源码运行**时，使用 `bun run start:web` 构建管理台并启动网关。npm 包和 Docker 镜像已包含管理台。
 
 <a id="compatibility"></a>
 
