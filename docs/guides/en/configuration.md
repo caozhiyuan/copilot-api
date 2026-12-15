@@ -227,7 +227,8 @@ If you use different models for the parent and its subagents in V1, consider add
 
 - Keep completed subagents open if follow-up work is expected.
 - Use `send_input` to continue work with existing subagents.
-- If a subagent is closed, use `spawn_agent` and explicitly set its original model and reasoning effort. `resume_agent` may silently inherit both from the parent.
+- Avoid `resume_agent` for closed subagents, as it may silently inherit the parent agent's model and reasoning effort.
+- If a subagent has been closed, use `spawn_agent` with its original model and reasoning effort explicitly specified.
 - Close subagents when no further work is expected.
 ```
 
