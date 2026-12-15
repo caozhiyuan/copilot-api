@@ -21,6 +21,8 @@ export interface PooledWebSocketRequest<TPayload> {
   // A downstream disconnect can interrupt an active response on a pooled socket.
   interruptSignal?: AbortSignal
   payload: TPayload
+  // Clear on each attempt, then report the actual payload after a successful send.
+  onSentPayload?: (payload: TPayload | undefined) => void
   // Refresh request metadata after the socket is ready, immediately before send.
   preparePayload?: (
     payload: TPayload,
@@ -219,6 +221,7 @@ const runPooledWebSocketRequest = async function* <
   options: PooledWebSocketStreamOptions<TChunk>,
 ): AsyncIterable<TChunk> {
   const { interruptSignal, poolKey } = request
+  request.onSentPayload?.(undefined)
   if (interruptSignal?.aborted) return
   if (interruptSignal && getPooledWebSocketActiveRequestCount(poolKey) === 1) {
     const waiting = websocketPool
@@ -301,6 +304,7 @@ const runPooledWebSocketRequest = async function* <
     )
     messageStream.start()
     websocket.send(message)
+    request.onSentPayload?.(payload)
     entry.interruption = interruption
     interruption?.start()
 
