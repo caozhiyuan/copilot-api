@@ -227,6 +227,7 @@ const {
   closeAllPooledWebSockets,
   createPooledWebSocketStream,
   getResponsesWebSocketPoolDiagnostics,
+  MAX_POOLED_WEBSOCKET_AGE_MS,
   ResponsesWebSocketInactivityTimeoutError,
   ResponsesWebSocketMessageTooLargeError,
   ResponsesWebSocketOpenTimeoutError,
@@ -449,6 +450,45 @@ test("Responses websocket pool reuses the same connection for matching pool keys
 
   expect(MockWebSocket.instances).toHaveLength(1)
   expect(MockWebSocket.instances[0]?.sent).toHaveLength(2)
+})
+
+test("Responses websocket pool replaces a connection once it reaches the maximum age", async () => {
+  let now = Date.now()
+  const dateNow = spyOn(Date, "now").mockImplementation(() => now)
+  try {
+    await collectResponsesStream("request-max-age")
+    now += MAX_POOLED_WEBSOCKET_AGE_MS - 1
+    await collectResponsesStream("request-max-age")
+    expect(MockWebSocket.instances).toHaveLength(1)
+
+    now += 1
+    await collectResponsesStream("request-max-age")
+
+    expect(MockWebSocket.instances).toHaveLength(2)
+    expect(MockWebSocket.instances[0]?.sent).toHaveLength(2)
+    expect(MockWebSocket.instances[0]?.readyState).toBe(MockWebSocket.CLOSED)
+    expect(MockWebSocket.instances[1]?.sent).toHaveLength(1)
+  } finally {
+    dateNow.mockRestore()
+  }
+})
+
+test("Responses websocket pool closes a connection that reaches the maximum age during a request", async () => {
+  let now = Date.now()
+  const dateNow = spyOn(Date, "now").mockImplementation(() => now)
+  MockWebSocket.autoComplete = false
+  try {
+    const request = collectResponsesStream("request-aged-in-flight")
+    await waitFor(() => MockWebSocket.instances[0]?.sent.length === 1)
+    now += MAX_POOLED_WEBSOCKET_AGE_MS
+    MockWebSocket.instances[0]?.completeLatestResponse()
+    await request
+
+    expect(MockWebSocket.instances[0]?.readyState).toBe(MockWebSocket.CLOSED)
+    await expectNextRequestUsesNewConnection("request-aged-in-flight")
+  } finally {
+    dateNow.mockRestore()
+  }
 })
 
 test("Responses websocket discards a connection after a server error event", async () => {
