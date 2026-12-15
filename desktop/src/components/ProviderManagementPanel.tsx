@@ -29,6 +29,7 @@ import {
 } from '../lib/provider-model-options'
 import { getProviderTypeLabel } from '../lib/provider-type-labels'
 import ProviderModelPicker from './ProviderModelPicker'
+import ModelPricingEditorModal from './providers/ModelPricingEditorModal'
 import ProviderPricingTab from './providers/ProviderPricingTab'
 import {
   CheckboxSwitch,
@@ -67,6 +68,7 @@ export default function ProviderManagementPanel({
     'models',
   )
   const [modelOptions, setModelOptions] = useState<ProviderModelOptions>({})
+  const [addingModel, setAddingModel] = useState(false)
   const [modelsLoading, setModelsLoading] = useState(false)
   const [modelsError, setModelsError] = useState(false)
   const [pricingSnapshot, setPricingSnapshot] =
@@ -398,14 +400,24 @@ export default function ProviderManagementPanel({
   const canManagePricing =
     current !== undefined && isPricingManagedProvider(current.name)
   const effectiveDetailTab = canManagePricing ? activeDetailTab : 'models'
-  const currentCustomPricingCount =
+  const currentModelIds =
+    current ?
+      [
+        ...new Set([
+          ...(modelOptions[current.name] ?? []),
+          ...Object.keys(current.customModels ?? {}),
+        ]),
+      ]
+    : []
+  const currentPricing =
     current && canManagePricing ?
       buildEffectiveProviderPricing(
         pricingSnapshot?.providers[current.name],
         pricingDrafts[current.name],
-        modelOptions[current.name] ?? [],
-      ).customCount
-    : 0
+        currentModelIds,
+      )
+    : undefined
+  const currentCustomPricingCount = currentPricing?.customCount ?? 0
   const modeDescriptions: Record<ModelSelectionMode, string> = {
     auto: t('providers.autoDescription'),
     selected: t('providers.selectedDescription'),
@@ -633,7 +645,7 @@ export default function ProviderManagementPanel({
                   loading={pricingLoading}
                   loadError={pricingError}
                   draft={pricingDrafts[current.name]}
-                  discoveredModels={modelOptions[current.name] ?? []}
+                  discoveredModels={currentModelIds}
                   onRetryLoad={() => void reloadPricingSnapshot(config)}
                   onCurrencyChange={(currency) =>
                     editProviderCurrency(current.name, currency)
@@ -687,6 +699,15 @@ export default function ProviderManagementPanel({
                     <h4 className="text-[13px] font-semibold text-ink">
                       {t('providers.selection')}
                     </h4>
+                    {current.customModels && (
+                      <button
+                        type="button"
+                        className={`shrink-0 px-3 py-1.5 text-xs font-medium ${secondaryButtonClass}`}
+                        onClick={() => setAddingModel(true)}
+                      >
+                        {t('customModel.add')}
+                      </button>
+                    )}
                   </div>
                   <div
                     role="radiogroup"
@@ -717,7 +738,7 @@ export default function ProviderManagementPanel({
                     <ProviderModelPicker
                       key={current.name}
                       provider={current.name}
-                      options={modelOptions[current.name] ?? []}
+                      options={currentModelIds}
                       value={current.models}
                       readOnly={current.mode === 'auto'}
                       loading={modelsLoading}
@@ -751,6 +772,32 @@ export default function ProviderManagementPanel({
             </div>
           </div>
         </fieldset>
+      )}
+      {addingModel && current?.customModels && (
+        <ModelPricingEditorModal
+          currency={currentPricing?.effectiveCustomCurrency ?? null}
+          suggestedModels={currentModelIds}
+          custom={{
+            allowPricing:
+              canManagePricing
+              && !pricingLoading
+              && !pricingError
+              && !!pricingSnapshot?.providers[current.name]?.editable,
+            onAdd: (id, metadata) => {
+              editProvider(current.name, {
+                customModels: {
+                  ...current.customModels,
+                  [id]: { ...current.customModels?.[id], ...metadata },
+                },
+              })
+              setAddingModel(false)
+            },
+          }}
+          onApply={(id, pricing) =>
+            editProviderModelPricing(current.name, id, pricing)
+          }
+          onClose={() => setAddingModel(false)}
+        />
       )}
       {confirmTarget && (
         <div

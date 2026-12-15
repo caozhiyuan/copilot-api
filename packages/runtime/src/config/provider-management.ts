@@ -5,6 +5,7 @@ import {
   isOAuthConfigProvider,
   type OAuthConfigProvider,
 } from "../auth/provider-oauth-revision"
+import { supportsCustomProviderModels } from "../catalog/provider-model-catalog"
 import { GITHUB_COPILOT_PROVIDER } from "../providers/github-copilot-provider"
 
 import { configRevisionSchema, createConfigRevision } from "./config-document"
@@ -18,6 +19,7 @@ import {
   stripEmptyPricingFields,
 } from "@copilot-api/core/pricing"
 import {
+  customModelSchema,
   providerAccountStrategySchema,
   providerApiKeyStrategySchema,
 } from "@copilot-api/core/config-editor"
@@ -39,7 +41,7 @@ export type {
   ProviderManagementUpdate,
 } from "@copilot-api/core/types/provider-management"
 
-function assertNoForbiddenModelPricingKeys(input: unknown): void {
+function assertNoForbiddenModelKeys(input: unknown): void {
   if (!input || typeof input !== "object" || Array.isArray(input)) return
   const providers = (input as Record<string, unknown>).providers
   if (!providers || typeof providers !== "object" || Array.isArray(providers)) {
@@ -55,21 +57,25 @@ function assertNoForbiddenModelPricingKeys(input: unknown): void {
     ) {
       continue
     }
-    const modelPricing = (providerUpdate as Record<string, unknown>)
-      .modelPricing
-    if (
-      !modelPricing
-      || typeof modelPricing !== "object"
-      || Array.isArray(modelPricing)
-    ) {
-      continue
-    }
-    for (const rawKey of Object.keys(modelPricing)) {
-      if (!rawKey.trim() || isForbiddenModelKey(rawKey)) {
-        throw new ConfigEditorError(
-          "validation",
-          `Invalid model ID '${rawKey}'.`,
-        )
+    for (const field of ["modelPricing", "customModels"] as const) {
+      const models = (providerUpdate as Record<string, unknown>)[field]
+      if (!models || typeof models !== "object" || Array.isArray(models)) {
+        continue
+      }
+      const seen = new Set<string>()
+      for (const rawKey of Object.keys(models)) {
+        const id = rawKey.trim()
+        if (
+          !id
+          || isForbiddenModelKey(rawKey)
+          || (field === "customModels" && seen.has(id))
+        ) {
+          throw new ConfigEditorError(
+            "validation",
+            `Invalid model ID '${rawKey}'.`,
+          )
+        }
+        seen.add(id)
       }
     }
   }
@@ -91,6 +97,7 @@ const updateSchema = z
               .nullable()
               .optional(),
             pricingCurrency: pricingCurrencySchema.nullable().optional(),
+            customModels: z.record(z.string(), customModelSchema).optional(),
             modelPricing: z
               .record(z.string(), managedTokenUsagePricingSchema.nullable())
               .optional(),
@@ -174,6 +181,9 @@ export function getProviderManagementConfig(
             ),
           enabled: provider.enabled !== false,
           agentsModels: getProviderAgentModels(provider),
+          ...(supportsCustomProviderModels(name, provider) ?
+            { supportsCustomModels: true }
+          : {}),
           ...(supportsApiKeyStrategy(name, provider) ?
             {
               apiKeyStrategy:
@@ -205,7 +215,7 @@ export function applyProviderManagementUpdate(
   config: AppConfig,
   input: unknown,
 ): AppConfig {
-  assertNoForbiddenModelPricingKeys(input)
+  assertNoForbiddenModelKeys(input)
   const parsed = updateSchema.safeParse(input)
   if (!parsed.success) {
     throw new ConfigEditorError(
@@ -250,6 +260,42 @@ export function applyProviderManagementUpdate(
       delete provider.agentsModels
     } else if (update.agentsModels !== undefined) {
       provider.agentsModels = [...new Set(update.agentsModels)]
+    }
+    if (update.customModels !== undefined) {
+      if (!supportsCustomProviderModels(name, provider)) {
+        throw new ConfigEditorError(
+          "validation",
+          `Provider '${name}' does not support custom models`,
+        )
+      }
+      if (revision === undefined) {
+        throw new ConfigEditorError(
+          "validation",
+          "Custom model updates require a config revision.",
+        )
+      }
+      const models = { ...provider.models }
+      for (const [rawId, metadata] of Object.entries(update.customModels)) {
+        const id = rawId.trim()
+        const previous = models[id]
+        const model = { ...previous, ...metadata }
+        if (metadata.extraBody) {
+          model.extraBody = { ...previous?.extraBody, ...metadata.extraBody }
+        }
+        if (
+          (metadata.defaultReasoningEffort || metadata.reasoningEfforts)
+          && model.defaultReasoningEffort
+          && model.reasoningEfforts
+          && !model.reasoningEfforts.includes(model.defaultReasoningEffort)
+        ) {
+          throw new ConfigEditorError(
+            "validation",
+            `Default reasoning effort must be supported by '${id}'.`,
+          )
+        }
+        models[id] = model
+      }
+      provider.models = models
     }
     const touchesPricing =
       update.pricingCurrency !== undefined || update.modelPricing !== undefined

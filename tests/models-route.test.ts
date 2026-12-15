@@ -671,6 +671,50 @@ describe("model routes", () => {
     )
   })
 
+  test.each([
+    { selection: undefined, visible: true },
+    { selection: ["deepseek-v4.1-flash-1214"], visible: true },
+    { selection: ["qwen3.8-max"], visible: false },
+    { selection: [], visible: false },
+  ])(
+    "discovers custom DashScope models with selection $selection",
+    async ({ selection, visible }) => {
+      const modelId = "deepseek-v4.1-flash-1214"
+      enabledProviders = ["dashscope"]
+      providerConfigs.dashscope = {
+        ...createProviderConfig("dashscope", "https://reject.example"),
+        agentsModels: selection ? [...selection] : undefined,
+        models: {
+          [modelId]: {
+            inputModalities: ["text", "image"],
+            reasoningEfforts: ["max"],
+            contextWindow: 1_000_000,
+          },
+        },
+      }
+      const app = createApp()
+      const raw = await app.request("/dashscope/v1/models")
+      expect(raw.status).toBe(200)
+      const rawBody = (await raw.json()) as { data: Array<{ id: string }> }
+      const rawCustom = rawBody.data.filter(({ id }) => id === modelId)
+      expect(rawCustom).toHaveLength(1)
+      expect(rawCustom[0]).toMatchObject({ context_window: 1_000_000 })
+      const response = await app.request("/v1/models", {
+        headers: { "user-agent": "opencode/2.0" },
+      })
+      expect(response.status).toBe(200)
+      const { data } = (await response.json()) as { data: Array<OpencodeModel> }
+      const custom = data.filter(({ id }) => id === `dashscope/${modelId}`)
+      expect(custom).toHaveLength(visible ? 1 : 0)
+      if (visible)
+        expect(custom[0]).toMatchObject({
+          capabilities: { input: ["text", "image"] },
+          variants: [{ id: "max" }],
+        })
+      expect(fetchMock).not.toHaveBeenCalled()
+    },
+  )
+
   test.each(["curl/8.0", "claude-cli/2.1", "opencode/2.0", "codex/1.0"])(
     "serves cached Alibaba CN discovery for %s without remote requests",
     async (userAgent) => {

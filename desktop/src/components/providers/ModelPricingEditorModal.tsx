@@ -22,7 +22,17 @@ import {
   type PricingTierFormRow,
 } from '../../lib/provider-pricing-editor'
 import type { ProviderModelPricingEntry } from '../../../shared/types/ipc'
-import { formFieldClass, secondaryButtonClass } from '../ui/FormControls'
+import type { CustomProviderModel } from '@copilot-api/core/types/provider-management'
+import CustomModelFields, {
+  parseModelFields,
+  type ModelFields,
+} from './CustomModelFields'
+import {
+  formFieldClass,
+  secondaryButtonClass,
+  segmentedGroupClass,
+  segmentedButtonClass,
+} from '../ui/FormControls'
 
 interface Props {
   currency: string | null
@@ -30,6 +40,10 @@ interface Props {
   entry?: ProviderModelPricingEntry
   suggestedModels: string[]
   onApply: (modelId: string, pricing: TokenUsagePricingConfig) => void
+  custom?: {
+    allowPricing: boolean
+    onAdd: (id: string, metadata: CustomProviderModel) => void
+  }
   onClose: () => void
 }
 
@@ -55,6 +69,7 @@ export default function ModelPricingEditorModal({
   entry,
   suggestedModels,
   onApply,
+  custom,
   onClose,
 }: Props) {
   const { t } = useLanguage()
@@ -95,6 +110,10 @@ export default function ModelPricingEditorModal({
       entry?.configuredPricing === undefined
       && Boolean(defaultPrefill?.converted),
   )
+  const [tab, setTab] = useState<'basic' | 'advanced' | 'pricing'>(
+    custom ? 'basic' : 'pricing',
+  )
+  const [fields, setFields] = useState<ModelFields>({})
   const [errorMessage, setErrorMessage] = useState('')
 
   useEffect(() => {
@@ -209,6 +228,29 @@ export default function ModelPricingEditorModal({
   }
 
   const handleSubmit = () => {
+    if (custom) {
+      const id = form.modelId.trim()
+      const parsed = parseModelFields(id, fields)
+      if (!parsed.data) {
+        setErrorMessage(t(`customModel.${parsed.error}`))
+        return
+      }
+      if (
+        custom.allowPricing
+        && JSON.stringify(form)
+          !== JSON.stringify(pricingConfigToFormState(form.modelId))
+      ) {
+        const result = formStateToPricingConfig(form)
+        if (!result.ok) {
+          setTab('pricing')
+          setErrorMessage(t(`providerPricing.errors.${result.error.code}`))
+          return
+        }
+        onApply(id, result.pricing)
+      }
+      custom.onAdd(id, parsed.data)
+      return
+    }
     const result = formStateToPricingConfig(form)
     if (!result.ok) {
       setErrorMessage(t(`providerPricing.errors.${result.error.code}`))
@@ -248,8 +290,8 @@ export default function ModelPricingEditorModal({
         <div className="flex shrink-0 items-center justify-between gap-3 border-b border-line-soft px-5 py-3.5">
           <h3 id={titleId} className="text-base font-semibold text-ink">
             {t(
-              isEditing ?
-                'providerPricing.modalEditTitle'
+              custom ? 'customModel.add'
+              : isEditing ? 'providerPricing.modalEditTitle'
               : 'providerPricing.modalAddTitle',
             )}
           </h3>
@@ -263,6 +305,29 @@ export default function ModelPricingEditorModal({
           </button>
         </div>
 
+        {custom && (
+          <div
+            className={`mx-5 mt-4 shrink-0 ${segmentedGroupClass}`}
+            role="tablist"
+          >
+            {(['basic', 'advanced', 'pricing'] as const).map((key) =>
+              key === 'pricing' && !custom.allowPricing ?
+                null
+              : <button
+                  type="button"
+                  role="tab"
+                  key={key}
+                  aria-selected={tab === key}
+                  className={segmentedButtonClass(tab === key)}
+                  onClick={() => setTab(key)}
+                >
+                  {key === 'pricing' ?
+                    t('providers.tabPricing')
+                  : t(`customModel.${key}`)}
+                </button>,
+            )}
+          </div>
+        )}
         <div className="min-h-0 flex-1 space-y-4 overflow-y-auto px-5 py-4">
           {errorMessage && (
             <p
@@ -283,6 +348,7 @@ export default function ModelPricingEditorModal({
               : <>
                   <input
                     type="text"
+                    aria-label={t('providerPricing.modelIdLabel')}
                     list={modelListId}
                     value={form.modelId}
                     onChange={(event) => {
@@ -307,6 +373,16 @@ export default function ModelPricingEditorModal({
             </label>
           </div>
 
+          {custom && tab !== 'pricing' && (
+            <CustomModelFields
+              advanced={tab === 'advanced'}
+              fields={fields}
+              onChange={(next) => {
+                setFields(next)
+                setErrorMessage('')
+              }}
+            />
+          )}
           {entry?.defaultPricing && (
             <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-line-soft bg-canvas px-3.5 py-2.5 text-[12px] text-ink-soft">
               <div className="space-y-0.5">
@@ -346,7 +422,7 @@ export default function ModelPricingEditorModal({
             </div>
           )}
 
-          <div>
+          <div hidden={tab !== 'pricing'}>
             <p className="mb-2.5 text-[11px] text-ink-faint">
               {currency ?
                 t('providerPricing.unitHint', { currency })
@@ -398,7 +474,10 @@ export default function ModelPricingEditorModal({
             </div>
           </div>
 
-          <div className="rounded-xl border border-line-soft bg-canvas/70">
+          <div
+            hidden={tab !== 'pricing'}
+            className="rounded-xl border border-line-soft bg-canvas/70"
+          >
             <button
               type="button"
               aria-expanded={showTiers}
@@ -486,7 +565,10 @@ export default function ModelPricingEditorModal({
             )}
           </div>
 
-          <div className="rounded-xl border border-line-soft bg-canvas/70">
+          <div
+            hidden={tab !== 'pricing'}
+            className="rounded-xl border border-line-soft bg-canvas/70"
+          >
             <button
               type="button"
               aria-expanded={showPeak}
@@ -638,7 +720,7 @@ export default function ModelPricingEditorModal({
             onClick={handleSubmit}
             className={`inline-flex h-9 items-center justify-center px-4 text-[13px] ${primaryButtonClass}`}
           >
-            {t('providerPricing.applyDraft')}
+            {t(custom ? 'customModel.apply' : 'providerPricing.applyDraft')}
           </button>
         </div>
       </div>

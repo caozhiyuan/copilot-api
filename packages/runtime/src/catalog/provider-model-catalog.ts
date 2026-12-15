@@ -1,3 +1,5 @@
+import { isForbiddenModelKey } from "@copilot-api/core/pricing"
+
 import { builtinProviderModelRegistry } from "./builtin-provider-models"
 import {
   getModelsDevModelConfig,
@@ -77,17 +79,72 @@ export function isProviderModelVisible(
   )
 }
 
+export function supportsCustomProviderModels(
+  provider: string,
+  config?: Pick<ProviderConfig, "modelsDevProviderId"> | null,
+): boolean {
+  return (
+    provider !== "codex"
+    && provider !== "github-copilot"
+    && provider !== "copilot"
+    && provider !== "opencode-go"
+    && (usesModelsDevModelCatalog(provider)
+      || Boolean(config?.modelsDevProviderId))
+  )
+}
+
 export function getLocalProviderModelRecords(
   provider: string,
-  config?: CatalogProviderConfig | null,
+  config?: (CatalogProviderConfig & Pick<ProviderConfig, "models">) | null,
 ): Array<Record<string, unknown>> | undefined {
   if (provider === "opencode-go") return getOpencodeGoModelRecords()
   if (!config?.modelsDevProviderId && !usesModelsDevModelCatalog(provider)) {
     return undefined
   }
-  return getModelsDevProviderModelRecords(
-    resolveProviderModelsDevId(provider, config),
+  const catalogId = resolveProviderModelsDevId(provider, config)
+  const records = getModelsDevProviderModelRecords(catalogId)
+  if (!config?.models || !supportsCustomProviderModels(provider, config)) {
+    return records
+  }
+
+  const byId = new Map<string, Record<string, unknown>>(
+    records.map((record) => [record.id, record]),
   )
+  for (const [id, model] of Object.entries(config.models)) {
+    if (
+      !id.trim()
+      || isForbiddenModelKey(id)
+      || !isModelsDevModelVisible(catalogId, id)
+      || !Object.entries(model).some(
+        ([field, value]) => field !== "pricing" && value !== undefined,
+      )
+    ) {
+      continue
+    }
+    const record = byId.get(id) ?? {
+      id,
+      name: id,
+      object: "model",
+      created: 0,
+      owned_by: provider,
+    }
+    byId.set(id, {
+      ...record,
+      ...(model.contextWindow !== undefined && {
+        context_window: model.contextWindow,
+      }),
+      ...(model.maxOutputTokens !== undefined && {
+        max_output_tokens: model.maxOutputTokens,
+      }),
+      ...(model.inputModalities !== undefined && {
+        input_modalities: [...model.inputModalities],
+      }),
+      ...(model.reasoningEfforts !== undefined && {
+        reasoning_efforts: [...model.reasoningEfforts],
+      }),
+    })
+  }
+  return [...byId.values()]
 }
 
 export function getProviderModelConfig(

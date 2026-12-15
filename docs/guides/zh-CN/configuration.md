@@ -228,6 +228,8 @@
 
 **Provider 管理：** 桌面端“高级配置”前的“Provider 管理”标签页可启停已配置的 provider、编辑“Coding Agent 展示模型”名单，服务停止时也可使用；授权页也保留管理入口。CLI 命令为 `copilot-api provider enable <name>` 和 `copilot-api provider disable <name>`，支持 `--api-home`。`enabled` 控制所有客户端的 Provider 路由，`agentsModels` 按上述图片模型规则筛选 Codex、Claude Code、DeepSeek 和 OpenCode 的发现列表。停用保留凭据和模型配置；Copilot 继续使用独立授权方式。
 
+**添加自定义模型：** 在桌面端或 Web 控制台的 Provider 管理页面，打开“模型与策略”并选择“添加自定义模型”。DashScope、DeepSeek、Kimi、OpenRouter、xAI 及绑定 models.dev 的自定义 Provider 可填写不带网关前缀的上游模型 ID，并至少设置一项模型参数。支持自定义定价时也可选填价格。点击“添加到草稿”，再点击顶部“保存”。无需等待 models.dev 收录，只有已填写的字段会覆盖现有设置。若使用指定模型模式，还需勾选新模型才能向编程助手展示。
+
 ![Provider 管理界面](../../screenshots/provider-management.png)
 
 手动修改文件后，请重启服务，或调用 `/admin/config/reload` 使配置生效。桌面端使用“保存并应用”时会自动刷新，服务停止时保存则在下次启动生效。

@@ -69,6 +69,75 @@ describe("provider model catalogs", () => {
     expect(records).toEqual(getLocalProviderModelRecords(provider))
   })
 
+  test("publishes capable manual entries without a cached catalog", () => {
+    installModelsDevCatalog({
+      "opencode-go": modelsDevProviderCatalogFixture["opencode-go"],
+    })
+    const models = {
+      "deepseek-v4.1-flash-1214": {
+        contextWindow: 1_000_000,
+        maxOutputTokens: 32_000,
+        inputModalities: ["text", "image"] as Array<"text" | "image">,
+        reasoningEfforts: ["max"] as Array<"max">,
+        extraBody: { limit: 1 },
+      },
+      "pricing-only": { pricing: { input: 0.3 } },
+    }
+    expect(getLocalProviderModelRecords("dashscope", { models })).toEqual([
+      {
+        id: "deepseek-v4.1-flash-1214",
+        name: "deepseek-v4.1-flash-1214",
+        object: "model",
+        owned_by: "dashscope",
+        created: 0,
+        context_window: 1_000_000,
+        max_output_tokens: 32_000,
+        input_modalities: ["text", "image"],
+        reasoning_efforts: ["max"],
+      },
+    ])
+    expect(getLocalProviderModelRecords("custom", { models })).toBeUndefined()
+    expect(
+      getLocalProviderModelRecords("custom", {
+        modelsDevProviderId: "alibaba-cn",
+        models,
+      }),
+    ).toHaveLength(1)
+    expect(
+      getLocalProviderModelRecords("github-copilot", {
+        modelsDevProviderId: "alibaba-cn",
+        models,
+      }),
+    ).toEqual([])
+  })
+
+  test("deduplicates explicit metadata and preserves filtered catalog entries", () => {
+    installModelsDevCatalog({
+      ...modelsDevProviderCatalogFixture,
+      "alibaba-cn": {
+        models: {
+          ...modelsDevProviderCatalogFixture["alibaba-cn"].models,
+          deprecated: { id: "deprecated", status: "deprecated" },
+        },
+      },
+    })
+    const original = getLocalProviderModelRecords("dashscope")!
+    const records = getLocalProviderModelRecords("dashscope", {
+      models: {
+        "qwen3.8-max": { contextWindow: 123_456 },
+        deprecated: { contextWindow: 42 },
+      },
+    })!
+    expect(records).toHaveLength(original.length)
+    expect(records.filter(({ id }) => id === "qwen3.8-max")).toEqual([
+      {
+        ...original.find(({ id }) => id === "qwen3.8-max"),
+        context_window: 123_456,
+      },
+    ])
+    expect(getLocalProviderModelRecords("dashscope")).toEqual(original)
+  })
+
   test("uses cached provider defaults and maps DashScope to Alibaba CN", () => {
     expect(getProviderModelConfig("xai", "grok-4.7")).toMatchObject({
       contextWindow: 500_000,
