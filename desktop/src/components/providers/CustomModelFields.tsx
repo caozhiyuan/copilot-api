@@ -1,6 +1,9 @@
 import { customModelSchema } from '@copilot-api/core/config-editor'
 import { isForbiddenModelKey } from '@copilot-api/core/pricing'
-import type { CustomProviderModel } from '@copilot-api/core/types/provider-management'
+import type {
+  CustomModelPatch,
+  CustomProviderModel,
+} from '@copilot-api/core/types/provider-management'
 import { useLanguage } from '../../contexts/LanguageContext'
 import { Field, formFieldClass, formSelectClass } from '../ui/FormControls'
 
@@ -28,7 +31,34 @@ export type ModelFields = Partial<
     & Record<ListKey, string[]>
 >
 
-export function parseModelFields(id: string, fields: ModelFields) {
+export interface CustomModelEditing {
+  id: string
+  fields: CustomProviderModel
+  hasExtraBody: boolean
+}
+
+export function prefillModelFields(
+  metadata?: CustomProviderModel,
+): ModelFields {
+  return Object.fromEntries(
+    Object.entries(metadata ?? {})
+      .filter(([key, value]) => key !== 'extraBody' && value !== undefined)
+      .map(([key, value]) => [
+        key,
+        Array.isArray(value) ? [...value]
+        : typeof value === 'number' || typeof value === 'boolean' ?
+          String(value)
+        : typeof value === 'string' ? value
+        : '',
+      ]),
+  )
+}
+
+export function parseModelFields(
+  id: string,
+  fields: ModelFields,
+  editing?: CustomModelEditing,
+) {
   if (!id || isForbiddenModelKey(id)) return { error: 'invalidId' } as const
   const values: Record<string, unknown> = Object.fromEntries(
     Object.entries(fields).filter(([, value]) => value.length > 0),
@@ -46,7 +76,19 @@ export function parseModelFields(id: string, fields: ModelFields) {
       return { error: 'invalidBody' } as const
     }
   } else delete values.extraBody
-  if (!Object.keys(values).length) return { error: 'missingFields' } as const
+  if (!Object.keys(values).length) {
+    if (!editing?.hasExtraBody) {
+      return { error: editing ? 'removeToClear' : 'missingFields' } as const
+    }
+    // The persisted extraBody is still present but never loaded into the form.
+    return {
+      data: Object.fromEntries(
+        Object.keys(editing.fields)
+          .filter((key) => key !== 'extraBody')
+          .map((key) => [key, null] as const),
+      ) as CustomModelPatch,
+    } as const
+  }
   const result = customModelSchema.safeParse(values)
   if (!result.success)
     return {
@@ -62,15 +104,35 @@ export function parseModelFields(id: string, fields: ModelFields) {
     && !reasoningEfforts.includes(defaultReasoningEffort)
   )
     return { error: 'invalidEffort' } as const
-  return { data: result.data } as const
+  if (!editing) return { data: result.data } as const
+  const previous = editing.fields
+  const edits = Object.entries(result.data).filter(([key, value]) => {
+    if (key === 'extraBody') return true
+    const oldValue = previous[key as keyof CustomProviderModel]
+    if (Array.isArray(value) && Array.isArray(oldValue)) {
+      return (
+        value.length !== oldValue.length
+        || !oldValue.every((item: string) => (value as string[]).includes(item))
+      )
+    }
+    return value !== oldValue
+  })
+  const removed = Object.keys(previous)
+    .filter((key) => key !== 'extraBody' && !Object.hasOwn(result.data, key))
+    .map((key) => [key, null] as const)
+  return {
+    data: Object.fromEntries([...edits, ...removed]) as CustomModelPatch,
+  } as const
 }
 
 export default function CustomModelFields({
   advanced,
+  editing,
   fields,
   onChange,
 }: {
   advanced: boolean
+  editing: boolean
   fields: ModelFields
   onChange: (fields: ModelFields) => void
 }) {
@@ -168,7 +230,7 @@ export default function CustomModelFields({
         {multi('inputModalities', ['text', 'image'])}
         {multi('reasoningEfforts', efforts)}
         <p className="text-xs leading-5 text-ink-faint">
-          {t('customModel.hint')}
+          {t(editing ? 'customModel.editHint' : 'customModel.hint')}
         </p>
       </>
     )

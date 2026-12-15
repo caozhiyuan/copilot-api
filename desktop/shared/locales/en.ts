@@ -378,6 +378,32 @@ const en = {
     tabPricing: 'Pricing',
   },
   customModel: {
+    tab: 'Custom models',
+    edit: 'Edit custom model',
+    editHint:
+      'Clear a field to inherit its default. To delete all local settings and pricing, use Remove.',
+    removeToClear: 'To clear all model settings, use Remove.',
+    saveRemovalFirst: 'Save the pending removal before adding this ID again.',
+    remove: 'Remove',
+    empty:
+      'No local model settings. Price-only overrides appear under Pricing.',
+    listed: 'Also in models.dev',
+    missing: 'Local only',
+    unknown: 'Catalog unavailable',
+    newDraft: 'New draft',
+    removeBody:
+      'Saving will remove all local settings for this model, including its custom price. The upstream model is not affected.',
+    listedHint:
+      'This ID is in models.dev. Its catalog defaults and existing selection will remain.',
+    missingHint:
+      'This ID is not in the current catalog. Keeping it selected can still show it in coding agents.',
+    unknownHint:
+      'Catalog membership could not be verified. Your selection will be kept unless you change it below.',
+    deselect: 'Also remove this ID from Selected models',
+    discardBody:
+      'Discard this new model and its draft price? Saved settings will not change.',
+    tabHint:
+      'Only local model settings are shown. Changes take effect after Save.',
     add: 'Add custom model',
     apply: 'Add to draft',
     basic: 'Basic',

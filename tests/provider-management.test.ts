@@ -10,6 +10,8 @@ import {
   type ModelConfig,
   type ProviderConfig,
 } from "@copilot-api/runtime/config/config-store"
+import { installModelsDevCatalog } from "@copilot-api/runtime/catalog/models-dev-cache"
+import { modelsDevCatalogFixture } from "@copilot-api/runtime/testing/models-dev-catalog"
 import { PATHS } from "@copilot-api/runtime/storage/paths"
 import {
   applyProviderManagementDelete,
@@ -665,5 +667,147 @@ describe("custom provider models", () => {
         providers: { dashscope: { customModels: { [id]: model } } },
       }),
     ).toThrow()
+  })
+})
+
+describe("custom model details and deletion", () => {
+  const config: AppConfig = {
+    providers: {
+      dashscope: {
+        agentsModels: ["sample"],
+        models: {
+          sample: {
+            contextWindow: 1_000_000,
+            defaultReasoningEffort: "max",
+            reasoningEfforts: ["max"],
+            extraBody: { confidential: "example-private-data" },
+            pricing: { input: 0.3 },
+          },
+          priceOnly: { pricing: { input: 0.3 } },
+          extraOnly: { extraBody: {} },
+        },
+      },
+    },
+  }
+  const revision = getProviderManagementConfig(config).revision
+
+  test("reads safe capabilities but never extraBody, price-only rows or malformed fields", () => {
+    const malformed = JSON.parse(JSON.stringify(config)) as AppConfig
+    Object.assign(malformed.providers?.dashscope?.models?.sample ?? {}, {
+      topP: "malformed-secret",
+      unknown: { credentials: "another-secret" },
+    })
+    const readback = getProviderManagementConfig(malformed).providers.find(
+      (provider) => provider.name === "dashscope",
+    )
+    expect(readback?.customModelDetails).toEqual({
+      sample: {
+        fields: {
+          contextWindow: 1_000_000,
+          defaultReasoningEffort: "max",
+          reasoningEfforts: ["max"],
+        },
+        hasExtraBody: true,
+        catalog: "unknown",
+      },
+      extraOnly: { fields: {}, hasExtraBody: true, catalog: "unknown" },
+    })
+  })
+
+  test("checks catalog membership only against the resolved provider's available catalog", () => {
+    installModelsDevCatalog({
+      ...modelsDevCatalogFixture,
+      "alibaba-cn": { models: { sample: { id: "sample" } } },
+    })
+    const details = getProviderManagementConfig(config).providers.find(
+      (provider) => provider.name === "dashscope",
+    )?.customModelDetails
+    expect(details?.sample.catalog).toBe("listed")
+    expect(details?.extraOnly.catalog).toBe("missing")
+
+    const incomplete: AppConfig = {
+      providers: {
+        dashscope: {
+          ...config.providers?.dashscope,
+          modelsDevProviderId: "absent-provider",
+        },
+      },
+    }
+    expect(
+      getProviderManagementConfig(incomplete).providers.find(
+        (provider) => provider.name === "dashscope",
+      )?.customModelDetails?.sample.catalog,
+    ).toBe("unknown")
+  })
+
+  test("clears selected fields, merges submitted extraBody keys, and removes entire entries explicitly", () => {
+    const patched = applyProviderManagementUpdate(config, {
+      revision,
+      providers: {
+        dashscope: {
+          customModels: {
+            sample: {
+              defaultReasoningEffort: null,
+              extraBody: { next: false },
+            },
+          },
+        },
+      },
+    })
+    expect(patched.providers?.dashscope?.models?.sample).toEqual({
+      contextWindow: 1_000_000,
+      reasoningEfforts: ["max"],
+      extraBody: { confidential: "example-private-data", next: false },
+      pricing: { input: 0.3 },
+    })
+    const removed = applyProviderManagementUpdate(patched, {
+      revision: getProviderManagementConfig(patched).revision,
+      providers: { dashscope: { customModels: { sample: null } } },
+    })
+    expect(removed.providers?.dashscope?.models?.sample).toBeUndefined()
+    expect(removed.providers?.dashscope?.agentsModels).toEqual(["sample"])
+    expect(removed.providers?.dashscope?.models?.priceOnly).toEqual({
+      pricing: { input: 0.3 },
+    })
+  })
+
+  test("keeps protected provider pricing intact on removal", () => {
+    const locked: AppConfig = {
+      providers: {
+        openrouter: {
+          models: {
+            sample: { contextWindow: 4096, pricing: { input: 1 } },
+          },
+        },
+      },
+    }
+    expect(() =>
+      applyProviderManagementUpdate(locked, {
+        revision: getProviderManagementConfig(locked).revision,
+        providers: { openrouter: { customModels: { sample: null } } },
+      }),
+    ).toThrow(/protected price override/)
+  })
+
+  test("rejects deleting price-only, unknown and concurrently priced IDs", () => {
+    for (const id of ["priceOnly", "unknown"]) {
+      expect(() =>
+        applyProviderManagementUpdate(config, {
+          revision,
+          providers: { dashscope: { customModels: { [id]: null } } },
+        }),
+      ).toThrow(/Cannot remove/)
+    }
+    expect(() =>
+      applyProviderManagementUpdate(config, {
+        revision,
+        providers: {
+          dashscope: {
+            customModels: { sample: null },
+            modelPricing: { " sample ": { input: 1 } },
+          },
+        },
+      }),
+    ).toThrow(/Cannot remove/)
   })
 })

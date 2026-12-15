@@ -1086,3 +1086,166 @@ test('requires model metadata, discards canceled edits, and preserves hidden mod
     },
   })
 })
+
+const savedCustomModelId = 'deepseek-v4.1-flash-1214'
+const savedCustomModelPrice = { input: 0.3, output: 1.2, cachedInput: 0.006 }
+
+async function openCustomModelTab(
+  catalog: 'listed' | 'missing' | 'unknown',
+  selected?: string[],
+) {
+  const config = structuredClone(configFixture)
+  const provider = config.providers.find(({ name }) => name === 'dashscope')!
+  provider.supportsCustomModels = true
+  provider.agentsModels = selected
+  provider.customModelDetails = {
+    [savedCustomModelId]: {
+      fields: { contextWindow: 1_000_000, reasoningEfforts: ['max'] },
+      hasExtraBody: true,
+      catalog,
+    },
+  }
+  const prices = structuredClone(pricingFixture)
+  prices.providers.dashscope.models.push({
+    modelId: savedCustomModelId,
+    configuredPricing: savedCustomModelPrice,
+    effectiveSource: 'config',
+    effectiveCurrency: 'CNY',
+    effectivePricing: savedCustomModelPrice,
+  })
+  Object.defineProperty(win, 'electronAPI', {
+    configurable: true,
+    value: createMockElectronApi({
+      getProviderManagementConfig: mock(() => Promise.resolve(config)),
+      getProviderPricing: mock(() => Promise.resolve(prices)),
+    }),
+  })
+  await renderPanel()
+  await selectProvider('codex')
+  expect(getTabButton('Custom models')).toBeUndefined()
+  await selectProvider('dashscope')
+  await click(getTabButton('Custom models')!)
+}
+
+const rowAction = (id: string, action: 'Edit' | 'Remove') =>
+  container.querySelector<HTMLButtonElement>(
+    `button[aria-label="${id}: ${action}"]`,
+  )!
+
+function removeDialog() {
+  const dialog = container.querySelector('[role="alertdialog"]')!
+  return {
+    checkbox: dialog.querySelector<HTMLInputElement>('input[type="checkbox"]'),
+    confirm: [...dialog.querySelectorAll('button')].find(
+      (node) => node.textContent?.trim() === 'Remove',
+    )!,
+  }
+}
+
+test('prefills safe custom model metadata and price, clearing only the edited field', async () => {
+  await openCustomModelTab('listed')
+  await click(rowAction(savedCustomModelId, 'Edit'))
+  const modelIdInput = container.querySelector<HTMLInputElement>(
+    '[role="dialog"] input[aria-label="Model ID"]',
+  )
+  if (modelIdInput)
+    expect(modelIdInput.readOnly || modelIdInput.disabled).toBe(true)
+  expect(
+    modelIdInput?.value
+      ?? container.querySelector('[role="dialog"]')?.textContent,
+  ).toContain(savedCustomModelId)
+  expect(field('Context window').value).toBe('1000000')
+  expect(field('Context window').type).toBe('number')
+  expect(field('Context window').closest('.custom-model-dialog')).not.toBeNull()
+  expect(field('max', 'input[type="checkbox"]').checked).toBe(true)
+  await changeInput(field('Context window'), '')
+  await click(dialogButton('Advanced'))
+  expect(
+    container.querySelector<HTMLTextAreaElement>(
+      '[role="dialog"] textarea[aria-label="Extra body (JSON)"]',
+    )?.value ?? '',
+  ).toBe('')
+  await click(dialogButton('Pricing'))
+  expect(field('Input').value).toBe('0.3')
+  await click(dialogButton('Add to draft'))
+  await click(button('Save'))
+  expect(saveConfig).toHaveBeenCalledWith({
+    revision: configFixture.revision,
+    providers: {
+      dashscope: {
+        customModels: { [savedCustomModelId]: { contextWindow: null } },
+      },
+    },
+  })
+})
+
+test.each([
+  ['missing', [savedCustomModelId], true, []],
+  ['unknown', [savedCustomModelId], false, undefined],
+  ['listed', [savedCustomModelId], undefined, undefined],
+  ['missing', undefined, undefined, undefined],
+  ['missing', [savedCustomModelId, 'qwen3.8-max'], true, ['qwen3.8-max']],
+] as const)(
+  'removes a %s custom model while respecting manual selection',
+  async (catalog, selected, checked, next) => {
+    await openCustomModelTab(catalog, selected ? [...selected] : undefined)
+    if (catalog === 'listed') {
+      await click(rowAction(savedCustomModelId, 'Edit'))
+      await changeInput(field('Max output tokens'), '4096')
+      await click(dialogButton('Add to draft'))
+    }
+    await click(rowAction(savedCustomModelId, 'Remove'))
+    const { checkbox, confirm } = removeDialog()
+    expect(checkbox?.checked).toBe(checked)
+    await click(confirm)
+    await click(button('Save'))
+    expect(saveConfig).toHaveBeenCalledWith({
+      revision: configFixture.revision,
+      providers: {
+        dashscope: {
+          customModels: { [savedCustomModelId]: null },
+          ...(next && { agentsModels: [...next] }),
+        },
+      },
+    })
+  },
+)
+
+test('discarding a newly added model clears its metadata and pricing drafts', async () => {
+  await openCustomModelTab('listed')
+  const id = 'new-unit-model'
+  await click(button('Add custom model'))
+  await changeInput(field('Model ID'), id)
+  await changeInput(field('Context window'), '1024')
+  await click(dialogButton('Pricing'))
+  await changeInput(field('Input'), '0.3')
+  await changeInput(field('Output'), '1.2')
+  await click(dialogButton('Add to draft'))
+  await click(rowAction(id, 'Remove'))
+  await click(removeDialog().confirm)
+  await click(button('Save'))
+  expect(saveConfig).toHaveBeenCalledWith({ revision: configFixture.revision })
+})
+
+test('reopening a draft with only hidden extraBody leaves it intact', async () => {
+  await openCustomModelTab('missing')
+  await click(rowAction(savedCustomModelId, 'Edit'))
+  await changeInput(field('Context window'), '')
+  await click(field('max', 'input[type="checkbox"]'))
+  await click(dialogButton('Add to draft'))
+  await click(rowAction(savedCustomModelId, 'Edit'))
+  expect(field('Context window').value).toBe('')
+  expect(field('max', 'input[type="checkbox"]').checked).toBe(false)
+  await click(dialogButton('Add to draft'))
+  await click(button('Save'))
+  expect(saveConfig).toHaveBeenCalledWith({
+    revision: configFixture.revision,
+    providers: {
+      dashscope: {
+        customModels: {
+          [savedCustomModelId]: { contextWindow: null, reasoningEfforts: null },
+        },
+      },
+    },
+  })
+})

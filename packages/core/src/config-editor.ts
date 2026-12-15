@@ -62,6 +62,27 @@ export const customModelSchema = z
     "Set at least one model field.",
   )
 
+const { extraBody: customModelExtraBody, ...customModelDetailFields } =
+  customModelFields
+
+export const customModelDetailsSchema = z.object(customModelDetailFields)
+
+function nullableFields<T extends Record<string, z.ZodType>>(fields: T) {
+  return Object.fromEntries(
+    Object.entries(fields).map(([key, schema]) => [key, schema.nullable()]),
+  ) as { [K in keyof T]: z.ZodNullable<T[K]> }
+}
+
+export const customModelPatchSchema = z
+  .strictObject({
+    ...nullableFields(customModelDetailFields),
+    extraBody: customModelExtraBody,
+  })
+  .refine(
+    (model) => Object.values(model).some((value) => value !== undefined),
+    "Set at least one model field.",
+  )
+
 const modelSchema = z.looseObject({
   ...customModelFields,
   pricing: pricingTier

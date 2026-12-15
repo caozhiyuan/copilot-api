@@ -354,6 +354,27 @@ const zh: Locale = {
     tabPricing: '价格管理',
   },
   customModel: {
+    tab: '自定义模型',
+    edit: '编辑自定义模型',
+    editHint:
+      '留空可恢复该字段的默认值。如需删除全部本地设置和价格，请使用移除功能。',
+    removeToClear: '如要清空所有模型设置，请使用移除功能。',
+    saveRemovalFirst: '请先保存移除操作，再重新添加此 ID。',
+    remove: '移除',
+    empty: '尚无本地模型设置。仅覆盖价格的模型显示在定价页。',
+    listed: 'models.dev 已收录',
+    missing: '仅本地',
+    unknown: '目录暂不可用',
+    newDraft: '新增草稿',
+    removeBody:
+      '保存后将删除此模型的全部本地配置和自定义价格，不影响上游模型。',
+    listedHint:
+      'models.dev 已收录此 ID。移除后将恢复目录默认值，并保留现有勾选状态。',
+    missingHint: '当前目录未收录此 ID。保留勾选时，编程助手仍可能展示该模型。',
+    unknownHint: '暂时无法确认目录是否收录此模型。默认保留当前勾选状态。',
+    deselect: '同时从指定模型中取消勾选此 ID',
+    discardBody: '放弃此新增模型及其价格草稿？已保存的配置不会改变。',
+    tabHint: '只展示本地配置的模型。点击顶部保存后更改才会生效。',
     add: '添加自定义模型',
     apply: '添加到草稿',
     basic: '基础',

@@ -5,7 +5,11 @@ import {
   isOAuthConfigProvider,
   type OAuthConfigProvider,
 } from "../auth/provider-oauth-revision"
-import { supportsCustomProviderModels } from "../catalog/provider-model-catalog"
+import {
+  resolveProviderModelsDevId,
+  supportsCustomProviderModels,
+} from "../catalog/provider-model-catalog"
+import { getModelsDevProviderModelIds } from "../catalog/models-dev-cache"
 import { GITHUB_COPILOT_PROVIDER } from "../providers/github-copilot-provider"
 
 import { configRevisionSchema, createConfigRevision } from "./config-document"
@@ -19,7 +23,8 @@ import {
   stripEmptyPricingFields,
 } from "@copilot-api/core/pricing"
 import {
-  customModelSchema,
+  customModelDetailsSchema,
+  customModelPatchSchema,
   providerAccountStrategySchema,
   providerApiKeyStrategySchema,
 } from "@copilot-api/core/config-editor"
@@ -35,7 +40,10 @@ import {
 } from "./config-store"
 import { isProviderApiKeyRequired } from "./provider-config"
 import { PATHS } from "../storage/paths"
-import type { ProviderManagementConfig } from "@copilot-api/core/types/provider-management"
+import type {
+  CustomModelDetails,
+  ProviderManagementConfig,
+} from "@copilot-api/core/types/provider-management"
 export type {
   ProviderManagementConfig,
   ProviderManagementUpdate,
@@ -97,7 +105,9 @@ const updateSchema = z
               .nullable()
               .optional(),
             pricingCurrency: pricingCurrencySchema.nullable().optional(),
-            customModels: z.record(z.string(), customModelSchema).optional(),
+            customModels: z
+              .record(z.string(), customModelPatchSchema.nullable())
+              .optional(),
             modelPricing: z
               .record(z.string(), managedTokenUsagePricingSchema.nullable())
               .optional(),
@@ -160,6 +170,57 @@ export function isProviderAgentModelVisible(
   return models === undefined || models.includes(modelId)
 }
 
+function hasCustomModelFields(model: ModelConfig | undefined): boolean {
+  return Boolean(
+    model
+    && typeof model === "object"
+    && !Array.isArray(model)
+    && Object.keys(model).some((key) => key !== "pricing"),
+  )
+}
+
+function getCustomModelDetails(
+  name: string,
+  provider: ProviderConfig,
+): Record<string, CustomModelDetails> {
+  const catalogIds = new Set(
+    getModelsDevProviderModelIds(resolveProviderModelsDevId(name, provider)),
+  )
+  return Object.fromEntries(
+    Object.entries(provider.models ?? {}).flatMap(([id, model]) => {
+      if (!hasCustomModelFields(model) || !id.trim() || isForbiddenModelKey(id))
+        return []
+      const fields = Object.fromEntries(
+        Object.entries(customModelDetailsSchema.shape).flatMap(
+          ([key, schema]) => {
+            const parsed = schema.safeParse(
+              Object.hasOwn(model, key) ?
+                model[key as keyof ModelConfig]
+              : undefined,
+            )
+            return parsed.success && parsed.data !== undefined ?
+                [[key, parsed.data]]
+              : []
+          },
+        ),
+      )
+      return [
+        [
+          id,
+          {
+            fields,
+            hasExtraBody: Object.hasOwn(model, "extraBody"),
+            catalog:
+              catalogIds.has(id) ? "listed"
+              : catalogIds.size ? "missing"
+              : "unknown",
+          } satisfies CustomModelDetails,
+        ],
+      ]
+    }),
+  )
+}
+
 export function getProviderManagementConfig(
   config: AppConfig = readEditableConfigFromDisk(),
 ): ProviderManagementConfig {
@@ -182,7 +243,10 @@ export function getProviderManagementConfig(
           enabled: provider.enabled !== false,
           agentsModels: getProviderAgentModels(provider),
           ...(supportsCustomProviderModels(name, provider) ?
-            { supportsCustomModels: true }
+            {
+              supportsCustomModels: true,
+              customModelDetails: getCustomModelDetails(name, provider),
+            }
           : {}),
           ...(supportsApiKeyStrategy(name, provider) ?
             {
@@ -275,10 +339,41 @@ export function applyProviderManagementUpdate(
         )
       }
       const models = { ...provider.models }
+      const pricingIds = new Set(
+        Object.keys(update.modelPricing ?? {}).map((id) => id.trim()),
+      )
       for (const [rawId, metadata] of Object.entries(update.customModels)) {
         const id = rawId.trim()
-        const previous = models[id]
-        const model = { ...previous, ...metadata }
+        const previous = Object.hasOwn(models, id) ? models[id] : undefined
+        if (metadata === null) {
+          if (
+            previous?.pricing !== undefined
+            && !isPricingManagedProvider(name)
+          ) {
+            throw new ConfigEditorError(
+              "validation",
+              `Cannot remove custom model '${id}': '${name}' has a protected price override. Remove the price from the config file first.`,
+            )
+          }
+          if (!hasCustomModelFields(previous) || pricingIds.has(id)) {
+            throw new ConfigEditorError(
+              "validation",
+              `Cannot remove custom model '${id}'.`,
+            )
+          }
+          delete models[id]
+          continue
+        }
+        const model = { ...previous }
+        Object.assign(
+          model,
+          Object.fromEntries(
+            Object.entries(metadata).filter(([, value]) => value !== null),
+          ),
+        )
+        for (const [key, value] of Object.entries(metadata)) {
+          if (value === null) delete model[key as keyof ModelConfig]
+        }
         if (metadata.extraBody) {
           model.extraBody = { ...previous?.extraBody, ...metadata.extraBody }
         }
@@ -293,9 +388,11 @@ export function applyProviderManagementUpdate(
             `Default reasoning effort must be supported by '${id}'.`,
           )
         }
-        models[id] = model
+        if (Object.keys(model).length) models[id] = model
+        else delete models[id]
       }
-      provider.models = models
+      if (Object.keys(models).length) provider.models = models
+      else delete provider.models
     }
     const touchesPricing =
       update.pricingCurrency !== undefined || update.modelPricing !== undefined
