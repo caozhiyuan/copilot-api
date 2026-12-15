@@ -45,9 +45,11 @@ import { state } from "@copilot-api/runtime/state"
 import {
   discardCopilotAttachments,
   discardRejectedCopilotChatAttachments,
+  getSentCopilotResponsesAttachments,
   hasChangedCopilotAttachments,
   isRejectedCopilotAttachmentError,
   prepareCopilotResponsesAttachments,
+  type PreparedCopilotAttachments,
   type PreparedResponsesAttachments,
 } from "~/services/copilot/chat-attachments"
 import {
@@ -182,14 +184,24 @@ export const createResponses = async (
       allowCompactionHttpFallback
       && upstreamPayload.previous_response_id == null
     const continuationSession = getResponsesContinuationSession()
+    let sentPayload: ResponsesPayload | undefined
+    const onSentPayload =
+      preparedAttachments ?
+        (sent: ResponsesPayload | undefined) => {
+          sentPayload = sent
+        }
+      : undefined
     const createStream = (streamPayload: ResponsesPayload) =>
       createPooledResponsesWebSocketStream(
-        prepareResponsesWebSocketRequest(streamPayload, headers, {
-          baseUrl,
-          copilotToken: runtime.copilotToken,
-          requestId,
-          subagentMarker,
-        }),
+        {
+          ...prepareResponsesWebSocketRequest(streamPayload, headers, {
+            baseUrl,
+            copilotToken: runtime.copilotToken,
+            requestId,
+            subagentMarker,
+          }),
+          onSentPayload,
+        },
         clientSignal,
         continuationSession,
         canFallBack ?
@@ -199,6 +211,7 @@ export const createResponses = async (
               streamPayload,
               headers,
               clientSignal,
+              onSentPayload,
             )
         : undefined,
       )
@@ -220,13 +233,15 @@ export const createResponses = async (
       preparedAttachments ?
         retryRejectedAttachmentStream(
           source,
-          preparedAttachments,
-          async () => {
-            if (!(await discardCopilotAttachments(preparedAttachments))) {
-              return undefined
-            }
+          () =>
+            getSentCopilotResponsesAttachments(
+              preparedAttachments,
+              sentPayload,
+            ),
+          async (rejected) => {
+            if (!(await discardCopilotAttachments(rejected))) return undefined
             const retried = await prepareAttachments()
-            if (!hasChangedCopilotAttachments(preparedAttachments, retried)) {
+            if (!hasChangedCopilotAttachments(rejected, retried)) {
               return undefined
             }
             return createAttemptStream(retried?.payload ?? upstreamPayload)
@@ -358,30 +373,36 @@ const isAbortError = (error: unknown): boolean =>
 
 const retryRejectedAttachmentStream = async function* (
   source: ResponsesStream,
-  prepared: PreparedResponsesAttachments,
-  createRetry: () => Promise<ResponsesStream | undefined>,
+  getSentAttachments: () => PreparedCopilotAttachments | undefined,
+  createRetry: (
+    rejected: PreparedCopilotAttachments,
+  ) => Promise<ResponsesStream | undefined>,
   clientSignal?: AbortSignal,
 ): ResponsesStream {
   let rejectedChunk: ResponsesStreamChunk | undefined
+  let rejected: PreparedCopilotAttachments | undefined
   let first = true
   for await (const chunk of source) {
+    const sent =
+      isRejectedAttachmentChunk(chunk) ? getSentAttachments() : undefined
     if (first) {
       first = false
-      if (!clientSignal?.aborted && isRejectedAttachmentChunk(chunk)) {
+      if (!clientSignal?.aborted && sent) {
         rejectedChunk = chunk
+        rejected = sent
         // Leaving the loop releases the failed socket before discarding and retrying.
         break
       }
-    } else if (isRejectedAttachmentChunk(chunk)) {
-      await discardCopilotAttachments(prepared)
+    } else if (sent) {
+      await discardCopilotAttachments(sent)
     }
     yield chunk
   }
-  if (!rejectedChunk) return
+  if (!rejectedChunk || !rejected) return
 
   let retry: ResponsesStream | undefined
   try {
-    retry = clientSignal?.aborted ? undefined : await createRetry()
+    retry = clientSignal?.aborted ? undefined : await createRetry(rejected)
   } catch (error) {
     if (clientSignal?.aborted || isAbortError(error)) return
     consola.debug("Could not retry Copilot Responses attachments:", error)
@@ -467,23 +488,23 @@ const createHttpResponses = async (
   )
   if (!response.ok) {
     await observeCopilotHttpQuota(response, payload.model)
+    const attachmentRetry = options.attachmentRetry
+    const sent =
+      attachmentRetry && !clientSignal?.aborted ?
+        getSentCopilotResponsesAttachments(attachmentRetry.prepared, payload)
+      : undefined
     if (
-      options.attachmentRetry
-      && !clientSignal?.aborted
-      && (await discardRejectedCopilotChatAttachments(
-        response,
-        options.attachmentRetry.prepared,
-      ))
+      attachmentRetry
+      && sent
+      && (await discardRejectedCopilotChatAttachments(response, sent))
     ) {
-      const retried = await options.attachmentRetry.reprepare()
-      if (
-        hasChangedCopilotAttachments(options.attachmentRetry.prepared, retried)
-      ) {
+      const retried = await attachmentRetry.reprepare()
+      if (hasChangedCopilotAttachments(sent, retried)) {
         await response.body?.cancel().catch(() => {})
         warnRejectedAttachmentRetry()
         return await createHttpResponses(
           baseUrl,
-          retried?.payload ?? options.attachmentRetry.originalPayload,
+          retried?.payload ?? attachmentRetry.originalPayload,
           headers,
           clientSignal,
           { canRetryRejectedInputItems: options.canRetryRejectedInputItems },
@@ -554,6 +575,7 @@ const streamOversizedCompactionOverHttp = async function* (
   payload: ResponsesPayload,
   headers: Record<string, string>,
   clientSignal?: AbortSignal,
+  onSentPayload?: (payload: ResponsesPayload) => void,
 ): ResponsesStream {
   const body = JSON.stringify(payload)
   if (Buffer.byteLength(body) > COPILOT_RESPONSES_HTTP_MAX_REQUEST_BYTES) {
@@ -570,6 +592,7 @@ const streamOversizedCompactionOverHttp = async function* (
     headers,
     clientSignal,
   )
+  onSentPayload?.(payload)
   if (response.ok) {
     yield* createResponsesHttpEventStream(response)
     return

@@ -20,6 +20,7 @@ import type {
   ResponseInputImage,
   ResponseInputItem,
   ResponseInputMessage,
+  ResponseInputText,
   ResponsesPayload,
 } from "~/lib/types/responses"
 
@@ -70,8 +71,14 @@ interface PreparedChatAttachments extends PreparedCopilotAttachments {
   body: string
 }
 
+interface ResponsesAttachmentScope {
+  latestByImage: Map<ResponseInputImage, CopilotChatAttachment>
+  historicalUrls: Set<string>
+}
+
 export interface PreparedResponsesAttachments extends PreparedCopilotAttachments {
   payload: ResponsesPayload
+  scope: ResponsesAttachmentScope
 }
 
 const pendingUploads = new Map<string, Promise<string | null>>()
@@ -105,9 +112,13 @@ export async function prepareCopilotResponsesAttachments(
   options: PrepareAttachmentOptions,
 ): Promise<PreparedResponsesAttachments | undefined> {
   const toolImages = new Set<ResponseInputImage>()
+  const scope: ResponsesAttachmentScope = {
+    latestByImage: new Map(),
+    historicalUrls: new Set(),
+  }
   const prepared = await prepareCopilotAttachments(
     options,
-    () => copyResponsesImages(payload, toolImages),
+    () => copyResponsesImages(payload, scope, toolImages),
     "Responses",
   )
   if (!prepared) return undefined
@@ -115,6 +126,7 @@ export async function prepareCopilotResponsesAttachments(
     payload: moveResponsesToolImages(prepared.outgoing, toolImages),
     accountKey: prepared.accountKey,
     attachments: prepared.attachments,
+    scope,
   }
 }
 
@@ -361,6 +373,7 @@ function getResponsesImageTurnStart(input: Array<ResponseInputItem>): number {
 
 function copyResponsesImages(
   payload: ResponsesPayload,
+  scope: ResponsesAttachmentScope,
   toolImages: Set<ResponseInputImage>,
 ): {
   outgoing: ResponsesPayload
@@ -382,6 +395,7 @@ function copyResponsesImages(
       const content = copyResponsesContentImages(
         item.content,
         images,
+        scope,
         index >= turnStart && item.role === "user",
       )
       if (content === item.content) return item
@@ -392,6 +406,7 @@ function copyResponsesImages(
       const output = copyResponsesContentImages(
         item.output,
         images,
+        scope,
         index >= turnStart,
         toolImages,
       )
@@ -410,6 +425,7 @@ function copyResponsesImages(
 function copyResponsesContentImages(
   content: Array<unknown>,
   images: Map<string, InlineImage>,
+  scope: ResponsesAttachmentScope,
   allowUpload: boolean,
   toolImages?: Set<ResponseInputImage>,
 ): Array<unknown> {
@@ -417,7 +433,12 @@ function copyResponsesContentImages(
   const next = content.map((part) => {
     if (!isResponsesImageUrlPart(part)) return part
     const parsed = parseInlineBase64Image(part.image_url)
-    if (!parsed) return part
+    if (!parsed) {
+      if (!allowUpload && part.image_url.startsWith("https://")) {
+        scope.historicalUrls.add(part.image_url)
+      }
+      return part
+    }
 
     const copy: ResponseInputImage = { ...part }
     addInlineImage(
@@ -426,6 +447,9 @@ function copyResponsesContentImages(
       (url) => {
         copy.image_url = url
         toolImages?.add(copy)
+        if (allowUpload)
+          scope.latestByImage.set(copy, { hash: parsed.hash, url })
+        else scope.historicalUrls.add(url)
       },
       allowUpload,
     )
@@ -453,11 +477,21 @@ function moveResponsesToolImages(
       input.push(item)
       continue
     }
-    const images: Array<ResponseInputImage> = []
-    const output = item.output.filter((part) => {
-      if (!isResponsesImageUrlPart(part) || !toolImages.has(part)) return true
-      images.push(part)
-      return false
+    const images: Array<ResponseInputImage | ResponseInputText> = []
+    let imageNumber = 0
+    const output = item.output.map((part) => {
+      if (part?.type !== "input_image") return part
+      imageNumber += 1
+      if (!isResponsesImageUrlPart(part) || !toolImages.has(part)) return part
+
+      images.push(
+        { type: "input_text", text: "Tool image " + imageNumber },
+        part,
+      )
+      return {
+        type: "input_text",
+        text: "[Tool image " + imageNumber + " attached below]",
+      } satisfies ResponseInputText
     })
     if (images.length === 0) {
       input.push(item)
@@ -465,7 +499,7 @@ function moveResponsesToolImages(
     }
     const suffix =
       /^[\w-]{1,128}$/u.test(item.call_id) ? ` (${item.call_id})` : ""
-    input.push({ ...item, output: output.length ? output : "" })
+    input.push({ ...item, output })
     attached.push({
       type: "message",
       role: "user",
@@ -590,12 +624,43 @@ export function isRejectedCopilotAttachmentError(text: string): boolean {
   return REJECTED_ATTACHMENT_ERROR_PATTERN.test(text)
 }
 
+// Match prepared image objects, not URL strings: a continuation may send a
+// historical occurrence of a URL without sending the current occurrence.
+export function getSentCopilotResponsesAttachments(
+  prepared: PreparedResponsesAttachments,
+  sent: ResponsesPayload | undefined,
+): PreparedCopilotAttachments | undefined {
+  const { latestByImage, historicalUrls } = prepared.scope
+  if (!latestByImage.size || !Array.isArray(sent?.input)) return undefined
+
+  const attachments = new Map<string, CopilotChatAttachment>()
+  for (const item of sent.input) {
+    if (!item || typeof item !== "object") continue
+    const parts: Array<unknown> =
+      "content" in item && Array.isArray(item.content) ? item.content
+      : isResponsesToolOutput(item) && Array.isArray(item.output) ? item.output
+      : []
+    for (const part of parts) {
+      if (!isResponsesImageUrlPart(part)) continue
+      const attachment = latestByImage.get(part)
+      // A row still in use by an older occurrence is shared within the account.
+      if (attachment && !historicalUrls.has(attachment.url)) {
+        attachments.set(attachment.hash, attachment)
+      }
+    }
+  }
+  if (!attachments.size) return undefined
+  return {
+    accountKey: prepared.accountKey,
+    attachments: [...attachments.values()],
+  }
+}
+
 export function hasChangedCopilotAttachments(
   previous: PreparedCopilotAttachments,
   next: PreparedCopilotAttachments | undefined,
 ): boolean {
-  if (!next || previous.attachments.length !== next.attachments.length)
-    return true
+  if (!next) return true
   const nextByHash = new Map(
     next.attachments.map(({ hash, url }) => [hash, url]),
   )
