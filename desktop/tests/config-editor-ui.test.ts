@@ -202,17 +202,19 @@ describe('Desktop config editor', () => {
     })
   }
 
-  for (const { language, section, label, saveLabel } of [
+  for (const { language, section, label, responsesUploadLabel, saveLabel } of [
     {
       language: 'en',
       section: 'Request settings',
       label: 'Upload Copilot chat images',
+      responsesUploadLabel: 'Upload Copilot Responses images',
       saveLabel: 'Save configuration',
     },
     {
       language: 'zh',
       section: '请求设置',
       label: 'Copilot 图片附件上传',
+      responsesUploadLabel: 'Copilot Responses 图片附件上传',
       saveLabel: '保存配置',
     },
   ]) {
@@ -240,21 +242,25 @@ describe('Desktop config editor', () => {
       await render()
       await click(section)
       expect(container.textContent).toContain(label)
+      expect(container.textContent).toContain(responsesUploadLabel)
       expect(field('useCopilotChatImageUploads').checked).toBe(false)
+      expect(field('useCopilotResponsesImageUploads').checked).toBe(false)
 
       await act(async () => field('useCopilotChatImageUploads').click())
+      await act(async () => field('useCopilotResponsesImageUploads').click())
       await click(saveLabel)
-      expect(JSON.parse(save.mock.calls[0][0].content)).toHaveProperty(
-        'useCopilotChatImageUploads',
-        true,
-      )
+      expect(JSON.parse(save.mock.calls[0][0].content)).toMatchObject({
+        useCopilotChatImageUploads: true,
+        useCopilotResponsesImageUploads: true,
+      })
 
       await act(async () => field('useCopilotChatImageUploads').click())
+      await act(async () => field('useCopilotResponsesImageUploads').click())
       await click(saveLabel)
-      expect(JSON.parse(save.mock.calls[1][0].content)).toHaveProperty(
-        'useCopilotChatImageUploads',
-        false,
-      )
+      expect(JSON.parse(save.mock.calls[1][0].content)).toMatchObject({
+        useCopilotChatImageUploads: false,
+        useCopilotResponsesImageUploads: false,
+      })
     })
   }
 

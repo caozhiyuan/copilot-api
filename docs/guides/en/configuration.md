@@ -34,6 +34,7 @@ Most settings can keep their defaults. Change only the fields you need. A provid
     "useMessagesApi": true,
     "useResponsesApiWebSocket": true,
     "useCopilotChatImageUploads": false,
+    "useCopilotResponsesImageUploads": false,
     "responsesImageSoftLimit": 45,
     "codexMultiAgentV1": false,
     "noEncryptedOutputModels": [],
@@ -167,6 +168,8 @@ Most settings can keep their defaults. Change only the fields you need. A provid
 - **useMessagesApi:** When `true`, models that advertise Copilot's native `/v1/messages` endpoint use the Messages API. If Messages is disabled or unavailable for the selected model, the gateway uses Responses when that model advertises a Responses endpoint, then falls back to Chat Completions when supported. Set this to `false` to skip native Messages routing. Defaults to `true`.
 
 - **`useCopilotChatImageUploads`** defaults to `false`. Enable **Upload Copilot chat images** in the desktop app under **Advanced configuration → Request settings** to upload supported Base64 images (up to 15 MiB decoded per image) from the latest user message to GitHub for Copilot Chat Completions, regardless of request size. Successful uploads are sent as attachment URLs. Supports GitHub.com Copilot hosts (including OpenCode OAuth mode) and dedicated `.ghe.com` tenants (`uploads.<tenant>.ghe.com`) when signed in with a GitHub OAuth token (`gho_*`); legacy GitHub App tokens (`ghu_*`) fall back to inline images until re-authenticated, and custom upstreams or non-`.ghe.com` enterprise hosts still send images inline.
+
+- **`useCopilotResponsesImageUploads`** defaults to `false`. Enable **Upload Copilot Responses images** in the desktop app under **Advanced configuration → Request settings** to upload supported Base64 images (up to 15 MiB decoded per image) in messages and tool outputs (`function_call_output` / `custom_tool_call_output`) to GitHub for Copilot Responses requests and reuse cached attachment URLs across turns and WebSocket reconnects. Uses the same GitHub OAuth token (`gho_*`), host support, SQLite attachment cache, and inline fallback rules as `useCopilotChatImageUploads`.
 
 - **`responsesImageSoftLimit`** Positive integer, default `45`. The gateway rejects ordinary GitHub Copilot Responses requests when the input image count reaches this value, including earlier turns and tool outputs. Set it to `52` to allow up to 51 images locally. Requests ending in `compaction_trigger` are exempt. Upstream limits still apply.
 
