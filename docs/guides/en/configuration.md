@@ -220,6 +220,18 @@ After applying the gateway configuration, refresh the remote model catalog (or r
 
 Explicit Codex CLI feature overrides may take precedence over both the recorded session version and model catalog metadata.
 
+If you use different models for the parent and its subagents in V1, consider adding the following guidance to `AGENTS.md` to avoid [unexpected model changes on resume](https://github.com/openai/codex/issues/36433).
+
+```markdown
+# Subagent Model Preservation
+
+- Keep completed subagents open if follow-up work is expected.
+- Use `send_input` to continue work with existing subagents.
+- Avoid `resume_agent` for closed subagents, as it may silently inherit the parent agent's model and reasoning effort.
+- If a subagent has been closed, use `spawn_agent` with its original model and reasoning effort explicitly specified.
+- Close subagents when no further work is expected.
+```
+
 ### Desktop configuration editor
 
 Open **Advanced config** to edit `config.json` through grouped visual fields or the full JSON editor. Both modes share one draft; switching main tabs preserves unsaved edits. The displayed file path follows the active `--api-home` / `COPILOT_API_HOME` setting.

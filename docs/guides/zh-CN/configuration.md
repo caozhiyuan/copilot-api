@@ -251,6 +251,18 @@ V1 使用明文任务和消息参数，可改善不支持加密多 Agent 消息�
 
 Codex CLI 显式 feature 配置可能优先于已记录的会话版本和模型目录元数据。
 
+在 V1 中，如果主 Agent 和子 Agent 使用不同模型，建议将以下内容添加到 `AGENTS.md`，避免[恢复已关闭的子 Agent 时模型发生变化](https://github.com/openai/codex/issues/36433)。
+
+```markdown
+# Subagent Model Preservation
+
+- Keep completed subagents open if follow-up work is expected.
+- Use `send_input` to continue work with existing subagents.
+- Avoid `resume_agent` for closed subagents, as it may silently inherit the parent agent's model and reasoning effort.
+- If a subagent has been closed, use `spawn_agent` with its original model and reasoning effort explicitly specified.
+- Close subagents when no further work is expected.
+```
+
 ### 桌面端配置编辑器
 
 打开**高级配置**，可以通过分组表单或完整 JSON 编辑 `config.json`。两种模式共用一份草稿，切换主标签页时保留未保存的修改。页面显示的实际文件路径遵循当前 `--api-home` / `COPILOT_API_HOME` 设置。
