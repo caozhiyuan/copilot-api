@@ -9,6 +9,7 @@ import {
 } from "@copilot-api/runtime/config/config-store"
 import { state } from "@copilot-api/runtime/state"
 import { PATHS } from "@copilot-api/runtime/storage/paths"
+import { requestContext } from "~/lib/http/request-context"
 import { closeUsageStore } from "~/lib/token-usage/runtime"
 import type {
   ResponseInputImage,
@@ -305,7 +306,7 @@ test("requires useCopilotResponsesImageUploads opt-in and stays independent of C
   expect(image.image_url).toStartWith("data:image/png;base64,")
 })
 
-test("uploads message and tool output images, deduplicates them, preserves detail, and skips external/file_id images", async () => {
+test("uploads only the latest turn, preserving parallel tool results and hoisting only converted images", async () => {
   const shared = inputImage(2048, 2)
   const toolImage = inputImage(2048, 3)
   const external: ResponseInputImage = {
@@ -318,17 +319,25 @@ test("uploads message and tool output images, deduplicates them, preserves detai
     image_url: shared.image_url,
     file_id: "file-123",
   }
+  const text = { type: "input_text", text: "Tool output" }
   const input: Array<ResponseInputItem> = [
-    { role: "user", content: [shared, external, withFileId] },
-    { type: "function_call_output", call_id: "c1", output: [shared] },
+    { role: "user", content: [shared, inputImage(2048, 4)] },
+    { role: "assistant", content: "Previous answer" },
+    { role: "user", content: [shared, withFileId] },
+    { role: "assistant", content: "Working on it" },
+    {
+      type: "function_call_output",
+      call_id: "c1",
+      status: "completed",
+      output: [text, shared, external],
+    },
     { type: "custom_tool_call_output", call_id: "c2", output: [toolImage] },
-    { role: "user", content: "follow-up" },
   ]
 
   await createResponses(
     { model: "gpt-6.3-astra", input, stream: false },
     {
-      initiator: "user",
+      initiator: "agent",
       requestId: "locations",
       transport: "http",
       vision: true,
@@ -337,22 +346,45 @@ test("uploads message and tool output images, deduplicates them, preserves detai
 
   expect(uploads).toHaveLength(2)
   const sent = httpRequests[0].payload
-  expect(collectImageUrls(sent)).toEqual([
-    uploads[0].attachment,
-    "https://example.com/already-hosted.png",
-    shared.image_url!,
-    uploads[0].attachment,
-    uploads[1].attachment,
+  const [sharedUrl, toolUrl] = uploads.map(({ attachment }) => attachment)
+  const prefix = input.slice(0, 4)
+  prefix[2] = {
+    role: "user",
+    content: [{ ...shared, image_url: sharedUrl }, withFileId],
+  }
+  expect(sent.input).toEqual([
+    ...prefix,
+    { ...input[4], output: [text, external] },
+    { ...input[5], output: "" },
+    {
+      type: "message",
+      role: "user",
+      content: [
+        {
+          type: "input_text",
+          text: expect.stringContaining("tool output (c1)"),
+        },
+        { ...shared, image_url: sharedUrl },
+      ],
+    },
+    {
+      type: "message",
+      role: "user",
+      content: [
+        {
+          type: "input_text",
+          text: expect.stringContaining("tool output (c2)"),
+        },
+        { ...toolImage, image_url: toolUrl },
+      ],
+    },
   ])
-  const sentFirstImage = ((
-    sent.input as Array<{ content?: Array<ResponseInputImage> }>
-  )[0].content?.[0] ?? {}) as Record<string, unknown>
-  expect(sentFirstImage.detail).toBe("low")
-  expect(sentFirstImage).not.toHaveProperty("media_type")
+  expect(input[4]).toHaveProperty("output", [text, shared, external])
+  expect(shared.image_url).toStartWith("data:image/png;base64,")
 })
 
-test("shrinks oversized >16 MiB image history below the WebSocket cap and reuses cached URLs after reconnect", async () => {
-  const input: Array<ResponseInputItem> = [
+function largeImageTurn(): Array<ResponseInputItem> {
+  return [
     {
       role: "user",
       content: [inputImage(4 * MIB, 10), inputImage(4 * MIB, 11)],
@@ -362,48 +394,206 @@ test("shrinks oversized >16 MiB image history below the WebSocket cap and reuses
       call_id: "view-1",
       output: [inputImage(5 * MIB, 12)],
     },
-    { role: "user", content: "short follow-up" },
   ]
+}
+
+test("reconnect reuses historical attachment URLs and preserves the old prefix after a new turn", async () => {
+  const input = largeImageTurn()
   expect(Buffer.byteLength(JSON.stringify(input))).toBeGreaterThan(16 * MIB)
 
+  const options = {
+    initiator: "user",
+    requestId: "ws-replay",
+    transport: "websocket",
+    vision: true,
+  } as const
   const firstChunks = await collectChunks(
     await createResponses(
       { model: "gpt-6.3-astra", input, stream: true },
-      {
-        initiator: "user",
-        requestId: "ws-replay",
-        transport: "websocket",
-        vision: true,
-      },
+      options,
     ),
   )
   expect(firstChunks.map((c) => c.event)).toEqual(["response.completed"])
   expect(uploads).toHaveLength(3)
   expect(MockWebSocket.instances).toHaveLength(1)
-  expect(collectImageUrls(MockWebSocket.instances[0].sent[0])).toEqual(
-    uploads.map((u) => u.attachment),
-  )
+  const firstSent = MockWebSocket.instances[0].sent[0]
+  expect(collectImageUrls(firstSent)).toEqual(uploads.map((u) => u.attachment))
 
-  // Simulate pooled WebSocket idle expiration and replay the full history on a fresh socket.
   closeAllPooledWebSockets()
-
+  const followUp = { role: "user", content: "short follow-up" } as const
   const secondChunks = await collectChunks(
     await createResponses(
-      { model: "gpt-6.3-astra", input, stream: true },
-      {
-        initiator: "user",
-        requestId: "ws-replay",
-        transport: "websocket",
-        vision: true,
-      },
+      { model: "gpt-6.3-astra", input: [...input, followUp], stream: true },
+      options,
     ),
   )
   expect(secondChunks.map((c) => c.event)).toEqual(["response.completed"])
   expect(uploads).toHaveLength(3)
   expect(MockWebSocket.instances).toHaveLength(2)
-  expect(collectImageUrls(MockWebSocket.instances[1].sent[0])).toEqual(
-    uploads.map((u) => u.attachment),
+  expect(MockWebSocket.instances[1].sent[0].input).toEqual([
+    ...(firstSent.input as Array<ResponseInputItem>),
+    followUp,
+  ])
+})
+
+test("does not upload uncached oversized history to avoid the WebSocket cap", async () => {
+  const input: Array<ResponseInputItem> = [
+    ...largeImageTurn(),
+    { role: "user", content: "short follow-up" },
+  ]
+  const chunks = await collectChunks(
+    await createResponses(
+      { model: "gpt-6.3-astra", input, stream: true },
+      {
+        initiator: "user",
+        requestId: "ws-cold-history",
+        transport: "websocket",
+        vision: true,
+      },
+    ),
   )
+  expect(chunks.map((c) => c.event)).toEqual(["error"])
+  expect(chunks[0].data).toContain("context_length_exceeded")
+  expect(uploads).toHaveLength(0)
+  expect(MockWebSocket.instances).toHaveLength(0)
+  expect(httpRequests).toHaveLength(0)
+})
+
+test("keeps warm WebSocket continuation anchored on the same assistant tool call", async () => {
+  const user: ResponseInputItem = {
+    role: "user",
+    content: [inputImage(1024, 15)],
+  }
+  const call = {
+    type: "function_call",
+    call_id: "view-1",
+    name: "view_image",
+    arguments: "{}",
+    status: "completed",
+  } as const
+  const result = {
+    type: "function_call_output",
+    call_id: "view-1",
+    output: [inputImage(1024, 16)],
+  } as const
+  const send = (input: Array<ResponseInputItem>) =>
+    requestContext.run(
+      {
+        traceId: "ws-active",
+        startTime: 0,
+        userAgent: "codex",
+        sessionAffinity: "active",
+        parentSessionId: undefined,
+      },
+      async () =>
+        collectChunks(
+          await createResponses(
+            { model: "gpt-6.3-astra", input, stream: true },
+            {
+              initiator: "agent",
+              requestId: "ws-active",
+              sessionId: "active",
+              transport: "websocket",
+              vision: true,
+            },
+          ),
+        ),
+    )
+  MockWebSocket.onSend = (ws, sent) => {
+    ws.emitMessage({
+      type: "response.completed",
+      response: {
+        ...createResult(sent.model),
+        output: ws.sent.length === 1 ? [call] : [],
+      },
+    })
+  }
+
+  await send([user])
+  await send([user, call, { ...result, output: [...result.output] }])
+
+  expect(uploads).toHaveLength(2)
+  expect(MockWebSocket.instances).toHaveLength(1)
+  const [, continued] = MockWebSocket.instances[0].sent
+  expect(continued.previous_response_id).toBe("resp-1")
+  expect(continued.input).toEqual([
+    { ...result, output: "" },
+    expect.objectContaining({ type: "message", role: "user" }),
+  ])
+  expect(collectImageUrls(continued)).toEqual([uploads[1].attachment])
+})
+
+test("keeps explicit continuation parents and does not upload history across a compaction checkpoint", async () => {
+  const oldImage = inputImage(1024, 17)
+  const newImage = inputImage(1024, 18)
+  const oldUser: ResponseInputItem = { role: "user", content: [oldImage] }
+  const checkpoint: ResponseInputItem = {
+    type: "compaction",
+    id: "checkpoint",
+    encrypted_content: "summary",
+  }
+  const result: ResponseInputItem = {
+    type: "function_call_output",
+    call_id: "view-2",
+    output: [newImage],
+  }
+  const trigger: ResponseInputItem = { type: "compaction_trigger" }
+  await createResponses(
+    {
+      model: "gpt-6.3-astra",
+      previous_response_id: "resp-explicit",
+      input: [oldUser, checkpoint, result, trigger],
+      stream: false,
+    },
+    {
+      initiator: "agent",
+      requestId: "compact",
+      transport: "http",
+      vision: true,
+    },
+  )
+
+  expect(uploads).toHaveLength(1)
+  const { payload } = httpRequests[0]
+  expect(payload.previous_response_id).toBe("resp-explicit")
+  expect(payload.input).toEqual([
+    oldUser,
+    checkpoint,
+    { ...result, output: "" },
+    expect.objectContaining({ type: "message", role: "user" }),
+    trigger,
+  ])
+  expect(collectImageUrls(payload)).toEqual([
+    oldImage.image_url!,
+    uploads[0].attachment,
+  ])
+})
+
+test("keeps a failed tool attachment upload in its original output", async () => {
+  rejectUploads = true
+  const input: Array<ResponseInputItem> = [
+    {
+      type: "function_call_output",
+      call_id: "view-failed",
+      output: [inputImage(1024, 19)],
+    },
+  ]
+  await createResponses(
+    {
+      model: "gpt-6.3-astra",
+      previous_response_id: "resp-explicit",
+      input,
+      stream: false,
+    },
+    {
+      initiator: "agent",
+      requestId: "failed",
+      transport: "http",
+      vision: true,
+    },
+  )
+  expect(uploads).toHaveLength(1)
+  expect(httpRequests[0].payload.input).toEqual(input)
 })
 
 test("retries once on WebSocket when Copilot rejects a stale attachment URL as the first error event", async () => {
