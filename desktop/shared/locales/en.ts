@@ -1003,7 +1003,7 @@ const en = {
       useCopilotChatImageUploads: {
         label: 'Upload Copilot chat images',
         description:
-          'Upload Base64 images from the latest user message to GitHub and send them as attachment links in supported Copilot Chat Completions requests, regardless of request size.',
+          'Upload Base64 images from the latest user message to GitHub and send them as attachment links in supported Copilot Chat Completions requests.',
       },
       useCopilotResponsesImageUploads: {
         label: 'Upload Copilot Responses images',
