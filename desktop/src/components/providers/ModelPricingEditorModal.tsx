@@ -22,9 +22,11 @@ import {
   type PricingTierFormRow,
 } from '../../lib/provider-pricing-editor'
 import type { ProviderModelPricingEntry } from '../../../shared/types/ipc'
-import type { CustomProviderModel } from '@copilot-api/core/types/provider-management'
+import type { CustomModelPatch } from '@copilot-api/core/types/provider-management'
 import CustomModelFields, {
   parseModelFields,
+  prefillModelFields,
+  type CustomModelEditing,
   type ModelFields,
 } from './CustomModelFields'
 import {
@@ -42,7 +44,9 @@ interface Props {
   onApply: (modelId: string, pricing: TokenUsagePricingConfig) => void
   custom?: {
     allowPricing: boolean
-    onAdd: (id: string, metadata: CustomProviderModel) => void
+    onAdd: (id: string, metadata: CustomModelPatch) => void
+    editing?: CustomModelEditing
+    removedIds?: string[]
   }
   onClose: () => void
 }
@@ -76,7 +80,8 @@ export default function ModelPricingEditorModal({
   const titleId = useId()
   const rawModelListId = useId()
   const modelListId = `pricing-models-${rawModelListId.replace(/[^a-zA-Z0-9_-]/gu, '')}`
-  const isEditing = entry !== undefined
+  const editing = custom?.editing
+  const isEditing = editing !== undefined || entry !== undefined
   const effectiveRates = normalizeExchangeRates(exchangeRates)
   const defaultPrefill = resolvePrefillDefaultPricing(
     entry,
@@ -90,9 +95,13 @@ export default function ModelPricingEditorModal({
     if (fromRate === undefined || toRate === undefined) return ''
     return formatPriceNumber(fromRate / toRate)
   })()
-  const initialPricing = entry?.configuredPricing ?? defaultPrefill?.pricing
+  const initialPricing =
+    entry?.configuredPricing ?? (custom ? undefined : defaultPrefill?.pricing)
   const [form, setForm] = useState<PricingFormState>(() =>
-    pricingConfigToFormState(entry?.modelId ?? '', initialPricing),
+    pricingConfigToFormState(
+      editing?.id ?? entry?.modelId ?? '',
+      initialPricing,
+    ),
   )
   const [showTiers, setShowTiers] = useState(
     () => (initialPricing?.tiers?.length ?? 0) > 0,
@@ -107,13 +116,16 @@ export default function ModelPricingEditorModal({
   )
   const [usedConvertedDefault, setUsedConvertedDefault] = useState(
     () =>
-      entry?.configuredPricing === undefined
+      !custom
+      && entry?.configuredPricing === undefined
       && Boolean(defaultPrefill?.converted),
   )
   const [tab, setTab] = useState<'basic' | 'advanced' | 'pricing'>(
     custom ? 'basic' : 'pricing',
   )
-  const [fields, setFields] = useState<ModelFields>({})
+  const [fields, setFields] = useState<ModelFields>(() =>
+    prefillModelFields(editing?.fields),
+  )
   const [errorMessage, setErrorMessage] = useState('')
 
   useEffect(() => {
@@ -230,7 +242,16 @@ export default function ModelPricingEditorModal({
   const handleSubmit = () => {
     if (custom) {
       const id = form.modelId.trim()
-      const parsed = parseModelFields(id, fields)
+      if (!editing && custom.removedIds?.includes(id)) {
+        setErrorMessage(t('customModel.saveRemovalFirst'))
+        return
+      }
+      const parsed = parseModelFields(
+        id,
+        fields,
+        editing,
+        entry?.configuredPricing !== undefined,
+      )
       if (!parsed.data) {
         setErrorMessage(t(`customModel.${parsed.error}`))
         return
@@ -238,7 +259,9 @@ export default function ModelPricingEditorModal({
       if (
         custom.allowPricing
         && JSON.stringify(form)
-          !== JSON.stringify(pricingConfigToFormState(form.modelId))
+          !== JSON.stringify(
+            pricingConfigToFormState(form.modelId, initialPricing),
+          )
       ) {
         const result = formStateToPricingConfig(form)
         if (!result.ok) {
@@ -284,13 +307,14 @@ export default function ModelPricingEditorModal({
         role="dialog"
         aria-modal="true"
         aria-labelledby={titleId}
-        className="flex max-h-[86vh] w-full max-w-2xl flex-col overflow-hidden rounded-2xl border border-line bg-surface shadow-2xl"
+        className={`flex max-h-[86vh] w-full max-w-2xl flex-col overflow-hidden rounded-2xl border border-line bg-surface shadow-2xl${custom ? ' custom-model-dialog' : ''}`}
         onClick={(event) => event.stopPropagation()}
       >
         <div className="flex shrink-0 items-center justify-between gap-3 border-b border-line-soft px-5 py-3.5">
           <h3 id={titleId} className="text-base font-semibold text-ink">
             {t(
-              custom ? 'customModel.add'
+              editing ? 'customModel.edit'
+              : custom ? 'customModel.add'
               : isEditing ? 'providerPricing.modalEditTitle'
               : 'providerPricing.modalAddTitle',
             )}
@@ -376,6 +400,7 @@ export default function ModelPricingEditorModal({
           {custom && tab !== 'pricing' && (
             <CustomModelFields
               advanced={tab === 'advanced'}
+              editing={!!editing}
               fields={fields}
               onChange={(next) => {
                 setFields(next)
@@ -383,7 +408,7 @@ export default function ModelPricingEditorModal({
               }}
             />
           )}
-          {entry?.defaultPricing && (
+          {tab === 'pricing' && entry?.defaultPricing && (
             <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-line-soft bg-canvas px-3.5 py-2.5 text-[12px] text-ink-soft">
               <div className="space-y-0.5">
                 <p>

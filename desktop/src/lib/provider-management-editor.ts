@@ -6,7 +6,10 @@ import type {
   ProviderManagementConfig,
   ProviderManagementUpdate,
 } from '../../shared/types/ipc'
-import type { CustomProviderModel } from '@copilot-api/core/types/provider-management'
+import type {
+  CustomModelDetails,
+  CustomModelPatch,
+} from '@copilot-api/core/types/provider-management'
 import type { ProviderPricingDraft } from './provider-pricing-editor'
 
 export type ModelSelectionMode = 'auto' | 'selected' | 'none'
@@ -19,7 +22,32 @@ export interface ProviderDraft {
   removable?: boolean
   mode: ModelSelectionMode
   models: string
-  customModels?: Record<string, CustomProviderModel>
+  customModels?: Record<string, CustomModelPatch | null>
+}
+
+export function effectiveCustomModels(
+  saved: Record<string, CustomModelDetails> = {},
+  patches: ProviderDraft['customModels'] = {},
+): Record<string, CustomModelDetails> {
+  const result = { ...saved }
+  for (const [id, patch] of Object.entries(patches)) {
+    if (patch === null) {
+      delete result[id]
+      continue
+    }
+    const { extraBody, ...edits } = patch
+    const fields = Object.fromEntries(
+      Object.entries({ ...saved[id]?.fields, ...edits }).filter(
+        ([, v]) => v !== null,
+      ),
+    )
+    result[id] = {
+      fields,
+      hasExtraBody: Boolean(saved[id]?.hasExtraBody || extraBody),
+      catalog: saved[id]?.catalog ?? 'unknown',
+    }
+  }
+  return result
 }
 
 export function createProviderDrafts(
@@ -95,9 +123,10 @@ export function buildProviderManagementUpdate(
       if (pricingDraft.pricingCurrency !== undefined) {
         update.pricingCurrency = pricingDraft.pricingCurrency
       }
-      if (Object.keys(pricingDraft.modelPricing).length > 0) {
-        update.modelPricing = { ...pricingDraft.modelPricing }
-      }
+      const prices = Object.entries(pricingDraft.modelPricing).filter(
+        ([id]) => draft.customModels?.[id.trim()] !== null,
+      )
+      if (prices.length) update.modelPricing = Object.fromEntries(prices)
     }
     if (Object.keys(update).length > 0) providers[draft.name] = update
   }

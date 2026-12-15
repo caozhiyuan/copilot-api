@@ -203,6 +203,8 @@ Most settings can keep their defaults. Change only the fields you need. A provid
 
 **Add a custom model:** In Desktop or Web Console, choose **Providers → Models & routing → Add custom model**. For DashScope, DeepSeek, Kimi, OpenRouter, xAI and custom providers linked to models.dev, enter the upstream ID without the gateway prefix and at least one model field. Pricing is optional where supported. Choose **Add to draft**, then **Save**. A model can appear before models.dev lists it. Only the fields you enter override existing settings. In Selected models mode, also select the new ID to show it to coding agents.
 
+**Providers → Custom models** lists local model settings, not price-only overrides. Edit a model to clear individual overrides; saved `extraBody` values stay hidden and new keys merge at the top level. Removing a model also removes its local price, not the upstream model. Review the selection and choose **Save** to apply changes.
+
 ![Provider management](../../screenshots/provider-management.png)
 
 After editing the file manually, restart the server or call `/admin/config/reload`. Desktop's **Save and apply** refreshes a running service; saves while stopped take effect at the next start.

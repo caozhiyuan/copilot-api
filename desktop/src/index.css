@@ -232,3 +232,14 @@ body {
   .subscriptions-grid { grid-template-columns: minmax(0, 1fr); }
   .quota-provider-card { padding: 20px 18px 14px; }
 }
+
+/* Allow typing numeric values without showing stepper controls in this dialog. */
+.custom-model-dialog input[type="number"] {
+  appearance: textfield;
+}
+
+.custom-model-dialog input[type="number"]::-webkit-inner-spin-button,
+.custom-model-dialog input[type="number"]::-webkit-outer-spin-button {
+  -webkit-appearance: none;
+  margin: 0;
+}

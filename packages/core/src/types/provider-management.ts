@@ -10,6 +10,17 @@ import type {
 
 export type CustomProviderModel = Omit<ModelConfig, "pricing">
 
+export type CustomModelPatch = {
+  [K in keyof CustomProviderModel]:
+    CustomProviderModel[K] | (K extends "extraBody" ? never : null)
+}
+
+export interface CustomModelDetails {
+  fields: Omit<CustomProviderModel, "extraBody">
+  hasExtraBody: boolean
+  catalog: "listed" | "missing" | "unknown"
+}
+
 export type ProviderModelOptions = Record<string, Array<string>>
 
 export type ProviderPricingSource =
@@ -77,6 +88,7 @@ export interface ProviderManagementConfig {
     type: string
     enabled: boolean
     supportsCustomModels?: true
+    customModelDetails?: Record<string, CustomModelDetails>
     agentsModels?: Array<string>
     apiKeyStrategy?: ProviderApiKeyStrategy
     accountStrategy?: ProviderAccountStrategy
@@ -90,7 +102,7 @@ export interface ProviderManagementUpdate {
     string,
     {
       enabled?: boolean
-      customModels?: Record<string, CustomProviderModel>
+      customModels?: Record<string, CustomModelPatch | null>
       agentsModels?: Array<string> | null
       apiKeyStrategy?: ProviderApiKeyStrategy
       accountStrategy?: ProviderAccountStrategy
