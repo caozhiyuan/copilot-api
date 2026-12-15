@@ -6,6 +6,7 @@ import type {
   ProviderManagementConfig,
   ProviderManagementUpdate,
 } from '../../shared/types/ipc'
+import type { CustomProviderModel } from '@copilot-api/core/types/provider-management'
 import type { ProviderPricingDraft } from './provider-pricing-editor'
 
 export type ModelSelectionMode = 'auto' | 'selected' | 'none'
@@ -18,6 +19,7 @@ export interface ProviderDraft {
   removable?: boolean
   mode: ModelSelectionMode
   models: string
+  customModels?: Record<string, CustomProviderModel>
 }
 
 export function createProviderDrafts(
@@ -30,6 +32,7 @@ export function createProviderDrafts(
     apiKeyStrategy: provider.apiKeyStrategy,
     accountStrategy: provider.accountStrategy,
     removable: provider.removable,
+    ...(provider.supportsCustomModels ? { customModels: {} } : {}),
     mode:
       provider.agentsModels === undefined ? 'auto'
       : provider.agentsModels.length ? 'selected'
@@ -85,6 +88,8 @@ export function buildProviderManagementUpdate(
     ) {
       update.agentsModels = agentsModels
     }
+    if (draft.customModels && Object.keys(draft.customModels).length)
+      update.customModels = draft.customModels
     const pricingDraft = pricingDrafts[draft.name]
     if (pricingDraft) {
       if (pricingDraft.pricingCurrency !== undefined) {

@@ -1,8 +1,14 @@
-import type { ProviderAccountStrategy, ProviderApiKeyStrategy } from "./config"
+import type {
+  ModelConfig,
+  ProviderAccountStrategy,
+  ProviderApiKeyStrategy,
+} from "./config"
 import type {
   BuiltinImagePricingSummary,
   TokenUsagePricingConfig,
 } from "./pricing"
+
+export type CustomProviderModel = Omit<ModelConfig, "pricing">
 
 export type ProviderModelOptions = Record<string, Array<string>>
 
@@ -70,6 +76,7 @@ export interface ProviderManagementConfig {
     name: string
     type: string
     enabled: boolean
+    supportsCustomModels?: true
     agentsModels?: Array<string>
     apiKeyStrategy?: ProviderApiKeyStrategy
     accountStrategy?: ProviderAccountStrategy
@@ -83,6 +90,7 @@ export interface ProviderManagementUpdate {
     string,
     {
       enabled?: boolean
+      customModels?: Record<string, CustomProviderModel>
       agentsModels?: Array<string> | null
       apiKeyStrategy?: ProviderApiKeyStrategy
       accountStrategy?: ProviderAccountStrategy
