@@ -246,7 +246,12 @@ export default function ModelPricingEditorModal({
         setErrorMessage(t('customModel.saveRemovalFirst'))
         return
       }
-      const parsed = parseModelFields(id, fields, editing)
+      const parsed = parseModelFields(
+        id,
+        fields,
+        editing,
+        entry?.configuredPricing !== undefined,
+      )
       if (!parsed.data) {
         setErrorMessage(t(`customModel.${parsed.error}`))
         return

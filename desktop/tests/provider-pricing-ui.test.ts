@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, mock, test } from 'bun:test'
+import type { CustomModelDetails } from '@copilot-api/core/types/provider-management'
 import type { Window } from 'happy-dom'
 import { act, createElement } from 'react'
 import type { Root } from 'react-dom/client'
@@ -1093,17 +1094,17 @@ const savedCustomModelPrice = { input: 0.3, output: 1.2, cachedInput: 0.006 }
 async function openCustomModelTab(
   catalog: 'listed' | 'missing' | 'unknown',
   selected?: string[],
+  saved: Omit<CustomModelDetails, 'catalog'> = {
+    fields: { contextWindow: 1_000_000, reasoningEfforts: ['max'] },
+    hasExtraBody: true,
+  },
 ) {
   const config = structuredClone(configFixture)
   const provider = config.providers.find(({ name }) => name === 'dashscope')!
   provider.supportsCustomModels = true
   provider.agentsModels = selected
   provider.customModelDetails = {
-    [savedCustomModelId]: {
-      fields: { contextWindow: 1_000_000, reasoningEfforts: ['max'] },
-      hasExtraBody: true,
-      catalog,
-    },
+    [savedCustomModelId]: { ...saved, catalog },
   }
   const prices = structuredClone(pricingFixture)
   prices.providers.dashscope.models.push({
@@ -1249,3 +1250,28 @@ test('reopening a draft with only hidden extraBody leaves it intact', async () =
     },
   })
 })
+
+test.each([false, true])(
+  'clearing the last populated field preserves the price (empty list: %s)',
+  async (hasEmptyList) => {
+    await openCustomModelTab('listed', [savedCustomModelId], {
+      fields: {
+        contextWindow: 4096,
+        ...(hasEmptyList ? { reasoningEfforts: [] } : {}),
+      },
+      hasExtraBody: false,
+    })
+    await click(rowAction(savedCustomModelId, 'Edit'))
+    await changeInput(field('Context window'), '')
+    await click(dialogButton('Add to draft'))
+    await click(button('Save'))
+    expect(saveConfig).toHaveBeenCalledWith({
+      revision: configFixture.revision,
+      providers: {
+        dashscope: {
+          customModels: { [savedCustomModelId]: { contextWindow: null } },
+        },
+      },
+    })
+  },
+)

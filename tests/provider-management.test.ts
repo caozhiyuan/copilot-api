@@ -771,6 +771,32 @@ describe("custom model details and deletion", () => {
     })
   })
 
+  test("clearing the last capability keeps pricing outside the custom model list", () => {
+    const priced: AppConfig = {
+      providers: {
+        dashscope: {
+          models: {
+            sample: { contextWindow: 4096, pricing: { input: 0.3 } },
+          },
+        },
+      },
+    }
+    const result = applyProviderManagementUpdate(priced, {
+      revision: getProviderManagementConfig(priced).revision,
+      providers: {
+        dashscope: { customModels: { sample: { contextWindow: null } } },
+      },
+    })
+    expect(result.providers?.dashscope?.models?.sample).toEqual({
+      pricing: { input: 0.3 },
+    })
+    expect(
+      getProviderManagementConfig(result).providers.find(
+        ({ name }) => name === "dashscope",
+      )?.customModelDetails,
+    ).toEqual({})
+  })
+
   test("keeps protected provider pricing intact on removal", () => {
     const locked: AppConfig = {
       providers: {

@@ -58,10 +58,16 @@ export function parseModelFields(
   id: string,
   fields: ModelFields,
   editing?: CustomModelEditing,
+  hasConfiguredPrice = false,
 ) {
   if (!id || isForbiddenModelKey(id)) return { error: 'invalidId' } as const
   const values: Record<string, unknown> = Object.fromEntries(
-    Object.entries(fields).filter(([, value]) => value.length > 0),
+    Object.entries(fields).filter(([key, value]) => {
+      if (value.length > 0) return true
+      // An existing empty list is an explicit setting, not a cleared selection.
+      const previous = editing?.fields[key as keyof CustomProviderModel]
+      return Array.isArray(previous) && previous.length === 0
+    }),
   )
   for (const key of numericFields) {
     if (fields[key]) values[key] = Number(fields[key])
@@ -77,10 +83,10 @@ export function parseModelFields(
     }
   } else delete values.extraBody
   if (!Object.keys(values).length) {
-    if (!editing?.hasExtraBody) {
+    if (!editing || (!editing.hasExtraBody && !hasConfiguredPrice)) {
       return { error: editing ? 'removeToClear' : 'missingFields' } as const
     }
-    // The persisted extraBody is still present but never loaded into the form.
+    // Keep hidden extraBody and pricing; only clear the visible model fields.
     return {
       data: Object.fromEntries(
         Object.keys(editing.fields)
