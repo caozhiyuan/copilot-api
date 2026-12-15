@@ -894,6 +894,11 @@ const zh: Locale = {
         description:
           '不论请求大小，受支持的 Copilot Chat Completions 请求都会尝试将最后一条用户消息中的 Base64 图片上传到 GitHub，并以附件链接发送。',
       },
+      useCopilotResponsesImageUploads: {
+        label: 'Copilot Responses 图片附件上传',
+        description:
+          '受支持的 Copilot Responses 请求会尝试将消息和工具输出中的 Base64 图片上传到 GitHub，并复用附件链接发送。',
+      },
       responsesImageSoftLimit: {
         label: 'Copilot Responses 图片数量阈值',
         description:

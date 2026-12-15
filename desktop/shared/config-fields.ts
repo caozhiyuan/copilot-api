@@ -27,6 +27,12 @@ export const configFields = [
     type: 'boolean',
   },
   {
+    id: 'useCopilotResponsesImageUploads',
+    path: 'useCopilotResponsesImageUploads',
+    section: 'general',
+    type: 'boolean',
+  },
+  {
     id: 'responsesImageSoftLimit',
     path: 'responsesImageSoftLimit',
     section: 'general',

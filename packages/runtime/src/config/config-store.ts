@@ -86,6 +86,7 @@ export const defaultConfig: AppConfig = {
   useMessagesApi: true,
   useResponsesApiWebSocket: true,
   useCopilotChatImageUploads: false,
+  useCopilotResponsesImageUploads: false,
   responsesImageSoftLimit: defaultResponsesImageSoftLimit,
   codexMultiAgentV1: false,
   noEncryptedOutputModels: [],

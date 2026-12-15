@@ -949,6 +949,11 @@ const en = {
         description:
           'Upload Base64 images from the latest user message to GitHub and send them as attachment links in supported Copilot Chat Completions requests, regardless of request size.',
       },
+      useCopilotResponsesImageUploads: {
+        label: 'Upload Copilot Responses images',
+        description:
+          'Upload Base64 images in messages and tool outputs to GitHub and reuse their attachment links in supported Copilot Responses requests.',
+      },
       responsesImageSoftLimit: {
         label: 'Copilot Responses image threshold',
         description:
