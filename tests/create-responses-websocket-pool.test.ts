@@ -1021,6 +1021,71 @@ test("Responses websocket stream failure includes the underlying reason", async 
   )
 })
 
+const largeRequestInput = "x".repeat(1024 * 1024)
+
+test("Responses websocket explains a large request that gets no reply before the connection is lost", async () => {
+  MockWebSocket.autoComplete = false
+  let now = 1_000_000
+  const dateNow = spyOn(Date, "now").mockImplementation(() => now)
+
+  try {
+    const response = await createResponses(
+      { input: largeRequestInput, model: "gpt-test", stream: true },
+      {
+        initiator: "user",
+        requestId: "request-1",
+        transport: "websocket",
+        vision: false,
+      },
+    )
+    const chunksPromise = collectStreamChunks(
+      response as AsyncIterable<unknown>,
+    )
+
+    await waitFor(() => MockWebSocket.instances[0]?.sent.length === 1)
+    now += 64_000
+    MockWebSocket.instances[0]?.emitError({ error: new Error("") })
+
+    const chunks = await chunksPromise
+
+    expect(chunks).toHaveLength(1)
+    expect(chunks[0]?.event).toBe("error")
+    expect(chunks[0]?.data).toContain(
+      '"message":"Upstream connection lost, Responses websocket stream error (no response in the 64 s after sending this 1.0 MiB request; a large request on a slow upload can take longer than the upstream allows, so retry on a faster network or with a smaller conversation)"',
+    )
+  } finally {
+    dateNow.mockRestore()
+  }
+})
+
+test("Responses websocket keeps the original error when the connection is lost after a reply", async () => {
+  MockWebSocket.autoComplete = false
+
+  const response = await createResponses(
+    { input: largeRequestInput, model: "gpt-test", stream: true },
+    {
+      initiator: "user",
+      requestId: "request-1",
+      transport: "websocket",
+      vision: false,
+    },
+  )
+  const chunksPromise = collectStreamChunks(response as AsyncIterable<unknown>)
+
+  await waitFor(() => MockWebSocket.instances[0]?.sent.length === 1)
+  MockWebSocket.instances[0]?.emitMessage(
+    JSON.stringify({ type: "response.created", sequence_number: 0 }),
+  )
+  MockWebSocket.instances[0]?.emitError({ error: new Error("") })
+
+  const chunks = await chunksPromise
+
+  expect(chunks.at(-1)?.event).toBe("error")
+  expect(chunks.at(-1)?.data).toContain(
+    '"message":"Upstream connection lost, Responses websocket stream error: "',
+  )
+})
+
 test("Responses websocket emits an error event when the websocket closes without a terminal response", async () => {
   MockWebSocket.autoComplete = false
 

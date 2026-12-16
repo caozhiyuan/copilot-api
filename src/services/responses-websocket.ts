@@ -132,6 +132,16 @@ export class ResponsesWebSocketMessageTooLargeError extends Error {
 
 const formatMiB = (bytes: number): string => (bytes / (1024 * 1024)).toFixed(1)
 
+class ResponsesWebSocketConnectionLostError extends Error {
+  constructor(message: string, options?: ErrorOptions) {
+    super(message, options)
+    this.name = "ResponsesWebSocketConnectionLostError"
+  }
+}
+
+// Below this size a slow upload is an unlikely reason for a dropped request.
+const UNANSWERED_REQUEST_DETAIL_MIN_BYTES = 1024 * 1024
+
 export class WebSocketMessageBuffer {
   private readonly entries: Array<BufferedWebSocketMessage | undefined> = []
   private head = 0
@@ -257,6 +267,7 @@ const runPooledWebSocketRequest = async function* <
   let interruption: PooledWebSocketEntry["interruption"]
   let messageStream: WebSocketMessageStream | null = null
   let reusable = false
+  let sent: { message: string; at: number } | undefined
   let terminalPendingAck = false
 
   try {
@@ -305,6 +316,7 @@ const runPooledWebSocketRequest = async function* <
     messageStream.start()
     websocket.send(message)
     request.onSentPayload?.(payload)
+    sent = { message, at: Date.now() }
     entry.interruption = interruption
     interruption?.start()
 
@@ -343,7 +355,7 @@ const runPooledWebSocketRequest = async function* <
 
     throw new Error(options.terminalChunkMissingMessage)
   } catch (error) {
-    throw toError(error)
+    throw describeUnansweredRequest(toError(error), messageStream, sent)
   } finally {
     messageStream?.dispose()
     if (interruption?.failureSignal.aborted) reusable = false
@@ -367,6 +379,31 @@ const getMessageSizeError = (
       maxMessageBytes,
     )
   }
+}
+
+// The upstream answers a fully received request at once, so a connection lost
+// with no reply suggests a large request was still uploading.
+const describeUnansweredRequest = (
+  error: Error,
+  messageStream: WebSocketMessageStream | null,
+  sent: { message: string; at: number } | undefined,
+): Error => {
+  if (
+    !(error instanceof ResponsesWebSocketConnectionLostError)
+    || !sent
+    || !messageStream
+    || messageStream.hasReceivedMessage()
+  ) {
+    return error
+  }
+  const messageBytes = Buffer.byteLength(sent.message)
+  if (messageBytes < UNANSWERED_REQUEST_DETAIL_MIN_BYTES) return error
+
+  const seconds = Math.round((Date.now() - sent.at) / 1000)
+  return new ResponsesWebSocketConnectionLostError(
+    `${error.message.replace(/[\s:]+$/u, "")} (no response in the ${seconds} s after sending this ${formatMiB(messageBytes)} MiB request; a large request on a slow upload can take longer than the upstream allows, so retry on a faster network or with a smaller conversation)`,
+    { cause: error.cause },
+  )
 }
 
 const getPooledWebSocketRequestTarget = <TPayload, TChunk>(
@@ -722,6 +759,7 @@ const openWebSocket = async ({
 interface WebSocketMessageStream {
   complete: () => void
   dispose: () => void
+  hasReceivedMessage: () => boolean
   iterable: AsyncIterable<string>
   start: () => void
 }
@@ -740,6 +778,7 @@ const createWebSocketMessageStream = <TChunk>(
   let error: Error | null = null
   let inactivityTimer: ReturnType<typeof setTimeout> | null = null
   let notify: (() => void) | null = null
+  let receivedMessage = false
 
   const wake = () => {
     notify?.()
@@ -774,6 +813,7 @@ const createWebSocketMessageStream = <TChunk>(
   }
 
   const onMessage = (event: { data: unknown }) => {
+    receivedMessage = true
     resetInactivityTimer()
     if (!buffer.enqueue(event.data)) {
       fail(
@@ -800,7 +840,13 @@ const createWebSocketMessageStream = <TChunk>(
 
   const onError = (event: WebSocketErrorEvent) => {
     consola.error("WebSocket error:", event, event.error)
-    fail(createWebSocketError(options.streamErrorMessage, event), false)
+    const lost = createWebSocketError(options.streamErrorMessage, event)
+    fail(
+      new ResponsesWebSocketConnectionLostError(lost.message, {
+        cause: lost.cause,
+      }),
+      false,
+    )
   }
 
   const onAbort = () => fail(toAbortReason(signal?.reason))
@@ -845,6 +891,7 @@ const createWebSocketMessageStream = <TChunk>(
   return {
     complete: clearInactivityTimer,
     dispose,
+    hasReceivedMessage: () => receivedMessage,
     iterable,
     start: resetInactivityTimer,
   }
