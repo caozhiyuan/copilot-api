@@ -565,10 +565,12 @@ test.each([
   {
     name: "ordinary turn with a previous summary",
     input: replayedCopilotInput,
+    hinted: true,
   },
   {
     name: "nonterminal trigger",
     input: [{ type: "compaction_trigger" }, ...replayedCopilotInput],
+    hinted: true,
   },
   {
     name: "compaction without item state",
@@ -576,10 +578,11 @@ test.each([
       ...replayedCopilotInputWithoutState,
       { type: "compaction_trigger" },
     ],
+    hinted: false,
   },
 ])(
   "Responses websocket forwards rejected input without retry for $name",
-  async ({ input }) => {
+  async ({ input, hinted }) => {
     MockWebSocket.autoComplete = false
     const chunksPromise = collectStreamChunks(
       await startResponsesStream("request-rejected-input", [...input]),
@@ -590,9 +593,16 @@ test.each([
 
     const chunks = await chunksPromise
     expect(chunks.map((chunk) => chunk.event)).toEqual(["error"])
-    expect(chunks[0].data).toContain(
-      "input item ID does not belong to this connection",
-    )
+    const event = JSON.parse(chunks[0].data ?? "") as {
+      error: { message: string }
+      message: string
+    }
+    const expected =
+      hinted ?
+        "input item ID does not belong to this connection. Copilot no longer accepts earlier items in this conversation, for example after about 30 days or an account switch. Run /compact, then retry."
+      : "input item ID does not belong to this connection"
+    expect(event.error.message).toBe(expected)
+    expect(event.message).toBe(expected)
     expect(MockWebSocket.instances).toHaveLength(1)
   },
 )

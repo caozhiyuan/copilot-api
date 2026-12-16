@@ -3,6 +3,7 @@ import { createHash } from "node:crypto"
 
 import type { SubagentMarker } from "@copilot-api/runtime/http/subagent"
 import {
+  decodedResponsesEvent,
   readResponsesStreamEvent,
   type ResponsesStreamChunk,
 } from "~/lib/http/responses-stream-event"
@@ -86,6 +87,8 @@ const COPILOT_IMAGE_LIMIT_ERROR = /^Exceeded maximum number of images \(\d+\)/u
 // same history on every retry.
 const COPILOT_REJECTED_INPUT_ITEM_ERROR =
   /^input item (?:ID )?does not belong to this connection/u
+const COPILOT_REJECTED_INPUT_ITEM_HINT =
+  "Copilot no longer accepts earlier items in this conversation, for example after about 30 days or an account switch. Run /compact, then retry."
 // These items exist only as Copilot ciphertext.
 const COPILOT_CIPHERTEXT_INPUT_ITEM_TYPES = new Set(["reasoning", "compaction"])
 
@@ -226,7 +229,7 @@ export const createResponses = async (
             },
             clientSignal,
           )
-        : source
+        : hintRejectedInputItemState(source)
     }
     const source = createAttemptStream(outgoingPayload)
     const stream =
@@ -260,6 +263,7 @@ export const createResponses = async (
     clientSignal,
     {
       canRetryRejectedInputItems: isCompaction,
+      hintRejectedInputItems: !isCompaction,
       attachmentRetry:
         preparedAttachments ?
           {
@@ -306,8 +310,11 @@ const omitCopilotInputItemState = (
   return changed ? { ...payload, input } : undefined
 }
 
-const isRejectedInputItemMessage = (message: unknown): boolean =>
+const isRejectedInputItemMessage = (message: unknown): message is string =>
   typeof message === "string" && COPILOT_REJECTED_INPUT_ITEM_ERROR.test(message)
+
+const withRejectedInputItemHint = (message: string): string =>
+  `${message.replace(/[.\s]+$/u, "")}. ${COPILOT_REJECTED_INPUT_ITEM_HINT}`
 
 const isRejectedInputItemChunk = (chunk: ResponsesStreamChunk): boolean => {
   if (chunk.event !== "error") return false
@@ -322,17 +329,81 @@ const isRejectedInputItemChunk = (chunk: ResponsesStreamChunk): boolean => {
   }
 }
 
-const isRejectedInputItemResponse = async (
+interface RejectedInputItemBody {
+  [key: string]: unknown
+  error: { [key: string]: unknown; message: string }
+}
+
+const readRejectedInputItemBody = async (
   response: Response,
-): Promise<boolean> => {
-  if (response.status !== 400) return false
+): Promise<RejectedInputItemBody | undefined> => {
+  if (response.status !== 400) return undefined
   try {
     const body = (await response.clone().json()) as {
       error?: { message?: unknown }
     } | null
-    return isRejectedInputItemMessage(body?.error?.message)
+    return isRejectedInputItemMessage(body?.error?.message) ?
+        (body as RejectedInputItemBody)
+      : undefined
   } catch {
-    return false
+    return undefined
+  }
+}
+
+const isRejectedInputItemResponse = async (
+  response: Response,
+): Promise<boolean> => (await readRejectedInputItemBody(response)) !== undefined
+
+const hintRejectedInputItemResponse = async (
+  response: Response,
+): Promise<Response> => {
+  const body = await readRejectedInputItemBody(response)
+  if (!body) return response
+
+  await response.body?.cancel().catch(() => {})
+  const headers = new Headers(response.headers)
+  headers.delete("content-encoding")
+  headers.delete("content-length")
+  return new Response(
+    JSON.stringify({
+      ...body,
+      error: {
+        ...body.error,
+        message: withRejectedInputItemHint(body.error.message),
+      },
+    }),
+    { headers, status: response.status, statusText: response.statusText },
+  )
+}
+
+const addRejectedInputItemHint = (
+  chunk: ResponsesStreamChunk,
+): ResponsesStreamChunk => {
+  const event = readResponsesStreamEvent(chunk)
+  if (event?.type !== "error") return chunk
+  const message = withRejectedInputItemHint(
+    event.error?.message ?? event.message,
+  )
+  const hinted = {
+    ...event,
+    message,
+    ...(event.error ? { error: { ...event.error, message } } : {}),
+  }
+  return {
+    ...chunk,
+    data: JSON.stringify(hinted),
+    [decodedResponsesEvent]: hinted,
+  }
+}
+
+// A normal turn keeps Copilot's rejection and says how to recover from it.
+const hintRejectedInputItemState = async function* (
+  source: ResponsesStream,
+): ResponsesStream {
+  for await (const chunk of source) {
+    yield isRejectedInputItemChunk(chunk) ?
+      addRejectedInputItemHint(chunk)
+    : chunk
   }
 }
 
@@ -477,6 +548,7 @@ const createHttpResponses = async (
   clientSignal: AbortSignal | undefined,
   options: {
     canRetryRejectedInputItems: boolean
+    hintRejectedInputItems?: boolean
     attachmentRetry?: HttpAttachmentRetryOptions
   },
 ): Promise<CreateResponsesReturn> => {
@@ -507,7 +579,10 @@ const createHttpResponses = async (
           retried?.payload ?? attachmentRetry.originalPayload,
           headers,
           clientSignal,
-          { canRetryRejectedInputItems: options.canRetryRejectedInputItems },
+          {
+            canRetryRejectedInputItems: options.canRetryRejectedInputItems,
+            hintRejectedInputItems: options.hintRejectedInputItems,
+          },
         )
       }
     }
@@ -531,7 +606,12 @@ const createHttpResponses = async (
       )
     }
     consola.error("Failed to create responses", response)
-    throw new HTTPError("Failed to create responses", response)
+    throw new HTTPError(
+      "Failed to create responses",
+      options.hintRejectedInputItems ?
+        await hintRejectedInputItemResponse(response)
+      : response,
+    )
   }
 
   if (payload.stream) {
