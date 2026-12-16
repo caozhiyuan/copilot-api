@@ -193,7 +193,7 @@ describe("Copilot Messages prompt cache forwarding", () => {
     expect(init?.body).toBe(JSON.stringify(payload))
   })
 
-  test("forwards the mid-conversation tool changes beta upstream", async () => {
+  test("forwards only the requested allowlisted tool betas upstream", async () => {
     const payload: AnthropicMessagesPayload = {
       model: "claude-sonnet-5",
       max_tokens: 16,
@@ -202,14 +202,14 @@ describe("Copilot Messages prompt cache forwarding", () => {
 
     await createMessages(
       payload,
-      "mid-conversation-tool-changes-2026-07-01,unknown-beta",
+      "mid-conversation-tool-changes-2026-07-01,inline-tools-2026-09-15,inline-tools-2026-09-16,unknown-beta",
       { requestId: "request-tool-changes-test" },
     )
 
     expect(fetchMock).toHaveBeenCalledTimes(1)
     const [, init] = fetchMock.mock.calls[0]
     expect(new Headers(init?.headers).get("anthropic-beta")).toBe(
-      "mid-conversation-tool-changes-2026-07-01",
+      "mid-conversation-tool-changes-2026-07-01,inline-tools-2026-09-15",
     )
   })
 
