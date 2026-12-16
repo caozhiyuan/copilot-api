@@ -883,7 +883,7 @@ describe("Codex Fast usage recording", () => {
         id: "resp-fast",
         service_tier: "default",
         status: "completed",
-        usage: { input_tokens: 100, output_tokens: 20 },
+        usage: { input_tokens: 100, output_tokens: 20, cost: 0 },
       }
       const event =
         mode === "first-error" ?

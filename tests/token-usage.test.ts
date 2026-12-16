@@ -677,7 +677,7 @@ describe("token usage storage", () => {
     })
   })
 
-  test("prefers reported USD cost for other providers as well", () => {
+  test("uses configured pricing for providers outside the reported-cost list", () => {
     expect(
       resolveTokenUsageCost({
         cost: 0.0002928408,
@@ -688,16 +688,40 @@ describe("token usage storage", () => {
           input: 1,
           output: 2,
         },
-        pricingCurrency: "USD",
+        pricingCurrency: "CNY",
         providerName: "anthropic",
         source: "provider",
       }),
     ).toEqual({
-      currency: "USD",
-      source: "upstream",
-      total_cost_nanos: 292_841,
+      currency: "CNY",
+      source: "config",
+      total_cost_nanos: 20_000,
     })
   })
+
+  test.each([0, 0.125])(
+    "estimates OpenCode Go usage locally when the reported cost is %s",
+    async (cost) => {
+      installModelsDevCatalog(modelsDevCatalogFixture)
+      recordTokenUsageEvent({
+        source: "provider",
+        providerName: "opencode-go",
+        endpoint: "responses",
+        model: "deepseek-v4.1-flash",
+        ...normalizeOpenAIUsage({
+          cost,
+          prompt_tokens: 307_189,
+          prompt_tokens_details: { cached_tokens: 3_584 },
+          completion_tokens: 375,
+        }),
+      })
+      expect((await fetchEventsPage()).items[0]?.cost).toMatchObject({
+        currency: "USD",
+        source: "builtin",
+        total_cost_nanos: 45_776_502,
+      })
+    },
+  )
 
   test("keeps GPT-5.6 Terra and Luna standard prices above 272K", () => {
     const expectedCosts = [

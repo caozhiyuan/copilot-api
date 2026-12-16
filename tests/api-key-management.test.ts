@@ -83,7 +83,9 @@ test.each(["default", "explicit"] as const)(
             baseUrl: "https://example.com",
             apiKey: "unused",
             pricingCurrency: "USD",
-            models: { "gpt-good": { pricing: { input: 1, output: 2 } } },
+            models: {
+              "gpt-good": { pricing: { input: 1_000_000, output: 2 } },
+            },
           },
         },
         modelMappings: { alias: "codex/gpt-good" },
@@ -133,7 +135,7 @@ test.each(["default", "explicit"] as const)(
           endpoint: "responses" as const,
           model: parts.slice(1).join("/"),
           input_tokens: payload.tokens ?? 10,
-          cost: payload.tokens ?? 10,
+          pricing: config.providers.codex.models["gpt-good"].pricing,
           upstreamRequestId: "up-" + requestContext.getStore()!.traceId,
         }
         recordTokenUsageEvent(usage)

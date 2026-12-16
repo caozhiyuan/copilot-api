@@ -325,7 +325,7 @@ const createProviderResponsesUsageRecorder = (
   if (!codexPlanType) return recordUsage
 
   return async (usage) => {
-    if (!hasAnyToken(usage) || usage.cost != null) {
+    if (!hasAnyToken(usage)) {
       recordUsage(usage)
       return
     }

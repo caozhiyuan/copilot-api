@@ -70,7 +70,9 @@ function app(key?: GatewayApiKeyConfig) {
       endpoint: "responses",
       model: "permitted",
       input_tokens: 1,
-      cost: 1,
+      pricing: { input: 1_000_000 },
+      pricingCurrency: "USD",
+      cost: 0,
     })
     return c.json({ ok: true })
   })
@@ -122,7 +124,8 @@ function recordCharge(key: GatewayApiKeyConfig, upstreamRequestId: string) {
     apiKey: key,
     upstreamRequestId,
     input_tokens: 1,
-    cost: 1,
+    pricing: { input: 1_000_000 },
+    pricingCurrency: "USD",
   })
 }
 

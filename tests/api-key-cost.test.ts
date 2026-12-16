@@ -134,19 +134,24 @@ test("retains reported costs from JSON or final streaming usage, including expli
   }
   expect(normalizeOpenAIUsage({ cost: 0.125 }).cost).toBe(0.125)
   expect(normalizeOpenAIUsage({ cost: -1 }).cost).toBeUndefined()
-  const reported = resolveTokenUsageCost({
-    source: "provider",
-    providerName: "custom",
-    model: "model",
-    cost: 0.125,
-    input_tokens: 1_000_000,
-    pricing: { input: 99, output: 99 },
-  })
-  expect(reported).toEqual({
-    currency: "USD",
-    source: "upstream",
-    total_cost_nanos: 125_000_000,
-  })
+  for (const providerName of ["openrouter", "xai"]) {
+    for (const cost of [0, 0.125]) {
+      expect(
+        resolveTokenUsageCost({
+          source: "provider",
+          providerName,
+          model: "model",
+          cost,
+          input_tokens: 1_000_000,
+          pricing: { input: 99, output: 99 },
+        }),
+      ).toEqual({
+        currency: "USD",
+        source: "upstream",
+        total_cost_nanos: cost * 1_000_000_000,
+      })
+    }
+  }
   expect(
     resolveTokenUsageCost({
       source: "copilot",

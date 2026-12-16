@@ -45,6 +45,13 @@ const COPILOT_NANO_AIU_TO_COST_NANOS =
 // The GPT-6.2 Ultrafast promotion ends at midnight Pacific time on March 1.
 const CODEX_GPT_62_ULTRAFAST_PROMOTION_END = Date.UTC(2027, 2, 1, 8)
 
+function usesReportedTokenCost(
+  providerName: string | null | undefined,
+): boolean {
+  const provider = providerName?.trim().toLowerCase()
+  return provider === "openrouter" || provider === "xai"
+}
+
 export function resolveTokenUsageCost(
   input: TokenUsageCostInput,
 ): CalculatedTokenUsageCost | null {
@@ -57,7 +64,13 @@ export function resolveTokenUsageCost(
       total_cost_nanos: Math.round(cost * COST_NANOS_PER_UNIT),
     }
   }
-  if (input.source === "provider") {
+  const isImage =
+    input.endpoint === "images_generations" || input.endpoint === "images_edits"
+  // Custom image providers can report a charge without any token counts.
+  if (
+    input.source === "provider"
+    && (isImage || usesReportedTokenCost(input.providerName))
+  ) {
     const reportedCost = resolveReportedProviderCost(input)
     if (reportedCost) {
       return reportedCost
@@ -73,12 +86,7 @@ export function resolveTokenUsageCost(
     return null
   }
 
-  if (
-    providerName.toLowerCase() === "codex"
-    && !input.pricing
-    && (input.endpoint === "images_generations"
-      || input.endpoint === "images_edits")
-  ) {
+  if (providerName.toLowerCase() === "codex" && !input.pricing && isImage) {
     return resolveBuiltinImageCost(input)
   }
 
@@ -219,11 +227,7 @@ export function getTokenUsagePricingCurrency(
         (input.pricingCurrency ?? "CNY").toUpperCase()
       : null
   }
-  if (
-    input.source === "copilot"
-    || provider === "xai"
-    || provider === "openrouter"
-  )
+  if (input.source === "copilot" || usesReportedTokenCost(provider))
     return "USD"
   if (input.endpoint === "videos_generations") return null
   if (
