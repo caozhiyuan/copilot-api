@@ -49,7 +49,7 @@
     },
     "desktop": {
       "name": "copilot-api-desktop",
-      "version": "2.10.25",
+      "version": "2.10.26",
       "dependencies": {
         "electron-updater": "^6.3.4",
         "jsonc-parser": "^3.3.1",
