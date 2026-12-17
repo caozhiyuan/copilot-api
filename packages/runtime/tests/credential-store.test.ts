@@ -21,7 +21,7 @@ import { PATHS } from "@copilot-api/runtime/storage/paths"
 const originalGitHubTokenPath = PATHS.GITHUB_TOKEN_PATH
 const originalCodexCredentialPath = PATHS.CODEX_CREDENTIAL_PATH
 const originalFsyncSync = fs.fsyncSync
-const repoRoot = fileURLToPath(new URL("../", import.meta.url))
+const packageRoot = fileURLToPath(new URL("../", import.meta.url))
 const tempDirs: Array<string> = []
 
 function useTempCredentialPaths(): {
@@ -429,7 +429,7 @@ describe("Codex account store", () => {
     ]
     const writers = accounts.map((account, index) =>
       Bun.spawn([process.execPath, "--eval", script], {
-        cwd: repoRoot,
+        cwd: packageRoot,
         env: {
           ...process.env,
           ACCOUNT: JSON.stringify(account),

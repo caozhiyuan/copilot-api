@@ -23,7 +23,6 @@
     }
   },
   "include": [
-    "packages/*/src/**/*",
     "src/**/*",
     "tests/**/*",
     "bump.config.ts",

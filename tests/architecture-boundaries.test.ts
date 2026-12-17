@@ -14,7 +14,9 @@ const REPO_ROOT = resolve(import.meta.dir, "..")
 const SRC_ROOT = join(REPO_ROOT, "src")
 const TESTS_ROOT = join(REPO_ROOT, "tests")
 const CORE_ROOT = join(REPO_ROOT, "packages/core/src")
+const CORE_TESTS_ROOT = join(REPO_ROOT, "packages/core/tests")
 const RUNTIME_ROOT = join(REPO_ROOT, "packages/runtime/src")
+const RUNTIME_TESTS_ROOT = join(REPO_ROOT, "packages/runtime/tests")
 const DESKTOP_SRC_ROOT = join(REPO_ROOT, "desktop/src")
 const DESKTOP_SHARED_ROOT = join(REPO_ROOT, "desktop/shared")
 const DESKTOP_ELECTRON_ROOT = join(REPO_ROOT, "desktop/electron")
@@ -415,6 +417,48 @@ describe("architecture boundaries", () => {
       }
     }
     expect(violations).toEqual([])
+  })
+
+  test("workspace package exports are all consumed inside the monorepo", () => {
+    const importedSpecifiers = new Set<string>()
+    for (const rootDir of [
+      SRC_ROOT,
+      TESTS_ROOT,
+      CORE_ROOT,
+      CORE_TESTS_ROOT,
+      RUNTIME_ROOT,
+      RUNTIME_TESTS_ROOT,
+      DESKTOP_SRC_ROOT,
+      DESKTOP_SHARED_ROOT,
+      DESKTOP_ELECTRON_ROOT,
+      DESKTOP_TESTS_ROOT,
+    ]) {
+      for (const filePath of collectTsFiles(rootDir)) {
+        for (const specifier of extractImportSpecifiers(
+          readFileSync(filePath, "utf8"),
+        )) {
+          importedSpecifiers.add(specifier)
+        }
+      }
+    }
+
+    const unusedExports: Array<string> = []
+    const packages = [
+      ["packages/core/package.json", "@copilot-api/core"],
+      ["packages/runtime/package.json", "@copilot-api/runtime"],
+    ] as const
+    for (const [packagePath, packageName] of packages) {
+      const packageJson = JSON.parse(
+        readFileSync(join(REPO_ROOT, packagePath), "utf8"),
+      ) as { exports?: Record<string, string> }
+      for (const subpath of Object.keys(packageJson.exports ?? {})) {
+        const specifier = `${packageName}/${subpath.replace(/^\.\//, "")}`
+        if (!importedSpecifiers.has(specifier)) {
+          unusedExports.push(`${packageName}: ${subpath}`)
+        }
+      }
+    }
+    expect(unusedExports).toEqual([])
   })
 
   test("root and desktop packages stay version-aligned and share unified dependency pins", () => {

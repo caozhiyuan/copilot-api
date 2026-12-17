@@ -17,19 +17,6 @@ import {
 import * as copilotRuntime from "~/services/copilot/runtime"
 import type { ProviderManagementConfig } from "@copilot-api/core/types/provider-management"
 import {
-  ConfigEditorError,
-  unwrapConfigEditorReply,
-} from "@copilot-api/core/config-editor-errors"
-import {
-  getConfigChanges,
-  getConfigValue,
-  maskConfigValue,
-  mergeConfigDraft,
-  serializeConfig,
-  setConfigValue,
-  validateConfigContent,
-} from "@copilot-api/core/config-editor"
-import {
   appendGatewayLog,
   attachConsolaLogBuffer,
   clearGatewayLogs,
@@ -999,51 +986,5 @@ describe("admin console APIs", () => {
     expect(ok.status).toBe(200)
     const body = (await ok.json()) as { data: Array<{ id: string }> }
     expect(body.data.some((m) => m.id === "gpt-4o")).toBe(true)
-  })
-
-  test("covers shared config editor utilities", () => {
-    expect(unwrapConfigEditorReply({ ok: true })).toEqual({ ok: true })
-    expect(() =>
-      unwrapConfigEditorReply({
-        error: { code: "conflict", message: "changed" },
-      }),
-    ).toThrow(ConfigEditorError)
-
-    const updated = setConfigValue(
-      {},
-      "upstreamTransport.headersTimeoutMs",
-      5000,
-    )
-    expect(getConfigValue(updated, "upstreamTransport.headersTimeoutMs")).toBe(
-      5000,
-    )
-    expect(
-      setConfigValue(updated, "upstreamTransport.headersTimeoutMs", undefined),
-    ).toEqual({})
-
-    expect(maskConfigValue({ apiKey: "secret", ok: 1 })).toEqual({
-      apiKey: "••••••",
-      ok: 1,
-    })
-    expect(
-      getConfigChanges(
-        { apiKey: "a", flag: true },
-        { apiKey: "b", flag: false },
-      ),
-    ).toEqual([
-      { path: "apiKey", before: "••••••", after: "••••••" },
-      { path: "flag", before: true, after: false },
-    ])
-    expect(
-      mergeConfigDraft({ a: 1, b: 1 }, { a: 2, b: 1 }, { a: 1, b: 3 }),
-    ).toEqual({ config: { a: 2, b: 3 }, conflicts: [] })
-    expect(
-      validateConfigContent(serializeConfig({ useMessagesApi: true })),
-    ).toEqual({
-      useMessagesApi: true,
-    })
-    expect(() =>
-      validateConfigContent(JSON.stringify({ apiKey: "••••••" })),
-    ).toThrow("Masked credential placeholders cannot be saved.")
   })
 })

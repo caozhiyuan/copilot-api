@@ -1,12 +1,15 @@
 import { describe, expect, test } from "bun:test"
 
+import { installModelsDevCatalog } from "@copilot-api/runtime/catalog/models-dev-cache"
 import {
   isReservedProviderName,
   normalizeProviderBaseUrl,
   resolveProviderAuthType,
+  resolveProviderConfigForModel,
   type ResolvedProviderConfig,
 } from "@copilot-api/runtime/config"
 import { assertCustomProviderName } from "@copilot-api/runtime/config/provider-auth"
+import { modelsDevProviderCatalogFixture } from "@copilot-api/runtime/testing/models-dev-catalog"
 
 import {
   buildProviderUpstreamHeaders,
@@ -157,6 +160,25 @@ describe("resolveProviderAuthType", () => {
 })
 
 describe("provider endpoint URL", () => {
+  test("keeps the custom DashScope gateway path when using catalog pricing", () => {
+    installModelsDevCatalog(modelsDevProviderCatalogFixture)
+    const baseUrl = "https://gateway.example/model/cn397"
+    const resolved = resolveProviderConfigForModel(
+      createProviderConfig({
+        name: "dashscope",
+        type: "openai-compatible",
+        baseUrl,
+        authType: "authorization",
+        pricingCurrency: "CNY",
+      }),
+      "qwen3.8-max",
+    )
+    expect(resolved.pricingCurrency).toBe("USD")
+    expect(resolveProviderEndpointUrl(resolved, "chat/completions")).toBe(
+      `${baseUrl}/v1/chat/completions`,
+    )
+  })
+
   test.each([
     ["https://opencode.ai/zen/go", "https://opencode.ai/inference/go"],
     [" https://opencode.ai/zen/go/v1/ ", "https://opencode.ai/inference/go/v1"],

@@ -23,6 +23,21 @@ const MIME_TYPES: Record<string, string> = {
   ".woff2": "font/woff2",
 }
 
+const CONSOLE_CONTENT_SECURITY_POLICY = [
+  "default-src 'self'",
+  "script-src 'self' 'sha256-87HnO4veKkSqRtUfJ9yxw4VFVAzXdT/0T8Mjavv1NmQ='",
+  "style-src 'self' 'unsafe-inline'",
+  "img-src 'self' data: blob:",
+  "media-src 'self' data: blob:",
+  "font-src 'self' data:",
+  "connect-src 'self'",
+  "object-src 'none'",
+  "base-uri 'self'",
+  "form-action 'self'",
+  "frame-src 'none'",
+  "frame-ancestors 'none'",
+].join("; ")
+
 const MISSING_CONSOLE_HTML = `<!doctype html>
 <html lang="en">
   <head>
@@ -110,6 +125,47 @@ function resolveSafeFilePath(
   return { filePath: resolved, isHashedAsset }
 }
 
+type ContainedFileResult =
+  | { status: "ok"; filePath: string }
+  | { status: "missing" }
+  | { status: "outside" }
+
+async function resolveContainedFilePath(
+  rootDir: string,
+  filePath: string,
+): Promise<ContainedFileResult> {
+  try {
+    const [realRootDir, realFilePath] = await Promise.all([
+      fsPromises.realpath(rootDir),
+      fsPromises.realpath(filePath),
+    ])
+    const boundary =
+      realRootDir.endsWith(path.sep) ? realRootDir : `${realRootDir}${path.sep}`
+    return realFilePath.startsWith(boundary) ?
+        { status: "ok", filePath: realFilePath }
+      : { status: "outside" }
+  } catch {
+    return { status: "missing" }
+  }
+}
+
+function invalidPathResponse(): Response {
+  return new Response("Invalid path", { status: 400 })
+}
+
+function missingConsoleResponse(): Response {
+  return new Response(MISSING_CONSOLE_HTML, {
+    status: 503,
+    headers: {
+      "Content-Type": "text/html; charset=utf-8",
+      "Content-Security-Policy": CONSOLE_CONTENT_SECURITY_POLICY,
+      "X-Content-Type-Options": "nosniff",
+      "X-Frame-Options": "DENY",
+      "Cache-Control": "no-store",
+    },
+  })
+}
+
 export function createConsoleRoutes(options: ConsoleRouteOptions = {}): Hono {
   const routes = new Hono()
 
@@ -121,9 +177,13 @@ export function createConsoleRoutes(options: ConsoleRouteOptions = {}): Hono {
     return resolveDefaultWebDir()
   }
 
-  const serveFile = async (filePath: string, isImmutableAsset: boolean) => {
-    const content = await fsPromises.readFile(filePath)
-    const contentType = getContentType(filePath)
+  const serveFile = async (
+    realFilePath: string,
+    requestedPath: string,
+    isImmutableAsset: boolean,
+  ) => {
+    const content = await fsPromises.readFile(realFilePath)
+    const contentType = getContentType(requestedPath)
     const headers: Record<string, string> = {
       "Content-Type": contentType,
       "X-Content-Type-Options": "nosniff",
@@ -131,6 +191,7 @@ export function createConsoleRoutes(options: ConsoleRouteOptions = {}): Hono {
         isImmutableAsset ? "public, max-age=31536000, immutable" : "no-cache",
     }
     if (contentType.startsWith("text/html")) {
+      headers["Content-Security-Policy"] = CONSOLE_CONTENT_SECURITY_POLICY
       headers["X-Frame-Options"] = "DENY"
     }
     return new Response(content, { status: 200, headers })
@@ -139,17 +200,17 @@ export function createConsoleRoutes(options: ConsoleRouteOptions = {}): Hono {
   const serveIndex = async () => {
     const rootDir = getRootDir()
     if (!rootDir) {
-      return new Response(MISSING_CONSOLE_HTML, {
-        status: 503,
-        headers: {
-          "Content-Type": "text/html; charset=utf-8",
-          "X-Content-Type-Options": "nosniff",
-          "X-Frame-Options": "DENY",
-          "Cache-Control": "no-store",
-        },
-      })
+      return missingConsoleResponse()
     }
-    return serveFile(path.join(rootDir, "index.html"), false)
+    const indexPath = path.join(rootDir, "index.html")
+    const resolvedIndex = await resolveContainedFilePath(rootDir, indexPath)
+    if (resolvedIndex.status === "outside") {
+      return invalidPathResponse()
+    }
+    if (resolvedIndex.status === "missing") {
+      return missingConsoleResponse()
+    }
+    return serveFile(resolvedIndex.filePath, indexPath, false)
   }
 
   routes.get("/", serveIndex)
@@ -170,10 +231,21 @@ export function createConsoleRoutes(options: ConsoleRouteOptions = {}): Hono {
       return c.text("Invalid path", 400)
     }
 
+    const contained = await resolveContainedFilePath(rootDir, resolved.filePath)
+    if (contained.status === "outside") {
+      return invalidPathResponse()
+    }
+
     try {
-      const stat = await fsPromises.stat(resolved.filePath)
-      if (stat.isFile()) {
-        return await serveFile(resolved.filePath, resolved.isHashedAsset)
+      if (contained.status === "ok") {
+        const stat = await fsPromises.stat(contained.filePath)
+        if (stat.isFile()) {
+          return await serveFile(
+            contained.filePath,
+            resolved.filePath,
+            resolved.isHashedAsset,
+          )
+        }
       }
     } catch {
       // Fall through to 404 for missing asset files, or SPA fallback for routes.

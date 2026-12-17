@@ -49,9 +49,11 @@
     "start": "NODE_USE_SYSTEM_CA=1 NODE_ENV=production bun run ./src/main.ts",
     "start:web": "bun run build:web && bun run start start",
     "test:changed": "bun tests/run-changed-tests.ts",
-    "test:full": "bun test --isolate --parallel=4 --path-ignore-patterns= tests desktop/tests plugin",
+    "test:full": "bun test --isolate --parallel=4 --path-ignore-patterns= tests packages/core/tests packages/runtime/tests desktop/tests plugin",
+    "test:packages": "bun run --cwd packages/core test && bun run --cwd packages/runtime test",
     "typecheck": "tsc",
-    "typecheck:all": "bun run typecheck && bun run --cwd desktop typecheck",
+    "typecheck:all": "bun run typecheck && bun run typecheck:packages && bun run --cwd desktop typecheck",
+    "typecheck:packages": "bun run --cwd packages/core typecheck && bun run --cwd packages/runtime typecheck",
     "typecheck:desktop": "bun run --cwd desktop typecheck"
   },
   "simple-git-hooks": {

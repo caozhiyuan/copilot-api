@@ -8,7 +8,6 @@ import {
   normalizeApiKeyRecords,
 } from "@copilot-api/runtime/config/api-key-config"
 import { migrateApiKeyConfig } from "@copilot-api/runtime/config/config-store"
-import { validateConfigContent } from "@copilot-api/core/config-editor"
 
 describe("API key configuration", () => {
   test("migrates old keys once and retains the unused old field", () => {
@@ -139,40 +138,7 @@ describe("API key configuration", () => {
     expect(isApiKeyModelAllowed(key, "claude-test")).toBe(true)
     expect(isApiKeyModelAllowed(base, "all")).toBe(true)
   })
-  test("validates rateLimit in raw config editor JSON", () => {
-    expect(() =>
-      validateConfigContent(
-        JSON.stringify({
-          auth: {
-            apiKeyConfigs: [
-              {
-                id: "limited",
-                key: "sk-1",
-                rateLimit: { rpm: 30, tpm: 50_000, maxConcurrency: 3 },
-              },
-            ],
-          },
-        }),
-      ),
-    ).not.toThrow()
-    expect(() =>
-      validateConfigContent(
-        JSON.stringify({
-          auth: {
-            apiKeyConfigs: [
-              {
-                id: "limited",
-                key: "sk-1",
-                rateLimit: { tpm: 0 },
-              },
-            ],
-          },
-        }),
-      ),
-    ).toThrow()
-  })
-
-  test("normalizes quota currency and validates exchangeRates in config JSON", () => {
+  test("normalizes quota currency in API key policies", () => {
     expect(
       normalizeApiKeyRecord({
         id: "cny-key",
@@ -195,65 +161,5 @@ describe("API key configuration", () => {
       key: "sk-eur",
       quota: { period: "day", amount: 10, currency: "EUR" },
     })
-    expect(() =>
-      validateConfigContent(
-        JSON.stringify({
-          exchangeRates: { CNY: 7.2, GBP: 0.79 },
-          auth: {
-            apiKeyConfigs: [
-              {
-                id: "cny-key",
-                key: "sk-1",
-                quota: { period: "month", amount: 100, currency: " cny " },
-              },
-              {
-                id: "gbp-key",
-                key: "sk-2",
-                quota: { period: "month", amount: 50, currency: "GBP" },
-              },
-              {
-                id: "jpy-key",
-                key: "sk-3",
-                quota: { period: "month", amount: 5000, currency: "JPY" },
-              },
-            ],
-          },
-        }),
-      ),
-    ).not.toThrow()
-    expect(() =>
-      validateConfigContent(JSON.stringify({ exchangeRates: { CNY: 0 } })),
-    ).toThrow()
-    expect(() =>
-      validateConfigContent(JSON.stringify({ exchangeRates: { CNY: 0.001 } })),
-    ).toThrow()
-    expect(() =>
-      validateConfigContent(
-        JSON.stringify({ exchangeRates: { JPY: 100_001 } }),
-      ),
-    ).toThrow()
-    expect(() =>
-      validateConfigContent(JSON.stringify({ exchangeRates: { USD: 1 } })),
-    ).toThrow()
-    expect(() =>
-      validateConfigContent(
-        JSON.stringify({ exchangeRates: { gbp: 0.79, GBP: 0.8 } }),
-      ),
-    ).toThrow()
-    expect(() =>
-      validateConfigContent(
-        JSON.stringify({
-          auth: {
-            apiKeyConfigs: [
-              {
-                id: "unconfigured-currency",
-                key: "sk-1",
-                quota: { period: "month", amount: 100, currency: "CHF" },
-              },
-            ],
-          },
-        }),
-      ),
-    ).toThrow()
   })
 })

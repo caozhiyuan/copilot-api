@@ -5,7 +5,6 @@ import os from "node:os"
 import path from "node:path"
 
 import { builtinProviderModelRegistry } from "@copilot-api/runtime/catalog/builtin-provider-models"
-import { resolveTokenUsageCost } from "~/lib/token-usage/pricing"
 import {
   getModelsDevModelApi,
   getModelsDevModel,
@@ -567,23 +566,6 @@ test("fails startup when the first catalog cannot be fetched", async () => {
     "Failed to fetch initial models.dev catalog: offline",
   )
   expect(getOpencodeGoModelIds()).toEqual([])
-})
-
-test("uses the higher price at the models.dev context tier threshold", () => {
-  installModelsDevCatalog(modelsDevCatalogFixture)
-  const costAt = (inputTokens: number) =>
-    resolveTokenUsageCost({
-      source: "provider",
-      providerName: "opencode-go",
-      model: "gpt-6-luna",
-      input_tokens: inputTokens,
-      output_tokens: 0,
-      cache_read_input_tokens: 0,
-      cache_creation_input_tokens: 0,
-    })?.total_cost_nanos
-
-  expect(costAt(271_999)).toBe(27_199_900)
-  expect(costAt(272_000)).toBe(54_400_000)
 })
 
 test("loads the full disk cache before a failed startup fetch", async () => {

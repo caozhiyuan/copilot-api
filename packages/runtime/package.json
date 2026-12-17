@@ -3,6 +3,10 @@
   "version": "0.0.0",
   "private": true,
   "type": "module",
+  "scripts": {
+    "test": "bun test --isolate tests",
+    "typecheck": "tsc --noEmit -p tsconfig.json"
+  },
   "exports": {
     "./auth/copilot-accounts": "./src/auth/copilot-accounts.ts",
     "./auth/credential-store": "./src/auth/credential-store.ts",
@@ -11,9 +15,7 @@
     "./auth/github/get-device-code": "./src/auth/github/get-device-code.ts",
     "./auth/github/get-user": "./src/auth/github/get-user.ts",
     "./auth/github/poll-access-token": "./src/auth/github/poll-access-token.ts",
-    "./auth/oauth-accounts": "./src/auth/oauth-accounts.ts",
     "./auth/oauth/codex": "./src/auth/oauth/codex.ts",
-    "./auth/oauth/jwt": "./src/auth/oauth/jwt.ts",
     "./auth/oauth/xai": "./src/auth/oauth/xai.ts",
     "./auth/provider-oauth-revision": "./src/auth/provider-oauth-revision.ts",
     "./auth/token": "./src/auth/token.ts",

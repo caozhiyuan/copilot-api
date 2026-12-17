@@ -5,7 +5,6 @@ import {
   installModelsDevCatalog,
 } from "@copilot-api/runtime/catalog/models-dev-cache"
 import { resolveProviderConfigForModel } from "@copilot-api/runtime/config/provider-config"
-import { resolveProviderEndpointUrl } from "~/services/providers/provider-proxy"
 import {
   getLocalProviderModelRecords,
   getProviderModelConfig,
@@ -176,9 +175,6 @@ describe("provider model catalogs", () => {
       pricingCurrency: "USD",
     })
     expect(resolved.modelsDevProviderId).toBeUndefined()
-    expect(resolveProviderEndpointUrl(resolved, "chat/completions")).toBe(
-      `${baseUrl}/v1/chat/completions`,
-    )
   })
 
   test.each<[string, Parameters<typeof getLocalProviderModelRecords>[1]]>([
