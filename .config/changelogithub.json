@@ -1,0 +1,15 @@
+{
+  "types": {
+    "feat": { "title": "🚀 Features" },
+    "fix": { "title": "🐞 Bug Fixes" },
+    "perf": { "title": "🏎 Performance" },
+    "refactor": { "title": "♻️ Refactoring" },
+    "docs": { "title": "📚 Documentation" },
+    "chore": { "title": "🧹 Maintenance" },
+    "build": { "title": "📦 Build" },
+    "ci": { "title": "⚙️ CI" },
+    "test": { "title": "🧪 Tests" },
+    "style": { "title": "🎨 Code Style" },
+    "revert": { "title": "⏪ Reverts" }
+  }
+}
