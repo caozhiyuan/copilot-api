@@ -296,12 +296,12 @@ describe("createResponses", () => {
   )
 
   test.each([
-    { compactType: undefined, attempts: 1 },
-    { compactType: COMPACT_AUTO_CONTINUE, attempts: 1 },
-    { compactType: COMPACT_REQUEST, attempts: 2 },
+    { compactType: undefined, attempts: 1, hinted: true },
+    { compactType: COMPACT_AUTO_CONTINUE, attempts: 1, hinted: true },
+    { compactType: COMPACT_REQUEST, attempts: 2, hinted: false },
   ])(
     "retries rejected history only for an explicit compact request %j",
-    async ({ compactType, attempts }) => {
+    async ({ compactType, attempts, hinted }) => {
       const message = "input item ID does not belong to this connection"
       for (let i = 0; i < attempts; i++) {
         fetchMock.mockImplementationOnce(() =>
@@ -324,7 +324,13 @@ describe("createResponses", () => {
       expect(fetchMock).toHaveBeenCalledTimes(attempts)
       expect(error).toBeInstanceOf(HTTPError)
       expect(await (error as HTTPError).response.json()).toEqual({
-        error: { message, code: "" },
+        error: {
+          message:
+            hinted ?
+              `${message}. Copilot no longer accepts earlier items in this conversation, for example after about 30 days or an account switch. Run /compact, then retry.`
+            : message,
+          code: "",
+        },
       })
     },
   )
