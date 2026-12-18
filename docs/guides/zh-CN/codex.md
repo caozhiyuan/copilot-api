@@ -86,6 +86,12 @@ enabled = false
 >
 > `GITHUB_COPILOT_API_KEY` 用于网关鉴权。填写任一[网关 API Key](cli.md#auth-命令选项)；未配置 Key 时，填写任意非空占位值即可。未设置时，Codex 会报 `Missing environment variable` 错误。
 
+### ChatGPT Desktop 中的 Codex
+
+ChatGPT Desktop 中的 Codex 与 Codex CLI 读取同一个 `~/.codex/config.toml`，因此上述配置同样会将它连接到网关。这不包括 ChatGPT Desktop 或 chatgpt.com 中的普通 ChatGPT 对话：它们始终使用 OpenAI 服务器和你的 ChatGPT 登录。
+
+经网关发出的请求消耗所选上游账号的额度。对于内置 `codex` provider（Codex OAuth），该账号可能是 ChatGPT 账号。
+
 ### 设置 `GITHUB_COPILOT_API_KEY` 环境变量
 
 网关未配置 API Key 时，可使用 `dummy` 占位；启用鉴权时请换成实际 API Key。

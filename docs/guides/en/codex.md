@@ -84,6 +84,12 @@ See the [official configuration reference](https://learn.chatgpt.com/docs/config
 >
 > `GITHUB_COPILOT_API_KEY` authenticates requests to the gateway. Use one of the [gateway API keys](cli.md#auth-command-options), or any non-empty placeholder when none are configured; if it is unset, Codex fails with a `Missing environment variable` error.
 
+### Codex in ChatGPT Desktop
+
+Codex in ChatGPT Desktop reads the same `~/.codex/config.toml` as the Codex CLI, so the configuration above also connects it to the gateway. Regular ChatGPT chats, in ChatGPT Desktop or on chatgpt.com, are not covered: they always use OpenAI's servers with your ChatGPT sign-in.
+
+Requests through the gateway use the selected upstream account's quota. For the built-in `codex` provider (Codex OAuth), that account can be a ChatGPT account.
+
 ### Set the `GITHUB_COPILOT_API_KEY` Environment Variable
 
 Use `dummy` as a placeholder if gateway API key authentication is disabled; otherwise use your actual gateway API key.
