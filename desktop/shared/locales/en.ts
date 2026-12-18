@@ -1075,7 +1075,8 @@ const en = {
       },
       useResponsesApiWebSearch: {
         label: 'Responses web search',
-        description: 'Keep and forward web_search tools.',
+        description:
+          'Forward the web_search tool to GitHub Copilot. Other providers are unaffected.',
       },
       alphaSearchCodexPriority: {
         label: 'Prefer Codex search',

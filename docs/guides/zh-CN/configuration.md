@@ -212,7 +212,7 @@
 
 ### 联网搜索
 
-- **useResponsesApiWebSearch：** 当为 `true` 时，服务端会保留 Responses API 中 `type: "web_search"` 的工具并透传到上游。设为 `false` 则会从 `/responses` payload 中移除这些工具。默认值为 `true`。
+- **useResponsesApiWebSearch：** 仅适用于 GitHub Copilot。默认值为 `true`，网关会将 Responses API 请求中 `type: "web_search"` 的工具透传给 GitHub Copilot。设为 `false` 时，网关会在转发前移除这些工具。Codex、xAI 和其他服务商不受此开关影响。
 
 - **alphaSearchCodexPriority：** 默认值为 `true`。顶层 alpha-search 请求优先使用 Codex alpha-search 端点，因为它不会消耗 provider 配额。若 Codex 不可用，或该配置设为 `false`，使用非 `codex/model` 的 `provider/model` 别名的请求会调用目标 provider 的 `/v1/responses` 端点，没有 provider 前缀的请求使用 GitHub Copilot Responses web search。内置 `deepseek` provider 的 base URL 为官方 `https://api.deepseek.com`（支持 `/anthropic` 和可选的 `/v1` 后缀）时，改为透传原生 Alpha Search；自定义地址保留现有路由。`/deepseek/v1/alpha/search` 可直接指定 DeepSeek。该适配器会识别当前所有 Codex search command；不受支持的 `image_query` 和 `screenshot` 会返回成功且明确要求不要重试的 tool output。
 

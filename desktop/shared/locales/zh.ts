@@ -1008,7 +1008,7 @@ const zh: Locale = {
       },
       useResponsesApiWebSearch: {
         label: 'Responses 网页搜索',
-        description: '保留并透传 web_search 工具。',
+        description: '仅适用于 GitHub Copilot。开启后透传 web_search 工具。',
       },
       alphaSearchCodexPriority: {
         label: '优先使用 Codex 搜索',

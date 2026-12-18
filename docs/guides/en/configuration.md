@@ -183,7 +183,7 @@ Most settings can keep their defaults. Change only the fields you need. A provid
 
 ### Web search
 
-- **useResponsesApiWebSearch:** When `true`, the server keeps Responses API tools with `type: "web_search"` and forwards them upstream. Set to `false` to strip those tools from `/responses` payloads. Defaults to `true`.
+- **useResponsesApiWebSearch:** Applies only to GitHub Copilot. By default (`true`), the gateway forwards tools with `type: "web_search"` in Responses API requests to GitHub Copilot. Set to `false` to remove these tools before forwarding the request. This setting does not affect Codex, xAI, or other providers.
 
 - **alphaSearchCodexPriority:** Defaults to `true`. Top-level alpha-search requests prefer the Codex alpha-search endpoint because it does not consume provider quota. If Codex is unavailable, or this setting is `false`, requests with a `provider/model` alias other than `codex/model` use that provider's `/v1/responses` endpoint, and requests without a provider prefix use GitHub Copilot Responses web search. The built-in `deepseek` provider uses its native Alpha Search endpoint instead when its base URL is the official `https://api.deepseek.com` (including `/anthropic` and optional `/v1` suffixes); custom addresses keep the existing routing. `/deepseek/v1/alpha/search` selects DeepSeek directly. The adapter recognizes every current Codex search command; unsupported `image_query` and `screenshot` operations return successful no-retry tool output.
 
