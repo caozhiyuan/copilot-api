@@ -90,7 +90,7 @@ enabled = false
 
 ChatGPT Desktop 中的 Codex 与 Codex CLI 读取同一个 `~/.codex/config.toml`，因此上述配置同样会将它连接到网关。这不包括 ChatGPT Desktop 或 chatgpt.com 中的普通 ChatGPT 对话：它们始终使用 OpenAI 服务器和你的 ChatGPT 登录。
 
-经网关发出的请求消耗所选上游账号的额度。对于内置 `codex` provider（Codex OAuth），该账号可能是 ChatGPT 账号。
+经网关发出的请求消耗所选上游账号的额度。如果请求走内置的 `codex` 提供商（Codex OAuth），则使用为该提供商授权的 ChatGPT 账号的额度。
 
 ### 设置 `GITHUB_COPILOT_API_KEY` 环境变量
 
