@@ -8,7 +8,21 @@
 
 仓库提供的 Compose 文件使用当前已发布的 `ghcr.io/caozhiyuan/copilot-api:latest` 镜像，无需在用户机器上构建镜像。它将 gateway 状态保存在 `/data`，并以非 root 的 `bun` 用户运行服务。
 
-如需使用原生镜像，在运行 Compose 前将 `COPILOT_API_IMAGE=ghcr.io/caozhiyuan/copilot-api:latest-native` 加入 `.env`。发行版本也会提供对应的原生标签，例如 `v2.10.28-native`。本地构建可在仓库根目录执行 `docker build --target native -t copilot-api:native .`。
+如果发行版本已发布原生镜像，可在 `.env` 中设置 `COPILOT_API_IMAGE=ghcr.io/caozhiyuan/copilot-api:latest-native`。如需固定版本，请使用该版本实际发布的 `v<版本号>-native` 标签。
+
+### 使用本地构建的原生镜像
+
+在 `.env` 中设置 `COPILOT_API_IMAGE=copilot-api:native`，然后在仓库根目录执行以下命令，不用再走下面的远端镜像快速启动流程。将 `YOUR_GATEWAY_API_KEY` 替换为强密钥。如果已配置 GitHub token，可跳过登录命令。
+
+```sh
+docker build --target native -t copilot-api:native .
+mkdir -p copilot-data
+docker compose run --pull never --rm copilot-api --auth keys --add YOUR_GATEWAY_API_KEY
+docker compose run --pull never --rm copilot-api --auth login
+docker compose up -d --pull never
+```
+
+使用本地镜像时，不要执行 `docker compose pull`。
 
 ### 使用 Docker Compose 快速启动
 
