@@ -38,6 +38,8 @@
   "scripts": {
     "build": "tsdown && bun run build:web",
     "build:desktop": "tsdown --config tsdown.desktop.config.ts",
+    "build:native": "bun run build:web && bun compile --trim --root . --asset pages --asset dist/web --aot-allow-code-from-disk --compile-exec-argv=--use-system-ca --outfile ./dist-native/copilot-api-native ./src/main.ts ./src/lib/token-usage/worker.ts",
+    "build:native:windows:medium": "bun -e \"if (process.platform !== 'win32') throw new Error('Windows only')\" && bun run build:native && icacls.exe ./dist-native/copilot-api-native.exe /setintegritylevel M /L",
     "build:web": "bun run --cwd desktop build:web",
     "dev": "NODE_USE_SYSTEM_CA=1 bun run --watch ./src/main.ts",
     "lint": "bun lint --no-script",

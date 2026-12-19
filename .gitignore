@@ -17,6 +17,7 @@ node_modules/
 
 # build output
 dist/
+/dist-native/
 
 .opencode/plans
 .opencode/package-lock.json
