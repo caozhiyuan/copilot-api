@@ -81,6 +81,39 @@ afterEach(() => {
 })
 
 describe("credential store atomic writes", () => {
+  test.each(
+    process.platform === "win32" ? ["EEXIST", "EACCES", "EPERM"] : ["EEXIST"],
+  )(
+    "reports the original %s and operation when lock acquisition times out",
+    async (code) => {
+      const { codexCredentialPath } = useTempCredentialPaths()
+      const configPath = path.join(
+        path.dirname(codexCredentialPath),
+        "config.json",
+      )
+      const cause = Object.assign(new Error("Could not open lock"), {
+        code,
+        syscall: "open",
+      })
+      const clock = spyOn(Date, "now").mockReturnValue(0)
+      spyOn(fs.promises, "open").mockImplementationOnce((): Promise<never> => {
+        clock.mockReturnValue(10_000)
+        return Promise.reject(cause)
+      })
+      const update = mock(() => Promise.resolve())
+
+      const error = await getRejectedError(
+        withCredentialFileLock(configPath, update),
+      )
+
+      expect(error.message).toBe(
+        `Timed out acquiring file lock: ${configPath}.lock (last error: ${code} open)`,
+      )
+      expect(error.cause).toBe(cause)
+      expect(update).not.toHaveBeenCalled()
+    },
+  )
+
   if (process.platform === "win32") {
     test.each(["EPERM", "EACCES"])(
       "waits safely when inspecting a contended Windows lock fails with %s",

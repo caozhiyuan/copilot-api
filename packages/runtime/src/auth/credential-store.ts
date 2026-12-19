@@ -188,13 +188,18 @@ async function acquireCodexCredentialLock(
       if (!(await isCodexCredentialLockContention(error, lockPath))) {
         throw error
       }
-    }
 
-    await removeStaleCodexCredentialLock(lockPath)
-    if (Date.now() - startedAt >= CODEX_CREDENTIAL_LOCK_TIMEOUT_MS) {
-      throw new Error(
-        `Timed out waiting for Codex credential store lock: ${lockPath}`,
-      )
+      await removeStaleCodexCredentialLock(lockPath)
+      if (Date.now() - startedAt >= CODEX_CREDENTIAL_LOCK_TIMEOUT_MS) {
+        const detail =
+          isNodeError(error) ?
+            [error.code, error.syscall].filter(Boolean).join(" ")
+          : ""
+        const suffix = detail ? ` (last error: ${detail})` : ""
+        throw new Error(`Timed out acquiring file lock: ${lockPath}${suffix}`, {
+          cause: error,
+        })
+      }
     }
     await delay(CODEX_CREDENTIAL_LOCK_RETRY_MS)
   }
