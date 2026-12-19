@@ -380,6 +380,38 @@ describe("Grok Build subscription usage", () => {
     expect(result.planType).toBe("SuperGrok Heavy")
   })
 
+  test("keeps a weekly window when proto3 omits a zero usage percentage", () => {
+    const result = normalizeXaiUsage({
+      config: {
+        currentPeriod: {
+          type: "USAGE_PERIOD_TYPE_WEEKLY",
+          end: "2026-12-20T01:42:54.909+00:00",
+        },
+        prepaidBalance: { val: 0 },
+        billingPeriodEnd: "2026-12-20T01:42:54.909+00:00",
+      },
+    })
+    expect(result.limitReached).toBe(false)
+    expect(result.windows).toEqual([
+      {
+        id: "included",
+        kind: "usage",
+        period: "weekly",
+        usedPercent: 0,
+        used: undefined,
+        limit: undefined,
+        unit: "USD",
+        resetAt: Date.parse("2026-12-20T01:42:54.909+00:00") / 1000,
+      },
+    ])
+    expect(result.credits).toEqual({
+      balance: 0,
+      unlimited: false,
+      hasCredits: false,
+      unit: "USD",
+    })
+  })
+
   test("supports legacy cents and proto3 zero omission", () => {
     const result = normalizeXaiUsage({
       config: {

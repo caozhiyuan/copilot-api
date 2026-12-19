@@ -322,10 +322,15 @@ export function normalizeXaiUsage(value: unknown): SubscriptionUsage {
   if (config) {
     const limit = config.monthlyLimit?.val
     const used = config.used?.val
+    // proto3 omits a zero creditUsagePercent, but the current period remains.
+    const hasCurrentPeriod = Boolean(
+      config.currentPeriod?.type ?? config.currentPeriod?.end,
+    )
     const usedPercent =
       config.creditUsagePercent
       ?? (limit !== undefined && limit > 0 && used !== undefined ?
         (used / limit) * 100
+      : hasCurrentPeriod ? 0
       : undefined)
     if (usedPercent != null || limit !== undefined || used !== undefined) {
       windows.push({
