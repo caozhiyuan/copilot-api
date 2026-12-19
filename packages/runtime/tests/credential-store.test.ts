@@ -201,9 +201,9 @@ describe("credential store atomic writes", () => {
     }
     const oldContent = `${JSON.stringify(oldCredentials, null, 2)}\n`
     fs.writeFileSync(codexCredentialPath, oldContent, "utf8")
-    fs.fsyncSync = (() => {
+    fs.fsyncSync = () => {
       throw new Error("forced credential fsync failure")
-    }) as typeof fs.fsyncSync
+    }
 
     const error = await getRejectedError(
       writeCodexCredentials({
@@ -262,7 +262,7 @@ describe("credential store atomic writes", () => {
 })
 
 describe("Codex account store", () => {
-  test("reads the legacy single-account credential shape", () => {
+  test("reads the legacy single-account credential shape", async () => {
     const { codexCredentialPath } = useTempCredentialPaths()
     const credentials = {
       accessToken: "legacy-access-token",
@@ -276,11 +276,11 @@ describe("Codex account store", () => {
       "utf8",
     )
 
-    expect(readCodexCredentialStore()).resolves.toEqual({
+    expect(await readCodexCredentialStore()).toEqual({
       version: 1,
       accounts: [credentials],
     })
-    expect(readCodexCredentials()).resolves.toEqual(credentials)
+    expect(await readCodexCredentials()).toEqual(credentials)
   })
 
   test("stores at most three accounts and allows an existing account update", async () => {
@@ -315,14 +315,18 @@ describe("Codex account store", () => {
       alias: "Account 2",
     })
 
-    expect(
-      writeCodexCredentials({
-        accessToken: "overflow-access",
-        refreshToken: "overflow-refresh",
-        expiresAt: 100,
-        accountId: "account-4",
-      }),
-    ).rejects.toThrow(`Codex supports at most ${MAX_CODEX_ACCOUNTS} accounts`)
+    await Promise.resolve(
+      expect(
+        writeCodexCredentials({
+          accessToken: "overflow-access",
+          refreshToken: "overflow-refresh",
+          expiresAt: 100,
+          accountId: "account-4",
+        }),
+      ).rejects.toThrow(
+        `Codex supports at most ${MAX_CODEX_ACCOUNTS} accounts`,
+      ),
+    )
     expect((await readCodexCredentialStore())?.accounts).toHaveLength(
       MAX_CODEX_ACCOUNTS,
     )
@@ -340,17 +344,19 @@ describe("Codex account store", () => {
       { alias: "Work" },
     )
 
-    expect(
-      writeCodexCredentials(
-        {
-          accessToken: "access-2",
-          refreshToken: "refresh-2",
-          expiresAt: 2,
-          accountId: "account-2",
-        },
-        { alias: "work" },
-      ),
-    ).rejects.toThrow("Codex account alias 'work' is already in use")
+    await Promise.resolve(
+      expect(
+        writeCodexCredentials(
+          {
+            accessToken: "access-2",
+            refreshToken: "refresh-2",
+            expiresAt: 2,
+            accountId: "account-2",
+          },
+          { alias: "work" },
+        ),
+      ).rejects.toThrow("Codex account alias 'work' is already in use"),
+    )
     expect((await readCodexCredentialStore())?.accounts).toHaveLength(1)
   })
 
@@ -477,36 +483,42 @@ describe("Codex account store", () => {
       { alias: "Work" },
     )
 
-    expect(
-      writeCodexCredentials(
-        {
+    await Promise.resolve(
+      expect(
+        writeCodexCredentials(
+          {
+            accessToken: "access-2",
+            refreshToken: "refresh-2",
+            expiresAt: 2,
+            accountId: "account-2",
+          },
+          { alias: "ACCOUNT-1" },
+        ),
+      ).rejects.toThrow(
+        "Codex account alias 'ACCOUNT-1' conflicts with another account id",
+      ),
+    )
+    await Promise.resolve(
+      expect(
+        writeCodexCredentials({
           accessToken: "access-2",
           refreshToken: "refresh-2",
           expiresAt: 2,
-          accountId: "account-2",
-        },
-        { alias: "ACCOUNT-1" },
-      ),
-    ).rejects.toThrow(
-      "Codex account alias 'ACCOUNT-1' conflicts with another account id",
+          accountId: "ACCOUNT-1",
+        }),
+      ).rejects.toThrow("Codex account id 'ACCOUNT-1' is already in use"),
     )
-    expect(
-      writeCodexCredentials({
-        accessToken: "access-2",
-        refreshToken: "refresh-2",
-        expiresAt: 2,
-        accountId: "ACCOUNT-1",
-      }),
-    ).rejects.toThrow("Codex account id 'ACCOUNT-1' is already in use")
-    expect(
-      writeCodexCredentials({
-        accessToken: "access-2",
-        refreshToken: "refresh-2",
-        expiresAt: 2,
-        accountId: "work",
-      }),
-    ).rejects.toThrow(
-      "Codex account id 'work' conflicts with another account alias",
+    await Promise.resolve(
+      expect(
+        writeCodexCredentials({
+          accessToken: "access-2",
+          refreshToken: "refresh-2",
+          expiresAt: 2,
+          accountId: "work",
+        }),
+      ).rejects.toThrow(
+        "Codex account id 'work' conflicts with another account alias",
+      ),
     )
     expect((await readCodexCredentialStore())?.accounts).toHaveLength(1)
   })
@@ -579,10 +591,12 @@ describe("Codex account store", () => {
       accountId: "account-2",
     })
 
-    expect(readCodexCredentials()).rejects.toThrow(
-      "Multiple Codex accounts found but no account is selected",
+    await Promise.resolve(
+      expect(readCodexCredentials()).rejects.toThrow(
+        "Multiple Codex accounts found but no account is selected",
+      ),
     )
-    expect(readCodexCredentials("account-2")).resolves.toMatchObject({
+    expect(await readCodexCredentials("account-2")).toMatchObject({
       accessToken: "access-2",
       accountId: "account-2",
     })
@@ -604,7 +618,7 @@ describe("Codex account store", () => {
       accountId: "account-2",
     })
 
-    expect(removeCodexCredentials("account-1")).resolves.toEqual({
+    expect(await removeCodexCredentials("account-1")).toEqual({
       ...removedAccount,
       alias: "Work",
     })
@@ -628,11 +642,15 @@ describe("Codex account store", () => {
       accountId: "account-1",
     })
 
-    expect(removeCodexCredentials("missing")).rejects.toThrow(
-      "Codex account 'missing' was not found",
+    await Promise.resolve(
+      expect(removeCodexCredentials("missing")).rejects.toThrow(
+        "Codex account 'missing' was not found",
+      ),
     )
-    expect(removeCodexCredentials(" ")).rejects.toThrow(
-      "Codex account id must be a non-empty string",
+    await Promise.resolve(
+      expect(removeCodexCredentials(" ")).rejects.toThrow(
+        "Codex account id must be a non-empty string",
+      ),
     )
     expect((await readCodexCredentialStore())?.accounts).toHaveLength(1)
   })

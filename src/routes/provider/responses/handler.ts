@@ -66,7 +66,6 @@ import {
   createProviderProxyResponse,
   forwardProviderResponses,
 } from "~/services/providers/provider-proxy"
-import type { ContentfulStatusCode } from "hono/utils/http-status"
 
 const logger = createHandlerLogger("provider-responses-handler")
 
@@ -364,7 +363,7 @@ const streamProviderResponses = async (
         },
       }),
       {
-        status: statusCode as ContentfulStatusCode,
+        status: statusCode,
         headers,
       },
     )

@@ -65,14 +65,16 @@ test("returns a token envelope without endpoints when absent", async () => {
   expect(result.endpoints).toBeUndefined()
 })
 
-test("throws HTTPError when the token exchange fails", () => {
+test("throws HTTPError when the token exchange fails", async () => {
   state.githubToken = "github-token"
 
   globalThis.fetch = mock(() =>
     Promise.resolve(new Response("unauthorized", { status: 401 })),
   ) as unknown as typeof fetch
 
-  expect(getCopilotToken()).rejects.toBeInstanceOf(HTTPError)
+  await Promise.resolve(
+    expect(getCopilotToken()).rejects.toBeInstanceOf(HTTPError),
+  )
 })
 
 test("aborts an in-flight token fetch when the caller signal or timeout fires", async () => {

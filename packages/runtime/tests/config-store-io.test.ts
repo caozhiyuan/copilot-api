@@ -549,9 +549,9 @@ test("reloadConfig preserves an unreadable config file", () => {
   const configPath = useTempConfigPath()
   const sentinelConfig = '{"auth":{"apiKeys":["preserve-me"]}}\n'
   fs.writeFileSync(configPath, sentinelConfig, "utf8")
-  fs.accessSync = (() => {
+  fs.accessSync = () => {
     throw Object.assign(new Error("access denied"), { code: "EACCES" })
-  }) as typeof fs.accessSync
+  }
 
   expect(() => reloadConfig()).toThrow("access denied")
 
@@ -560,11 +560,11 @@ test("reloadConfig preserves an unreadable config file", () => {
 
 test("reloadConfig propagates nonmissing filesystem errors", () => {
   useTempConfigPath()
-  fs.accessSync = (() => {
+  fs.accessSync = () => {
     throw Object.assign(new Error("operation not permitted"), {
       code: "EPERM",
     })
-  }) as typeof fs.accessSync
+  }
 
   expect(() => reloadConfig()).toThrow("operation not permitted")
 })

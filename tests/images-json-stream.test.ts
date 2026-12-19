@@ -72,7 +72,7 @@ function request(
     body: typeof body === "string" ? encoder.encode(body) : body,
     signal,
     duplex: "half",
-  } as RequestInit)
+  })
 }
 
 function chunks(text: string, size = 8192): ReadableStream<Uint8Array> {

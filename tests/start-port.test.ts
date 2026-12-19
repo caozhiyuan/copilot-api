@@ -55,10 +55,10 @@ test.each(["0", "65536", "4141.5", "abc", "", "  ", "-1", "1e3"])(
 )
 
 const captureStderr = (): void => {
-  process.stderr.write = ((chunk: string | Uint8Array) => {
+  process.stderr.write = (chunk: string | Uint8Array) => {
     stderr += String(chunk)
     return true
-  }) as typeof process.stderr.write
+  }
 }
 
 test("formatStartupLinks omits endpoint query and aligns box columns", () => {

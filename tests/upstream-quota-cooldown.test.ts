@@ -251,7 +251,7 @@ test("cancels unread image request bodies when every upstream API key is in quot
     headers: { "content-type": "application/json" },
     body,
     duplex: "half",
-  } as RequestInit)
+  })
 
   const response = await forwardProviderImages(provider, request, "generations")
   expect(response.status).toBe(429)

@@ -10,8 +10,10 @@ import type {
 } from 'electron-updater/out/AppUpdater'
 import { DownloadedUpdateHelper } from 'electron-updater/out/DownloadedUpdateHelper'
 
-import { MacDmgUpdater } from '../electron/mac-dmg-updater'
 import { hasDmgBaseline, saveDmgBaseline } from '../electron/update-files'
+
+await mock.module('electron', () => ({}))
+const { MacDmgUpdater } = await import('../electron/mac-dmg-updater')
 
 let directory: string
 const bytes = Buffer.from('a complete DMG')
@@ -81,7 +83,9 @@ function setup() {
       return { updateFile: destination }
     }
     protected override differentialDownloadInstaller(
-      ...args: Parameters<MacDmgUpdater['differentialDownloadInstaller']>
+      ...args: Parameters<
+        InstanceType<typeof MacDmgUpdater>['differentialDownloadInstaller']
+      >
     ) {
       return differential(args[0], args[1], args[2])
     }

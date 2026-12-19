@@ -14,7 +14,7 @@ Run from the repository root unless noted:
 
 - `bun run dev` / `bun run start`: watch / production API entrypoint, with system CA enabled.
 - `bun run build`: package build; `bun run build:desktop`: desktop server bundle.
-- `bun run typecheck` / `bun run lint`: gateway TypeScript / ESLint checks.
+- `bun run typecheck` / `bun run lint`: gateway type checks and lint with Bun 1.5+.
 - `bun run typecheck:all` / `bun run lint:all`: gateway, workspace package, and desktop checks.
 - `bun run test:packages`: run the `@copilot-api/core` and `@copilot-api/runtime` unit tests; use `bun run --cwd packages/core test` or `bun run --cwd packages/runtime test` for one package.
 - Run a specific test file with `bun test --isolate tests/provider-resolver.test.ts`. Use an explicit path for tests that read changed files at runtime or launch them as subprocesses.

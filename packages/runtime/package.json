@@ -5,7 +5,7 @@
   "type": "module",
   "scripts": {
     "test": "bun test --isolate tests",
-    "typecheck": "tsc --noEmit -p tsconfig.json"
+    "typecheck": "bun check --noEmit -p tsconfig.json"
   },
   "exports": {
     "./auth/copilot-accounts": "./src/auth/copilot-accounts.ts",

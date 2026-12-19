@@ -40,7 +40,7 @@ function rebuild(
     body,
     signal: request.signal,
     duplex: "half",
-  } as RequestInit)
+  })
 }
 
 /** Read at most 64 KiB before forwarding a model-first request. Late models use disk. */

@@ -401,8 +401,8 @@ describe('desktop provider auth', () => {
     ).toEqual({ success: false, mode: 'none', providers: [] })
     expect(verifications).toBe(0)
   })
-  test('reports desktop auth status from token and provider dependencies', () => {
-    expect(
+  test('reports desktop auth status from token and provider dependencies', async () => {
+    await expect(
       getDesktopAuthStatus({
         listEnabledProviders: () => [],
         readToken: () => Promise.resolve(null),
@@ -413,7 +413,7 @@ describe('desktop provider auth', () => {
       success: false,
     })
 
-    expect(
+    await expect(
       getDesktopAuthStatus({
         listEnabledProviders: () => ['deepseek'],
         readToken: () => Promise.resolve('stale-token'),
@@ -425,7 +425,7 @@ describe('desktop provider auth', () => {
       success: true,
     })
 
-    expect(
+    await expect(
       getDesktopAuthStatus({
         listEnabledProviders: () => [],
         readToken: () => Promise.resolve('valid-token'),
@@ -535,13 +535,13 @@ describe('desktop provider auth', () => {
     expect(onSaving).not.toHaveBeenCalled()
   })
 
-  test('lists safe Codex account summaries through desktop auth', () => {
+  test('lists safe Codex account summaries through desktop auth', async () => {
     const accounts = [
       { accountId: 'acct_one', alias: 'Work', active: true },
       { accountId: 'acct_two', active: false },
     ]
 
-    expect(
+    await expect(
       getDesktopCodexAccounts({
         getCodexAccounts: () => Promise.resolve(accounts),
       }),

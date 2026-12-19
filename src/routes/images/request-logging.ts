@@ -129,5 +129,5 @@ function logImageJsonRequest(
     signal: request.signal,
     body: jsonByteStream(observe(), (reason) => input.cancel(reason)),
     duplex: "half",
-  } as RequestInit)
+  })
 }

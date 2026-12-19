@@ -132,7 +132,7 @@ export async function forwardXaiImagesWithLogging(
     },
     method: "POST",
     signal: request.signal,
-  } as RequestInit)
+  })
   const upstreamResponse = await forwardProviderImagesWithLogging(
     providerConfig,
     upstreamRequest,

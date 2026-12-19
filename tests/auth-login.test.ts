@@ -238,7 +238,7 @@ describe("auth login validation", () => {
         return process.stdin
       }
       process.stdin.pause = () => process.stdin
-      process.stdout.write = ((
+      process.stdout.write = (
         chunk: string | Uint8Array,
         encoding?: BufferEncoding | ((error?: Error | null) => void),
         callback?: (error?: Error | null) => void,
@@ -247,7 +247,7 @@ describe("auth login validation", () => {
         if (typeof encoding === "function") encoding()
         if (typeof callback === "function") callback()
         return true
-      }) as typeof process.stdout.write
+      }
 
       await runAuthLogin({
         provider: "deepseek",

@@ -297,12 +297,10 @@ beforeEach(async () => {
   state.verbose = false
   fetchMock.mockClear()
   createResponsesMock.mockClear()
-  alphaSearchResponsesDependencies.createResponses =
-    createResponsesMock as never
+  alphaSearchResponsesDependencies.createResponses = createResponsesMock
   alphaSearchResponsesDependencies.findEndpointModel = (model) =>
     state.models?.data.find((candidate) => candidate.id === model)
-  alphaSearchResponsesDependencies.createUsageRecorder = (() =>
-    () => {}) as never
+  alphaSearchResponsesDependencies.createUsageRecorder = () => () => {}
   alphaSearchResponsesDependencies.now = () =>
     Date.parse("2026-08-03T12:00:00.000Z")
   alphaSearchResponsesDependencies.resolveMappedModel = (model) =>
@@ -1912,7 +1910,7 @@ describe("Alpha search Responses adapter", () => {
     }
     expect(missingAuthBody.error.message).toContain("Copilot token not found")
 
-    alphaSearchResponsesDependencies.createResponses = (() =>
+    alphaSearchResponsesDependencies.createResponses = () =>
       Promise.reject(
         new HTTPError(
           "rate limited",
@@ -1924,7 +1922,7 @@ describe("Alpha search Responses adapter", () => {
             },
           }),
         ),
-      )) as never
+      )
     const rateLimited = await requestFallback(
       createFallbackPayload(
         { search_query: [{ q: "rate limit" }] },

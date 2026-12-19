@@ -8,6 +8,8 @@
 
 仓库提供的 Compose 文件使用当前已发布的 `ghcr.io/caozhiyuan/copilot-api:latest` 镜像，无需在用户机器上构建镜像。它将 gateway 状态保存在 `/data`，并以非 root 的 `bun` 用户运行服务。
 
+如需使用原生镜像，在运行 Compose 前将 `COPILOT_API_IMAGE=ghcr.io/caozhiyuan/copilot-api:latest-native` 加入 `.env`。发行版本也会提供对应的原生标签，例如 `v2.10.28-native`。本地构建可在仓库根目录执行 `docker build --target native -t copilot-api:native .`。
+
 ### 使用 Docker Compose 快速启动
 
 在仓库根目录执行以下命令。将 `YOUR_GATEWAY_API_KEY` 替换为客户端访问 gateway 时使用的强密钥：

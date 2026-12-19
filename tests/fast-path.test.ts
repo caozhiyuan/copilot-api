@@ -68,7 +68,7 @@ const runCli = (args: Array<string>): CliResult => {
   })
 
   return {
-    exitCode: result.exitCode,
+    exitCode: result.exitCode ?? -1,
     stdout: decoder.decode(result.stdout),
     stderr: decoder.decode(result.stderr),
   }

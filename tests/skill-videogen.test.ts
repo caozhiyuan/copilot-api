@@ -551,7 +551,7 @@ describe("copilot-api-videogen CLI", () => {
     }
     globalThis.fetch = Object.assign(upstreamFetch, {
       preconnect: () => {},
-    }) as typeof fetch
+    })
 
     const server = createServer({ getApiKeys: () => ["gateway-video-key"] })
     const outPath = path.join(tempDir, "e2e.mp4")

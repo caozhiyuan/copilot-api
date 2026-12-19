@@ -21,7 +21,7 @@ interface ProviderSource {
 
 type Transform = (editor: { add: (source: ProviderSource) => void }) => void
 
-const plugin = modelsPlugin as {
+const plugin: {
   id: string
   setup: (ctx: {
     options?: {
@@ -34,7 +34,7 @@ const plugin = modelsPlugin as {
       reload: () => Promise<void>
     }
   }) => Promise<(() => void) | undefined>
-}
+} = modelsPlugin
 
 const model = (id: string): OpencodeModel => ({
   id,

@@ -3,7 +3,7 @@
 import { defineCommand } from "citty"
 import consola from "consola"
 import { setTimeout as delay } from "node:timers/promises"
-import { serve, type ServerHandler } from "srvx"
+import { serve } from "srvx"
 
 import { runProviderSetup } from "./auth"
 import { isGitHubCopilotEnabled } from "@copilot-api/runtime/providers/github-copilot-provider"
@@ -236,7 +236,7 @@ export async function runServer(options: RunServerOptions): Promise<void> {
   startVideoUsageSettlement(settlePendingVideoUsage)
 
   const listener = serve({
-    fetch: server.fetch as ServerHandler,
+    fetch: server.fetch,
     hostname: binding.hostname,
     port: options.port,
     // The process cleanup runtime drains the listener before closing storage.

@@ -15,7 +15,7 @@ Run from `desktop/` (or `bun run --cwd desktop <script>` from root):
 
 - `bun run build:server` / `bun run dev`: bundle gateway into `../dist/` / start `electron-vite dev`.
 - `bun run build` / `bun run typecheck`: build `out/` / typecheck `tsconfig.node.json`, `tsconfig.web.json`, and `tsconfig.test.json`.
-- `bun run lint` / `bun run lint:fix`: desktop ESLint + embedded Prettier (`bunx eslint --cache --fix <files>` for specific files; never run standalone `prettier`).
+- `bun run lint` / `bun run lint:fix`: desktop Bun lint with the ESLint config and embedded Prettier. Run `bun run lint --fix <files>` for specific files.
 - `bun test tests/<file>.test.ts` / `bun run test`: run desktop tests (redirect output to a temp log file per root rules).
 - `bun run package` (`package:mac`, `package:win`, `package:linux`): build server + app and package into `release/`.
 

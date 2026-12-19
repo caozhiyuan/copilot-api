@@ -1450,13 +1450,14 @@ const collectStreamChunks = async (
 }
 
 const waitFor = async (predicate: () => boolean): Promise<void> => {
-  for (let attempt = 0; attempt < 20; attempt += 1) {
+  const deadline = performance.now() + 500
+  while (performance.now() < deadline) {
     if (predicate()) {
       return
     }
 
     await new Promise<void>((resolve) => {
-      originalSetTimeout(resolve, 0)
+      originalSetTimeout(resolve, 1)
     })
   }
 

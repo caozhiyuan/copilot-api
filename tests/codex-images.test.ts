@@ -79,7 +79,6 @@ const originalStageMultipart =
   multipartEditDependencies.stageMultipartBodyToDisk
 let stagedUploads: Array<Awaited<ReturnType<typeof originalStageMultipart>>> =
   []
-type StreamingRequestInit = RequestInit & { duplex?: "half" }
 const fetchMock = mock(
   (_url: string | URL | Request, _init?: RequestInit): Promise<Response> =>
     Promise.resolve(
@@ -875,7 +874,7 @@ describe("Codex images forwarding", () => {
       "https://chatgpt.com/backend-api/codex/images/generations?output=base64",
     )
     expect(init?.method).toBe("POST")
-    expect((init as StreamingRequestInit | undefined)?.duplex).toBe("half")
+    expect(init?.duplex).toBe("half")
     const headers = new Headers(init?.headers)
     expect(headers.get("authorization")).toBe("Bearer codex-access-token")
     expect(headers.get("chatgpt-account-id")).toBe("account-123")
@@ -1240,7 +1239,7 @@ describe("Codex images forwarding", () => {
         },
       }),
       duplex: "half",
-    } as StreamingRequestInit)
+    })
     const response = await createApp().request(request)
     expect(response.status).toBe(500)
     expect(await response.json()).toMatchObject({
@@ -1290,7 +1289,7 @@ describe("Codex images forwarding", () => {
             },
           }),
           duplex: "half",
-        } as StreamingRequestInit)
+        })
         expect(response.status).toBe(400)
         expect(await response.json()).toMatchObject({
           error: { type: "invalid_request_error" },
@@ -1537,7 +1536,7 @@ describe("Codex images forwarding", () => {
       "https://openrouter.example/v1/images/generations?output=base64",
     )
     expect(init?.method).toBe("POST")
-    expect((init as StreamingRequestInit | undefined)?.duplex).toBe("half")
+    expect(init?.duplex).toBe("half")
     expect(init?.signal).toBeInstanceOf(AbortSignal)
     const headers = new Headers(init?.headers)
     expect(headers.get("authorization")).toBe("Bearer openrouter-key")

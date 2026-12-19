@@ -1,6 +1,6 @@
 services:
   data-init:
-    image: ghcr.io/caozhiyuan/copilot-api:latest
+    image: ${COPILOT_API_IMAGE:-ghcr.io/caozhiyuan/copilot-api:latest}
     pull_policy: always
     user: "0:0"
     entrypoint: ["/bin/sh", "-c"]
@@ -99,7 +99,7 @@ services:
     restart: "no"
 
   copilot-api:
-    image: ghcr.io/caozhiyuan/copilot-api:latest
+    image: ${COPILOT_API_IMAGE:-ghcr.io/caozhiyuan/copilot-api:latest}
     pull_policy: always
     user: bun
     depends_on:

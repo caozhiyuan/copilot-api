@@ -31,17 +31,24 @@ if [ "$check_home" = true ] && [ -n "$data_home" ]; then
   fi
 fi
 
+run_gateway() {
+  if [ -x /app/copilot-api-native ]; then
+    exec /app/copilot-api-native "$@"
+  fi
+  exec bun --use-system-ca run dist/main.js "$@"
+}
+
 if [ "$#" -gt 0 ] && [ "$1" = "--auth" ]; then
   shift
-  exec bun --use-system-ca run dist/main.js auth "$@"
+  run_gateway auth "$@"
 fi
 
 if [ "$#" -gt 0 ] && [ "$1" = "auth" ]; then
-  exec bun --use-system-ca run dist/main.js "$@"
+  run_gateway "$@"
 fi
 
 if [ "$#" -gt 0 ] && [ "$1" = "start" ]; then
   shift
 fi
 
-exec bun --use-system-ca run dist/main.js start "$@"
+run_gateway start "$@"

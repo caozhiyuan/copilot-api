@@ -1044,7 +1044,7 @@ test("messages Messages flow emits an error event when the upstream stream throw
         }
         throw new Error("upstream connection reset")
       })()
-      return Promise.resolve(stream) as unknown as Promise<CreateMessagesReturn>
+      return Promise.resolve(stream)
     },
   )
 

@@ -26,8 +26,8 @@ function extractPlaceholders(value: string): string[] {
 }
 
 describe('desktop locale parity', () => {
-  const enLeaves = flattenLocaleLeaves(en as unknown as Record<string, unknown>)
-  const zhLeaves = flattenLocaleLeaves(zh as unknown as Record<string, unknown>)
+  const enLeaves = flattenLocaleLeaves(en)
+  const zhLeaves = flattenLocaleLeaves(zh)
 
   test('en and zh define the exact same leaf keys', () => {
     const missingInZh = [...enLeaves.keys()].filter((key) => !zhLeaves.has(key))

@@ -304,7 +304,7 @@ describe("initProxyFromEnv", () => {
         isBunRuntime: () => false,
         createDirectAgent: () => direct,
         setDispatcher: (dispatcher) => {
-          registeredDispatcher = dispatcher as unknown as ProxyEnvDispatcher
+          registeredDispatcher = dispatcher
         },
       })
 

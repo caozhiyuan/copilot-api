@@ -6,6 +6,8 @@
 
 The supplied Compose file uses the current published `ghcr.io/caozhiyuan/copilot-api:latest` image. No local image build is required. It stores gateway state in `/data` and runs the server as the non-root `bun` user.
 
+To use the optional native image, set `COPILOT_API_IMAGE=ghcr.io/caozhiyuan/copilot-api:latest-native` in your `.env` before running Compose. Release tags also have native variants such as `v2.10.28-native`. To build it locally, run `docker build --target native -t copilot-api:native .` from the repository root.
+
 ### Quick start with Docker Compose
 
 Run these commands from the repository root. Replace `YOUR_GATEWAY_API_KEY` with a strong key for clients connecting to this gateway:

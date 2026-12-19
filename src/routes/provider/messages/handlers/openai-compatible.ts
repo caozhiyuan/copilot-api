@@ -217,10 +217,7 @@ export const createOpenAICompatiblePayload = (
 
   applyMiMoThinking(openAIPayload, payload)
 
-  applyDashScopePreserveThinkingDefault(
-    openAIPayload as unknown as Record<string, unknown>,
-    providerConfig,
-  )
+  applyDashScopePreserveThinkingDefault(openAIPayload, providerConfig)
 
   if (
     Array.isArray(openAIPayload.tools)

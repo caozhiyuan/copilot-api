@@ -40,7 +40,7 @@
     "build:desktop": "tsdown --config tsdown.desktop.config.ts",
     "build:web": "bun run --cwd desktop build:web",
     "dev": "NODE_USE_SYSTEM_CA=1 bun run --watch ./src/main.ts",
-    "lint": "eslint --cache",
+    "lint": "bun lint --no-script",
     "lint:all": "bun run lint && bun run --cwd desktop lint",
     "lint:desktop": "bun run --cwd desktop lint",
     "prepack": "bun run build",
@@ -51,7 +51,7 @@
     "test:changed": "bun tests/run-changed-tests.ts",
     "test:full": "bun test --isolate --parallel=4 --path-ignore-patterns= tests packages/core/tests packages/runtime/tests desktop/tests plugin",
     "test:packages": "bun run --cwd packages/core test && bun run --cwd packages/runtime test",
-    "typecheck": "tsc",
+    "typecheck": "bun check",
     "typecheck:all": "bun run typecheck && bun run typecheck:packages && bun run --cwd desktop typecheck",
     "typecheck:packages": "bun run --cwd packages/core typecheck && bun run --cwd packages/runtime typecheck",
     "typecheck:desktop": "bun run --cwd desktop typecheck"
@@ -61,7 +61,7 @@
   },
   "lint-staged": {
     "{*.{ts,tsx,js,mjs,cjs},!(desktop|plugin)/**/*.{ts,tsx,js,mjs,cjs}}": "bun run lint --fix",
-    "desktop/**/*.{ts,tsx,js,mjs,cjs}": "eslint --config desktop/eslint.config.mjs --cache --cache-location desktop/.eslintcache --fix"
+    "desktop/**/*.{ts,tsx,js,mjs,cjs}": "bun run --cwd desktop lint --fix"
   },
   "overrides": {
     "@hono/node-server": "^2.1.13",
@@ -91,7 +91,7 @@
     "@copilot-api/runtime": "workspace:*",
     "@eslint/js": "^9.39.5",
     "@opencode-ai/models": "0.0.85",
-    "@types/bun": "1.4.5",
+    "@types/bun": "1.5.0",
     "@types/proxy-from-env": "^1.0.4",
     "@types/winreg": "^1.2.36",
     "bumpp": "^10.4.1",

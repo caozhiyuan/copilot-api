@@ -1,6 +1,7 @@
-import { describe, expect, test } from "bun:test"
-import { existsSync, readdirSync } from "node:fs"
+import { afterAll, beforeAll, describe, expect, test } from "bun:test"
+import { existsSync, mkdtempSync, readdirSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
+import { join } from "node:path"
 import { Writable } from "node:stream"
 
 import {
@@ -41,6 +42,26 @@ const listStagingDirectories = (): Array<string> =>
     .sort()
 
 describe("stageMultipartBodyToDisk", () => {
+  const tempDirEnv = process.platform === "win32" ? "TEMP" : "TMPDIR"
+  const originalTempDir = process.env[tempDirEnv]
+  let stagingRoot: string | undefined
+
+  beforeAll(() => {
+    stagingRoot = mkdtempSync(join(tmpdir(), "copilot-api-images-test-"))
+    process.env[tempDirEnv] = stagingRoot
+  })
+
+  afterAll(() => {
+    if (originalTempDir === undefined) {
+      delete process.env[tempDirEnv]
+    } else {
+      process.env[tempDirEnv] = originalTempDir
+    }
+    if (stagingRoot) {
+      rmSync(stagingRoot, { recursive: true, force: true })
+    }
+  })
+
   test("streams fields and files to disk and rebuilds the form data", async () => {
     const formData = new FormData()
     formData.append("model", "gpt-image-2")

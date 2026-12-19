@@ -5,7 +5,6 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { Readable, Transform, type Writable } from "node:stream"
 import { pipeline } from "node:stream/promises"
-import type { ReadableStream as NodeReadableStream } from "node:stream/web"
 
 import { createHandlerLogger } from "~/lib/logger"
 import { registerProcessCleanup } from "~/lib/process-cleanup"
@@ -131,10 +130,7 @@ function parseMultipartBody(
 
     const pendingWrites: Array<Promise<void>> = []
     const activeFileStreams = new Set<Readable>()
-    const source =
-      body === null ?
-        Readable.from([])
-      : Readable.fromWeb(body as unknown as NodeReadableStream<Uint8Array>)
+    const source = body === null ? Readable.from([]) : Readable.fromWeb(body)
     let bodySizeBytes = 0
     const bodyLimiter = new Transform({
       transform(chunk: Buffer, _encoding, callback) {

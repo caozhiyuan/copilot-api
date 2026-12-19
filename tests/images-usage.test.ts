@@ -649,7 +649,7 @@ describe("image request metadata and logs", () => {
       headers: { "content-type": "multipart/form-data; boundary=example" },
       body,
       duplex: "half",
-    } as RequestInit)
+    })
     const forwarded = await logImageEditRequest(
       logger,
       "edit",

@@ -37,7 +37,7 @@ function largeRequest() {
     headers: { "content-type": "application/json" },
     body,
     duplex: "half",
-  } as RequestInit)
+  })
   return { request, sent: () => sent }
 }
 

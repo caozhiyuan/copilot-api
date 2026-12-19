@@ -1352,7 +1352,11 @@ describe("responses reasoning transport isolation", () => {
           Array.isArray(replayedInput) ?
             replayedInput
               .filter((item) => item.type === "reasoning")
-              .map((item) => item.encrypted_content)
+              .map((item) =>
+                "encrypted_content" in item ?
+                  item.encrypted_content
+                : undefined,
+              )
           : [],
         ).toEqual(["native-reasoning"])
         expect(
@@ -3454,7 +3458,7 @@ describe("responses handler interrupted streams", () => {
           version: "test",
         },
       ],
-    } as typeof state.models
+    }
     const handleMessages = mock(
       (_context: Context, _payload: AnthropicMessagesPayload) =>
         Promise.resolve(
