@@ -77,7 +77,19 @@ copilot-api auth copilot --remove other-account
 
 切换和移除时可使用别名、`@用户名` 或 GitHub 用户 ID。要移除当前账号，请先切换到其他账号。首次管理账号时，已有的 `github_token` 会导入为当前账号。GitHub Enterprise 用户需要在当前企业域重新登录一次，再管理该域的账号。已有企业 token 仍可用于启动网关。
 
-CLI 会先验证 Copilot 授权，再保存所选账号。重启网关或用管理员密钥调用 `POST /admin/config/reload` 即可应用。在桌面端打开授权页的 GitHub Copilot 账号列表，点击 **使用** 即可切换运行中的本地网关。
+CLI 会先验证 Copilot 授权，再保存所选账号。重启网关或用管理员密钥调用 `POST /admin/config/reload` 即可应用。在桌面端或 Web 控制台（`/console`）打开授权页的 GitHub Copilot 账号列表，点击 **使用** 即可切换运行中的本地网关。在已保存的账号之间切换无需重新登录。
+
+##### Enterprise Managed Users 与 Microsoft Entra ID
+
+Enterprise Managed User（EMU）账号的用户名以下划线和企业短代码结尾（例如 `octocat_example`），同样使用设备码登录：
+
+1. 运行 `copilot-api auth login --provider copilot --alias work`，打开显示的网址。
+2. 如果 GitHub 要求登录，输入托管用户名，然后选择 **Sign in with your identity provider**（[GitHub 文档](https://docs.github.com/enterprise-cloud@latest/authentication/authenticating-with-single-sign-on/authenticating-with-a-managed-user-account)），由 Microsoft Entra ID 等身份提供商完成登录。
+3. 输入设备码并授权，再按上文选择该账号。
+
+如果组织要求使用已注册的设备，Microsoft Entra ID 可能会显示设备注册页面，而不是完成登录。请在已注册的设备上使用普通浏览器窗口登录；隐私或无痕窗口通常无法通过设备检查。如果该浏览器已用其他账号登录 GitHub，请先退出 GitHub，或改用其他浏览器配置文件。
+
+GitHub Copilot CLI 和 VS Code 也可以直接用 Microsoft Entra ID 登录（[更新日志](https://blog.github.com/changelog/2026-11-17-github-copilot-cli-adds-microsoft-entra-sign-in-as-a-preview/)）。这种登录方式使用 [Enterprise-Managed Authorization](https://docs.github.com/enterprise-cloud@latest/admin/managing-iam/configuring-authentication-for-enterprise-managed-users/about-enterprise-managed-authorization)，GitHub 目前只允许这些应用使用，网关无法复用。Copilot CLI 的 Microsoft 365 Copilot 许可证选项会把请求发送到 Microsoft 365，而不是 GitHub Copilot，网关不支持该选项。
 
 #### Codex 账号
 
