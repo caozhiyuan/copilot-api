@@ -15,6 +15,7 @@ import path from "node:path"
 import type { ResolvedProviderConfig } from "@copilot-api/runtime/config"
 import { fromClaudeDiscoveryModelId } from "~/lib/catalog/claude-models"
 import { CODEX_MODEL_CATALOG_MAX_BYTES } from "~/lib/catalog/codex-model-catalog"
+import { builtinProviderModelRegistry } from "@copilot-api/runtime/catalog/builtin-provider-models"
 import { installModelsDevCatalog } from "@copilot-api/runtime/catalog/models-dev-cache"
 import { PATHS } from "@copilot-api/runtime/storage/paths"
 import {
@@ -23,10 +24,8 @@ import {
 } from "@copilot-api/runtime/config/config-store"
 import type { ModelsResponse } from "@copilot-api/core/types/models"
 import type { CodexModelsResponse } from "~/lib/types/codex-models"
-import {
-  isOpencodeUserAgent,
-  type OpencodeModel,
-} from "~/routes/models/opencode-models"
+import { isOpencodeUserAgent } from "~/lib/cli/user-agent"
+import { type OpencodeModel } from "~/routes/models/opencode-models"
 import bundledCodexCatalogJson from "~/routes/models/models.json"
 
 import {
@@ -96,6 +95,7 @@ await mock.module("@copilot-api/runtime/auth/token", () => ({
 const { state } = await import("@copilot-api/runtime/state")
 const { googleRoutes } = await import("~/routes/google/route")
 const { modelRoutes } = await import("~/routes/models/route")
+const { getModelMetadata } = await import("~/routes/models/model-metadata")
 const { providerModelRoutes } = await import("~/routes/provider/models/route")
 
 const originalFetch = globalThis.fetch
@@ -2036,6 +2036,29 @@ describe("model routes", () => {
       expect(data[0].capabilities.input).toEqual(
         expectedPdf ? ["text", "pdf"] : ["text"],
       )
+    },
+  )
+
+  test.each([false, true])(
+    "lets supportPdf=%s override a conflicting built-in model default",
+    (supportPdf) => {
+      const defaults = spyOn(
+        builtinProviderModelRegistry,
+        "getModelConfig",
+      ).mockReturnValue({ supportPdf: !supportPdf })
+      try {
+        const metadata = getModelMetadata(
+          "custom",
+          "pdf-test",
+          {},
+          {
+            models: { "pdf-test": { supportPdf } },
+          },
+        )
+        expect(metadata.supportPdf).toBe(supportPdf)
+      } finally {
+        defaults.mockRestore()
+      }
     },
   )
 

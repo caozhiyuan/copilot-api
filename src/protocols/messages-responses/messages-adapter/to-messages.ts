@@ -1,11 +1,3 @@
-import {
-  getProviderModelConfig,
-  resolveProviderModelsDevId,
-} from "@copilot-api/runtime/catalog/provider-model-catalog"
-import { findEndpointModel } from "~/lib/catalog/models"
-import { getModelsDevModelMaxOutputTokens } from "@copilot-api/runtime/catalog/models-dev-cache"
-import { getRawProviderConfig } from "@copilot-api/runtime/config/provider-config"
-import { parseProviderModelAlias } from "~/lib/catalog/provider-model"
 import type {
   AnthropicAssistantContentBlock,
   AnthropicAssistantMessage,
@@ -62,7 +54,13 @@ import {
 
 export function translateResponsesToMessages(
   payload: ResponsesPayload,
-  options: { model: string; publicModel?: string; toolCallTips?: boolean },
+  options: {
+    model: string
+    publicModel?: string
+    toolCallTips?: boolean
+    defaultMaxOutputTokens: number
+    sessionAffinity?: string
+  },
 ): ResponsesToMessagesTranslation {
   removeWebSearchTool(payload)
   const registry = createToolRegistry(payload, options.model)
@@ -103,7 +101,7 @@ export function translateResponsesToMessages(
   applyEphemeralCacheControl(messages, system)
 
   const reasoningEffort = translateReasoningEffort(payload.reasoning?.effort)
-  const metadataUserId = resolveMetadataUserId(payload)
+  const metadataUserId = resolveMetadataUserId(payload, options.sessionAffinity)
   const messagesPayload: AnthropicMessagesPayload = {
     model: options.model,
     messages,
@@ -111,7 +109,7 @@ export function translateResponsesToMessages(
     // an explicit max_tokens value, so resolve the default in the adapter.
     max_tokens: Math.max(
       1,
-      payload.max_output_tokens ?? resolveDefaultMaxOutputTokens(options.model),
+      payload.max_output_tokens ?? options.defaultMaxOutputTokens,
     ),
     stream: payload.stream ?? false,
     temperature: payload.temperature ?? undefined,
@@ -150,37 +148,6 @@ export function translateResponsesToMessages(
     publicModel: options.publicModel ?? payload.model,
     registry,
   }
-}
-
-export function resolveDefaultMaxOutputTokens(model: string): number {
-  const alias = parseProviderModelAlias(model)
-  const providerConfig = alias ? getRawProviderConfig(alias.provider) : null
-  const catalogMaxOutputTokens =
-    alias ?
-      getModelsDevModelMaxOutputTokens(
-        resolveProviderModelsDevId(alias.provider, providerConfig),
-        alias.model,
-      )
-    : undefined
-  const builtinModelConfig =
-    alias ?
-      getProviderModelConfig(alias.provider, alias.model, providerConfig)
-    : undefined
-  const tokenLimits =
-    alias && (providerConfig || builtinModelConfig || catalogMaxOutputTokens) ?
-      [
-        providerConfig?.models?.[alias.model]?.maxOutputTokens,
-        catalogMaxOutputTokens,
-        builtinModelConfig?.maxOutputTokens,
-      ]
-    : [findEndpointModel(model)?.capabilities.limits.max_output_tokens]
-
-  return (
-    tokenLimits.find(
-      (limit): limit is number =>
-        typeof limit === "number" && Number.isInteger(limit) && limit > 0,
-    ) ?? 32_000
-  )
 }
 
 export function normalizeResponsesInput(

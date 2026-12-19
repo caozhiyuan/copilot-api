@@ -28,9 +28,8 @@ import type {
   GoogleToolConfig,
   GoogleUsageMetadata,
 } from "~/lib/types/google"
-import { normalizeToolSchema } from "~/routes/messages/completions-translation"
-import { decodeGoogleSignature } from "~/routes/messages/google-translation"
-import { resolveDefaultMaxOutputTokens } from "~/routes/responses/messages-translation/to-messages"
+import { normalizeToolSchema } from "~/protocols/messages-chat/translation"
+import { decodeGoogleSignature } from "~/protocols/messages-google/messages-to-google"
 
 import {
   encodeAntigravityToolCallSignature,
@@ -625,7 +624,7 @@ function resolveResponseFormatSchema(
 
 function translateGenerationConfig(
   config: GoogleGenerationConfig | undefined,
-  model: string,
+  defaultMaxTokens: number,
 ): Pick<
   AnthropicMessagesPayload,
   | "max_tokens"
@@ -636,7 +635,6 @@ function translateGenerationConfig(
   | "thinking"
   | "output_config"
 > {
-  const defaultMaxTokens = resolveDefaultMaxOutputTokens(model)
   const rawMaxOutputTokens = config?.maxOutputTokens
   const requestedMaxTokens =
     (
@@ -885,7 +883,7 @@ function translateModelParts(
 
 export function translateGoogleToMessages(
   payload: GoogleGenerateContentRequest,
-  options: { model: string; stream: boolean },
+  options: { model: string; stream: boolean; defaultMaxOutputTokens: number },
 ): AnthropicMessagesPayload {
   if (
     typeof payload !== "object"
@@ -1025,7 +1023,7 @@ export function translateGoogleToMessages(
   )
   const generation = translateGenerationConfig(
     payload.generationConfig,
-    options.model,
+    options.defaultMaxOutputTokens,
   )
 
   return {

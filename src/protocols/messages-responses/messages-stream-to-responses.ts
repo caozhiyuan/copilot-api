@@ -23,7 +23,7 @@ import {
   toResponseId,
   translateAnthropicUsage,
   type MessagesResponseTranslationContext,
-} from "./messages-translation"
+} from "./messages-adapter"
 
 const EMPTY_SIGNATURE_ENCRYPTED_CONTENT = ""
 
@@ -87,14 +87,42 @@ export async function* translateMessagesStream(
   chunks: AsyncIterable<MessagesStreamChunk>,
   context: MessagesResponseTranslationContext,
 ): AsyncGenerator<ResponseStreamEvent> {
+  const translator = createMessagesEventTranslator(context)
+  try {
+    for await (const { data } of chunks) {
+      if (!data || data === "[DONE]") continue
+      yield* translator.translate(parseAnthropicEvent(data))
+      if (translator.stopped) return
+    }
+    yield* translator.finish()
+  } catch (error) {
+    yield* translator.fail(error)
+  }
+}
+
+export function createMessagesEventTranslator(
+  context: MessagesResponseTranslationContext,
+) {
   const state = createTranslationState(context)
 
-  try {
-    for await (const chunk of chunks) {
-      if (!chunk.data || chunk.data === "[DONE]") continue
+  function* fail(error: unknown): Generator<ResponseStreamEvent> {
+    if (!state.initialized) {
+      // Clients tracking the lifecycle need a response ID even on failure.
+      yield createLifecycleEvent(state, "response.created")
+      yield createLifecycleEvent(state, "response.in_progress")
+    }
+    yield createErrorEvent(state, error)
+    yield createFailedEvent(state, error)
+  }
 
-      const event = parseAnthropicEvent(chunk.data)
-      if (event.type === "ping") continue
+  return {
+    get stopped() {
+      return state.messageStopped
+    },
+    *translate(
+      event: AnthropicStreamEventData,
+    ): Generator<ResponseStreamEvent> {
+      if (state.messageStopped || event.type === "ping") return
       if (event.type === "error") {
         throw new ResponsesMessagesTranslationError(event.error.message, 502)
       }
@@ -105,38 +133,20 @@ export async function* translateMessagesStream(
         yield createLifecycleEvent(state, "response.in_progress")
       }
 
-      for (const translated of translateEvent(state, event)) {
-        yield translated
-      }
-      if (state.messageStopped) break
-    }
-
-    if (!state.initialized) {
-      throw new ResponsesMessagesTranslationError(
-        "Messages API returned an empty stream",
-        502,
+      yield* translateEvent(state, event)
+    },
+    *finish(): Generator<ResponseStreamEvent> {
+      if (state.messageStopped) return
+      yield* fail(
+        new ResponsesMessagesTranslationError(
+          state.initialized ?
+            "Messages stream ended without a message_stop event"
+          : "Messages API returned an empty stream",
+          502,
+        ),
       )
-    }
-
-    if (!state.messageStopped) {
-      // The upstream messages stream ended without a message_stop event,
-      // which means it was interrupted. Surface a failure instead of
-      // synthesizing a completed response.
-      throw new ResponsesMessagesTranslationError(
-        "Messages stream ended without a message_stop event",
-        502,
-      )
-    }
-  } catch (error) {
-    if (!state.initialized) {
-      // No lifecycle events reached the client yet. Emit response.created and
-      // response.in_progress before the failure so clients tracking the
-      // lifecycle receive a protocol-valid stream instead of a silent close.
-      yield createLifecycleEvent(state, "response.created")
-      yield createLifecycleEvent(state, "response.in_progress")
-    }
-    yield createErrorEvent(state, error)
-    yield createFailedEvent(state, error)
+    },
+    fail,
   }
 }
 

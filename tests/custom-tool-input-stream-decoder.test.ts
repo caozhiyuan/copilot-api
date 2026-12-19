@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test"
 
-import { CustomToolInputStreamDecoder } from "~/routes/responses/custom-tool-input-stream-decoder"
+import { CustomToolInputStreamDecoder } from "~/protocols/messages-responses/custom-tool-input-stream-decoder"
 
 const decodeChunks = (
   chunks: Array<string>,

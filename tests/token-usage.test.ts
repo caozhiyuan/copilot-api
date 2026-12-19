@@ -31,7 +31,7 @@ import {
 } from "~/lib/token-usage/pricing"
 import { traceIdMiddleware } from "~/lib/http/trace"
 import { tokenUsageRoute } from "~/routes/token-usage/route"
-import { translateToOpenAI } from "~/routes/messages/completions-translation"
+import { translateToOpenAI } from "~/services/routing/translate-request"
 import { buildCodexRequestHeaders } from "~/services/codex/create-responses"
 import { buildProviderUpstreamHeaders } from "~/services/providers/provider-proxy"
 

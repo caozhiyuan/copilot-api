@@ -19,11 +19,9 @@ import type {
 import {
   createResponsesStreamState,
   translateResponsesStreamEvent,
-} from "~/routes/messages/responses-stream-translation"
-import {
-  translateAnthropicMessagesToResponsesPayload,
-  translateResponsesResultToAnthropic,
-} from "~/routes/messages/responses-translation"
+} from "~/protocols/messages-responses/responses-stream-to-messages"
+import { translateAnthropicMessagesToResponsesPayload } from "~/services/routing/translate-request"
+import { translateResponsesResultToAnthropic } from "~/protocols/messages-responses/responses-adapter"
 
 const searchTool: AnthropicTool = {
   name: "ToolSearch",

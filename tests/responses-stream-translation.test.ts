@@ -17,8 +17,8 @@ import type {
 import {
   createResponsesStreamState,
   translateResponsesStreamEvent,
-} from "~/routes/messages/responses-stream-translation"
-import { REASONING_SUMMARY_SEPARATOR } from "~/routes/messages/responses-translation"
+} from "~/protocols/messages-responses/responses-stream-to-messages"
+import { REASONING_SUMMARY_SEPARATOR } from "~/protocols/messages-responses/responses-adapter"
 
 const createFunctionCallAddedEvent = (options?: {
   callId?: string

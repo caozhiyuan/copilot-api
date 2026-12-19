@@ -1,4 +1,4 @@
-import { ResponsesMessagesTranslationError } from "./messages-translation"
+import { ResponsesMessagesTranslationError } from "./messages-adapter"
 
 const CUSTOM_TOOL_INPUT_PREFIX_TOKENS = ["{", '"input"', ":", '"'] as const
 

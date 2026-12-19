@@ -1,5 +1,3 @@
-import { builtinProviderModelRegistry } from "@copilot-api/runtime/catalog/builtin-provider-models"
-import { resolveModelPdfSupport } from "~/lib/catalog/model-pdf-support"
 import { findEndpointModel } from "~/lib/catalog/models"
 import { parseProviderModelAlias } from "~/lib/catalog/provider-model"
 import {
@@ -13,7 +11,6 @@ import type { GoogleGenerateContentRequest } from "~/lib/types/google"
 import {
   getListedModelMappingIds,
   getModelSourceId,
-  getRecordField,
   getStringField,
   type ClientModel,
 } from "~/routes/models/model-discovery"
@@ -68,26 +65,6 @@ export function mayUseAntigravityModelAlias(model: string): boolean {
 function toMediaModelId(id: string): string {
   const modelStart = id.lastIndexOf("/") + 1
   return `${id.slice(0, modelStart)}${MEDIA_MODEL_PREFIX}${id.slice(modelStart)}`
-}
-
-function supportsAttachmentInputs(
-  provider: string,
-  metadata: ReturnType<typeof getModelMetadata>,
-): boolean {
-  const { catalog, defaults, inputModalities, limits, modelConfig } = metadata
-  return (
-    inputModalities.includes("image")
-    && resolveModelPdfSupport(provider, {
-      supportPdf: modelConfig?.supportPdf,
-      catalogInputModalities: catalog?.modalities?.input,
-      supportedMediaTypes: getRecordField(limits, "vision")
-        ?.supported_media_types,
-      builtinSupportPdf:
-        defaults?.supportPdf
-        ?? builtinProviderModelRegistry.getProviderDefaults(provider)
-          ?.supportPdf,
-    })
-  )
 }
 
 function withMediaModelAliases(
@@ -176,7 +153,8 @@ export function createAntigravityModelCatalog(
     const metadata = getModelMetadata(providerName, modelId, model, config)
     if (
       !model.id.includes("gemini-")
-      && supportsAttachmentInputs(providerName, metadata)
+      && metadata.inputModalities.includes("image")
+      && metadata.supportPdf
     ) {
       attachmentModels.add(model.id)
     }

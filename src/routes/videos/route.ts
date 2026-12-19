@@ -1,6 +1,6 @@
 import {
   requestContext,
-  setPluginRequestActualModel,
+  prepareUpstreamAttempt,
 } from "~/lib/http/request-context"
 import { Hono, type Context } from "hono"
 
@@ -125,7 +125,7 @@ async function handleVideos(
         404,
       )
     }
-    setPluginRequestActualModel(
+    prepareUpstreamAttempt(
       SUPPORTED_VIDEO_MODEL,
       providerConfig,
       "videos_generations",

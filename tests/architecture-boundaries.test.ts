@@ -205,6 +205,55 @@ describe("architecture boundaries", () => {
     expect(findStronglyConnectedComponents(srcGraph)).toEqual([])
   })
 
+  test("services never import HTTP routes", () => {
+    const violations: Array<string> = []
+    for (const [from, deps] of srcGraph) {
+      if (!from.startsWith("src/services/")) continue
+      for (const to of deps) {
+        if (to.startsWith("src/routes/")) violations.push(`${from} -> ${to}`)
+      }
+    }
+    expect(violations).toEqual([])
+  })
+
+  test("protocols only import conversion helpers, contracts and constants", () => {
+    const helpers = new Set([
+      "src/lib/catalog/provider-model.ts",
+      "src/lib/cli/tool-search.ts",
+      "src/lib/http/protocol-errors.ts",
+    ])
+    const violations: Array<string> = []
+    for (const [from, deps] of srcGraph) {
+      if (!from.startsWith("src/protocols/")) continue
+      for (const to of deps) {
+        if (
+          !to.startsWith("src/protocols/")
+          && !to.startsWith("src/lib/types/")
+          && !helpers.has(to)
+        ) {
+          violations.push(`${from} -> ${to}`)
+        }
+      }
+      for (const specifier of extractImportSpecifiers(
+        readFileSync(join(REPO_ROOT, from), "utf8"),
+      )) {
+        if (
+          specifier.startsWith(".")
+          || specifier.startsWith("~/")
+          || specifier.startsWith("@copilot-api/core/types/")
+          || [
+            "@copilot-api/runtime/http/compact",
+            "node:crypto",
+            "consola",
+          ].includes(specifier)
+        )
+          continue
+        violations.push(`${from} -> ${specifier}`)
+      }
+    }
+    expect(violations).toEqual([])
+  })
+
   test("src/lib/types only imports internal modules from src/lib/types", () => {
     const violations: Array<string> = []
     for (const [from, deps] of srcGraph) {

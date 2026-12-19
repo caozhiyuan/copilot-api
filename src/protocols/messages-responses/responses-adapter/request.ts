@@ -11,14 +11,7 @@ import {
   selectDeferredToolsByNames,
   type ResponsesToolSearchMode,
 } from "~/lib/cli/tool-search"
-import { HTTPError } from "~/lib/http/error"
-import { requestContext } from "~/lib/http/request-context"
-import {
-  getExtraPromptForModel,
-  getReasoningEffortForModel,
-  supportsAllTurnsReasoningContext,
-} from "@copilot-api/runtime/config"
-import { getPromptCacheKey } from "~/lib/utils"
+import { createInvalidRequestError } from "~/lib/http/protocol-errors"
 import {
   type ResponsesPayload,
   type ResponsesTextFormat,
@@ -62,7 +55,7 @@ import {
   normalizeToolSchema,
   resolveJsonSchemaName,
   THINKING_TEXT,
-} from "../completions-translation"
+} from "../../messages-chat/translation"
 
 import {
   decodeCompactionCarrierSignature,
@@ -71,11 +64,18 @@ import {
 
 export const MESSAGE_TYPE = "message"
 
-export const resolveReasoningEffort = (payload: AnthropicMessagesPayload) =>
-  payload.output_config?.effort ?? getReasoningEffortForModel(payload.model)
+interface ResponseTranslationOptions {
+  forwardStructuredOutput?: boolean
+  promptCacheKey: string | null
+  safeguardsReview?: boolean
+  extraPrompt: string
+  reasoningEffort: NonNullable<ResponsesPayload["reasoning"]>["effort"]
+  allTurns: boolean
+}
 
 const translateOutputFormatToResponses = (
   format: BetaJSONOutputFormat | null | undefined,
+  safeguardsReview?: boolean,
 ): ResponsesTextFormat | undefined => {
   if (format?.type !== "json_schema") {
     return undefined
@@ -90,14 +90,14 @@ const translateOutputFormatToResponses = (
     type: "json_schema",
     name: resolveJsonSchemaName(format.schema),
     schema: format.schema,
-    ...(!requestContext.getStore()?.safeguardsReview && { strict: false }),
+    ...(!safeguardsReview && { strict: false }),
     ...(description.length > 0 ? { description } : {}),
   }
 }
 
 export const translateAnthropicMessagesToResponsesPayload = (
   payload: AnthropicMessagesPayload,
-  options: { forwardStructuredOutput?: boolean } = {},
+  options: ResponseTranslationOptions,
 ): ResponsesPayload => {
   const input: Array<ResponseInputItem> = []
   const applyPhase = shouldApplyPhase(payload.model)
@@ -136,8 +136,8 @@ export const translateAnthropicMessagesToResponsesPayload = (
     toolSearchMode,
   )
 
-  const promptCacheKey = getPromptCacheKey()
-  const systemPrompt = translateSystemPrompt(payload.system, payload.model)
+  const { promptCacheKey } = options
+  const systemPrompt = translateSystemPrompt(payload.system, options)
   const isGrok = payload.model.includes("grok")
   const gptMajorVersion = /(?:^|\/)gpt-(\d+)(?:\.\d+)*(?:-[^/]+)?$/u.exec(
     payload.model,
@@ -151,7 +151,10 @@ export const translateAnthropicMessagesToResponsesPayload = (
 
   const textFormat =
     options.forwardStructuredOutput ?
-      translateOutputFormatToResponses(payload.output_config?.format)
+      translateOutputFormatToResponses(
+        payload.output_config?.format,
+        options.safeguardsReview,
+      )
     : undefined
 
   const responsesPayload: ResponsesPayload = {
@@ -169,9 +172,9 @@ export const translateAnthropicMessagesToResponsesPayload = (
     store: false,
     parallel_tool_calls: !payload.tool_choice?.disable_parallel_tool_use,
     reasoning: {
-      effort: resolveReasoningEffort(payload),
+      effort: options.reasoningEffort,
       summary: isGrok ? "concise" : "auto",
-      context: isSupportAllTurns(payload) ? "all_turns" : "auto",
+      context: options.allTurns ? "all_turns" : "auto",
     },
     include: ["reasoning.encrypted_content"],
   }
@@ -741,38 +744,19 @@ export const uniqueToolNames = (toolNames: Array<string>): Array<string> => [
   ...new Set(toolNames),
 ]
 
-export const createInvalidRequestError = (message: string): HTTPError =>
-  new HTTPError(
-    message,
-    new Response(
-      JSON.stringify({
-        error: {
-          message,
-          type: "invalid_request_error",
-        },
-      }),
-      {
-        status: 400,
-        headers: { "content-type": "application/json" },
-      },
-    ),
-  )
-
 export const translateSystemPrompt = (
   system: string | Array<AnthropicTextBlock> | undefined,
-  model: string,
+  { extraPrompt, safeguardsReview }: ResponseTranslationOptions,
 ): string | null => {
   if (!system) {
     return null
   }
 
-  if (requestContext.getStore()?.safeguardsReview) {
+  if (safeguardsReview) {
     return typeof system === "string" ? system : (
         system.map((block) => block.text).join(" ")
       )
   }
-
-  const extraPrompt = getExtraPromptForModel(model)
 
   if (typeof system === "string") {
     return system + extraPrompt
@@ -954,6 +938,3 @@ export const convertToolResultContent = (
 
   return ""
 }
-
-export const isSupportAllTurns = (payload: AnthropicMessagesPayload): boolean =>
-  supportsAllTurnsReasoningContext(payload.model)

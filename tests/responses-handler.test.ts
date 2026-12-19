@@ -13,7 +13,11 @@ import type {
   AnthropicMessagesPayload,
   AnthropicResponse,
 } from "~/lib/types/anthropic"
-import type { ChatCompletionsPayload } from "~/lib/types/chat-completions"
+import type {
+  ChatCompletionChunk,
+  ChatCompletionsPayload,
+  Choice,
+} from "~/lib/types/chat-completions"
 import type {
   ResponsesPayload,
   ResponsesResult,
@@ -23,8 +27,8 @@ import type { CompletionPayloadOptions } from "~/routes/messages/handler"
 import {
   encodeMessagesCompaction,
   MESSAGES_TOOL_CALL_TIPS,
-} from "~/routes/responses/messages-translation"
-import { COMPACTION_REPLAY_PROMPT } from "~/routes/responses/messages-translation/constants"
+} from "~/protocols/messages-responses/messages-adapter"
+import { COMPACTION_REPLAY_PROMPT } from "~/protocols/messages-responses/messages-adapter/constants"
 import {
   createResponsesWebSocketStreamChunk,
   type createResponses as createCopilotResponses,
@@ -94,7 +98,8 @@ const createMessagesResponse = (
   })
 
 const { state } = await import("@copilot-api/runtime/state")
-const { closeUsageStore } = await import("~/lib/token-usage")
+const { closeUsageStore, getTokenUsageEventsPage } =
+  await import("~/lib/token-usage")
 const { traceIdMiddleware } = await import("~/lib/http/trace")
 const { tokenUsageRoute } = await import("~/routes/token-usage/route")
 const { responsesHandlerDependencies } =
@@ -163,6 +168,7 @@ beforeEach(async () => {
           limits: {
             max_prompt_tokens: 128000,
           },
+          supports: {},
         },
         id: "gpt-test",
         supported_endpoints: ["/responses"],
@@ -209,6 +215,238 @@ afterEach(async () => {
   )
   Object.assign(responsesUtilsDependencies, defaultResponsesUtilsDependencies)
   Object.assign(taskTitleDependencies, defaultTaskTitleDependencies)
+})
+
+describe("Responses over Copilot Chat Completions", () => {
+  const model = "gpt-test"
+  const chatChunk = (
+    delta: Choice["delta"],
+    finishReason: Choice["finish_reason"] = null,
+  ): ChatCompletionChunk => ({
+    id: "chatcmpl-adapter",
+    object: "chat.completion.chunk",
+    created: 0,
+    model,
+    choices: [{ index: 0, delta, finish_reason: finishReason, logprobs: null }],
+  })
+  const sse = (chunk: ChatCompletionChunk | "[DONE]") =>
+    `data: ${chunk === "[DONE]" ? chunk : JSON.stringify(chunk)}\n\n`
+  const requestStream = () => {
+    state.models!.data[0].supported_endpoints = ["/chat/completions"]
+    return createApp().request("/v1/responses", {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        "x-trace-id": "chat-adapter-test",
+      },
+      body: JSON.stringify({
+        input: "hello",
+        model,
+        stream: true,
+        tools: ["read", "write"].map((name) => ({
+          type: "function",
+          name,
+          parameters: { type: "object" },
+        })),
+      }),
+    })
+  }
+
+  test.each(["tools", "interrupted", "empty"] as const)(
+    "matches the SSE adapter for a %s stream",
+    async (scenario) => {
+      const content =
+        scenario === "tools" ?
+          [
+            chatChunk({
+              tool_calls: [
+                { index: 0, id: "call_a", function: { name: "read" } },
+                { index: 1, id: "call_b", function: { name: "write" } },
+              ],
+            }),
+            chatChunk({
+              tool_calls: [
+                { index: 0, function: { arguments: '{"path":' } },
+                { index: 1, function: { arguments: '{"text":' } },
+              ],
+            }),
+            chatChunk(
+              {
+                tool_calls: [
+                  { index: 1, function: { arguments: '"b"}' } },
+                  { index: 0, function: { arguments: '"a"}' } },
+                ],
+              },
+              "tool_calls",
+            ),
+          ]
+        : scenario === "interrupted" ? [chatChunk({ content: "partial" })]
+        : []
+      const upstreamResponse = () =>
+        new Response(content.map(sse).join("") + sse("[DONE]"), {
+          headers: { "content-type": "text/event-stream" },
+        })
+      const fetchMock = spyOn(globalThis, "fetch")
+        .mockResolvedValueOnce(upstreamResponse())
+        .mockResolvedValueOnce(upstreamResponse())
+      const { executeMessagesTarget } = responsesMessagesDependencies
+      let rendered = 0
+      responsesMessagesDependencies.executeMessagesTarget = (
+        c,
+        payload,
+        options,
+      ) => {
+        const render = options?.renderChatMessagesStream
+        return executeMessagesTarget(c, payload, {
+          ...options,
+          renderChatMessagesStream:
+            render
+            && ((produce) => {
+              rendered++
+              return render(produce)
+            }),
+        })
+      }
+      const readEvents = (text: string) =>
+        text
+          .split("\n")
+          .filter((line) => line.startsWith("data: "))
+          .map((line) => JSON.parse(line.slice(6)) as ResponseStreamEvent)
+          .map((event) =>
+            "response" in event ?
+              {
+                ...event,
+                response: {
+                  ...event.response,
+                  created_at: 0,
+                  id: scenario === "empty" ? "resp_empty" : event.response.id,
+                },
+              }
+            : event,
+          )
+
+      try {
+        const direct = await requestStream()
+        const directEvents = readEvents(await direct.text())
+        responsesMessagesDependencies.executeMessagesTarget = (
+          c,
+          payload,
+          options,
+        ) =>
+          executeMessagesTarget(c, payload, {
+            ...options,
+            renderChatMessagesStream: undefined,
+          })
+        const throughSse = await requestStream()
+        expect(rendered).toBe(1)
+        expect(direct.status).toBe(throughSse.status)
+        expect(direct.headers).toEqual(throughSse.headers)
+        expect(directEvents).toEqual(readEvents(await throughSse.text()))
+        expect(fetchMock).toHaveBeenCalledTimes(2)
+        expect(directEvents.at(-1)?.type).toBe(
+          scenario === "tools" ? "response.completed" : "response.failed",
+        )
+        if (scenario === "tools") {
+          const tools = directEvents.flatMap((event) =>
+            event.type === "response.output_item.done" ? [event.item] : [],
+          )
+          expect(tools).toMatchObject([
+            {
+              type: "function_call",
+              call_id: "call_a",
+              arguments: '{"path":"a"}',
+            },
+            {
+              type: "function_call",
+              call_id: "call_b",
+              arguments: '{"text":"b"}',
+            },
+          ])
+        }
+      } finally {
+        fetchMock.mockRestore()
+      }
+    },
+  )
+
+  test.each([{ cancelled: false }, { cancelled: true }])(
+    "streams promptly and records late usage once with client cancellation=$cancelled",
+    async ({ cancelled }) => {
+      const { readable, writable } = new TransformStream<Uint8Array>()
+      const producer = writable.getWriter()
+      const encoder = new TextEncoder()
+      const send = (chunk: ChatCompletionChunk | "[DONE]") =>
+        producer.write(encoder.encode(sse(chunk)))
+      const fetchMock = spyOn(globalThis, "fetch").mockResolvedValue(
+        new Response(readable, {
+          headers: { "content-type": "text/event-stream" },
+        }),
+      )
+      try {
+        const response = await requestStream()
+        expect(response.status).toBe(200)
+        const reader = (response.body as ReadableStream<Uint8Array>).getReader()
+        const first = reader.read()
+        await send(chatChunk({ content: "hello" }))
+        const decoder = new TextDecoder()
+        expect(decoder.decode((await first).value)).toContain(
+          "response.created",
+        )
+        // Release downstream backpressure before sending the final Chat chunk.
+        const drainClient = async () => {
+          let body = ""
+          for (;;) {
+            const chunk = await reader.read()
+            if (chunk.done) return body
+            body += decoder.decode(chunk.value, { stream: true })
+          }
+        }
+        const tail = cancelled ? undefined : drainClient()
+        if (cancelled) await reader.cancel()
+        await send({
+          ...chatChunk({}, "stop"),
+          usage: { prompt_tokens: 9, completion_tokens: 3, total_tokens: 12 },
+        })
+        if (tail) {
+          const body = await tail
+          expect(body).toContain('"delta":"hello"')
+          expect(body.match(/event: response\.completed/g)).toHaveLength(1)
+          expect(body).not.toContain("response.failed")
+        }
+        await send({
+          ...chatChunk({}),
+          choices: [],
+          usage: { prompt_tokens: 9, completion_tokens: 3, total_tokens: 12 },
+          copilot_usage: { total_nano_aiu: 4321 },
+        })
+        await send("[DONE]")
+        await producer.close()
+        const readUsage = () =>
+          getTokenUsageEventsPage({
+            page: 1,
+            pageSize: 10,
+            period: "today",
+          })
+        // The upstream drain can complete after the client has finished reading.
+        let page = await readUsage()
+        for (let i = 0; page.items.length === 0 && i < 20; i++) {
+          await Bun.sleep(5)
+          page = await readUsage()
+        }
+        expect(page.items).toHaveLength(1)
+        expect(page.items[0]).toMatchObject({
+          endpoint: "responses",
+          model,
+          input_tokens: 9,
+          output_tokens: 3,
+          total_nano_aiu: 4321,
+        })
+      } finally {
+        void producer.abort().catch(() => undefined)
+        fetchMock.mockRestore()
+      }
+    },
+  )
 })
 
 describe("Responses reasoning summary defaults", () => {
@@ -849,7 +1087,7 @@ describe("responses injected page context", () => {
             createMessagesResponse([{ type: "text", text: "Hi!" }]),
           ),
       )
-      responsesMessagesDependencies.handleCompletionPayload = handleMessages
+      responsesMessagesDependencies.executeMessagesTarget = handleMessages
 
       const response = await createApp().request("/v1/responses", {
         method: "POST",
@@ -970,7 +1208,7 @@ describe("responses reasoning transport isolation", () => {
           createMessagesResponse([{ type: "text", text: "done" }]),
         ),
     )
-    responsesMessagesDependencies.handleCompletionPayload = handleMessages
+    responsesMessagesDependencies.executeMessagesTarget = handleMessages
 
     const response = await createApp().request("/v1/responses", {
       body: JSON.stringify({
@@ -1085,7 +1323,7 @@ describe("responses reasoning transport isolation", () => {
             ]),
           ),
       )
-      responsesMessagesDependencies.handleCompletionPayload = handleMessages
+      responsesMessagesDependencies.executeMessagesTarget = handleMessages
 
       const history: Array<unknown> = []
       for (const [index, model] of models.entries()) {
@@ -1199,7 +1437,7 @@ describe("responses handler token usage", () => {
           }),
         ),
     )
-    responsesMessagesDependencies.handleCompletionPayload = handleMessages
+    responsesMessagesDependencies.executeMessagesTarget = handleMessages
 
     const response = await createApp().request("/v1/responses", {
       body: JSON.stringify({
@@ -1277,7 +1515,7 @@ describe("responses handler token usage", () => {
           }),
         ),
     )
-    responsesMessagesDependencies.handleCompletionPayload = handleMessages
+    responsesMessagesDependencies.executeMessagesTarget = handleMessages
 
     const payload = {
       input: [{ content: "Patch it", role: "user", type: "message" }],
@@ -1337,7 +1575,7 @@ describe("responses handler token usage", () => {
       (_context: Context, _payload: AnthropicMessagesPayload) =>
         Promise.resolve(Response.json({})),
     )
-    responsesMessagesDependencies.handleCompletionPayload = handleMessages
+    responsesMessagesDependencies.executeMessagesTarget = handleMessages
 
     const response = await createApp().request("/v1/responses", {
       body: JSON.stringify({
@@ -1391,7 +1629,7 @@ describe("responses handler token usage", () => {
       (_context: Context, _payload: AnthropicMessagesPayload) =>
         Promise.resolve(Response.json({})),
     )
-    responsesMessagesDependencies.handleCompletionPayload = handleMessages
+    responsesMessagesDependencies.executeMessagesTarget = handleMessages
     createResponses.mockImplementation((payload) =>
       Promise.resolve(createResponsesResult(payload.model)),
     )
@@ -1452,7 +1690,7 @@ describe("responses handler token usage", () => {
           }),
         ),
     )
-    responsesMessagesDependencies.handleCompletionPayload = handleMessages
+    responsesMessagesDependencies.executeMessagesTarget = handleMessages
 
     const response = await createApp().request("/v1/responses", {
       body: JSON.stringify({
@@ -1510,7 +1748,7 @@ describe("responses handler token usage", () => {
           }),
         ),
     )
-    responsesMessagesDependencies.handleCompletionPayload = handleMessages
+    responsesMessagesDependencies.executeMessagesTarget = handleMessages
 
     const response = await createApp().request("/v1/responses", {
       body: JSON.stringify({
@@ -1568,7 +1806,7 @@ describe("responses handler token usage", () => {
           }),
         ),
     )
-    responsesMessagesDependencies.handleCompletionPayload = handleMessages
+    responsesMessagesDependencies.executeMessagesTarget = handleMessages
 
     const response = await createApp().request("/v1/responses", {
       body: JSON.stringify({
@@ -1634,7 +1872,7 @@ describe("responses handler token usage", () => {
           }),
         ),
     )
-    responsesMessagesDependencies.handleCompletionPayload = handleMessages
+    responsesMessagesDependencies.executeMessagesTarget = handleMessages
 
     const response = await createApp().request("/v1/responses", {
       body: JSON.stringify({
@@ -1692,7 +1930,7 @@ describe("responses handler token usage", () => {
           }),
         ),
     )
-    responsesMessagesDependencies.handleCompletionPayload = handleMessages
+    responsesMessagesDependencies.executeMessagesTarget = handleMessages
 
     const app = createApp()
     const codexResponse = await app.request("/v1/responses", {
@@ -1787,7 +2025,7 @@ describe("responses handler token usage", () => {
       (_context: Context, _payload: AnthropicMessagesPayload) =>
         Promise.resolve(Response.json({})),
     )
-    responsesMessagesDependencies.handleCompletionPayload = handleMessages
+    responsesMessagesDependencies.executeMessagesTarget = handleMessages
 
     const response = await createApp().request("/v1/responses", {
       body: JSON.stringify({
@@ -3230,7 +3468,7 @@ describe("responses handler interrupted streams", () => {
           ),
         ),
     )
-    responsesMessagesDependencies.handleCompletionPayload = handleMessages
+    responsesMessagesDependencies.executeMessagesTarget = handleMessages
 
     const response = await createApp().request("/v1/responses", {
       body: JSON.stringify({

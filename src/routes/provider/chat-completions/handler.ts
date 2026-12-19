@@ -1,3 +1,4 @@
+import { planProviderAttempt } from "~/services/routing/plan"
 import { events } from "fetch-event-stream"
 import type { Context } from "hono"
 
@@ -53,7 +54,11 @@ export async function handleProviderChatCompletionsForProvider(
   const providerConfig =
     configuredProvider
     && resolveProviderConfigForModel(configuredProvider, payload.model)
-  if (!providerConfig || providerConfig.type !== "openai-compatible") {
+  if (
+    !providerConfig
+    || planProviderAttempt("chat", providerConfig.type, payload.model).kind
+      !== "native"
+  ) {
     return c.json(
       {
         error: {

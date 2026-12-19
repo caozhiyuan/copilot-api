@@ -17,7 +17,7 @@ import type {
 
 import { installModelsDevCatalog } from "@copilot-api/runtime/catalog/models-dev-cache"
 import { createFallbackModel } from "~/lib/catalog/provider-model"
-import { RICH_TOOL_RESULT_MOVED_TEXT } from "~/routes/messages/completions-translation"
+import { RICH_TOOL_RESULT_MOVED_TEXT } from "~/protocols/messages-chat/translation"
 
 import { modelsDevCatalogFixture } from "@copilot-api/runtime/testing/models-dev-catalog"
 

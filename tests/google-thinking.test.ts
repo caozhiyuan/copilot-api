@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test"
 
 import type { AnthropicMessagesPayload } from "~/lib/types/anthropic"
-import { translateAnthropicToGoogle } from "~/routes/messages/google-translation"
+import { translateAnthropicToGoogle } from "~/protocols/messages-google/messages-to-google"
 
 function config(
   model: string,

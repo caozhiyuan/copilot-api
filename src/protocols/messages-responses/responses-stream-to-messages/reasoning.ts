@@ -5,7 +5,7 @@ import {
 } from "~/lib/types/responses"
 
 import { type AnthropicStreamEventData } from "~/lib/types/anthropic"
-import { REASONING_SUMMARY_SEPARATOR } from "../responses-translation"
+import { REASONING_SUMMARY_SEPARATOR } from "../responses-adapter"
 
 import {
   getBlockKey,

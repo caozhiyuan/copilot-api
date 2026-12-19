@@ -1,7 +1,6 @@
 import type { Cost, CostTier, Limit, ModelCost } from "@opencode-ai/models"
 import type { Context } from "hono"
 
-import { builtinProviderModelRegistry } from "@copilot-api/runtime/catalog/builtin-provider-models"
 import {
   getExchangeRates,
   getRawProviderConfig,
@@ -9,7 +8,6 @@ import {
 import { getOpencodeModelContextWindow } from "@copilot-api/runtime/config/config-store"
 import { GITHUB_COPILOT_PROVIDER } from "@copilot-api/runtime/providers/github-copilot-provider"
 import { stripInternalRequestHeaders } from "~/lib/http/internal-headers"
-import { resolveModelPdfSupport } from "~/lib/catalog/model-pdf-support"
 import { findEndpointModel } from "~/lib/catalog/models"
 import type { Reasoning } from "~/lib/types/responses"
 import {
@@ -20,7 +18,6 @@ import {
   createModelListResponse,
   getAgentModels,
   getModelSourceId,
-  getRecordField,
   getStringField,
   getStringList,
   type ClientModel,
@@ -53,10 +50,6 @@ export interface OpencodeModel {
 type OpencodeModelCost = Pick<Cost, "input" | "output"> & {
   cache: { read: number; write: number }
   tier?: CostTier["tier"]
-}
-
-export function isOpencodeUserAgent(userAgent: string | undefined): boolean {
-  return /opencode/iu.test(userAgent ?? "")
 }
 
 // Converted prices are rounded to six decimals.
@@ -151,8 +144,7 @@ function toOpencodeModel(
     : sourceId.slice(separator + 1)
   const config = getRawProviderConfig(provider)
   const metadata = getModelMetadata(provider, rawId, model, config)
-  const { modelConfig, defaults, catalog, capabilities, supports, limits } =
-    metadata
+  const { modelConfig, defaults, catalog, capabilities, supports } = metadata
   const output =
     getStringList(model.output_modalities)
     ?? getStringList(catalog?.modalities?.output)
@@ -160,20 +152,7 @@ function toOpencodeModel(
   const isImage = output.includes("image") && !output.includes("text")
   const context = metadata.contextWindow ?? 256_000
   const inputLimit = metadata.inputLimit ?? 0
-  const supportedMediaTypes = getStringList(
-    getRecordField(limits, "vision")?.supported_media_types,
-  )
-  const supportPdf =
-    !isImage
-    && resolveModelPdfSupport(provider, {
-      supportPdf: modelConfig?.supportPdf,
-      supportedMediaTypes,
-      catalogInputModalities: catalog?.modalities?.input,
-      builtinSupportPdf:
-        defaults?.supportPdf
-        ?? builtinProviderModelRegistry.getProviderDefaults(provider)
-          ?.supportPdf,
-    })
+  const supportPdf = !isImage && metadata.supportPdf
   const input = metadata.inputModalities.filter(
     (modality) => modality !== "pdf" || supportPdf,
   )

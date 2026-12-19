@@ -7,15 +7,15 @@ import {
 import { resolveCopilotDecisionRoute } from "~/lib/catalog/decision-models"
 import { parseProviderModelAlias } from "~/lib/catalog/provider-model"
 import { HTTPError } from "~/lib/http/error"
-import { setPluginRequestActualModel } from "~/lib/http/request-context"
+import { prepareUpstreamAttempt } from "~/lib/http/request-context"
 import { setRequestUpstreamQuotaTarget } from "~/lib/providers/upstream-quota-cooldown"
 import type { DecisionsRequest, DecisionsResponse } from "~/lib/types/decisions"
+import { createUpstreamProtocolError } from "~/lib/http/protocol-errors"
 import {
-  createUpstreamProtocolError,
   hasDecisionInputImages,
   translateDecisionsToSystemOneRequest,
   translateSystemOneToDecisionsResponse,
-} from "~/routes/decisions/systemone-translation"
+} from "~/protocols/decisions/systemone"
 import {
   createCopilotAgentHostHeaders,
   resolveCopilotAgentHostUrl,
@@ -50,7 +50,7 @@ export async function createDecisions(
 
   const runtime = await resolveCopilotRequestRuntime()
   const target = resolveCopilotDecisionRoute(modelId, runtime.models?.data)
-  setPluginRequestActualModel(target.modelId, undefined, "decisions")
+  prepareUpstreamAttempt(target.modelId, undefined, "decisions")
 
   const isSystemOne = target.protocol === "systemone"
   const upstreamBody =

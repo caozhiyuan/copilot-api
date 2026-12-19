@@ -1,3 +1,4 @@
+import consola from "consola"
 import type { Context } from "hono"
 
 import { streamSSE } from "hono/streaming"
@@ -10,13 +11,12 @@ import {
 import { createHandlerLogger, debugJson, debugJsonTail } from "~/lib/logger"
 import { recordResponsesFirstToken } from "~/lib/http/first-token"
 import { findEndpointModel } from "~/lib/catalog/models"
+import { getCopilotEndpoints } from "~/lib/catalog/model-capabilities"
 import { resolveConfiguredProviderModelAlias } from "~/lib/providers/provider-resolver"
 import { requestContext } from "~/lib/http/request-context"
 import { setPluginRequestModel } from "~/lib/http/request-events"
 import { readResponsesStreamEvent } from "~/lib/http/responses-stream-event"
 import { writeSSEIfConnected } from "~/lib/http/sse"
-import { isCodexUserAgent } from "~/routes/models/codex-models"
-import { isOpencodeUserAgent } from "~/routes/models/opencode-models"
 import {
   handleProviderResponsesForProvider,
   providerResponsesHandlerDependencies,
@@ -38,14 +38,14 @@ import type {
   ResponsesPayload,
   ResponsesResult,
   ResponsesStream,
-  ResponsesTransport,
 } from "~/lib/types/responses"
 import { createResponses as createCopilotResponses } from "~/services/copilot/create-responses"
 import { resolveCopilotRequestRuntime } from "~/services/copilot/runtime"
 import { setRequestUpstreamQuotaTarget } from "~/lib/providers/upstream-quota-cooldown"
 import { createResponsesErrorServerSentEventChunk } from "~/services/responses-websocket-helpers"
+import { dispatchGeneration } from "~/services/routing/dispatch"
+import { planCopilotResponses } from "~/services/routing/plan"
 import {
-  executeWithModelTargetFailover,
   peekResponsesStreamForFailover,
   withUpstreamResponseHeaders,
 } from "~/services/upstream-failover"
@@ -64,18 +64,16 @@ import {
   compactInputByLatestCompaction,
   countInputImages,
   filterReasoningForTransport,
-  getResponsesTransportForModel,
   getResponsesRequestOptions,
   normalizeGuardianAgentMessages,
   normalizeInputImageDetails,
   normalizeResponsesReasoningContext,
   normalizeResponsesReasoningEffort,
   replayMessagesCompactionForResponses,
+  responsesUtilsDependencies,
   sanitizeOversizedInputImages,
   sanitizeUnsupportedInputFields,
-  RESPONSES_ENDPOINT,
 } from "./utils"
-import consola from "consola"
 
 const logger = createHandlerLogger("responses-handler")
 
@@ -90,26 +88,23 @@ export const responsesHandlerDependencies = {
 export const handleResponses = async (c: Context) => {
   const originalPayload = await c.req.json<ResponsesPayload>()
   setPluginRequestModel(originalPayload.model)
-  const requestedModel = originalPayload.model
-  const targets =
-    responsesHandlerDependencies.resolveMappedModelTargets(requestedModel)
-  const hasFallbackTargets = targets.length > 1
-  const { response } = await executeWithModelTargetFailover({
-    requestedModel,
-    targets,
-    quotaTarget: { serviceTier: originalPayload.service_tier ?? undefined },
+  return dispatchGeneration({
+    client: "responses",
+    requestedModel: originalPayload.model,
+    payload: originalPayload,
     clientSignal: c.req.raw.signal,
-    execute: (targetModel) =>
+    targets: responsesHandlerDependencies.resolveMappedModelTargets(
+      originalPayload.model,
+    ),
+    serviceTier: originalPayload.service_tier ?? undefined,
+    execute: ({ payload, targetModel, requestedModel, hasFallbackTargets }) =>
       handleResponsesForTarget(
         c,
-        hasFallbackTargets ?
-          { ...structuredClone(originalPayload), model: targetModel }
-        : { ...originalPayload, model: targetModel },
+        { ...payload, model: targetModel },
         requestedModel,
         hasFallbackTargets,
       ),
   })
-  return response
 }
 
 const handleResponsesForTarget = async (
@@ -185,15 +180,14 @@ const handleResponsesForTarget = async (
       `Normalized reasoning effort from ${normalizedReasoningEffort.from} to ${normalizedReasoningEffort.to} based on the selected model capabilities`,
     )
   }
-  const responsesTransport = getResponsesTransportForModel(selectedModel)
-
-  const useMessagesFallback = shouldFallbackToMessages(
-    c,
+  const endpoints = getCopilotEndpoints(selectedModel)
+  const plan = planCopilotResponses(
+    endpoints,
     payload.model,
-    selectedModel,
-    responsesTransport,
+    c.req.header("user-agent"),
+    responsesUtilsDependencies.isResponsesApiWebSocketEnabled(),
   )
-  if (useMessagesFallback) {
+  if (plan.kind === "via-messages") {
     filterReasoningForTransport(payload, true)
     const messagesResponse = await handleResponsesViaMessages(c, {
       payload,
@@ -210,7 +204,7 @@ const handleResponsesForTarget = async (
     )
   }
 
-  if (!responsesTransport) {
+  if (plan.kind === "unsupported") {
     return c.json(
       {
         error: {
@@ -223,6 +217,7 @@ const handleResponsesForTarget = async (
     )
   }
 
+  const responsesTransport = plan.endpoint.transport
   filterReasoningForTransport(payload, false)
   applyDefaultReasoningSummary(payload)
   const normalizedReasoningContext = normalizeResponsesReasoningContext(payload)
@@ -324,8 +319,9 @@ const handleResponsesForTarget = async (
       clientSignal: c.req.raw.signal,
       transport: responsesTransport,
       allowCompactionHttpFallback:
-        selectedModel?.supported_endpoints?.includes(RESPONSES_ENDPOINT)
-        && hasTerminalCompactionTrigger(payload),
+        endpoints.some(
+          (e) => e.protocol === "responses" && e.transport === "http",
+        ) && hasTerminalCompactionTrigger(payload),
     })
   }
 
@@ -449,35 +445,6 @@ const streamContextLengthExceeded = async function* (
   yield createResponsesErrorServerSentEventChunk(
     message,
     "context_length_exceeded",
-  )
-}
-
-const shouldFallbackToMessages = (
-  c: Context,
-  modelId: string,
-  selectedModel: { supported_endpoints?: Array<string> } | undefined,
-  responsesTransport: ResponsesTransport | null,
-): boolean => {
-  const userAgent = c.req.header("user-agent")
-  if (isCodexUserAgent(userAgent)) {
-    return !(modelId.startsWith("gpt") || modelId.startsWith("codex"))
-  }
-
-  if (
-    isOpencodeUserAgent(userAgent)
-    && !(modelId.startsWith("gpt") || modelId.startsWith("codex"))
-  ) {
-    return true
-  }
-
-  if (responsesTransport) {
-    return false
-  }
-
-  const supportedEndpoints = selectedModel?.supported_endpoints ?? []
-  return (
-    supportedEndpoints.includes("/v1/messages")
-    || supportedEndpoints.includes("/chat/completions")
   )
 }
 

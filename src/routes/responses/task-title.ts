@@ -3,7 +3,7 @@ import type {
   ResponseInputMessage,
   ResponsesPayload,
 } from "~/lib/types/responses"
-import { isCodexUserAgent } from "~/routes/models/codex-models"
+import { isCodexUserAgent } from "~/lib/cli/user-agent"
 import consola from "consola"
 
 const TASK_TITLE_PROMPT_PREFIX =

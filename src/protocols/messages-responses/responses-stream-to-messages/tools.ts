@@ -13,7 +13,7 @@ import { type AnthropicStreamEventData } from "~/lib/types/anthropic"
 import {
   encodeCompactionCarrierSignature,
   resolveToolUseName,
-} from "../responses-translation"
+} from "../responses-adapter"
 
 import { buildErrorEvent } from "./terminal"
 import {

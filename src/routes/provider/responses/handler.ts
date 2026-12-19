@@ -1,3 +1,4 @@
+import { planProviderAttempt } from "~/services/routing/plan"
 import type { Context } from "hono"
 
 import { streamSSE } from "hono/streaming"
@@ -5,7 +6,6 @@ import { streamSSE } from "hono/streaming"
 import { logCodexRateLimitsEvent } from "~/lib/providers/codex-rate-limit"
 import {
   type ModelConfig,
-  type ProviderType,
   type ResolvedProviderConfig,
   resolveProviderConfigForModel,
 } from "@copilot-api/runtime/config"
@@ -31,8 +31,6 @@ import {
 } from "~/lib/token-usage"
 import { hasAnyToken } from "~/lib/token-usage/normalize"
 import { isResponsesStream } from "~/lib/utils"
-import { isCodexUserAgent } from "~/routes/models/codex-models"
-import { isOpencodeUserAgent } from "~/routes/models/opencode-models"
 import {
   applyDefaultReasoningSummary,
   applyResponsesApiContextManagement,
@@ -116,7 +114,6 @@ export async function handleProviderResponsesForProvider(
     )
   }
 
-  const effectiveType = providerConfig.type
   const normalizedReasoningEffort = normalizeProviderResponsesReasoningEffort(
     payload,
     providerConfig,
@@ -127,7 +124,14 @@ export async function handleProviderResponsesForProvider(
     )
   }
 
-  if (shouldFallbackToMessages(c, payload.model, effectiveType)) {
+  const plan = planProviderAttempt(
+    "responses",
+    providerConfig.type,
+    payload.model,
+    c.req.header("user-agent"),
+    providerConfig.name === "codex" ? resolveCodexResponsesTransport() : "http",
+  )
+  if (plan.kind === "via-messages") {
     filterReasoningForTransport(payload, true)
     return await handleResponsesViaMessages(c, {
       payload,
@@ -136,7 +140,7 @@ export async function handleProviderResponsesForProvider(
     })
   }
 
-  if (effectiveType !== "openai-responses") {
+  if (plan.kind === "unsupported") {
     return c.json(
       {
         error: {
@@ -184,7 +188,7 @@ export async function handleProviderResponsesForProvider(
   const modelConfig = providerConfig.models?.[payload.model]
 
   if (providerConfig.name === "codex") {
-    const transport = resolveCodexResponsesTransport()
+    const transport = plan.endpoint.transport
     const streamAbort =
       payload.stream && transport === "websocket" ?
         new AbortController()
@@ -207,6 +211,7 @@ export async function handleProviderResponsesForProvider(
       providerConfig.baseUrl,
       {
         auth,
+        transport,
         clientSignal:
           streamAbort ?
             AbortSignal.any([c.req.raw.signal, streamAbort.signal])
@@ -274,27 +279,6 @@ export async function handleProviderResponsesForProvider(
   await recordUsage(normalizeResponsesUsage(responseBody.usage))
 
   return createProviderProxyResponse(upstreamResponse)
-}
-
-const shouldFallbackToMessages = (
-  c: Context,
-  modelId: string,
-  effectiveType: ProviderType,
-): boolean => {
-  if (
-    effectiveType === "anthropic"
-    || effectiveType === "openai-compatible"
-    || effectiveType === "google"
-  ) {
-    return true
-  }
-
-  const userAgent = c.req.header("user-agent")
-  if (isCodexUserAgent(userAgent) || isOpencodeUserAgent(userAgent)) {
-    return !(modelId.startsWith("gpt") || modelId.startsWith("codex"))
-  }
-
-  return false
 }
 
 const createProviderResponsesUsageRecorder = (

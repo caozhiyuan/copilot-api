@@ -1,3 +1,5 @@
+import { selectResponsesTransport } from "~/services/routing/plan"
+import { getCopilotEndpoints } from "~/lib/catalog/model-capabilities"
 import type {
   ResponseContextManagementCompactionItem,
   ResponseCustomToolCallOutputItem,
@@ -33,11 +35,9 @@ import { hasTerminalCompactionTrigger } from "~/lib/utils"
 import {
   decodeMessagesCompaction,
   isMessagesReasoningId,
-} from "./messages-translation"
-import { COMPACTION_REPLAY_PROMPT } from "./messages-translation/constants"
+} from "~/protocols/messages-responses/messages-adapter"
+import { COMPACTION_REPLAY_PROMPT } from "~/protocols/messages-responses/messages-adapter/constants"
 
-export const RESPONSES_ENDPOINT = "/responses"
-export const RESPONSES_WS_ENDPOINT = "ws:/responses"
 export const DEFAULT_RESPONSES_COMPACT_THRESHOLD_RATIO = 0.85
 export type ResponsesApiContextManagementSource = "messages" | "responses"
 
@@ -115,23 +115,11 @@ export const getResponsesTransportForModel = (
     compactType?: CompactType
   } = {},
 ): ResponsesTransport | null => {
-  const supportedEndpoints = selectedModel?.supported_endpoints ?? []
-  const useWebSocket =
-    responsesUtilsDependencies.isResponsesApiWebSocketEnabled()
-
-  if (
+  return selectResponsesTransport(
+    getCopilotEndpoints(selectedModel),
     options.compactType !== COMPACT_REQUEST
-    && useWebSocket
-    && supportedEndpoints.includes(RESPONSES_WS_ENDPOINT)
-  ) {
-    return "websocket"
-  }
-
-  if (supportedEndpoints.includes(RESPONSES_ENDPOINT)) {
-    return "http"
-  }
-
-  return null
+      && responsesUtilsDependencies.isResponsesApiWebSocketEnabled(),
+  )
 }
 
 export const hasAgentInitiator = (payload: ResponsesPayload): boolean => {

@@ -33,15 +33,13 @@ import {
   type TokenUsageEndpoint,
   type UsageTokens,
 } from "~/lib/token-usage"
-import {
-  translateToAnthropic,
-  translateToOpenAI,
-} from "~/routes/messages/completions-translation"
+import { translateToOpenAI } from "~/services/routing/translate-request"
+import { translateToAnthropic } from "~/protocols/messages-chat/translation"
 import {
   flushPendingAnthropicStreamEvents,
   translateChunkToAnthropicEvents,
   translateErrorToAnthropicErrorEvent,
-} from "~/routes/messages/completions-stream-translation"
+} from "~/protocols/messages-chat/stream"
 
 import { forwardProviderChatCompletions } from "~/services/providers/provider-proxy"
 import { applyMissingExtraBody } from "~/routes/provider/utils"

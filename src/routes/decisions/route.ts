@@ -5,7 +5,7 @@ import {
   createCopilotTokenUsageRecorder,
   normalizeResponsesUsage,
 } from "~/lib/token-usage"
-import { validateDecisionsRequest } from "~/routes/decisions/systemone-translation"
+import { validateDecisionsRequest } from "~/protocols/decisions/systemone"
 import {
   createDecisions,
   normalizeCopilotDecisionModelId,

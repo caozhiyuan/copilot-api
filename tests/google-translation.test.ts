@@ -13,7 +13,7 @@ import {
   translateAnthropicToGoogle,
   translateGoogleToAnthropic,
   translateGoogleUsage,
-} from "~/routes/messages/google-translation"
+} from "~/protocols/messages-google/messages-to-google"
 
 const payload = (
   overrides: Partial<AnthropicMessagesPayload> = {},

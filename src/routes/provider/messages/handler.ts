@@ -1,3 +1,4 @@
+import { providerEndpoints } from "~/lib/catalog/model-capabilities"
 import type { Context, Env } from "hono"
 
 import type {
@@ -129,10 +130,10 @@ export async function handleProviderMessagesForProvider(
       payload.model,
     )
     c.set("safeguardsProvider", providerConfig.name)
-    const effectiveType = providerConfig.type
+    const { protocol } = providerEndpoints[providerConfig.type]
     c.set(
       "nativeMessagesSafeguards",
-      effectiveType === "anthropic"
+      protocol === "messages"
         && supportsNativeMessagesSafeguards(
           resolveProviderEndpointUrl(providerConfig, "messages"),
         ),
@@ -148,7 +149,7 @@ export async function handleProviderMessagesForProvider(
     applyModelDefaults(payload, modelConfig)
     appendClaudeContinuationMessage(payload)
 
-    if (effectiveType === "google") {
+    if (protocol === "gemini") {
       stripWebSearchServerTool(payload)
       return await handleGoogleProviderMessages(
         c,
@@ -158,7 +159,7 @@ export async function handleProviderMessagesForProvider(
       )
     }
 
-    if (effectiveType === "openai-responses") {
+    if (protocol === "responses") {
       if (hasWebSearchServerTool(payload)) {
         if (isWebSearchOnlyRequest(payload)) {
           return await handleOpenAIResponsesProviderWebSearchMessages(c, {
@@ -184,7 +185,7 @@ export async function handleProviderMessagesForProvider(
       })
     }
 
-    if (effectiveType === "openai-compatible") {
+    if (protocol === "chat") {
       stripWebSearchServerTool(payload)
 
       return await handleOpenAICompatibleProviderMessages(c, {

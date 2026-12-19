@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from "node:crypto"
 
-import { HTTPError } from "~/lib/http/error"
+import { invalidGoogleRequest as invalidRequest } from "~/lib/http/protocol-errors"
 import type {
   AnthropicAssistantContentBlock,
   AnthropicMessagesPayload,
@@ -87,16 +87,6 @@ function translateThinkingBlock(
       }),
     })
   }
-}
-
-function invalidRequest(message: string): never {
-  throw new HTTPError(
-    message,
-    Response.json(
-      { error: { type: "invalid_request_error", message } },
-      { status: 400 },
-    ),
-  )
 }
 
 function translateToolResult(

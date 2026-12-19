@@ -5,10 +5,8 @@ import { createHandlerLogger } from "~/lib/logger"
 import { withModelDisplayName } from "~/lib/catalog/model-display-name"
 import { getLocalProviderModelRecords } from "@copilot-api/runtime/catalog/provider-model-catalog"
 import { resolveProviderConfig } from "~/lib/providers/provider-resolver"
-import {
-  handleCodexModelsProxy,
-  isCodexUserAgent,
-} from "~/routes/models/codex-models"
+import { isCodexUserAgent } from "~/lib/cli/user-agent"
+import { handleCodexModelsProxy } from "~/routes/models/codex-models"
 import { getModels as getCodexModels } from "~/services/codex/get-models"
 import {
   createProviderProxyResponse,

@@ -21,7 +21,7 @@ import {
   translateDecisionsToSystemOneRequest,
   translateSystemOneToDecisionsResponse,
   validateDecisionsRequest,
-} from "~/routes/decisions/systemone-translation"
+} from "~/protocols/decisions/systemone"
 import { createServer } from "~/server"
 import { filterCopilotModels } from "~/services/copilot/models-cache"
 

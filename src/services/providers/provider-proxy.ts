@@ -18,7 +18,7 @@ import {
 import { XAI_API_BASE_URL } from "@copilot-api/runtime/auth/oauth/xai"
 import {
   requestContext,
-  setPluginRequestActualModel,
+  prepareUpstreamAttempt,
 } from "~/lib/http/request-context"
 import { createTimeoutDispatcher } from "~/lib/http/timeout-dispatcher"
 import {
@@ -218,7 +218,7 @@ export async function forwardProviderMessages(
   const body = JSON.stringify(
     nativeSafeguards ? payload : withoutMessagesSafeguards(payload),
   )
-  setPluginRequestActualModel(payload.model, providerConfig)
+  prepareUpstreamAttempt(payload.model, providerConfig)
   return await executeWithProviderKeyFailover(
     providerConfig,
     async (attemptConfig) => {
@@ -265,7 +265,7 @@ export async function forwardProviderChatCompletions(
   const transportConfig = getUpstreamTransportConfig()
   const url = resolveProviderEndpointUrl(providerConfig, "chat/completions")
   const body = JSON.stringify(payload)
-  setPluginRequestActualModel(payload.model, providerConfig)
+  prepareUpstreamAttempt(payload.model, providerConfig)
   return await executeWithProviderKeyFailover(
     providerConfig,
     async (attemptConfig) => {
@@ -307,7 +307,7 @@ export async function forwardProviderResponses(
   const session = payload.prompt_cache_key?.trim() || undefined
   const url = resolveProviderEndpointUrl(providerConfig, "responses")
   const body = JSON.stringify(payload)
-  setPluginRequestActualModel(payload.model, providerConfig)
+  prepareUpstreamAttempt(payload.model, providerConfig)
   return await executeWithProviderKeyFailover(
     providerConfig,
     async (attemptConfig) => {
@@ -439,7 +439,7 @@ export async function forwardProviderAlphaSearch(
     ) ?
       searchPayload.model
     : "alpha-search"
-  setPluginRequestActualModel(searchModel, providerConfig, "alpha_search")
+  prepareUpstreamAttempt(searchModel, providerConfig, "alpha_search")
 
   const upstreamUrl = resolveProviderRequestUrl(
     providerConfig,

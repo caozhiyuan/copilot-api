@@ -25,7 +25,7 @@ import {
   recordWebSearchQuery,
   recordWebSearchResults,
   translateAnthropicUsageToGoogle,
-} from "./messages-translation"
+} from "./google-to-messages"
 
 export interface MessagesStreamChunk {
   data?: string

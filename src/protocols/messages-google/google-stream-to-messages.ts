@@ -11,7 +11,7 @@ import {
   encodeGoogleSignature,
   getGoogleStopReason,
   translateGoogleUsage,
-} from "./google-translation"
+} from "./messages-to-google"
 
 export class GoogleMessagesStreamTranslator {
   private started = false

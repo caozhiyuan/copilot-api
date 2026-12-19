@@ -1,4 +1,4 @@
-import { setPluginRequestActualModel } from "~/lib/http/request-context"
+import { prepareUpstreamAttempt } from "~/lib/http/request-context"
 import {
   copilotHeaders,
   copilotBaseUrl,
@@ -15,7 +15,7 @@ export const createEmbeddings = async (payload: EmbeddingRequest) => {
   const runtime = await resolveCopilotRequestRuntime()
   if (!runtime.copilotToken) throw new Error("Copilot token not found")
 
-  setPluginRequestActualModel(payload.model, undefined, "embeddings")
+  prepareUpstreamAttempt(payload.model, undefined, "embeddings")
   const response = await fetch(`${copilotBaseUrl(runtime)}/embeddings`, {
     method: "POST",
     headers: copilotHeaders(runtime),

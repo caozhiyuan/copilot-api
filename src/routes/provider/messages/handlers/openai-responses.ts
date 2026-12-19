@@ -38,12 +38,10 @@ import {
   buildErrorEvent,
   createResponsesStreamState,
   translateResponsesStreamEvent,
-} from "~/routes/messages/responses-stream-translation"
+} from "~/protocols/messages-responses/responses-stream-to-messages"
 import { collectResponsesStreamResult } from "~/routes/messages/responses-stream-collection"
-import {
-  translateAnthropicMessagesToResponsesPayload,
-  translateResponsesResultToAnthropic,
-} from "~/routes/messages/responses-translation"
+import { translateAnthropicMessagesToResponsesPayload } from "~/services/routing/translate-request"
+import { translateResponsesResultToAnthropic } from "~/protocols/messages-responses/responses-adapter"
 import {
   buildSyntheticStreamEvents,
   prepareWebSearchResponsesPayload,

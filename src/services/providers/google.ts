@@ -8,7 +8,7 @@ import type {
   GoogleGenerateContentPayload,
   GoogleGenerateContentRequest,
 } from "~/lib/types/google"
-import { setPluginRequestActualModel } from "~/lib/http/request-context"
+import { prepareUpstreamAttempt } from "~/lib/http/request-context"
 import { fetchUpstreamWithLifecycle } from "~/services/upstream-http"
 import { executeWithProviderKeyFailover } from "~/services/upstream-failover"
 
@@ -34,7 +34,7 @@ export async function forwardGoogleGenerateContent(
   )
   if (options.stream) url.searchParams.set("alt", "sse")
   const transport = getUpstreamTransportConfig()
-  setPluginRequestActualModel(upstreamModel, provider)
+  prepareUpstreamAttempt(upstreamModel, provider)
   const body = JSON.stringify(payload)
   return await executeWithProviderKeyFailover(
     provider,

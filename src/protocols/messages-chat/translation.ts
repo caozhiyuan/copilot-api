@@ -1,7 +1,6 @@
-import type { ToolContentSupportType } from "@copilot-api/runtime/config"
+import type { ToolContentSupportType } from "@copilot-api/core/types/config"
 import type { Model } from "@copilot-api/core/types/models"
 
-import { getRequestCopilotRuntime } from "@copilot-api/runtime/providers/github-copilot-provider"
 import {
   type ChatCompletionResponse,
   type ChatCompletionsPayload,
@@ -30,8 +29,7 @@ import {
   type AnthropicUserMessage,
   type BetaJSONOutputFormat,
 } from "~/lib/types/anthropic"
-import { mapOpenAIStopReasonToAnthropic } from "./utils"
-import { getPromptCacheKey } from "~/lib/utils"
+import { mapOpenAIStopReasonToAnthropic } from "./stop-reason"
 
 // Compatible with opencode, it will filter out blocks where the thinking text is empty, so we need add a default thinking text
 export const THINKING_TEXT = "Thinking..."
@@ -55,6 +53,8 @@ interface ToolResultMessages {
 }
 
 interface TranslateToOpenAIOptions {
+  model?: Model
+  promptCacheKey?: string | null
   forwardStructuredOutput?: boolean
   supportPdf?: boolean
   toolContentSupportType?: Array<ToolContentSupportType>
@@ -110,16 +110,13 @@ export function translateToOpenAI(
   options: TranslateToOpenAIOptions = {},
 ): ChatCompletionsPayload {
   const modelId = payload.model
-  const model = getRequestCopilotRuntime().models?.data.find(
-    (m) => m.id === modelId,
-  )
-  const thinkingBudget = getThinkingBudget(payload, model)
+  const thinkingBudget = getThinkingBudget(payload, options.model)
   const reasoningEffort = getReasoningEffort(payload, options)
   const responseFormat =
     options.forwardStructuredOutput ?
       translateOutputFormatToOpenAI(payload.output_config?.format)
     : undefined
-  const promptCacheKey = getPromptCacheKey()
+  const { promptCacheKey } = options
   const capabilities = {
     supportPdf: options.supportPdf ?? false,
     toolContentSupportType: options.toolContentSupportType ?? [],

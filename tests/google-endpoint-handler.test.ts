@@ -37,7 +37,7 @@ const { messagesApiFlowDependencies } =
 const { webSearchFlowDependencies } =
   await import("~/routes/messages/web-search/fulfill")
 const { encodeAntigravitySignatures, encodeAntigravityToolCallSignature } =
-  await import("~/routes/google/antigravity-signatures")
+  await import("~/protocols/messages-google/antigravity-signatures")
 const { googleHandlerDependencies, parseGoogleModelActionPath } =
   await import("~/routes/google/handler")
 const { closeUsageStore, getTokenUsageEventsPage } =
@@ -47,7 +47,7 @@ const originalCreateChatCompletions =
   messagesApiFlowDependencies.createChatCompletions
 const originalCreateResponses = messagesApiFlowDependencies.createResponses
 const originalHandleCompletionPayload =
-  googleHandlerDependencies.handleCompletionPayload
+  googleHandlerDependencies.executeMessagesTargetWithSearch
 const originalGetAggregatedModels =
   googleHandlerDependencies.getAggregatedModels
 const originalGetMessageApiWebSearchModel =
@@ -131,7 +131,7 @@ beforeEach(async () => {
   messagesApiFlowDependencies.createChatCompletions = createChatCompletions
   messagesApiFlowDependencies.createResponses = createResponses
   state.models = originalStateModels
-  googleHandlerDependencies.handleCompletionPayload =
+  googleHandlerDependencies.executeMessagesTargetWithSearch =
     originalHandleCompletionPayload
   googleHandlerDependencies.getAggregatedModels = originalGetAggregatedModels
   googleHandlerDependencies.getMessageApiWebSearchModel =
@@ -157,7 +157,7 @@ afterEach(async () => {
     originalCreateChatCompletions
   messagesApiFlowDependencies.createResponses = originalCreateResponses
   state.models = originalStateModels
-  googleHandlerDependencies.handleCompletionPayload =
+  googleHandlerDependencies.executeMessagesTargetWithSearch =
     originalHandleCompletionPayload
   googleHandlerDependencies.getAggregatedModels = originalGetAggregatedModels
   googleHandlerDependencies.getMessageApiWebSearchModel =
@@ -247,7 +247,7 @@ describe("Google Gemini /v1beta/models integration via Messages API", () => {
         "antigravity/cli/1.5.16 (aidev_client; auth_method=gateway)",
     }
     const contexts: Array<RequestContext | undefined> = []
-    googleHandlerDependencies.handleCompletionPayload = mock(() => {
+    googleHandlerDependencies.executeMessagesTargetWithSearch = mock(() => {
       contexts.push(requestContext.getStore())
       return Promise.resolve(new Response(null, { status: 422 }))
     })
@@ -768,7 +768,7 @@ describe("Google Gemini /v1beta/models integration via Messages API", () => {
           }),
         ),
     )
-    googleHandlerDependencies.handleCompletionPayload = handleCompletion
+    googleHandlerDependencies.executeMessagesTargetWithSearch = handleCompletion
     const app = createServer()
 
     const response = await app.request("/v1beta/models")
@@ -898,7 +898,7 @@ describe("Google Gemini /v1beta/models integration via Messages API", () => {
           }),
         ),
     )
-    googleHandlerDependencies.handleCompletionPayload = handleCompletion
+    googleHandlerDependencies.executeMessagesTargetWithSearch = handleCompletion
     const app = createServer()
     const generate = (model: string, action = "generateContent") =>
       app.request(`/v1beta/models/${model}:${action}`, {
@@ -1109,7 +1109,7 @@ describe("Google Gemini /v1beta/models integration via Messages API", () => {
           }),
         ),
     )
-    googleHandlerDependencies.handleCompletionPayload = handleCompletion
+    googleHandlerDependencies.executeMessagesTargetWithSearch = handleCompletion
     writeConfigToDisk({
       ...previousConfig,
       modelMappings: {
@@ -1286,12 +1286,13 @@ describe("Google Gemini /v1beta/models integration via Messages API", () => {
     expect(emptyContents.status).toBe(400)
 
     // Non-streaming request receiving SSE stream -> 502 without leaked SSE headers
-    googleHandlerDependencies.handleCompletionPayload = mock((c: Context) =>
-      Promise.resolve(
-        streamSSE(c, async (stream) => {
-          await stream.writeSSE({ data: "{}" })
-        }),
-      ),
+    googleHandlerDependencies.executeMessagesTargetWithSearch = mock(
+      (c: Context) =>
+        Promise.resolve(
+          streamSSE(c, async (stream) => {
+            await stream.writeSSE({ data: "{}" })
+          }),
+        ),
     )
     const unexpectedStream = await app.request(
       "/v1beta/models/gemini-4-neon:generateContent",
@@ -1322,7 +1323,7 @@ describe("Google Gemini /v1beta/models integration via Messages API", () => {
       stop_sequence: null,
       usage: { input_tokens: 3, output_tokens: 2 },
     }
-    googleHandlerDependencies.handleCompletionPayload = mock(() =>
+    googleHandlerDependencies.executeMessagesTargetWithSearch = mock(() =>
       Promise.resolve(Response.json(anthropicJson)),
     )
     const syncAsSse = await app.request(
@@ -1342,7 +1343,7 @@ describe("Google Gemini /v1beta/models integration via Messages API", () => {
     ).toEqual([{ text: "Sync fallback" }])
 
     // Upstream non-OK response passed through
-    googleHandlerDependencies.handleCompletionPayload = mock(() =>
+    googleHandlerDependencies.executeMessagesTargetWithSearch = mock(() =>
       Promise.resolve(
         Response.json(
           { error: { message: "Rate limited" } },
@@ -1364,7 +1365,7 @@ describe("Google Gemini /v1beta/models integration via Messages API", () => {
     expect(rateLimited.headers.get("retry-after")).toBe("5")
 
     // Streaming request without alt=sse receiving non-streaming JSON -> JSON array
-    googleHandlerDependencies.handleCompletionPayload = mock(() =>
+    googleHandlerDependencies.executeMessagesTargetWithSearch = mock(() =>
       Promise.resolve(Response.json(anthropicJson)),
     )
     const syncAsArray = await app.request(
@@ -1384,7 +1385,7 @@ describe("Google Gemini /v1beta/models integration via Messages API", () => {
     ).toEqual([{ text: "Sync fallback" }])
 
     // Streaming request without alt=sse where stream immediately errors -> HTTP 502 error
-    googleHandlerDependencies.handleCompletionPayload = mock(() =>
+    googleHandlerDependencies.executeMessagesTargetWithSearch = mock(() =>
       Promise.resolve(
         new Response(
           `data: ${JSON.stringify({ type: "error", error: { type: "api_error", message: "boom" } })}\n\n`,
@@ -1408,7 +1409,7 @@ describe("Google Gemini /v1beta/models integration via Messages API", () => {
     })
 
     // Non-Anthropic JSON returned by Messages API -> 502
-    googleHandlerDependencies.handleCompletionPayload = mock(() =>
+    googleHandlerDependencies.executeMessagesTargetWithSearch = mock(() =>
       Promise.resolve(Response.json({ unexpected: true })),
     )
     const invalidBody = await app.request(
@@ -1430,7 +1431,7 @@ describe("Google Gemini /v1beta/models integration via Messages API", () => {
     const listErr = await app.request("/v1beta/models")
     expect(listErr.status).toBe(500)
 
-    googleHandlerDependencies.handleCompletionPayload = mock(() =>
+    googleHandlerDependencies.executeMessagesTargetWithSearch = mock(() =>
       Promise.reject(new Error("unexpected crash")),
     )
     const postErr = await app.request(
@@ -1504,7 +1505,7 @@ describe("Google Gemini /v1beta/models integration via Messages API", () => {
     })
 
     // 1. Translated Messages stream emits partial text then errors mid-stream
-    googleHandlerDependencies.handleCompletionPayload = mock(() =>
+    googleHandlerDependencies.executeMessagesTargetWithSearch = mock(() =>
       Promise.resolve(
         new Response(
           [
@@ -1617,7 +1618,7 @@ describe("Google Gemini /v1beta/models integration via Messages API", () => {
     const sseCancelled = new Promise<void>((resolve) => {
       resolveSseCancelled = resolve
     })
-    googleHandlerDependencies.handleCompletionPayload = mock(() =>
+    googleHandlerDependencies.executeMessagesTargetWithSearch = mock(() =>
       Promise.resolve(
         new Response(
           new ReadableStream<Uint8Array>({
@@ -1667,7 +1668,7 @@ describe("Google Gemini /v1beta/models integration via Messages API", () => {
     let innerArrayCancelled = false
     let arrayChunkSent = false
     const arrayAbort = new AbortController()
-    googleHandlerDependencies.handleCompletionPayload = mock(() =>
+    googleHandlerDependencies.executeMessagesTargetWithSearch = mock(() =>
       Promise.resolve(
         new Response(
           new ReadableStream<Uint8Array>({
@@ -3308,7 +3309,7 @@ describe("Google Gemini /v1beta/models integration via Messages API", () => {
 
   test("returns 400 when googleSearch is requested without gateway web search configured or enabled", async () => {
     const completionSpy = mock(originalHandleCompletionPayload)
-    googleHandlerDependencies.handleCompletionPayload = completionSpy
+    googleHandlerDependencies.executeMessagesTargetWithSearch = completionSpy
     const app = createServer()
 
     const sendSearchRequest = () =>
@@ -3443,7 +3444,7 @@ describe("Google Gemini /v1beta/models integration via Messages API", () => {
     const sseLine = (payload: Record<string, unknown>) =>
       enc.encode(`data: ${JSON.stringify(payload)}\n\n`)
 
-    googleHandlerDependencies.handleCompletionPayload = mock(() =>
+    googleHandlerDependencies.executeMessagesTargetWithSearch = mock(() =>
       Promise.resolve(
         new Response(
           new ReadableStream<Uint8Array>({
@@ -3583,7 +3584,7 @@ describe("Google Gemini /v1beta/models integration via Messages API", () => {
       resolveCancelled = resolve
     })
 
-    googleHandlerDependencies.handleCompletionPayload = mock(() =>
+    googleHandlerDependencies.executeMessagesTargetWithSearch = mock(() =>
       Promise.resolve(
         new Response(
           new ReadableStream<Uint8Array>({
@@ -3754,7 +3755,7 @@ describe("Google Gemini /v1beta/models integration via Messages API", () => {
       started.resolve()
       return deferred.promise
     })
-    googleHandlerDependencies.handleCompletionPayload = mock(() =>
+    googleHandlerDependencies.executeMessagesTargetWithSearch = mock(() =>
       Promise.resolve(
         Response.json({
           id: "msg_sf",

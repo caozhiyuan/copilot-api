@@ -36,7 +36,6 @@ import { forwardCodexModels } from "~/services/codex/get-models"
 import { createProviderProxyResponse } from "~/services/providers/provider-proxy"
 
 const logger = createHandlerLogger("codex-models-handler")
-const CODEX_USER_AGENT_PATTERN = /^codex/iu
 const lastSuccessfulCatalogs = new Map<
   string,
   { version: string; catalog: CodexModelsResponse }
@@ -87,10 +86,6 @@ interface MergedCodexModelsOptions {
 interface CodexCatalogResult {
   catalog: CodexModelsResponse
   cacheFor?: { accountId: string; version: string }
-}
-
-export function isCodexUserAgent(userAgent: string | undefined): boolean {
-  return CODEX_USER_AGENT_PATTERN.test(userAgent?.trim() ?? "")
 }
 
 /**

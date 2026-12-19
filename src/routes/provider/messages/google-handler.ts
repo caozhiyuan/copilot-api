@@ -21,11 +21,11 @@ import type {
   AnthropicStreamEventData,
 } from "~/lib/types/anthropic"
 import type { GoogleGenerateContentResponse } from "~/lib/types/google"
-import { GoogleMessagesStreamTranslator } from "~/routes/messages/google-stream-translation"
+import { GoogleMessagesStreamTranslator } from "~/protocols/messages-google/google-stream-to-messages"
 import {
   translateAnthropicToGoogle,
   translateGoogleToAnthropic,
-} from "~/routes/messages/google-translation"
+} from "~/protocols/messages-google/messages-to-google"
 import { applyMissingExtraBody } from "~/routes/provider/utils"
 import { forwardGoogleGenerateContent } from "~/services/providers/google"
 import { resolveOpencodeMessagesSession } from "~/services/providers/provider-proxy"

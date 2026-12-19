@@ -22,7 +22,7 @@ import { type Model } from "@copilot-api/core/types/models"
 
 import { findEndpointModel } from "../../lib/catalog/models"
 import { type AnthropicMessagesPayload } from "~/lib/types/anthropic"
-import { translateToOpenAI } from "./completions-translation"
+import { translateToOpenAI } from "~/services/routing/translate-request"
 import { normalizeSystemMessages } from "./preprocess"
 
 export const resolveCountTokensModel = (

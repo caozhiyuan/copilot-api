@@ -21,7 +21,7 @@ import {
 } from "~/lib/http/first-token"
 import {
   requestContext,
-  setPluginRequestActualModel,
+  prepareUpstreamAttempt,
 } from "~/lib/http/request-context"
 import { createAuthMiddleware } from "~/lib/auth/request-auth"
 import { zstdDecompressionMiddleware } from "~/lib/http/zstd-request"
@@ -318,7 +318,7 @@ describe("request event lifecycle", () => {
         expect(requestContext.getStore()?.pluginRequest).toBeUndefined()
         expect(requestContext.getStore()?.requestTiming).toBeDefined()
         setPluginRequestModel("image-alias")
-        setPluginRequestActualModel("grok-imagine-image-2.0", "xai")
+        prepareUpstreamAttempt("grok-imagine-image-2.0", "xai")
         recordTokenUsageEvent({
           source: "provider",
           providerName: "xai",
@@ -332,7 +332,7 @@ describe("request event lifecycle", () => {
     }
     app.post("/v1/messages", (c) => {
       setPluginRequestModel("chat-alias")
-      setPluginRequestActualModel("grok-4", "xai")
+      prepareUpstreamAttempt("grok-4", "xai")
       recordTokenUsageEvent({
         source: "provider",
         providerName: "xai",
@@ -383,10 +383,10 @@ describe("request event lifecycle", () => {
     let lateUpdate = () => {}
     app.post("/v1/messages", (c) => {
       setPluginRequestModel("client-alias")
-      setPluginRequestActualModel("")
-      setPluginRequestActualModel("resolved-model")
-      setPluginRequestActualModel("resolved-model")
-      setPluginRequestActualModel("fallback-model")
+      prepareUpstreamAttempt("")
+      prepareUpstreamAttempt("resolved-model")
+      prepareUpstreamAttempt("resolved-model")
+      prepareUpstreamAttempt("fallback-model")
       const observer = requestContext.getStore()!.pluginRequest!
       lateUpdate = () => observer.setActualModel("too-late")
       return c.text("ok")

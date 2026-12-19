@@ -10,7 +10,7 @@ import {
 } from "@copilot-api/runtime/config"
 import { forwardError } from "~/lib/http/error"
 import { setPluginRequestModel } from "~/lib/http/request-events"
-import { setPluginRequestActualModel } from "~/lib/http/request-context"
+import { prepareUpstreamAttempt } from "~/lib/http/request-context"
 import { createHandlerLogger, debugJson, debugJsonAsync } from "~/lib/logger"
 import { findEndpointModel } from "~/lib/catalog/models"
 import { resolveCopilotRequestRuntime } from "~/services/copilot/runtime"
@@ -64,7 +64,7 @@ async function forwardCodexAlphaSearchRequest(
     body: parseDebugBody<AlphaSearchRequest>(await request.clone().text()),
   }))
 
-  setPluginRequestActualModel(model, "codex", "alpha_search")
+  prepareUpstreamAttempt(model, "codex", "alpha_search")
   const upstreamResponse =
     await alphaSearchRouteDependencies.forwardCodexAlphaSearch(request)
   await debugJsonAsync(logger, "alpha_search.codex.response", async () => ({
@@ -259,11 +259,7 @@ export async function handleAlphaSearchRequest(
       )
     if (providerConfig) {
       if (supportsNativeDeepSeekAlphaSearch(providerConfig)) {
-        setPluginRequestActualModel(
-          payload.model,
-          providerConfig,
-          "alpha_search",
-        )
+        prepareUpstreamAttempt(payload.model, providerConfig, "alpha_search")
         debugJson(logger, "alpha_search.provider.request", {
           body: payload,
           provider: providerConfig.name,

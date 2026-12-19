@@ -13,11 +13,11 @@ import type {
   ResponsesResult,
 } from "~/lib/types/responses"
 
+import { translateAnthropicMessagesToResponsesPayload } from "~/services/routing/translate-request"
 import {
   REASONING_SUMMARY_SEPARATOR,
-  translateAnthropicMessagesToResponsesPayload,
   translateResponsesResultToAnthropic,
-} from "~/routes/messages/responses-translation"
+} from "~/protocols/messages-responses/responses-adapter"
 
 const samplePayload = {
   model: "claude-3-5-sonnet",

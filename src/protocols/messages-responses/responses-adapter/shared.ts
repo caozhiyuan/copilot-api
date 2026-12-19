@@ -1,4 +1,4 @@
-import { THINKING_TEXT } from "../completions-translation"
+import { THINKING_TEXT } from "../../messages-chat/translation"
 
 export const COMPACTION_SIGNATURE_PREFIX = "cm1#"
 export const COMPACTION_SIGNATURE_SEPARATOR = "@"

@@ -12,7 +12,7 @@ import { createFallbackModel } from "~/lib/catalog/provider-model"
 import {
   RICH_TOOL_RESULT_MOVED_TEXT,
   translateToOpenAI as translatePayloadToOpenAI,
-} from "~/routes/messages/completions-translation"
+} from "~/protocols/messages-chat/translation"
 
 import { modelsDevCatalogFixture } from "@copilot-api/runtime/testing/models-dev-catalog"
 

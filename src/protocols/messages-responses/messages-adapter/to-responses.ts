@@ -1,4 +1,3 @@
-import { requestContext } from "~/lib/http/request-context"
 import type {
   AnthropicMessagesPayload,
   AnthropicResponse,
@@ -302,8 +301,9 @@ export function translateReasoningEffort(
 
 export function resolveMetadataUserId(
   payload: ResponsesPayload,
+  affinity?: string,
 ): string | undefined {
-  const sessionAffinity = requestContext.getStore()?.sessionAffinity?.trim()
+  const sessionAffinity = affinity?.trim()
   if (sessionAffinity) return sessionAffinity
   const metadataUserId = payload.metadata?.user_id
   if (metadataUserId?.trim()) return metadataUserId

@@ -1,4 +1,7 @@
-import { HTTPError } from "~/lib/http/error"
+import {
+  createInvalidDecisionError as createInvalidRequestError,
+  createUpstreamProtocolError,
+} from "~/lib/http/protocol-errors"
 import type {
   DecisionAnswer,
   DecisionChoiceProbability,
@@ -17,44 +20,6 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 
 function isNonBlankString(value: unknown): value is string {
   return typeof value === "string" && value.trim().length > 0
-}
-
-function createInvalidRequestError(
-  message: string,
-  code: string,
-  param?: string,
-): HTTPError {
-  return new HTTPError(
-    message,
-    Response.json(
-      {
-        error: {
-          message,
-          type: "invalid_request_error",
-          code,
-          ...(param ? { param } : {}),
-        },
-      },
-      { status: 400 },
-    ),
-    { local: true },
-  )
-}
-
-export function createUpstreamProtocolError(message: string): HTTPError {
-  return new HTTPError(
-    message,
-    Response.json(
-      {
-        error: {
-          message,
-          type: "upstream_error",
-          code: "invalid_upstream_response",
-        },
-      },
-      { status: 502 },
-    ),
-  )
 }
 
 export function validateDecisionsRequest(body: unknown): DecisionsRequest {

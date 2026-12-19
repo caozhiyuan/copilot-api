@@ -1,4 +1,8 @@
 import {
+  getCopilotEndpoints,
+  providerEndpoints,
+} from "~/lib/catalog/model-capabilities"
+import {
   resolveEffectiveProviderType,
   type CodexReasoningEffort,
   type ProviderType,
@@ -23,10 +27,6 @@ import {
 import { getModelMetadata } from "~/routes/models/model-metadata"
 
 const logger = createHandlerLogger("models-handler")
-const RESPONSES_ENDPOINTS = new Set(["/responses", "ws:/responses"])
-const MESSAGES_ENDPOINT = "/v1/messages"
-const CHAT_COMPLETIONS_ENDPOINT = "/chat/completions"
-
 const CODEX_REASONING_EFFORTS = new Set<CodexReasoningEffort>([
   "none",
   "minimal",
@@ -76,16 +76,10 @@ function getCopilotCodexCandidates(): Array<SyntheticCodexModelCandidate> {
 }
 
 function isCopilotCodexCandidate(model: Model): boolean {
-  const endpoints = model.supported_endpoints ?? []
   return (
     !isImageOnlyModel("github-copilot", model.id, model)
     && !isDecisionModel(model)
-    && endpoints.some(
-      (endpoint) =>
-        endpoint === MESSAGES_ENDPOINT
-        || endpoint === CHAT_COMPLETIONS_ENDPOINT
-        || RESPONSES_ENDPOINTS.has(endpoint),
-    )
+    && getCopilotEndpoints(model).length > 0
     && model.capabilities.supports.tool_calls !== false
   )
 }
@@ -153,10 +147,7 @@ async function getProviderCodexCandidates(
         providerConfig,
         modelId,
       )
-      const usesMessagesFallback = isMessagesFallbackProviderType(effectiveType)
-      if (!usesMessagesFallback && effectiveType !== "openai-responses") {
-        continue
-      }
+      if (!providerEndpoints[effectiveType]) continue
       candidates.push(
         createProviderCodexCandidate(
           providerConfig,
@@ -171,12 +162,6 @@ async function getProviderCodexCandidates(
     logger.warn("models.codex.provider_skip_error", { provider, error })
     return []
   }
-}
-
-function isMessagesFallbackProviderType(type: ProviderType): boolean {
-  return (
-    type === "anthropic" || type === "openai-compatible" || type === "google"
-  )
 }
 
 function createProviderCodexCandidate(
@@ -198,10 +183,11 @@ function createProviderCodexCandidate(
     ?? modelId
   // Codex clients only drive gpt-* models through the native Responses API;
   // other Responses-capable models fall back to the Messages adapter (see
-  // shouldFallbackToMessages), so only gpt-* models require upstream catalog
+  // planProviderAttempt), so only gpt-* models require upstream catalog
   // metadata and the rest can be synthesized like Messages-fallback models.
   const requiresCatalogMatch =
-    effectiveType === "openai-responses" && modelId.startsWith("gpt")
+    providerEndpoints[effectiveType].protocol === "responses"
+    && modelId.startsWith("gpt")
 
   return {
     slug: `${providerConfig.name}/${modelId}`,

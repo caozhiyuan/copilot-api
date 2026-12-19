@@ -4,7 +4,6 @@ import type { Context } from "hono"
 import { streamSSE, type SSEMessage } from "hono/streaming"
 
 import { guardChatCompletionsStream } from "~/lib/http/chat-completions-stream"
-import { resolveMappedModelTargets } from "@copilot-api/runtime/config"
 import { recordChatCompletionFirstToken } from "~/lib/http/first-token"
 import { createHandlerLogger, debugJson } from "~/lib/logger"
 import { findEndpointModel } from "~/lib/catalog/models"
@@ -18,7 +17,7 @@ import {
   type UsageTokens,
 } from "~/lib/token-usage"
 import { generateRequestIdFromPayload, getUUID, isNullish } from "~/lib/utils"
-import { normalizeToolSchema } from "~/routes/messages/completions-translation"
+import { normalizeToolSchema } from "~/protocols/messages-chat/translation"
 import { handleProviderChatCompletionsForProvider } from "~/routes/provider/chat-completions/handler"
 import type {
   ChatCompletionResponse,
@@ -27,10 +26,8 @@ import type {
 } from "~/lib/types/chat-completions"
 import { createChatCompletions } from "~/services/copilot/create-chat-completions"
 import { resolveCopilotRequestRuntime } from "~/services/copilot/runtime"
-import {
-  executeWithModelTargetFailover,
-  withUpstreamResponseHeaders,
-} from "~/services/upstream-failover"
+import { dispatchGeneration } from "~/services/routing/dispatch"
+import { withUpstreamResponseHeaders } from "~/services/upstream-failover"
 
 const logger = createHandlerLogger("chat-completions-handler")
 
@@ -41,22 +38,18 @@ export const chatCompletionsHandlerDependencies = {
 export async function handleCompletion(c: Context) {
   const originalPayload = await c.req.json<ChatCompletionsPayload>()
   setPluginRequestModel(originalPayload.model)
-  const requestedModel = originalPayload.model
-  const targets = resolveMappedModelTargets(requestedModel)
-  const { response } = await executeWithModelTargetFailover({
-    requestedModel,
-    targets,
+  return dispatchGeneration({
+    client: "chat",
+    requestedModel: originalPayload.model,
+    payload: originalPayload,
     clientSignal: c.req.raw.signal,
-    execute: (targetModel) =>
+    execute: ({ payload, targetModel, requestedModel }) =>
       handleCompletionForTarget(
         c,
-        targets.length > 1 ?
-          { ...structuredClone(originalPayload), model: targetModel }
-        : { ...originalPayload, model: targetModel },
+        { ...payload, model: targetModel },
         requestedModel,
       ),
   })
-  return response
 }
 
 async function handleCompletionForTarget(

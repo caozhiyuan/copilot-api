@@ -3,15 +3,10 @@ import { Hono } from "hono"
 import { isClaudeUserAgent } from "~/lib/catalog/claude-models"
 import { forwardError } from "~/lib/http/error"
 import { handleClaudeModels } from "~/routes/models/claude-models"
-import {
-  handleCodexModels,
-  isCodexUserAgent,
-} from "~/routes/models/codex-models"
+import { isCodexUserAgent, isOpencodeUserAgent } from "~/lib/cli/user-agent"
+import { handleCodexModels } from "~/routes/models/codex-models"
 import { handleDefaultModels } from "~/routes/models/default-models"
-import {
-  handleOpencodeModels,
-  isOpencodeUserAgent,
-} from "~/routes/models/opencode-models"
+import { handleOpencodeModels } from "~/routes/models/opencode-models"
 
 export const modelRoutes = new Hono()
 

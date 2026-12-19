@@ -90,25 +90,31 @@ export function getApiKeyModelAccessError(
   return null
 }
 
-export function setPluginRequestActualModel(
+function assertModelAccess(
   model: string,
   provider?: string | ResolvedProviderConfig,
   endpoint?: TokenUsageEndpoint,
 ): void {
-  const store = requestContext.getStore()
-  const name =
-    (typeof provider === "string" ? provider : provider?.name)
-    ?? "github-copilot"
-  const accessError = getApiKeyModelAccessError(
-    store?.apiKey,
+  const error = getApiKeyModelAccessError(
+    requestContext.getStore()?.apiKey,
     model,
     provider,
     endpoint,
   )
-  if (accessError) {
-    throw accessError
-  }
-  store?.pluginRequest?.setActualModel(formatPluginActualModel(model, name))
+  if (error) throw error
+}
+
+// This check is mandatory even when the gateway has no plugin observer.
+export function prepareUpstreamAttempt(
+  model: string,
+  provider?: string | ResolvedProviderConfig,
+  endpoint?: TokenUsageEndpoint,
+): void {
+  assertModelAccess(model, provider, endpoint)
+  const name = typeof provider === "string" ? provider : provider?.name
+  requestContext
+    .getStore()
+    ?.pluginRequest?.setActualModel(formatPluginActualModel(model, name))
 }
 
 export function generateTraceId(): string {

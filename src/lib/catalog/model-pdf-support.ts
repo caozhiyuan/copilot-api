@@ -20,7 +20,9 @@ export function resolveModelPdfSupport(
   if (options.supportPdf !== undefined) return options.supportPdf
 
   return (
-    options.builtinSupportPdf === true
+    (options.builtinSupportPdf
+      ?? builtinProviderModelRegistry.getProviderDefaults(provider)?.supportPdf)
+      === true
     || (provider === GITHUB_COPILOT_PROVIDER
       && Array.isArray(options.supportedMediaTypes)
       && options.supportedMediaTypes.includes("application/pdf"))

@@ -19,14 +19,16 @@ import {
   MESSAGES_TOOL_CALL_TIPS,
   ResponsesMessagesTranslationError,
   translateAnthropicToResponses,
-  translateResponsesToMessages,
-} from "~/routes/responses/messages-translation"
+} from "~/protocols/messages-responses/messages-adapter"
 import {
   responsesResultToStreamEvents,
   translateMessagesStream,
-} from "~/routes/responses/messages-stream-translation"
-import { translateAnthropicMessagesToResponsesPayload } from "~/routes/messages/responses-translation"
-import { translateToOpenAI } from "~/routes/messages/completions-translation"
+} from "~/protocols/messages-responses/messages-stream-to-responses"
+import {
+  translateAnthropicMessagesToResponsesPayload,
+  translateResponsesToMessages,
+  translateToOpenAI,
+} from "~/services/routing/translate-request"
 
 const translate = (
   payload: Omit<ResponsesPayload, "model">,

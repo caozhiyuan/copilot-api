@@ -5,8 +5,8 @@ import type {
   AnthropicStreamEventData,
 } from "~/lib/types/anthropic"
 import type { GooglePart } from "~/lib/types/google"
-import { GoogleMessagesStreamTranslator } from "~/routes/messages/google-stream-translation"
-import { translateAnthropicToGoogle } from "~/routes/messages/google-translation"
+import { GoogleMessagesStreamTranslator } from "~/protocols/messages-google/google-stream-to-messages"
+import { translateAnthropicToGoogle } from "~/protocols/messages-google/messages-to-google"
 
 function collectContent(
   events: Array<AnthropicStreamEventData>,

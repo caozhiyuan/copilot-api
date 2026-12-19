@@ -23,7 +23,7 @@ import {
 } from "@copilot-api/runtime/config"
 import { logCopilotRateLimits } from "@copilot-api/runtime/providers/copilot-rate-limit"
 import { HTTPError } from "~/lib/http/error"
-import { setPluginRequestActualModel } from "~/lib/http/request-context"
+import { prepareUpstreamAttempt } from "~/lib/http/request-context"
 import {
   discardRejectedCopilotChatAttachments,
   prepareCopilotChatAttachments,
@@ -115,7 +115,7 @@ export const createChatCompletions = async (
 
   consola.log(`<-- model: ${payload.model}`)
 
-  setPluginRequestActualModel(payload.model)
+  prepareUpstreamAttempt(payload.model)
   const send = (requestBody: string) =>
     fetchUpstreamWithLifecycle(
       `${baseUrl}/chat/completions`,

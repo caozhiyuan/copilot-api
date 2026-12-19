@@ -40,7 +40,7 @@ import {
 } from "@copilot-api/runtime/providers/copilot-rate-limit"
 import { HTTPError } from "~/lib/http/error"
 import { getResponsesContinuationSession } from "~/lib/responses-continuation"
-import { setPluginRequestActualModel } from "~/lib/http/request-context"
+import { prepareUpstreamAttempt } from "~/lib/http/request-context"
 import { hasTerminalCompactionTrigger } from "~/lib/utils"
 import { state } from "@copilot-api/runtime/state"
 import {
@@ -179,7 +179,7 @@ export const createResponses = async (
     compactType === COMPACT_REQUEST
     || hasTerminalCompactionTrigger(upstreamPayload)
 
-  setPluginRequestActualModel(payload.model)
+  prepareUpstreamAttempt(payload.model)
   if (payload.stream === true && effectiveTransport === "websocket") {
     clientSignal?.throwIfAborted()
     // A client-supplied parent may refer to history only the socket can see.

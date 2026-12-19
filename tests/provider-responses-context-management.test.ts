@@ -5,8 +5,8 @@ import type { ResolvedProviderConfig } from "@copilot-api/runtime/config"
 import { installModelsDevCatalog } from "@copilot-api/runtime/catalog/models-dev-cache"
 import { state } from "@copilot-api/runtime/state"
 import type { ResponsesPayload, ResponsesResult } from "~/lib/types/responses"
-import { encodeMessagesCompaction } from "~/routes/responses/messages-translation"
-import { COMPACTION_REPLAY_PROMPT } from "~/routes/responses/messages-translation/constants"
+import { encodeMessagesCompaction } from "~/protocols/messages-responses/messages-adapter"
+import { COMPACTION_REPLAY_PROMPT } from "~/protocols/messages-responses/messages-adapter/constants"
 import { codexResponsesDependencies } from "~/services/codex/create-responses"
 
 import { modelsDevCatalogFixture } from "@copilot-api/runtime/testing/models-dev-catalog"
@@ -595,7 +595,7 @@ describe("Codex task title model routing on provider Responses", () => {
 
   test("uses the configured small model as the public model for Messages fallback", async () => {
     providerConfig = { ...providerConfig!, type: "anthropic" }
-    responsesMessagesDependencies.handleCompletionPayload = mock(() =>
+    responsesMessagesDependencies.executeMessagesTarget = mock(() =>
       Promise.resolve(
         Response.json({
           content: [{ type: "text", text: "Title" }],

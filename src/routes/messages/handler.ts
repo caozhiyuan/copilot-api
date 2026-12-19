@@ -1,7 +1,5 @@
 import type { Context } from "hono"
 
-import type { Model } from "@copilot-api/core/types/models"
-
 import { COMPACT_REQUEST } from "@copilot-api/runtime/http/compact"
 import { GITHUB_COPILOT_PROVIDER } from "@copilot-api/runtime/providers/github-copilot-provider"
 import { setPluginRequestModel } from "~/lib/http/request-events"
@@ -17,6 +15,7 @@ import {
   fromClaudeDiscoveryModelId,
   isClaudePrintUserAgent,
 } from "~/lib/catalog/claude-models"
+import { getCopilotEndpoints } from "~/lib/catalog/model-capabilities"
 import { findEndpointModel } from "~/lib/catalog/models"
 import { parseProviderModelAlias } from "~/lib/catalog/provider-model"
 import { resolveConfiguredProviderModelAlias } from "~/lib/providers/provider-resolver"
@@ -34,17 +33,17 @@ import {
   handleProviderMessagesForProvider,
   providerMessagesHandlerDependencies,
 } from "~/routes/provider/messages/handler"
-import { getResponsesTransportForModel } from "~/routes/responses/utils"
-import {
-  executeWithModelTargetFailover,
-  withUpstreamResponseHeaders,
-} from "~/services/upstream-failover"
+import { responsesUtilsDependencies } from "~/routes/responses/utils"
+import { dispatchGeneration } from "~/services/routing/dispatch"
+import { planCopilotMessages } from "~/services/routing/plan"
+import { withUpstreamResponseHeaders } from "~/services/upstream-failover"
 
 import type { AnthropicMessagesPayload } from "~/lib/types/anthropic"
 import {
   handleWithChatCompletions,
   handleWithMessagesApi,
   handleWithResponsesApi,
+  type RenderChatMessagesStream,
 } from "./api-flows"
 import {
   appendClaudeContinuationMessage,
@@ -85,109 +84,117 @@ export interface CompletionPayloadOptions {
   compactType?: ReturnType<typeof getCompactType>
   forwardStructuredOutput?: boolean
   hasFallbackTargets?: boolean
-  isClaudeAutoModel?: boolean
   omitTrailingThinkingSignature?: boolean
-  skipClaudeAutoModel?: boolean
-  skipModelMapping?: boolean
-  skipWebSearch?: boolean
   usageEndpoint?: TokenUsageEndpoint
   subagentMarker?: SubagentMarker | null
   sessionId?: string
   requestId?: string
 }
 
+async function tryMessagesSearch(
+  c: Context,
+  anthropicPayload: AnthropicMessagesPayload,
+  primaryMappedModel: string,
+  usageEndpoint?: TokenUsageEndpoint,
+) {
+  const requestedModel = anthropicPayload.model
+  const webSearchPayload =
+    primaryMappedModel === requestedModel ? anthropicPayload : (
+      { ...anthropicPayload, model: primaryMappedModel }
+    )
+  const webSearchResult = await tryHandleWebSearch(c, webSearchPayload, {
+    logger,
+    forwardToProvider: (ctx, payload, provider) =>
+      handleProviderMessagesForProvider(ctx, {
+        payload,
+        provider,
+        usageEndpoint,
+      }),
+  })
+  if (webSearchResult) return webSearchResult
+  if (webSearchPayload !== anthropicPayload) {
+    anthropicPayload.tools = webSearchPayload.tools
+    anthropicPayload.system = webSearchPayload.system
+  }
+}
+
+// Gemini has already selected its model, but still supports Messages search.
+export async function executeMessagesTargetWithSearch(
+  c: Context,
+  payload: AnthropicMessagesPayload,
+  options: CompletionPayloadOptions = {},
+): Promise<Response> {
+  c.set("nativeMessagesSafeguards", false)
+  const result = await tryMessagesSearch(
+    c,
+    payload,
+    payload.model,
+    options.usageEndpoint,
+  )
+  return result ?? executeMessagesTarget(c, payload, options)
+}
+
 export async function handleCompletionPayload(
   c: Context,
   anthropicPayload: AnthropicMessagesPayload,
-  dispatchOptions: CompletionPayloadOptions = {},
+  options: CompletionPayloadOptions = {},
 ): Promise<Response> {
   c.set("nativeMessagesSafeguards", false)
   const requestedModel = anthropicPayload.model
-  const requestedTargets =
-    dispatchOptions.skipModelMapping ?
-      [requestedModel]
-    : resolveMappedModelTargets(requestedModel)
-
-  if (!dispatchOptions.skipWebSearch) {
-    const primaryMappedModel = requestedTargets[0] ?? requestedModel
-    const webSearchPayload =
-      primaryMappedModel === requestedModel ? anthropicPayload : (
-        { ...anthropicPayload, model: primaryMappedModel }
-      )
-    const webSearchResult = await tryHandleWebSearch(c, webSearchPayload, {
-      logger,
-      forwardToProvider: (ctx, payload, provider) =>
-        handleProviderMessagesForProvider(ctx, {
-          payload,
-          provider,
-          usageEndpoint: dispatchOptions.usageEndpoint,
-        }),
-    })
-    if (webSearchResult) return webSearchResult
-    if (webSearchPayload !== anthropicPayload) {
-      anthropicPayload.tools = webSearchPayload.tools
-      anthropicPayload.system = webSearchPayload.system
-    }
-  }
-
-  const claudeAutoModel = getClaudeAutoModel(true)
-  const shouldUseClaudeAutoModel = Boolean(
-    !dispatchOptions.skipClaudeAutoModel
-    && claudeAutoModel
-    && isClaudeAutoModelRequest(anthropicPayload),
-  )
-  const isClaudeAutoModel = Boolean(
-    dispatchOptions.isClaudeAutoModel || shouldUseClaudeAutoModel,
-  )
-  const modelToMap =
-    claudeAutoModel && shouldUseClaudeAutoModel ? claudeAutoModel : (
-      requestedModel
+  const requestedTargets = resolveMappedModelTargets(requestedModel)
+  // The reviewer must honor its own model mapping, even for auto-like prompts.
+  const review = requestContext.getStore()?.safeguardsReview === true
+  if (!review) {
+    const result = await tryMessagesSearch(
+      c,
+      anthropicPayload,
+      requestedTargets[0] ?? requestedModel,
+      options.usageEndpoint,
     )
-
-  if (!dispatchOptions.skipModelMapping) {
-    const targets =
-      modelToMap === requestedModel ? requestedTargets : (
-        resolveMappedModelTargets(modelToMap)
-      )
-    if (claudeAutoModel && shouldUseClaudeAutoModel) {
-      consola.debug(
-        `Claude auto model override: ${requestedModel} -> ${targets[0] ?? modelToMap}`,
-      )
-    }
-    if (targets.length > 1) {
-      const { response } = await executeWithModelTargetFailover({
-        requestedModel: modelToMap,
-        targets,
-        clientSignal: c.req.raw.signal,
-        execute: (targetModel) =>
-          handleCompletionPayload(
-            c,
-            { ...structuredClone(anthropicPayload), model: targetModel },
-            {
-              ...dispatchOptions,
-              hasFallbackTargets: true,
-              isClaudeAutoModel,
-              skipClaudeAutoModel: true,
-              skipModelMapping: true,
-              skipWebSearch: true,
-            },
-          ),
+    if (result) return result
+  }
+  const autoModel = review ? undefined : getClaudeAutoModel(true)
+  const useAuto = Boolean(
+    autoModel && isClaudeAutoModelRequest(anthropicPayload),
+  )
+  const mappingSource = autoModel && useAuto ? autoModel : requestedModel
+  const targets =
+    mappingSource === requestedModel ? requestedTargets : (
+      resolveMappedModelTargets(mappingSource)
+    )
+  return dispatchGeneration({
+    client: "messages",
+    requestedModel: mappingSource,
+    payload: anthropicPayload,
+    clientSignal: c.req.raw.signal,
+    targets,
+    execute: ({ payload, targetModel, hasFallbackTargets }) => {
+      if (targetModel !== requestedModel) {
+        consola.debug(
+          `Resolved model mapping: ${requestedModel} -> ${targetModel}`,
+        )
+      }
+      payload.model = targetModel
+      return executeMessagesTarget(c, payload, {
+        ...options,
+        hasFallbackTargets: hasFallbackTargets || options.hasFallbackTargets,
+        preserveModel: review || useAuto,
       })
-      return response
-    }
-    anthropicPayload.model = targets[0] ?? modelToMap
-  } else if (claudeAutoModel && shouldUseClaudeAutoModel) {
-    consola.debug(
-      `Claude auto model override: ${anthropicPayload.model} -> ${claudeAutoModel}`,
-    )
-    anthropicPayload.model = claudeAutoModel
-  }
-  if (anthropicPayload.model !== requestedModel) {
-    consola.debug(
-      `Resolved model mapping: ${requestedModel} -> ${anthropicPayload.model}`,
-    )
-  }
+    },
+  })
+}
 
+// Selected targets enter here directly. Never map an alias or re-run search
+// after a caller has already chosen a candidate.
+export async function executeMessagesTarget(
+  c: Context,
+  anthropicPayload: AnthropicMessagesPayload,
+  dispatchOptions: CompletionPayloadOptions & {
+    preserveModel?: boolean
+    renderChatMessagesStream?: RenderChatMessagesStream
+  } = {},
+): Promise<Response> {
+  c.set("nativeMessagesSafeguards", false)
   setRequestUpstreamQuotaTarget(anthropicPayload.model)
   const safeguardsReview = requestContext.getStore()?.safeguardsReview
   // A configured reviewer alias must resolve through its own provider.
@@ -254,7 +261,7 @@ export async function handleCompletionPayload(
   // set "CLAUDE_CODE_SUBAGENT_MODEL": "you small model" also can avoid this
   const anthropicBeta = c.req.header("anthropic-beta")
   logger.debug("Anthropic Beta header:", anthropicBeta)
-  if (!runtime.tokenBasedBilling && !isClaudeAutoModel) {
+  if (!runtime.tokenBasedBilling && !dispatchOptions.preserveModel) {
     const tools = anthropicPayload.tools
     const noTools = !tools || tools.length === 0
     if (anthropicBeta && noTools && compactType === 0) {
@@ -303,89 +310,46 @@ export async function handleCompletionPayload(
   anthropicPayload.model = selectedModel?.id ?? anthropicPayload.model
   appendClaudeContinuationMessage(anthropicPayload)
 
-  if (shouldUseMessagesApi(selectedModel)) {
-    const response = await messagesFlowHandlers.handleWithMessagesApi(
-      c,
-      anthropicPayload,
-      {
+  const endpoint = planCopilotMessages(getCopilotEndpoints(selectedModel), {
+    allowMessages: isMessagesApiEnabled(),
+    allowWebSocket:
+      compactType !== COMPACT_REQUEST
+      && responsesUtilsDependencies.isResponsesApiWebSocketEnabled(),
+  })
+  const options = {
+    subagentMarker,
+    selectedModel,
+    requestId,
+    sessionId,
+    compactType,
+    logger,
+    forwardStructuredOutput: dispatchOptions.forwardStructuredOutput,
+    usageEndpoint: dispatchOptions.usageEndpoint,
+  }
+  const response =
+    endpoint.protocol === "messages" ?
+      await messagesFlowHandlers.handleWithMessagesApi(c, anthropicPayload, {
+        ...options,
         anthropicBetaHeader: anthropicBeta,
-        subagentMarker,
-        selectedModel,
-        requestId,
-        sessionId,
-        compactType,
-        logger,
-        forwardStructuredOutput: dispatchOptions.forwardStructuredOutput,
-        usageEndpoint: dispatchOptions.usageEndpoint,
-      },
-    )
-    return withUpstreamResponseHeaders(
-      response,
-      "github-copilot",
-      anthropicPayload.model,
-    )
-  }
-
-  if (shouldUseResponsesApi(selectedModel, compactType)) {
-    const response = await messagesFlowHandlers.handleWithResponsesApi(
-      c,
-      anthropicPayload,
-      {
-        subagentMarker,
-        selectedModel,
-        requestId,
-        sessionId,
-        compactType,
-        logger,
-        forwardStructuredOutput: dispatchOptions.forwardStructuredOutput,
-        usageEndpoint: dispatchOptions.usageEndpoint,
-      },
-    )
-    return withUpstreamResponseHeaders(
-      response,
-      "github-copilot",
-      anthropicPayload.model,
-    )
-  }
-
-  const response = await messagesFlowHandlers.handleWithChatCompletions(
-    c,
-    anthropicPayload,
-    {
-      subagentMarker,
-      selectedModel,
-      requestId,
-      sessionId,
-      compactType,
-      logger,
-      forwardStructuredOutput: dispatchOptions.forwardStructuredOutput,
-      omitTrailingThinkingSignature:
-        dispatchOptions.omitTrailingThinkingSignature,
-      usageEndpoint: dispatchOptions.usageEndpoint,
-    },
-  )
+      })
+    : endpoint.protocol === "responses" ?
+      await messagesFlowHandlers.handleWithResponsesApi(c, anthropicPayload, {
+        ...options,
+        transport: endpoint.transport,
+      })
+    : await messagesFlowHandlers.handleWithChatCompletions(
+        c,
+        anthropicPayload,
+        {
+          ...options,
+          omitTrailingThinkingSignature:
+            dispatchOptions.omitTrailingThinkingSignature,
+          renderStream: dispatchOptions.renderChatMessagesStream,
+        },
+      )
   return withUpstreamResponseHeaders(
     response,
-    "github-copilot",
+    GITHUB_COPILOT_PROVIDER,
     anthropicPayload.model,
-  )
-}
-
-const MESSAGES_ENDPOINT = "/v1/messages"
-
-const shouldUseResponsesApi = (
-  selectedModel: Model | undefined,
-  compactType: ReturnType<typeof getCompactType>,
-): boolean => {
-  return Boolean(getResponsesTransportForModel(selectedModel, { compactType }))
-}
-
-const shouldUseMessagesApi = (selectedModel: Model | undefined): boolean => {
-  const useMessagesApi = isMessagesApiEnabled()
-  if (!useMessagesApi) {
-    return false
-  }
-  return (
-    selectedModel?.supported_endpoints?.includes(MESSAGES_ENDPOINT) ?? false
   )
 }

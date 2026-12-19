@@ -1,4 +1,4 @@
-export { THINKING_TEXT } from "../completions-translation"
+export { THINKING_TEXT } from "../../messages-chat/translation"
 export {
   decodeCompactionCarrierSignature,
   encodeCompactionCarrierSignature,

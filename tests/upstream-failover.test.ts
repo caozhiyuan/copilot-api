@@ -830,6 +830,100 @@ describe("provider forwarding multi-key failover integration", () => {
 })
 
 describe("modelMappings cross-provider failover across HTTP routes", () => {
+  test("replans a Responses request for a Messages backup without remapping the selected model", async () => {
+    writeTempConfig({
+      providers: {
+        primary: {
+          type: "openai-responses",
+          baseUrl: "https://primary.example/v1",
+          apiKey: "primary",
+        },
+        backup: {
+          type: "openai-compatible",
+          baseUrl: "https://backup.example/v1",
+          apiKey: "backup",
+          models: { second: { type: "anthropic", maxOutputTokens: 1234 } },
+        },
+      },
+      modelMappings: {
+        smart: ["primary/first", "backup/second"],
+        "backup/second": "primary/never",
+      },
+    })
+    const attempts: Array<{ url: string; body: unknown }> = []
+    spyOn(globalThis, "fetch").mockImplementation(
+      Object.assign(
+        async (input: Parameters<typeof fetch>[0], init?: RequestInit) => {
+          const request =
+            input instanceof Request ?
+              new Request(input, init)
+            : new Request(input.toString(), init)
+          attempts.push({
+            url: request.url,
+            body: await request.json(),
+          })
+          if (attempts.length === 1) return new Response(null, { status: 503 })
+          return Response.json({
+            id: "msg_backup",
+            type: "message",
+            role: "assistant",
+            model: "second",
+            content: [{ type: "text", text: "backup answer" }],
+            stop_reason: "end_turn",
+            stop_sequence: null,
+            usage: { input_tokens: 4, output_tokens: 2 },
+          })
+        },
+        { preconnect: fetch.preconnect },
+      ),
+    )
+    try {
+      const response = await createServer().request("/v1/responses", {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          "session-id": "cross-protocol",
+        },
+        body: JSON.stringify({ model: "smart", input: "hello" }),
+      })
+      expect(response.status).toBe(200)
+      expect(response.headers.get(UPSTREAM_PROVIDER_HEADER)).toBe("backup")
+      expect(response.headers.get(UPSTREAM_MODEL_HEADER)).toBe("second")
+      expect(await response.json()).toMatchObject({
+        object: "response",
+        status: "completed",
+      })
+      expect(attempts).toHaveLength(2)
+      expect(attempts[0]).toMatchObject({
+        url: "https://primary.example/v1/responses",
+        body: { model: "first", input: "hello" },
+      })
+      expect(attempts[1]).toMatchObject({
+        url: "https://backup.example/v1/messages",
+        body: { model: "second", max_tokens: 1234 },
+      })
+      expect(attempts[1].body).not.toHaveProperty("input")
+      const page = await getTokenUsageEventsPage({
+        period: "today",
+        page: 1,
+        pageSize: 100,
+      })
+      expect(
+        page.items.filter((item) => item.session_id === "cross-protocol"),
+      ).toMatchObject([
+        {
+          endpoint: "responses",
+          provider_name: "backup",
+          model: "second",
+          total_tokens: 6,
+        },
+      ])
+    } finally {
+      mock.restore()
+      await closeUsageStore()
+    }
+  })
+
   test("balances model targets by root session only for configured aliases", async () => {
     const targets = ["primary/gpt-test", "backup/gpt-test"]
     writeTempConfig({

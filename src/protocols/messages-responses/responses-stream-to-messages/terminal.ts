@@ -6,7 +6,7 @@ import {
 } from "~/lib/types/responses"
 
 import { type AnthropicStreamEventData } from "~/lib/types/anthropic"
-import { translateResponsesResultToAnthropic } from "../responses-translation"
+import { translateResponsesResultToAnthropic } from "../responses-adapter"
 
 import { closeAllOpenBlocks, type ResponsesStreamState } from "./state"
 

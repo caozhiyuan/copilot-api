@@ -2,17 +2,20 @@ import { describe, expect, test } from "bun:test"
 
 import type { AnthropicResponse } from "~/lib/types/anthropic"
 import type { GoogleGenerateContentRequest } from "~/lib/types/google"
-import { encodeGoogleSignature } from "~/routes/messages/google-translation"
-import { translateAnthropicMessagesToResponsesPayload } from "~/routes/messages/responses-translation"
+import { encodeGoogleSignature } from "~/protocols/messages-google/messages-to-google"
 import {
   encodeAntigravitySignatures,
   encodeAntigravityToolCallSignature,
   stripAntigravitySignatures,
-} from "~/routes/google/antigravity-signatures"
+} from "~/protocols/messages-google/antigravity-signatures"
 import {
   translateMessagesStreamToGoogle,
   type MessagesStreamChunk,
-} from "~/routes/google/messages-stream-translation"
+} from "~/protocols/messages-google/messages-stream-to-google"
+import {
+  translateAnthropicMessagesToResponsesPayload,
+  translateGoogleToMessages,
+} from "~/services/routing/translate-request"
 import {
   createGoogleErrorPayload,
   decodeSignatureFromGoogle,
@@ -22,8 +25,7 @@ import {
   normalizeGeminiSchema,
   translateAnthropicResponseToGoogle,
   translateAnthropicUsageToGoogle,
-  translateGoogleToMessages,
-} from "~/routes/google/messages-translation"
+} from "~/protocols/messages-google/google-to-messages"
 
 function toAsyncIterable<T>(items: Array<T>): AsyncIterable<T> {
   return {

@@ -6,8 +6,10 @@ import { installModelsDevCatalog } from "@copilot-api/runtime/catalog/models-dev
 import * as providerConfig from "@copilot-api/runtime/config/provider-config"
 import { createFallbackModel } from "~/lib/catalog/provider-model"
 import { state } from "@copilot-api/runtime/state"
-import { translateAnthropicMessagesToResponsesPayload } from "~/routes/messages/responses-translation"
-import { translateResponsesToMessages } from "~/routes/responses/messages-translation"
+import {
+  translateAnthropicMessagesToResponsesPayload,
+  translateResponsesToMessages,
+} from "~/services/routing/translate-request"
 
 import {
   modelsDevCatalogFixture,

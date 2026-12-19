@@ -11,10 +11,8 @@ import type { Model } from "@copilot-api/core/types/models"
 import { COMPACT_REQUEST } from "@copilot-api/runtime/http/compact"
 import { requestContext } from "~/lib/http/request-context"
 import { state } from "@copilot-api/runtime/state"
-import {
-  RICH_TOOL_RESULT_MOVED_TEXT,
-  translateToOpenAI,
-} from "~/routes/messages/completions-translation"
+import { translateToOpenAI } from "~/services/routing/translate-request"
+import { RICH_TOOL_RESULT_MOVED_TEXT } from "~/protocols/messages-chat/translation"
 import { getCompactType } from "~/routes/messages/preprocess"
 
 // Zod schema for a single message in the chat completion request.

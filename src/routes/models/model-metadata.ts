@@ -1,3 +1,4 @@
+import { resolveModelPdfSupport } from "~/lib/catalog/model-pdf-support"
 import type {
   CodexReasoningEffort,
   ProviderConfig,
@@ -73,6 +74,13 @@ export function getModelMetadata(
     supports,
     limits,
     ...metadata,
+    supportPdf: resolveModelPdfSupport(provider, {
+      supportPdf: modelConfig?.supportPdf,
+      catalogInputModalities: catalog?.modalities?.input,
+      supportedMediaTypes: getRecordField(limits, "vision")
+        ?.supported_media_types,
+      builtinSupportPdf: defaults?.supportPdf,
+    }),
     inputLimit: firstPositiveInteger(model.input_limit, catalog?.limit?.input),
     inputModalities: metadata.inputModalities ?? ["text"],
     reasoningEfforts: metadata.reasoningEfforts ?? [],

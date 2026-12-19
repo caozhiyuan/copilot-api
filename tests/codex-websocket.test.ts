@@ -4,8 +4,8 @@ import { Hono } from "hono"
 import type { ResolvedProviderConfig } from "@copilot-api/runtime/config"
 import type { GoogleContent } from "~/lib/types/google"
 import type { ResponsesPayload, ResponsesResult } from "~/lib/types/responses"
-import { encodeMessagesCompaction } from "~/routes/responses/messages-translation"
-import { COMPACTION_REPLAY_PROMPT } from "~/routes/responses/messages-translation/constants"
+import { encodeMessagesCompaction } from "~/protocols/messages-responses/messages-adapter"
+import { COMPACTION_REPLAY_PROMPT } from "~/protocols/messages-responses/messages-adapter/constants"
 
 type ListenerEvent = {
   data?: string
@@ -1311,7 +1311,7 @@ test("Codex WebSocket open error returns 500 on provider Responses route and fai
     UPSTREAM_PROVIDER_HEADER,
     executeWithModelTargetFailover,
   } = await import("~/services/upstream-failover")
-  const { handleCompletionPayload } = await import("~/routes/messages/handler")
+  const { executeMessagesTarget } = await import("~/routes/messages/handler")
 
   const originalResponsesResolver =
     providerResponsesHandlerDependencies.resolveProviderConfig
@@ -1385,16 +1385,16 @@ test("Codex WebSocket open error returns 500 on provider Responses route and fai
     msgApp.use(traceIdMiddleware)
     msgApp.post("/v1/messages", async (c) => {
       const payload =
-        await c.req.json<Parameters<typeof handleCompletionPayload>[1]>()
+        await c.req.json<Parameters<typeof executeMessagesTarget>[1]>()
       const { response } = await executeWithModelTargetFailover({
         requestedModel: payload.model,
         targets: ["codex/gpt-5.4", "backup/m-msg"],
         tracker,
         execute: (targetModel) =>
-          handleCompletionPayload(
+          executeMessagesTarget(
             c,
             { ...structuredClone(payload), model: targetModel },
-            { hasFallbackTargets: true, skipModelMapping: true },
+            { hasFallbackTargets: true },
           ),
       })
       return response
@@ -1658,7 +1658,7 @@ test("early WebSocket 429 triggers modelMappings fallback on streaming and non-s
     UPSTREAM_PROVIDER_HEADER,
     executeWithModelTargetFailover,
   } = await import("~/services/upstream-failover")
-  const { handleCompletionPayload } = await import("~/routes/messages/handler")
+  const { executeMessagesTarget } = await import("~/routes/messages/handler")
   const { handleResponses } = await import("~/routes/responses/handler")
 
   const originalMessagesResolver =
@@ -1751,16 +1751,16 @@ test("early WebSocket 429 triggers modelMappings fallback on streaming and non-s
     msgApp.use(traceIdMiddleware)
     msgApp.post("/v1/messages", async (c) => {
       const payload =
-        await c.req.json<Parameters<typeof handleCompletionPayload>[1]>()
+        await c.req.json<Parameters<typeof executeMessagesTarget>[1]>()
       const { response } = await executeWithModelTargetFailover({
         requestedModel: payload.model,
         targets: ["codex/gpt-5.4", "backup/m-msg"],
         tracker: msgStreamTracker,
         execute: (targetModel) =>
-          handleCompletionPayload(
+          executeMessagesTarget(
             c,
             { ...structuredClone(payload), model: targetModel },
-            { hasFallbackTargets: true, skipModelMapping: true },
+            { hasFallbackTargets: true },
           ),
       })
       return response
@@ -1795,16 +1795,16 @@ test("early WebSocket 429 triggers modelMappings fallback on streaming and non-s
     msgJsonApp.use(traceIdMiddleware)
     msgJsonApp.post("/v1/messages", async (c) => {
       const payload =
-        await c.req.json<Parameters<typeof handleCompletionPayload>[1]>()
+        await c.req.json<Parameters<typeof executeMessagesTarget>[1]>()
       const { response } = await executeWithModelTargetFailover({
         requestedModel: payload.model,
         targets: ["codex/gpt-5.4", "backup/m-msg"],
         tracker: msgJsonTracker,
         execute: (targetModel) =>
-          handleCompletionPayload(
+          executeMessagesTarget(
             c,
             { ...structuredClone(payload), model: targetModel },
-            { hasFallbackTargets: true, skipModelMapping: true },
+            { hasFallbackTargets: true },
           ),
       })
       return response
@@ -1928,7 +1928,7 @@ test("codex.rate_limits before WebSocket 429 still triggers model fallback on Re
     UPSTREAM_PROVIDER_HEADER,
     executeWithModelTargetFailover,
   } = await import("~/services/upstream-failover")
-  const { handleCompletionPayload } = await import("~/routes/messages/handler")
+  const { executeMessagesTarget } = await import("~/routes/messages/handler")
   const { handleResponses } = await import("~/routes/responses/handler")
   const { upstreamCooldownTracker: globalTracker } =
     await import("@copilot-api/runtime/providers/upstream-cooldown")
@@ -2070,16 +2070,16 @@ test("codex.rate_limits before WebSocket 429 still triggers model fallback on Re
     msgApp.use(traceIdMiddleware)
     msgApp.post("/v1/messages", async (c) => {
       const payload =
-        await c.req.json<Parameters<typeof handleCompletionPayload>[1]>()
+        await c.req.json<Parameters<typeof executeMessagesTarget>[1]>()
       const { response } = await executeWithModelTargetFailover({
         requestedModel: payload.model,
         targets: ["codex/gpt-5.4", "backup/m-msg"],
         tracker: msgTracker,
         execute: (targetModel) =>
-          handleCompletionPayload(
+          executeMessagesTarget(
             c,
             { ...structuredClone(payload), model: targetModel },
-            { hasFallbackTargets: true, skipModelMapping: true },
+            { hasFallbackTargets: true },
           ),
       })
       return response
@@ -2132,16 +2132,16 @@ test("codex.rate_limits before WebSocket 429 still triggers model fallback on Re
     msgOkApp.use(traceIdMiddleware)
     msgOkApp.post("/v1/messages", async (c) => {
       const payload =
-        await c.req.json<Parameters<typeof handleCompletionPayload>[1]>()
+        await c.req.json<Parameters<typeof executeMessagesTarget>[1]>()
       const { response } = await executeWithModelTargetFailover({
         requestedModel: payload.model,
         targets: ["codex/gpt-5.4", "backup/m-msg"],
         tracker: msgOkTracker,
         execute: (targetModel) =>
-          handleCompletionPayload(
+          executeMessagesTarget(
             c,
             { ...structuredClone(payload), model: targetModel },
-            { hasFallbackTargets: true, skipModelMapping: true },
+            { hasFallbackTargets: true },
           ),
       })
       return response
@@ -2264,7 +2264,7 @@ test("codex.rate_limits before WebSocket 429 still triggers model fallback on Re
 })
 
 test("plain HTTP streams and single-target streams flush HTTP 200 headers and ping heartbeats immediately without waiting for content events", async () => {
-  const { handleCompletionPayload } = await import("~/routes/messages/handler")
+  const { executeMessagesTarget } = await import("~/routes/messages/handler")
   const { handleResponses } = await import("~/routes/responses/handler")
   const { executeWithModelTargetFailover } =
     await import("~/services/upstream-failover")
@@ -2538,15 +2538,15 @@ test("plain HTTP streams and single-target streams flush HTTP 200 headers and pi
     msgApp.use(traceIdMiddleware)
     msgApp.post("/v1/messages", async (c) => {
       const payload =
-        await c.req.json<Parameters<typeof handleCompletionPayload>[1]>()
+        await c.req.json<Parameters<typeof executeMessagesTarget>[1]>()
       const { response } = await executeWithModelTargetFailover({
         requestedModel: payload.model,
         targets: ["custom-resp/gpt-5.4", "backup/m-msg"],
         execute: (targetModel) =>
-          handleCompletionPayload(
+          executeMessagesTarget(
             c,
             { ...structuredClone(payload), model: targetModel },
-            { hasFallbackTargets: true, skipModelMapping: true },
+            { hasFallbackTargets: true },
           ),
       })
       return response
@@ -2616,10 +2616,8 @@ test("plain HTTP streams and single-target streams flush HTTP 200 headers and pi
     singleMsgApp.use(traceIdMiddleware)
     singleMsgApp.post("/v1/messages", async (c) => {
       const payload =
-        await c.req.json<Parameters<typeof handleCompletionPayload>[1]>()
-      return await handleCompletionPayload(c, payload, {
-        skipModelMapping: true,
-      })
+        await c.req.json<Parameters<typeof executeMessagesTarget>[1]>()
+      return await executeMessagesTarget(c, payload, {})
     })
 
     const singleWsMsgRes = await Promise.race([

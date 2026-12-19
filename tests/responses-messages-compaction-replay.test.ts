@@ -4,8 +4,8 @@ import type { ResponsesPayload } from "~/lib/types/responses"
 import {
   encodeMessagesCompaction,
   MESSAGES_COMPACTION_PREFIX,
-} from "~/routes/responses/messages-translation"
-import { COMPACTION_REPLAY_PROMPT } from "~/routes/responses/messages-translation/constants"
+} from "~/protocols/messages-responses/messages-adapter"
+import { COMPACTION_REPLAY_PROMPT } from "~/protocols/messages-responses/messages-adapter/constants"
 import { replayMessagesCompactionForResponses } from "~/routes/responses/utils"
 
 describe("Messages compaction replay for native Responses", () => {

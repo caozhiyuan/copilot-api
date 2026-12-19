@@ -1,8 +1,10 @@
 import { describe, expect, test } from "bun:test"
 
 import type { ResponseInputItem } from "~/lib/types/responses"
-import { translateResponsesToMessages } from "~/routes/responses/messages-translation"
-import { translateToOpenAI } from "~/routes/messages/completions-translation"
+import {
+  translateResponsesToMessages,
+  translateToOpenAI,
+} from "~/services/routing/translate-request"
 
 const pageContext = (overrides: Record<string, unknown> = {}) => ({
   type: "function_call_output",

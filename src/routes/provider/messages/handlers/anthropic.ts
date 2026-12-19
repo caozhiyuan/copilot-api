@@ -19,7 +19,7 @@ import {
   type TokenUsageEndpoint,
   type UsageTokens,
 } from "~/lib/token-usage"
-import { translateErrorToAnthropicErrorEvent } from "~/routes/messages/completions-stream-translation"
+import { translateErrorToAnthropicErrorEvent } from "~/protocols/messages-chat/stream"
 
 import { logger } from "./log"
 import { createProviderMessagesUsageRecorder } from "./usage"

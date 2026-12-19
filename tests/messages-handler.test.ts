@@ -99,8 +99,12 @@ await mock.module("@copilot-api/runtime/config", () => ({
 await mock.module("~/lib/utils", () => ({
   ...actualUtilsModule,
 }))
-const { handleCompletion, handleCompletionPayload, messagesFlowHandlers } =
-  await import("~/routes/messages/handler")
+const {
+  handleCompletion,
+  handleCompletionPayload,
+  executeMessagesTarget,
+  messagesFlowHandlers,
+} = await import("~/routes/messages/handler")
 
 const defaultMessagesFlowHandlers = { ...messagesFlowHandlers }
 const defaultResponsesUtilsDependencies = { ...responsesUtilsDependencies }
@@ -215,9 +219,7 @@ describe("messages handler orchestration", () => {
       app.onError(() => new Response(null, { status: 400 }))
       app.post("/", (c) => {
         requestContext.getStore()!.safeguardsReview = true
-        return handleCompletionPayload(c, createPayload({ model }), {
-          skipModelMapping: true,
-        })
+        return executeMessagesTarget(c, createPayload({ model }))
       })
       const response = await app.request("/", { method: "POST" })
       expect(response.status).toBe(status)
@@ -1185,13 +1187,13 @@ describe("messages handler orchestration", () => {
   })
 
   test.each([
-    { skipModelMapping: false, expected: "gpt-6-luna" },
-    { skipModelMapping: true, expected: "codex-auto-review" },
+    { unmapped: false, expected: "gpt-6-luna" },
+    { unmapped: true, expected: "codex-auto-review" },
   ])(
-    "resolves the Claude auto model with skipModelMapping=$skipModelMapping",
-    async ({ skipModelMapping, expected }) => {
+    "resolves the Claude auto model with unmapped=$unmapped",
+    async ({ unmapped, expected }) => {
       claudeAutoModel = "codex-auto-review"
-      modelMappings = { "codex-auto-review": "gpt-6-luna" }
+      modelMappings = unmapped ? {} : { "codex-auto-review": "gpt-6-luna" }
       selectedModel = { id: expected, supported_endpoints: ["/v1/messages"] }
 
       const app = new Hono()
@@ -1203,7 +1205,6 @@ describe("messages handler orchestration", () => {
             system:
               "You are a security monitor for autonomous AI coding agents. Check the changes.",
           }),
-          { skipModelMapping },
         ),
       )
       const response = await app.request("/", { method: "POST" })

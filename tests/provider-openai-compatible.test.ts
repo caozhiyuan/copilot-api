@@ -34,7 +34,7 @@ const { providerMessageRoutes } =
 const { createOpenAICompatiblePayload } =
   await import("~/routes/provider/messages/handlers/openai-compatible")
 const { translateResponsesToMessages } =
-  await import("~/routes/responses/messages-translation")
+  await import("~/services/routing/translate-request")
 
 const originalFetch = globalThis.fetch
 

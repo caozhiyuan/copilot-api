@@ -1,4 +1,4 @@
-import { expect, test } from "bun:test"
+import { expect, spyOn, test } from "bun:test"
 
 import {
   getTokenUsagePricingCurrency,
@@ -309,8 +309,12 @@ test("settles text, search, image, Copilot and deduplicated video costs into one
 })
 
 test("rejects an unpriced dispatch before any upstream call", async () => {
-  const { requestContext, setPluginRequestActualModel } =
+  const { requestContext, prepareUpstreamAttempt } =
     await import("~/lib/http/request-context")
+  const { state } = await import("@copilot-api/runtime/state")
+  const copilotRuntime = await import("~/services/copilot/runtime")
+  const { createEmbeddings } =
+    await import("~/services/copilot/create-embeddings")
   const context = {
     apiKey: {
       id: "limited",
@@ -325,12 +329,30 @@ test("rejects an unpriced dispatch before any upstream call", async () => {
   }
   expect(() =>
     requestContext.run(context, () =>
-      setPluginRequestActualModel("no-price", "unpriced-provider"),
+      prepareUpstreamAttempt("no-price", "unpriced-provider"),
     ),
   ).toThrow("Model pricing unavailable")
-  expect(() =>
-    requestContext.run(context, () =>
-      setPluginRequestActualModel("embedding", undefined, "embeddings"),
-    ),
-  ).toThrow("Model pricing unavailable")
+  const runtime = spyOn(
+    copilotRuntime,
+    "resolveCopilotRequestRuntime",
+  ).mockResolvedValue({ ...state, copilotToken: "test-token" })
+  const upstream = spyOn(globalThis, "fetch").mockResolvedValue(
+    Response.json({}),
+  )
+  try {
+    const outcome = await requestContext
+      .run(context, () =>
+        createEmbeddings({ model: "embedding", input: ["test"] }),
+      )
+      .catch((error: unknown) => error)
+    expect(outcome).toBeInstanceOf(Error)
+    expect(outcome).toHaveProperty(
+      "message",
+      "Model pricing unavailable for this spending limit",
+    )
+    expect(upstream).not.toHaveBeenCalled()
+  } finally {
+    upstream.mockRestore()
+    runtime.mockRestore()
+  }
 })

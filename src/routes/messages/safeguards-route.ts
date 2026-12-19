@@ -192,9 +192,6 @@ function createReviewer(
               payload,
               {
                 forwardStructuredOutput: true,
-                isClaudeAutoModel: true,
-                skipClaudeAutoModel: true,
-                skipWebSearch: true,
                 requestId: timing.id,
               },
             )

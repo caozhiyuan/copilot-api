@@ -54,7 +54,7 @@ import type {
 } from "~/lib/types/anthropic"
 import { normalizeSystemMessages } from "../preprocess"
 import { collectResponsesStreamResult } from "../responses-stream-collection"
-import { translateAnthropicMessagesToResponsesPayload } from "../responses-translation"
+import { translateAnthropicMessagesToResponsesPayload } from "~/services/routing/translate-request"
 import {
   getResponsesRequestOptions,
   getResponsesTransportForModel,

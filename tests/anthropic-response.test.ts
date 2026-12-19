@@ -8,11 +8,11 @@ import type {
 } from "~/lib/types/chat-completions"
 
 import { type AnthropicStreamState } from "~/lib/types/anthropic"
-import { translateToAnthropic } from "~/routes/messages/completions-translation"
+import { translateToAnthropic } from "~/protocols/messages-chat/translation"
 import {
   flushPendingAnthropicStreamEvents,
   translateChunkToAnthropicEvents,
-} from "~/routes/messages/completions-stream-translation"
+} from "~/protocols/messages-chat/stream"
 
 const anthropicUsageSchema = z.object({
   input_tokens: z.number().int(),
