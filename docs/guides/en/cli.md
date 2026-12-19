@@ -73,7 +73,19 @@ copilot-api auth copilot --remove other-account
 
 Use an alias, `@username`, or GitHub user ID to select or remove an account. Switch away from an active account before removing it. On first use of account management, the existing `github_token` is imported as the active account. For GitHub Enterprise, sign in again on the current enterprise domain to add its first managed account. An existing enterprise token can still start the gateway.
 
-The CLI validates Copilot access before saving the selected account. Restart the gateway or call `POST /admin/config/reload` with your admin key to apply the selection. In the desktop app, open GitHub Copilot from the authorization page and choose **Use** to switch a running local gateway.
+The CLI validates Copilot access before saving the selected account. Restart the gateway or call `POST /admin/config/reload` with your admin key to apply the selection. In the desktop app or the web console (`/console`), open GitHub Copilot from the authorization page and choose **Use** to switch a running local gateway. Switching between saved accounts doesn't require signing in again.
+
+##### Enterprise Managed Users and Microsoft Entra ID
+
+Enterprise Managed User (EMU) accounts, whose usernames end with an underscore and the enterprise's short code (for example, `octocat_example`), use the same device code sign-in:
+
+1. Run `copilot-api auth login --provider copilot --alias work` and open the displayed URL.
+2. If GitHub asks you to sign in, enter the managed username and choose **Sign in with your identity provider** ([GitHub documentation](https://docs.github.com/enterprise-cloud@latest/authentication/authenticating-with-single-sign-on/authenticating-with-a-managed-user-account)). Your identity provider, such as Microsoft Entra ID, completes the sign-in.
+3. Enter the code, authorize the app, and select the account as shown above.
+
+If your organization requires a registered device, Microsoft Entra ID may show a device registration or enrollment page instead of signing you in. Sign in from a normal browser window on a registered device; private or incognito windows usually can't pass the device check. If that browser is already signed in to GitHub with another account, sign out of GitHub or use another browser profile first.
+
+GitHub Copilot CLI and VS Code can also sign in with Microsoft Entra ID directly ([changelog](https://blog.github.com/changelog/2026-11-17-github-copilot-cli-adds-microsoft-entra-sign-in-as-a-preview/)). That sign-in uses [Enterprise-Managed Authorization](https://docs.github.com/enterprise-cloud@latest/admin/managing-iam/configuring-authentication-for-enterprise-managed-users/about-enterprise-managed-authorization), which GitHub currently limits to those apps, so the gateway can't reuse it. Copilot CLI's Microsoft 365 Copilot license option sends requests to Microsoft 365 instead of GitHub Copilot and isn't supported by the gateway.
 
 #### Codex accounts
 
