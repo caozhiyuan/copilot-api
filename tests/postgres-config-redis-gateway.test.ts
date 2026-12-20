@@ -40,6 +40,7 @@ test.skipIf(!pgUrl || !redisUrl)(
     const home = await mkdtemp(path.join(tmpdir(), "copilot-pg-redis-"))
     const clients: Array<Awaited<ReturnType<typeof startGateway>>> = []
     let relay: Awaited<ReturnType<typeof startTcpRelay>> | undefined
+    let pgRelay: Awaited<ReturnType<typeof startTcpRelay>> | undefined
     let created = false
     const messages: Array<string> = []
     const adminKey = "fixture-redis-admin"
@@ -81,9 +82,10 @@ test.skipIf(!pgUrl || !redisUrl)(
         relay.url,
       )
       clients.push(a)
+      pgRelay = await startTcpRelay(destination, 5432)
       const b = await startGateway(
         path.join(home, "b"),
-        destination.href,
+        pgRelay.url,
         key,
         relay.url,
       )
@@ -144,6 +146,25 @@ test.skipIf(!pgUrl || !redisUrl)(
       )
       expect(updated.modelMappings).toEqual({ alias: "gpt-5.4" })
 
+      // Only B loses PostgreSQL. Redis stays connected and there is no second
+      // publication or HTTP request to B to trigger a fresh read.
+      const dbRelay = pgRelay
+      dbRelay.pause()
+      await external.write({ auth, modelMappings: { alias: "gpt-5.5" } }, 3)
+      await publisher.publish(channel, "4")
+      await eventually(
+        () => dbRelay.rejectedConnections,
+        (count) => count > 0,
+      )
+      expect(await b.snapshot()).toEqual(updated)
+      dbRelay.resume()
+      expect(
+        await eventually(
+          () => b.snapshot(),
+          ({ revision }) => revision === 4,
+        ),
+      ).toEqual({ revision: 4, modelMappings: { alias: "gpt-5.5" } })
+
       // Forcibly close both subscribers and publishers, without changing the
       // backing PG or Redis instances or any other test's connections.
       relay.stop()
@@ -169,7 +190,7 @@ test.skipIf(!pgUrl || !redisUrl)(
       expect(replacement.status).toBe(200)
       await replacement.body?.cancel()
       expect(await external.read()).toMatchObject({
-        revision: 5,
+        revision: 6,
         config: {
           auth: { apiKeyConfigs: [{ id: "replacement", key: nextKey }] },
         },
@@ -187,6 +208,7 @@ test.skipIf(!pgUrl || !redisUrl)(
       )
     } finally {
       relay?.stop()
+      pgRelay?.stop()
       for (const { gateway } of clients) {
         if (gateway.exitCode === null) gateway.kill("SIGKILL")
       }

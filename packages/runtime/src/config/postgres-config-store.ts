@@ -5,6 +5,7 @@ import {
   separateClientKeys,
   createClientKeysTable,
   type SplitDocument,
+  type KeyRow,
 } from "./postgres-client-api-keys"
 
 export interface PostgresConfigSnapshot {
@@ -19,7 +20,6 @@ export interface PostgresConfigStore {
     expectedVersion: number,
   ): Promise<number>
   provision(config: Record<string, unknown>): Promise<void>
-  migrateClientKeys(): Promise<number>
   close(): Promise<void>
 }
 
@@ -40,9 +40,7 @@ export class PostgresConfigWriteOutcomeUnknownError extends Error {
 }
 
 type ConfigRow = { revision: string; encrypted_document: string }
-const V1 = "copilot-api:postgres-config:v1:"
-const V2 = "copilot-api:postgres-config:v2:"
-const splitPrefix = "v2:"
+const DOMAIN = "copilot-api:postgres-config:split:"
 const DEADLINE_MS = 5_000
 
 function parseKey(value: string): Buffer {
@@ -123,15 +121,8 @@ export function createPostgresConfigStore(
     return value as Record<string, unknown>
   }
 
-  type KeyRow = { id: string; encrypted_record: string }
   function unpack(row: ConfigRow, keyRows: KeyRow[]) {
-    const revision = revisionOf(row)
-    if (!row.encrypted_document.startsWith(splitPrefix))
-      throw new Error("Client key migration required")
-    const document = unseal(
-      row.encrypted_document.slice(splitPrefix.length),
-      V2 + revision,
-    )
+    const document = unseal(row.encrypted_document, DOMAIN + revisionOf(row))
     return assembleClientKeys(document as SplitDocument, keyRows, unseal)
   }
 
@@ -190,16 +181,15 @@ export function createPostgresConfigStore(
             if (!row) throw new PostgresConfigConflictError()
             const keys = await tx<
               KeyRow[]
-            >`SELECT id, encrypted_record FROM copilot_config.client_api_keys`
+            >`SELECT * FROM copilot_config.client_api_keys`
             const stored = await separateClientKeys(
               tx,
               config,
-              revision,
               unpack(row, keys).keys,
               seal,
             )
             await tx`UPDATE copilot_config.document SET revision = ${revision},
-          encrypted_document = ${splitPrefix + seal(stored, V2 + revision)} WHERE singleton`
+          encrypted_document = ${seal(stored, DOMAIN + revision)} WHERE singleton`
             return revision
           }),
         true,
@@ -228,61 +218,16 @@ export function createPostgresConfigStore(
               .length
           )
             throw new Error("Unexpected client key rows")
-          const stored = await separateClientKeys(
-            tx,
-            config,
-            1,
-            new Map(),
-            seal,
-          )
+          const stored = await separateClientKeys(tx, config, new Map(), seal)
           const inserted = await tx`
           INSERT INTO copilot_config.document (singleton, revision, encrypted_document)
-          VALUES (true, 1, ${splitPrefix + seal(stored, V2 + 1)})
+          VALUES (true, 1, ${seal(stored, DOMAIN + 1)})
           ON CONFLICT (singleton) DO NOTHING
           RETURNING revision
         `
           if (inserted.length !== 1) throw new PostgresConfigConflictError()
         })
       }, true),
-    migrateClientKeys: () =>
-      run(
-        () =>
-          sql.begin(async (tx) => {
-            await tx`SELECT pg_advisory_xact_lock(1223121005, 1)`
-            const [row] = await tx<ConfigRow[]>`
-        SELECT revision::text, encrypted_document FROM copilot_config.document WHERE singleton FOR UPDATE`
-            if (!row) throw new Error("Configuration not provisioned")
-            const prior = revisionOf(row)
-            if (row.encrypted_document.startsWith(splitPrefix)) {
-              const keys = await tx<
-                KeyRow[]
-              >`SELECT id, encrypted_record FROM copilot_config.client_api_keys`
-              unpack(row, keys)
-              return prior
-            }
-            const config = unseal(row.encrypted_document, V1 + prior)
-            const revision = prior + 1
-            if (!Number.isSafeInteger(revision))
-              throw new Error("Invalid configuration revision")
-            await createClientKeysTable(tx)
-            if (
-              (await tx`SELECT 1 FROM copilot_config.client_api_keys LIMIT 1`)
-                .length
-            )
-              throw new Error("Unexpected client key rows")
-            const stored = await separateClientKeys(
-              tx,
-              config,
-              revision,
-              new Map(),
-              seal,
-            )
-            await tx`UPDATE copilot_config.document SET revision = ${revision},
-        encrypted_document = ${splitPrefix + seal(stored, V2 + revision)} WHERE singleton`
-            return revision
-          }),
-        true,
-      ),
     close: () => run(() => sql.end({ timeout: 2 })),
   }
 }

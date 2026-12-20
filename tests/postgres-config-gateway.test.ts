@@ -55,6 +55,14 @@ test.skipIf(!testUrl)(
             ],
           },
           modelMappings: { alias: "gpt-5-mini" },
+          providers: {
+            xai: {
+              authType: "authorization",
+              apiKey: "fixture-xai-key",
+              enabled: false,
+            },
+            codex: { authType: "oauth2", enabled: false },
+          },
         })
       } finally {
         await seed.close()
@@ -108,6 +116,12 @@ test.skipIf(!testUrl)(
         await status(200, base, protectedPath, survivorKey)
         await status(401, base, protectedPath, localOnlyKey)
         await status(401, base, mappings, localOnlyKey)
+        const saved = await request(base, "/admin/api-keys", admin)
+        expect(saved.status).toBe(200)
+        expect(await saved.json()).toEqual([
+          { id: "original", key: oldKey, enabled: true },
+          { id: "survivor", key: survivorKey, enabled: true },
+        ])
         const response = await request(base, mappings, admin)
         expect(response.status).toBe(200)
         expect(await response.json()).toMatchObject({
@@ -127,6 +141,27 @@ test.skipIf(!testUrl)(
         "POST",
       )
       await status(409, nodeB.base, "/admin/auth/copilot/token", admin, "POST")
+
+      const oauthDelete = await request(
+        nodeA.base,
+        "/admin/providers/codex",
+        admin,
+        "DELETE",
+      )
+      expect(oauthDelete.status).toBe(400)
+      expect(await oauthDelete.json()).toMatchObject({
+        error: {
+          message:
+            "Deleting a provider with node-local credentials is not supported in shared config mode.",
+        },
+      })
+      await status(200, nodeA.base, "/admin/providers/xai", admin, "DELETE")
+      const providers = await request(nodeB.base, "/admin/providers", admin)
+      expect(providers.status).toBe(200)
+      expect(await providers.json()).toMatchObject({
+        providers: [expect.objectContaining({ name: "codex" })],
+      })
+      expect(await Bun.file(pathA + ".xai.oauth-revision").exists()).toBe(false)
       await status(200, nodeA.base, "/admin/api-keys/original", admin, "DELETE")
       // Without Redis, B's next request must see A's committed revocation.
       await status(401, nodeB.base, protectedPath, oldKey)
@@ -149,6 +184,11 @@ test.skipIf(!testUrl)(
       for (const { base } of clients) {
         await status(200, base, protectedPath, newKey)
         await status(401, base, protectedPath, oldKey)
+        const saved = await request(base, "/admin/api-keys", admin)
+        expect(saved.status).toBe(200)
+        expect(await saved.json()).toEqual([
+          { id: "replacement", key: newKey, enabled: true },
+        ])
         const response = await request(base, mappings, admin)
         expect(response.status).toBe(200)
         expect(await response.json()).toMatchObject({

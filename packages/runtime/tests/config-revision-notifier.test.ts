@@ -87,11 +87,13 @@ test.skipIf(!redisServer)(
     const received: Array<string> = []
     const revisions: Array<number> = []
     const blocker = Promise.withResolvers<void>()
+    let failRefresh = false
     const notifier = createRedisConfigRevisionNotifier(
       url,
       async (revision) => {
         revisions.push(revision)
         if (revision === 45) await blocker.promise
+        if (failRefresh) throw new Error("Configuration read failed")
       },
     )
     try {
@@ -138,18 +140,28 @@ test.skipIf(!redisServer)(
 
       // Disconnect only our isolated server's subscribers. A forced read occurs
       // after reconnect even if there is no subsequent publish to deliver.
+      failRefresh = true
       expect(
         await wire.call("CLIENT", "KILL", "TYPE", "PUBSUB"),
       ).toBeGreaterThanOrEqual(2)
       await waitFor(
         () => revisions.filter((revision) => revision === 0).length === 2,
       )
+      await wire.publish(CONFIG_REVISION_CHANNEL, "49")
+      failRefresh = false
+      // A newer numbered hint must not erase the pending forced read.
+      await waitFor(
+        () => revisions.filter((revision) => revision === 0).length === 3,
+      )
+      expect(revisions).toEqual([0, 41, 43, 45, 48, 0, 0])
+
+      failRefresh = true
       await wire.publish(CONFIG_REVISION_CHANNEL, "50")
       await waitFor(() => revisions.includes(50))
       await notifier.close()
       await wire.publish(CONFIG_REVISION_CHANNEL, "51")
-      await Bun.sleep(50)
-      expect(revisions).toEqual([0, 41, 43, 45, 48, 0, 50])
+      await Bun.sleep(300)
+      expect(revisions).toEqual([0, 41, 43, 45, 48, 0, 0, 50])
     } finally {
       blocker.resolve()
       await notifier.close()
