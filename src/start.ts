@@ -11,6 +11,11 @@ import {
   listEnabledProviders,
   mergeConfigWithDefaults,
 } from "@copilot-api/runtime/config"
+import {
+  startSharedConfig,
+  stopSharedConfig,
+  usesSharedConfig,
+} from "@copilot-api/runtime/config/shared-config-context"
 import { withConfigMutation } from "@copilot-api/runtime/config/config-mutation"
 import { setupCopilotRuntime } from "~/services/copilot/runtime"
 import { readSelectedGitHubToken } from "@copilot-api/runtime/auth/copilot-accounts"
@@ -111,11 +116,15 @@ async function setupProviderMode(options: {
 
   if (options.allowConsoleSetup) {
     consola.info(
-      `No enabled providers configured. Starting in Web Console setup mode. Open ${options.serverUrl}/console and sign in with auth.adminApiKey from ${PATHS.CONFIG_PATH}.`,
+      `No enabled providers configured. Starting in Web Console setup mode. Open ${options.serverUrl}/console and sign in with auth.adminApiKey from ${usesSharedConfig() ? "the shared configuration" : PATHS.CONFIG_PATH}.`,
     )
     return
   }
 
+  if (usesSharedConfig())
+    throw new Error(
+      "No enabled provider configured. Use --console-setup or provision shared config before startup.",
+    )
   if (!isGitHubCopilotEnabled()) {
     throw new Error(
       "No enabled providers found. Enable GitHub Copilot with `copilot-api provider enable github-copilot`, or enable another configured provider.",
@@ -150,7 +159,14 @@ export async function runServer(options: RunServerOptions): Promise<void> {
 
   consola.options.throttle = 0
 
-  const config = await withConfigMutation(mergeConfigWithDefaults)
+  if (usesSharedConfig()) {
+    await startSharedConfig()
+    registerProcessCleanup(stopSharedConfig)
+  }
+  const config =
+    usesSharedConfig() ?
+      mergeConfigWithDefaults()
+    : await withConfigMutation(mergeConfigWithDefaults)
 
   const configuredApiKeys = getConfiguredApiKeys()
   const binding = resolveServerBinding(

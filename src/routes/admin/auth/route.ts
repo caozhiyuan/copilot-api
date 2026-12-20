@@ -1,3 +1,9 @@
+import { ConfigEditorError } from "@copilot-api/core/config-editor-errors"
+import {
+  ConfigUnavailableError,
+  usesSharedConfig,
+} from "@copilot-api/runtime/config/shared-config-context"
+import { forwardError } from "~/lib/http/error"
 import { Hono, type Context } from "hono"
 import { z } from "zod"
 
@@ -222,6 +228,12 @@ export function createAuthAdminRoutes(
       await reloadConfig()
       return c.json(result)
     } catch (error) {
+      if (
+        usesSharedConfig()
+        && (error instanceof ConfigUnavailableError
+          || (error instanceof ConfigEditorError && error.code === "conflict"))
+      )
+        return forwardError(c, error)
       return invalidRequest(
         c,
         formatRouteError(error, "Invalid provider configuration."),

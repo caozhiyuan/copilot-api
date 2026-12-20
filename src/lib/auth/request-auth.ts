@@ -1,3 +1,4 @@
+import { usesSharedConfig } from "@copilot-api/runtime/config/shared-config-context"
 import type { Context, MiddlewareHandler } from "hono"
 import { createHash, timingSafeEqual } from "node:crypto"
 
@@ -32,6 +33,8 @@ export function getMissingApiKeysMessage(): string | null {
     return null
   }
 
+  if (usesSharedConfig())
+    return "No Client API Keys configured. Protected requests are denied. Add a key in the Web Console."
   return [
     "Requests currently bypass authentication.",
     "Run `npx @jeffreycao/copilot-api@latest auth keys --add <key>` to enable API key auth.",

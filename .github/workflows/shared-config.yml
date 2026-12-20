@@ -1,0 +1,66 @@
+name: Shared config integration
+permissions:
+  contents: read
+on:
+  pull_request:
+    paths:
+      - ".github/workflows/shared-config.yml"
+      - "bun.lock"
+      - "packages/core/src/config-editor*"
+      - "packages/runtime/src/config/**"
+      - "packages/runtime/src/storage/paths.ts"
+      - "packages/runtime/tests/*config*.test.ts"
+      - "scripts/config-postgres/**"
+      - "src/server.ts"
+      - "src/start.ts"
+      - "src/lib/auth/request-auth.ts"
+      - "src/routes/admin/**"
+      - "tests/*config*gateway*.test.ts"
+      - "tests/fixtures/postgres-config-gateway.ts"
+      - "src/lib/http/error.ts"
+  push:
+    branches: [dev]
+    paths:
+      - ".github/workflows/shared-config.yml"
+      - "bun.lock"
+      - "packages/core/src/config-editor*"
+      - "packages/runtime/src/config/**"
+      - "packages/runtime/src/storage/paths.ts"
+      - "packages/runtime/tests/*config*.test.ts"
+      - "scripts/config-postgres/**"
+      - "src/server.ts"
+      - "src/start.ts"
+      - "src/lib/auth/request-auth.ts"
+      - "src/routes/admin/**"
+      - "tests/*config*gateway*.test.ts"
+      - "tests/fixtures/postgres-config-gateway.ts"
+      - "src/lib/http/error.ts"
+concurrency:
+  group: shared-config-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+jobs:
+  shared-config:
+    runs-on: ubuntu-latest
+    services:
+      config-redis:
+        image: redis:7
+        ports:
+          - 6379/tcp
+        options: >-
+          --health-cmd "redis-cli ping" --health-interval 5s --health-timeout 3s --health-retries 10
+      config-postgres:
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: ci-only
+        ports:
+          - 5432/tcp
+        options: >-
+          --health-cmd pg_isready --health-interval 5s --health-timeout 3s --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/setup-workspace
+      - name: Test shared config against PostgreSQL and Redis
+        env:
+          COPILOT_API_TEST_CONFIG_REDIS_URL: redis://127.0.0.1:${{ job.services['config-redis'].ports['6379'] }}/0
+          COPILOT_API_TEST_CONFIG_POSTGRES_URL: postgres://postgres:ci-only@127.0.0.1:${{ job.services['config-postgres'].ports['5432'] }}/postgres
+        run: bun test --isolate packages/runtime/tests/postgres-config-store.test.ts packages/runtime/tests/shared-config-context.test.ts packages/runtime/tests/config-revision-notifier.test.ts tests/postgres-config*.test.ts
