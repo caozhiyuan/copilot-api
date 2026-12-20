@@ -1,0 +1,40 @@
+name: Redis rate-limit integration
+permissions:
+  contents: read
+on:
+  push:
+    branches: [dev, main]
+  pull_request:
+    paths:
+      - ".github/workflows/redis-rate-limits.yml"
+      - ".github/actions/setup-workspace/**"
+      - "bun.lock"
+      - "package.json"
+      - "src/lib/auth/**"
+      - "src/lib/token-usage/**"
+      - "src/routes/admin/api-keys/**"
+      - "src/server.ts"
+      - "src/start.ts"
+      - "tests/api-key-rate-limit.test.ts"
+      - "tests/redis-rate-limit*.test.ts"
+concurrency:
+  group: redis-rate-limits-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+jobs:
+  redis-rate-limits:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    services:
+      redis:
+        image: redis:7.4
+        ports:
+          - 6379/tcp
+        options: >-
+          --health-cmd "redis-cli ping" --health-interval 5s --health-timeout 3s --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/setup-workspace
+      - name: Test shared rate limits against Redis
+        env:
+          COPILOT_API_TEST_REDIS_URL: redis://127.0.0.1:${{ job.services.redis.ports['6379'] }}/0
+        run: bun test --isolate tests/api-key-rate-limit.test.ts tests/redis-rate-limit.test.ts tests/redis-rate-limit-cli.test.ts

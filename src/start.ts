@@ -212,6 +212,16 @@ export async function runServer(options: RunServerOptions): Promise<void> {
   })
   registerProcessCleanup(() => defaultOAuthLoginSessionManager.cancelAll())
   if (plugins) registerProcessCleanup(() => plugins.close())
+  const redisUrl = process.env.COPILOT_API_RATE_LIMIT_REDIS_URL
+  if (redisUrl !== undefined) {
+    const { RedisRateLimitStore } =
+      await import("./lib/auth/redis-rate-limit-store")
+    const { setSharedRateLimitStore } =
+      await import("./lib/auth/api-key-rate-limit")
+    const store = new RedisRateLimitStore(redisUrl)
+    setSharedRateLimitStore(store)
+    registerProcessCleanup(() => store.close())
+  }
   const server = createServer({
     networkExposed: binding.networkExposed,
     port: options.port,
