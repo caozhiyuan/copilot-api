@@ -3975,6 +3975,37 @@ describe("model routes", () => {
     expect(other?.model_messages.persistent_turn_budget).toBeUndefined()
   })
 
+  test("keeps Copilot Persistent when the live Codex catalog omits the model", async () => {
+    enableCodexCatalog()
+    const copilotModels = createCopilotModels(["gpt-6.3-astra"])
+    const [model] = copilotModels.data
+    model.supported_endpoints = ["/responses"]
+    model.capabilities.supports.reasoning_effort = ["low", "high", "max"]
+    model.capabilities.supports.tool_calls = true
+    state.models = copilotModels
+
+    const response = await createApp().request("/v1/models?client=codex", {
+      headers: { "user-agent": "codex-cli/1.0.0" },
+    })
+
+    expect(response.status).toBe(200)
+    const body = (await response.json()) as CodexModelsResponse
+    expect(body.models.some((entry) => entry.slug === "gpt-native")).toBe(true)
+    const astra = body.models.find((entry) => entry.slug === "gpt-6.3-astra")
+    const bundled = bundledCodexModels.find(
+      (entry) => entry.slug === "gpt-6.3-astra",
+    )
+    expect(
+      astra?.supported_reasoning_levels.map((level) => level.effort),
+    ).toEqual(["low", "high", "max", "ultra", "persistent"])
+    expect(astra?.model_messages.persistent_instructions).toBe(
+      bundled?.model_messages.persistent_instructions,
+    )
+    expect(astra?.model_messages.persistent_turn_budget).toEqual(
+      bundled?.model_messages.persistent_turn_budget,
+    )
+  })
+
   test("does not add the persistent level to other providers' models with the same ID", async () => {
     enabledProviders = ["custom"]
     providerConfigs.custom = createProviderConfig(

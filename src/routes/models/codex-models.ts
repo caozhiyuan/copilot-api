@@ -420,9 +420,11 @@ function addCopilotPersistentMode(
   if (candidate.providerName || candidate.reasoningEfforts.length === 0) {
     return model
   }
-  const catalogModel = catalogModels.find(
-    (entry) => entry.slug === candidate.catalogSlug,
-  )
+  const catalogModel =
+    catalogModels.find((entry) => entry.slug === candidate.catalogSlug)
+    ?? FALLBACK_CODEX_MODELS.find(
+      (entry) => entry.slug === candidate.catalogSlug,
+    )
   const persistentLevel = catalogModel?.supported_reasoning_levels.find(
     (level) => level.effort === "persistent",
   )
