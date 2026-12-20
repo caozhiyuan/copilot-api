@@ -1,6 +1,6 @@
 # PostgreSQL usage storage
 
-SQLite remains the default. To put token usage events, accumulated Client API Key costs, and video settlement jobs in PostgreSQL, set `COPILOT_API_USAGE_POSTGRES_URL` on the gateway. Attachment caches, OAuth affinity, provider cooldowns, config, and credentials remain local. No Redis or second gateway instance is needed.
+SQLite remains the default. To put token usage events, accumulated Client API Key costs, and video settlement jobs in PostgreSQL, set `COPILOT_API_USAGE_POSTGRES_URL` on the gateway. PostgreSQL also shares Copilot attachment links (per account and image hash) and OAuth session-to-account bindings (not OAuth tokens). Config and credentials are managed separately. No Redis or second gateway instance is needed.
 
 ## Single-host pilot
 
@@ -52,7 +52,23 @@ The import preserves usage event IDs and checks event, token, cost, quota, and j
 
 Set the gateway's URL to the runtime role, start **one** instance, and check health, the Usage view, daily token/cost totals, and remaining budgets per Client API Key against the recorded values. Make one request with an isolated test key, then verify its event, timing, and cost show up and survive restart. Do not operate both the old SQLite writer and the new PostgreSQL writer during cutover.
 
+## Shared runtime state and upgrade from v1
+
+Stop **all** instances before upgrading. The matching migration installs schema v2 in place without rewriting v1 usage or its import marker. Grant the runtime role SELECT/INSERT/DELETE on the two new tables. **Before starting the upgraded gateway**, import the old SQLite state separately (also for existing v1 PostgreSQL deployments, where these two tables were local):
+
+```sh
+bun scripts/usage-postgres/import-state.ts /path/to/stopped-gateway.sqlite
+```
+
+Use one consistent authoritative SQLite snapshot. The state import does not require empty usage history, but does require empty target **state** tables. It is atomic, verifies counts, and can be repeated only with identical runtime state. It does not expose attachment URLs or OAuth tokens. If multiple local databases already diverged, reconcile bindings/links offline first; do not successively import different snapshots. Skip the state import **only** if deliberately starting fresh: an existing conversation can lose its account binding or attachment link, and old images may remain inline.
+
+Set `COPILOT_API_COOLDOWN_REDIS_URL` on **every replica** to the same dedicated private Redis database to share upstream quota cooldowns. Unset means local SQLite cooldowns even when PG is configured (suitable only for a single node); Redis alone does not move usage, bindings or attachments out of SQLite. The two backend selections are independent and require restart. Do not publish Redis. Use persistent storage and no eviction. Redis stores temporary cooldowns, not credentials or URLs. An explicitly configured but unavailable Redis is reported by readiness and prevents routing when a cooldown lookup is required; it never consults a local fallback. An already bound OAuth session stays bound.
+
+Existing SQLite cooldowns are not automatically copied to Redis. Before switching, drain requests and stop the old writers. In **each** old SQLite database check `SELECT MAX(retry_at_ms) FROM upstream_quota_cooldowns`; wait until that Unix time in milliseconds has passed (or the table is empty) before admitting traffic on Redis. Reverse switches also require draining active cooldowns; do not bypass an outstanding upstream quota reset.
+
 ## Failure and rollback
+
+**Do not start a v1 gateway against v2:** it accepts only a single v1 migration row and will fail readiness. To roll back the binary, stop writers and restore an independently verified v1 backup into a separate database; reconcile all writes made after upgrading before resuming traffic.
 
 There is no automatic fallback to SQLite for PostgreSQL-backed data. If the database becomes unavailable, pause traffic that depends on metering, recover PostgreSQL, and reconcile usage before resuming. Each new logical usage event has its own stable ID for PostgreSQL. Replaying the same event does not charge it twice, but this cannot deduplicate an upstream call that actually executes again with an unknown prior outcome and no upstream request ID. Writes are queued, so a database outage or process crash can still leave requests without a usage record. Switching to the old SQLite snapshot after PostgreSQL has new writes would drop that history and budget usage. Instead, keep a single instance on a compatible PostgreSQL schema or stop writes and plan a reconciled data rollback. There is no reverse import in this release.
 

@@ -5,9 +5,10 @@ import type postgres from "postgres"
 import { runUsagePostgresCli, UsagePostgresCliError } from "./shared"
 
 export async function migrateUsageDatabase(sql: postgres.Sql): Promise<string> {
-  const schema = await readFile(
-    new URL("./schema-v1.sql", import.meta.url),
-    "utf8",
+  const schemas = await Promise.all(
+    [1, 2].map((v) =>
+      readFile(new URL(`./schema-v${v}.sql`, import.meta.url), "utf8"),
+    ),
   )
   return sql.begin(async (tx) => {
     await tx`SELECT pg_advisory_xact_lock(28617, 4101)`
@@ -21,17 +22,21 @@ export async function migrateUsageDatabase(sql: postgres.Sql): Promise<string> {
     const versions = await tx<Array<{ version: number }>>`
       SELECT version FROM copilot_usage.schema_migrations ORDER BY version
     `
-    if (versions.length === 1 && versions[0].version === 1) {
-      return "PostgreSQL usage schema is already at version 1."
-    }
-    if (versions.length) {
+    if (
+      versions.length > schemas.length
+      || versions.some((row, index) => row.version !== index + 1)
+    ) {
       throw new UsagePostgresCliError(
         "Unsupported PostgreSQL usage schema version.",
       )
     }
-    await tx.unsafe(schema)
-    await tx`INSERT INTO copilot_usage.schema_migrations (version) VALUES (1)`
-    return "Installed PostgreSQL usage schema version 1."
+    if (versions.length === schemas.length)
+      return "PostgreSQL usage schema is already at version 2."
+    for (let index = versions.length; index < schemas.length; index++) {
+      await tx.unsafe(schemas[index])
+      await tx`INSERT INTO copilot_usage.schema_migrations (version) VALUES (${index + 1})`
+    }
+    return "Installed PostgreSQL usage schema version 2."
   })
 }
 

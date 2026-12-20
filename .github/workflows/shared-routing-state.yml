@@ -1,0 +1,51 @@
+name: Shared routing state
+permissions:
+  contents: read
+on:
+  push:
+    branches: [dev, main]
+  pull_request:
+    paths:
+      - ".github/workflows/shared-routing-state.yml"
+      - ".github/actions/setup-workspace/**"
+      - "bun.lock"
+      - "package.json"
+      - "scripts/usage-postgres/**"
+      - "src/lib/token-usage/**"
+      - "src/lib/auth/oauth-session-account.ts"
+      - "src/lib/providers/upstream-quota-cooldown.ts"
+      - "src/services/upstream-failover.ts"
+      - "src/services/copilot/chat-attachments.ts"
+      - "tests/postgres-usage-store.test.ts"
+      - "tests/redis-quota-cooldowns.test.ts"
+      - "tests/usage-postgres-import.test.ts"
+concurrency:
+  group: routing-state-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+jobs:
+  shared-state:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: ci_gateway
+          POSTGRES_PASSWORD: ci-only
+        ports:
+          - 5432/tcp
+        options: >-
+          --health-cmd "pg_isready -U ci_gateway" --health-interval 5s --health-timeout 3s --health-retries 10
+      redis:
+        image: redis:7.4
+        ports:
+          - 6379/tcp
+        options: >-
+          --health-cmd "redis-cli ping" --health-interval 5s --health-timeout 3s --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/setup-workspace
+      - name: Run two-process routing, cooldown, and migration tests
+        env:
+          COPILOT_API_TEST_POSTGRES_URL: postgres://ci_gateway:ci-only@127.0.0.1:${{ job.services.postgres.ports['5432'] }}/postgres
+          COPILOT_API_TEST_REDIS_URL: redis://127.0.0.1:${{ job.services.redis.ports['6379'] }}/0
+        run: bun test --isolate tests/postgres-usage-store.test.ts tests/redis-quota-cooldowns.test.ts tests/usage-postgres-import.test.ts

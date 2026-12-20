@@ -1,6 +1,6 @@
 # PostgreSQL 用量存储
 
-默认仍使用 SQLite。设置网关的 `COPILOT_API_USAGE_POSTGRES_URL` 后，Token 用量事件、Client API Key 已累计费用及视频结算任务写入 PostgreSQL。附件缓存、OAuth 会话账号绑定、上游冷却、配置和凭据继续保存在本地。不需要 Redis，也不需要第二台网关。
+默认仍使用 SQLite。设置网关的 `COPILOT_API_USAGE_POSTGRES_URL` 后，Token 用量事件、Client API Key 已累计费用及视频结算任务写入 PostgreSQL。Copilot 图片附件链接（按账号和图片哈希隔离）及 OAuth 会话账号绑定也写入 PG；账号绑定不含 OAuth 凭据。配置和凭据另行管理。不需要 Redis，也不需要第二台网关。
 
 ## 单机试点
 
@@ -52,7 +52,23 @@ bun scripts/usage-postgres/migrate.ts
 
 将网关的连接串改为运行账号，先起**一个**实例，核对健康状态、Usage 的历史用量、按日 Token 和费用、各 Client API Key 剩余额度。用专用测试 Key 发一个请求，再核对新事件、响应耗时和费用，重启后确认仍可查到。切换期间不要让 SQLite 和 PostgreSQL 两套网关同时写。
 
+## v1 升级与多实例运行状态
+
+先停掉所有网关。上述迁移会在原 `copilot_usage` 下安装 v2，不会改写 v1 用量或导入标记。给运行账号授予两张新表的 SELECT、INSERT、DELETE 权限。**在启动新版前**，单独导入旧 SQLite 中的附件链接和会话绑定；已运行 v1 PostgreSQL 的也需要做，因为这两张表以前仍在本地：
+
+```sh
+bun scripts/usage-postgres/import-state.ts /path/to/stopped-gateway.sqlite
+```
+
+应使用一致且唯一的权威 SQLite 快照。无需清空原有 PG 用量，但两张目标状态表必须是空的。导入会在同一事务内校验行数，相同数据可安全重跑，不输出附件链接或凭据。若之前已在多台上产生了不同的绑定或链接，先离线对账，不要连续导入不同快照。只有明确接受空状态才跳过：老会话可能重新选择账号，历史图片可能因找不到链接而保留内联数据。
+
+多实例需在**每个实例**设置 `COPILOT_API_COOLDOWN_REDIS_URL` 指向同一专用私有 Redis 库，共享上游额度冷却。未设置时即便启用 PG，冷却仍在本地 SQLite，只适合单机。只设置 Redis 不会迁移用量、绑定或附件。两项配置互相独立，切换须重启。Redis 不开放公网，使用持久化、禁用淘汰；只保存临时冷却，不存凭据或附件 URL。显式配置的 Redis 故障时健康检查会降级；需要读取冷却才能选择账号的请求会失败，不退回本地或把故障当成无冷却，已有绑定不会因此改绑。
+
+切换存储不会自动搬运旧冷却。先排空请求并停止旧网关，对**每个**旧 SQLite 库执行 `SELECT MAX(retry_at_ms) FROM upstream_quota_cooldowns`；确认已过所有到期时间（Unix 毫秒）或没有记录后，再启用 Redis 恢复流量。从 Redis 切回也要先等正在生效的冷却结束，避免绕过上游重置时间。
+
 ## 故障与回滚
+
+**旧 v1 网关不能直接连 v2 库回滚**：它只接受唯一的 v1 迁移记录，连 v2 会导致就绪检查失败。若需要回退旧程序，先停写，向独立数据库恢复已验证的 v1 备份，并对升级后的新增写入完成对账后再开放流量。
 
 PostgreSQL 存储不会自动切回 SQLite。断库时先暂停依赖计费的流量，恢复 PostgreSQL 并核对用量后再开放。每次独立计量在 PostgreSQL 中都有稳定的事件 ID，同一计量事件重放不会重复扣费。但上游没有请求 ID、上一次结果不明时，重新执行的上游调用不保证能去重。用量排队写入，断库或进程退出时仍可能漏记。PG 已产生新写入后，直接切回旧 SQLite 快照会丢用量与额度记录。应先维持单实例和兼容的 PostgreSQL schema；若必须回退数据，要先停写，另行导出和对账。本版不提供反向导入工具。
 

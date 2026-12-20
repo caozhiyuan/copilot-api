@@ -86,11 +86,12 @@ export async function getUsageStoreReadiness(): Promise<
   const health = getUsageStoreHealthStatus()
   if (
     health.status !== "ok"
-    || process.env.COPILOT_API_USAGE_POSTGRES_URL === undefined
+    || (process.env.COPILOT_API_USAGE_POSTGRES_URL === undefined
+      && process.env.COPILOT_API_COOLDOWN_REDIS_URL === undefined)
   )
     return health
   try {
-    await getUsageWorker().execute("checkUsageDatabase")
+    await getUsageWorker().execute("checkUsageDatabase", "readiness")
     return health
   } catch {
     return { enabled: true, status: "degraded" }
