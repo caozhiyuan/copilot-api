@@ -896,8 +896,7 @@ const zh: Locale = {
     errors: {
       sharedConsoleRequired:
         '使用共享 PostgreSQL 配置时，请在运行中的网关 Web Console 内打开“高级配置”。',
-      conflict:
-        '配置已被其他操作修改。可加载最新配置并保留草稿，或放弃更改。',
+      conflict: '配置已被其他操作修改。可加载最新配置并保留草稿，或放弃更改。',
       validation: '请检查配置内容后重试。',
       readFailed: '读取配置失败，请重试。',
       saveFailed: '无法确认配置是否已保存，请重新加载并核对配置后再重试。',
