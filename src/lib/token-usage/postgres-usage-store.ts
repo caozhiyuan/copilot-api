@@ -1,0 +1,135 @@
+import postgres from "postgres"
+
+import { ApiKeyQuotaLedger } from "~/lib/auth/api-key-quota"
+import { VIDEO_USAGE_POLL_INTERVAL_MS } from "~/lib/video-settlement/db"
+import type { ApiKeyQuotaBucket } from "@copilot-api/core/types/api-key"
+import type {
+  PersistedTokenUsageEvent,
+  VideoUsageJob,
+} from "@copilot-api/core/types/token-usage"
+
+import { makePostgresUsageQueries } from "./postgres-queries"
+import type { UsageStore } from "./usage-store"
+
+async function insertEvent(
+  tx: postgres.TransactionSql,
+  event: PersistedTokenUsageEvent,
+) {
+  const rows = await tx`INSERT INTO token_usage_events ${tx({ ...event })}
+    ON CONFLICT DO NOTHING RETURNING id`
+  if (!rows.length) return false
+  if (event.api_key_id && event.api_key_cost_nanos != null) {
+    const delta = new ApiKeyQuotaLedger()
+    delta.add(event.api_key_id, event.api_key_cost_nanos, event.created_at_ms)
+    const buckets = delta.snapshot()
+    if (buckets.length)
+      await tx`INSERT INTO api_key_quota_usage ${tx(buckets.map((bucket) => ({ ...bucket })))}
+      ON CONFLICT(api_key_id, period, period_start_ms) DO UPDATE SET
+        used_cost_nanos = api_key_quota_usage.used_cost_nanos + excluded.used_cost_nanos`
+  }
+  return true
+}
+
+export function createPostgresUsageStore(
+  url: string,
+): UsageStore & { close(): Promise<void>; ready(): Promise<void> } {
+  const sql = postgres(url, {
+    max: 64,
+    connect_timeout: 5,
+    idle_timeout: 30,
+    connection: {
+      search_path: "copilot_usage,pg_catalog",
+      application_name: "copilot-api-usage",
+      statement_timeout: 30_000,
+      lock_timeout: 5_000,
+    },
+    transform: {
+      undefined: null,
+      value: {
+        from: (value: unknown, column) =>
+          column.type === 20 && value !== null ? Number(value) : value,
+      },
+    },
+    onnotice: () => {},
+  })
+  return {
+    ...makePostgresUsageQueries(sql),
+    async ready() {
+      const versions = await sql<
+        Array<{ version: number }>
+      >`SELECT version FROM copilot_usage.schema_migrations ORDER BY version`
+      if (versions.length !== 1 || versions[0]?.version !== 1)
+        throw new Error(
+          "Unsupported PostgreSQL usage schema; run the matching usage migration",
+        )
+    },
+    async writeTokenUsageEvent(event) {
+      return sql.begin(async (tx) => {
+        const id = event.upstream_request_id
+        if (
+          event.source !== "provider"
+          || event.endpoint !== "videos_generations"
+          || !event.provider_name
+          || !id
+        ) {
+          return insertEvent(tx, event)
+        }
+        const [job] = await tx<
+          Array<{ settled: number }>
+        >`SELECT settled FROM api_key_video_jobs
+          WHERE provider_name = ${event.provider_name} AND request_id = ${id} FOR UPDATE`
+        if (job?.settled) return false
+        const inserted = await insertEvent(tx, event)
+        if (job)
+          await tx`UPDATE api_key_video_jobs SET settled = 1, next_poll_at_ms = NULL
+          WHERE provider_name = ${event.provider_name} AND request_id = ${id}`
+        return inserted
+      })
+    },
+    async writeTokenUsageTiming(timing) {
+      await sql`UPDATE token_usage_events SET first_token_ms = ${timing.firstTokenMs},
+        duration_ms = ${timing.durationMs}, safeguard_duration_ms = ${timing.safeguardDurationMs}, request_outcome = ${timing.outcome}
+        WHERE request_id = ${timing.id}`
+    },
+    async pruneTokenUsageEvents(cutoffMs) {
+      return (
+        await sql`DELETE FROM token_usage_events WHERE created_at_ms < ${cutoffMs}`
+      ).count
+    },
+    // The PG ledger is already durable in the event transaction.
+    flushApiKeyQuotas: () => Promise.resolve(),
+    readQuotaBuckets: async (day, month, apiKeyId) =>
+      sql<
+        Array<ApiKeyQuotaBucket>
+      >`SELECT * FROM api_key_quota_usage WHERE ${apiKeyId === undefined ? sql`TRUE` : sql`api_key_id = ${apiKeyId}`} AND (period = 'lifetime'
+        OR period_start_ms >= CASE period WHEN 'day' THEN ${day}::bigint ELSE ${month}::bigint END)`,
+    getVideoUsageJob: async (provider, id) =>
+      (
+        await sql<
+          Array<VideoUsageJob>
+        >`SELECT * FROM api_key_video_jobs WHERE provider_name = ${provider} AND request_id = ${id}`
+      )[0],
+    async saveVideoUsageJob(job) {
+      const row = {
+        ...job,
+        next_poll_at_ms:
+          job.api_key_id ? Date.now() + VIDEO_USAGE_POLL_INTERVAL_MS : null,
+      }
+      await sql`INSERT INTO api_key_video_jobs ${sql(row)} ON CONFLICT(provider_name, request_id) DO NOTHING`
+    },
+    getDueVideoUsageJobs: async (provider, now, limit) => sql<
+      Array<VideoUsageJob>
+    >`SELECT * FROM api_key_video_jobs
+      WHERE provider_name = ${provider} AND next_poll_at_ms <= ${now} ORDER BY next_poll_at_ms, request_id LIMIT ${limit}`,
+    deferVideoUsageJob: async (job, at) =>
+      (
+        await sql`UPDATE api_key_video_jobs SET next_poll_at_ms = ${at} WHERE provider_name = ${job.provider_name}
+        AND request_id = ${job.request_id} AND next_poll_at_ms = ${job.next_poll_at_ms}`
+      ).count > 0,
+    async stopPollingVideoUsageJob(job) {
+      await sql`UPDATE api_key_video_jobs SET next_poll_at_ms = NULL WHERE provider_name = ${job.provider_name}
+        AND request_id = ${job.request_id}`
+    },
+    close: () => sql.end({ timeout: 5 }),
+  }
+}

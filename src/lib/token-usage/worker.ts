@@ -1,8 +1,7 @@
 import { parentPort } from "node:worker_threads"
 
-import { usageDatabaseOperations } from "./operations"
+import { createConfiguredUsageWorker } from "./configured-operations"
 import type {
-  UsageDatabaseHandlers,
   UsageOperation,
   UsageWorkerRequest,
   UsageWorkerResponse,
@@ -11,29 +10,25 @@ import type {
 if (!parentPort) throw new Error("SQLite usage worker requires a parent port")
 
 const port = parentPort
-const handlers: UsageDatabaseHandlers = usageDatabaseOperations
-let queue = Promise.resolve()
+const worker = createConfiguredUsageWorker()
 
 port.on(
   "message",
-  <Name extends UsageOperation>(request: UsageWorkerRequest<Name>) => {
-    // Reads and transactions follow usage writes in the order submitted.
-    queue = queue.then(async () => {
-      let response: UsageWorkerResponse<Name>
-      try {
-        response = {
-          id: request.id,
-          ok: true,
-          value: await handlers[request.operation](...request.args),
-        }
-      } catch (error) {
-        response = {
-          id: request.id,
-          ok: false,
-          error: error instanceof Error ? error.message : String(error),
-        }
+  async <Name extends UsageOperation>(request: UsageWorkerRequest<Name>) => {
+    let response: UsageWorkerResponse<Name>
+    try {
+      response = {
+        id: request.id,
+        ok: true,
+        value: await worker.execute(request.operation, ...request.args),
       }
-      port.postMessage(response)
-    })
+    } catch (error) {
+      response = {
+        id: request.id,
+        ok: false,
+        error: error instanceof Error ? error.message : String(error),
+      }
+    }
+    port.postMessage(response)
   },
 )
