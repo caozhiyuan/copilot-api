@@ -1,4 +1,11 @@
-import { describe, expect, test } from "bun:test"
+import { describe, expect, mock, test } from "bun:test"
+import consola from "consola"
+import { createResponsesHttpEventStream } from "~/services/responses-http"
+import { streamNativeResponses } from "~/services/execution/responses/stream"
+import type {
+  ResponsesExecution,
+  WriteEvent,
+} from "~/services/execution/responses/native"
 
 import type {
   ResponseErrorEvent,
@@ -7,7 +14,7 @@ import type {
   ResponseStreamEvent,
 } from "~/lib/types/responses"
 
-import { createResponsesStreamTerminalTracker } from "~/routes/responses/stream-failure"
+import { createResponsesStreamTerminalTracker } from "~/services/execution/responses/stream-failure"
 
 const createResult = (status: string): ResponsesResult => ({
   created_at: 0,
@@ -154,4 +161,85 @@ describe("createResponsesStreamTerminalTracker", () => {
     expect(parse(failure!.sse).response.id).toMatch(/^resp_[0-9a-f]{32}$/)
     expect(tracker.finalize()).toBeNull()
   })
+})
+
+function captureStream(write: WriteEvent) {
+  let done: Promise<void> | undefined
+  const execution: ResponsesExecution = {
+    headers: new Headers(),
+    signal: new AbortController().signal,
+    json: (body, status) => Response.json(body, { status }),
+    viaMessages: () => {
+      throw new Error("Unexpected translation")
+    },
+    stream(produce) {
+      done = produce(write)
+      return new Response()
+    },
+  }
+  return { execution, finished: () => done }
+}
+
+test.each(["copilot", "provider", "codex"] as const)(
+  "native %s stream releases its iterator and settles exactly once even if writing fails",
+  async (source) => {
+    const recordUsage = mock(() => {})
+    const closed = mock(() => {})
+    async function* chunks() {
+      try {
+        await Promise.resolve()
+        yield {
+          data: JSON.stringify({
+            type: "response.completed",
+            response: {
+              ...createResult("completed"),
+              usage: { input_tokens: 8, output_tokens: 3 },
+            },
+            copilot_usage: { total_nano_aiu: 19 },
+          }),
+        }
+      } finally {
+        closed()
+      }
+    }
+    const stream = captureStream(() =>
+      Promise.reject(new Error("writer closed")),
+    )
+    await streamNativeResponses(stream.execution, chunks(), {
+      source,
+      provider: "example",
+      publicModel: "test",
+      peek: false,
+      localError: false,
+      logger: consola,
+      recordUsage,
+    })
+    await expect(stream.finished()).rejects.toThrow("writer closed")
+    expect(closed).toHaveBeenCalledTimes(1)
+    expect(recordUsage).toHaveBeenCalledTimes(1)
+    expect(recordUsage).toHaveBeenCalledWith(
+      expect.objectContaining({
+        input_tokens: 8,
+        output_tokens: 3,
+        ...(source === "copilot" ? { total_nano_aiu: 19 } : {}),
+      }),
+    )
+  },
+)
+
+test("an empty provider stream fails before opening SSE or settling usage", async () => {
+  const recordUsage = mock(() => {})
+  const stream = captureStream(() => Promise.resolve(true))
+  const empty = createResponsesHttpEventStream(new Response(null))
+  await expect(
+    streamNativeResponses(stream.execution, empty, {
+      source: "provider",
+      provider: "example",
+      publicModel: "test",
+      logger: consola,
+      recordUsage,
+    }),
+  ).rejects.toThrow("Empty stream")
+  expect(stream.finished()).toBeUndefined()
+  expect(recordUsage).not.toHaveBeenCalled()
 })

@@ -20,7 +20,7 @@ import { HTTPError } from "~/lib/http/error"
 import { debugJson } from "~/lib/logger"
 import { resolveProviderConfig } from "~/lib/providers/provider-resolver"
 import { setRequestUpstreamQuotaTarget } from "~/lib/providers/upstream-quota-cooldown"
-import { type TokenUsageEndpoint } from "~/lib/token-usage"
+import type { ProviderMessagesOptions } from "~/services/execution/messages"
 import { setPluginRequestModel } from "~/lib/http/request-events"
 import {
   supportsNativeMessagesSafeguards,
@@ -37,7 +37,7 @@ import {
   applyClaudeNoToolsEffort,
   isClaudeAutoModelRequest,
   normalizeSystemMessages,
-} from "~/routes/messages/preprocess"
+} from "~/services/execution/messages-preprocess"
 
 import {
   forwardProviderMessages,
@@ -91,14 +91,7 @@ export async function handleProviderMessages(
 
 export async function handleProviderMessagesForProvider(
   c: Context,
-  options: {
-    payload: AnthropicMessagesPayload
-    provider: string
-    forwardStructuredOutput?: boolean
-    hasFallbackTargets?: boolean
-    omitTrailingThinkingSignature?: boolean
-    usageEndpoint?: TokenUsageEndpoint
-  },
+  options: ProviderMessagesOptions,
 ): Promise<Response> {
   const {
     payload,

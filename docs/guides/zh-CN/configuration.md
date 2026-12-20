@@ -125,7 +125,7 @@
   }
   ```
 
-  两种策略均先按客户端 API Key 的 `allowedModels` 和额度过滤，将健康候选排在冷却候选之前，单次请求最多尝试 3 次。若候选在响应开始流式输出前遇到可重试错误（`429`/`402`、`401`/`403`、`5xx`、响应头超时、网络故障或早期 WebSocket 错误），网关会将其放入冷却并切换到下一个健康目标，同时将活跃会话固定到最近成功的目标（有效期 5 分钟）。单目标接口（`POST /v1/messages/count_tokens`、`POST /v1/images/*`、`POST /v1/videos/generations`、`POST /v1/alpha/search`）仅使用数组中的第一个目标，不做跨模型回退。
+  两种策略均先按客户端 API Key 的 `allowedModels` 和额度过滤，将健康候选排在冷却候选之前，模型和 Key 切换共用最多 3 次尝试（含首次请求）。有备用模型时，网关会为它保留 1 次尝试。例如主模型连续两把 Key 都失败后，第 3 次会尝试备用模型。若候选在响应开始流式输出前遇到可重试错误（`429`/`402`、`401`/`403`、`5xx`、响应头超时、网络故障或早期 WebSocket 错误），网关会将其放入冷却并切换到下一个健康目标，同时将活跃会话固定到最近成功的目标（有效期 5 分钟）。单目标接口（`POST /v1/messages/count_tokens`、`POST /v1/images/*`、`POST /v1/videos/generations`、`POST /v1/alpha/search`）仅使用数组中的第一个目标，不做跨模型回退。
 
   **响应头（`X-Upstream-Provider`、`X-Upstream-Model`）：** 顶层 `POST /v1/messages`、`POST /v1/responses`、`POST /v1/chat/completions` 以及 `POST /v1beta/models/{model}:generateContent` / `:streamGenerateContent` 响应会附带 `X-Upstream-Provider` 和 `X-Upstream-Model`，用于标明实际处理本次请求的上游 provider 与模型（已通过 CORS 暴露；非 ASCII 值会做 URL 编码）。provider 前缀路径（如 `/:provider/v1/*`）以及 `/v1/messages/count_tokens`、`/v1/images/*`、`/v1/videos/*`、`/v1/alpha/search` 不会附加这两个响应头。
 

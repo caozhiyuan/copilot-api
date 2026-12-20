@@ -1,3 +1,5 @@
+import { debugExecution } from "~/lib/logger"
+import { currentAttempt } from "~/lib/http/attempt"
 import { requestContext, generateTraceId } from "~/lib/http/request-context"
 import {
   GITHUB_COPILOT_PROVIDER,
@@ -235,6 +237,19 @@ export function recordTokenUsageEvent(input: TokenUsageEventInput): void {
     context.apiKeyUsageIds.add(usageId)
   }
   context?.rateLimitLease?.settleTokens(event.total_tokens)
+  debugExecution("execution.usage", {
+    traceId: event.trace_id,
+    requestId: event.request_id,
+    attempt: currentAttempt.getStore()?.number,
+    endpoint: event.endpoint,
+    provider: event.provider_name ?? event.source,
+    model: event.model,
+    inputTokens: event.input_tokens,
+    outputTokens: event.output_tokens,
+    cacheReadTokens: event.cache_read_input_tokens,
+    cacheWriteTokens: event.cache_creation_input_tokens,
+    tokens: event.total_tokens,
+  })
   const observer = context?.pluginRequest
   const timing = context?.requestTiming
   if (timing) timing.hasUsage = true
@@ -246,17 +261,25 @@ export function recordTokenUsageEvent(input: TokenUsageEventInput): void {
   })
 }
 
+type UsageRecorder = (usage: UsageTokens, codexPlanType?: string) => void
+
+// One recorder belongs to one upstream call. Separate calls (including tool
+// work and safeguards) settle independently even when they share a trace.
 export function createTokenUsageRecorder(
   options: TokenUsageRecorderOptions,
-): (usage: UsageTokens) => void {
+): UsageRecorder {
   requestContext
     .getStore()
     ?.pluginRequest?.setSessionId(
       resolveTokenUsageSessionId(options.sessionId, options.fallbackSessionId),
     )
   const upstreamCredential = resolveUpstreamCredential(options)
-  return (usage) => {
+  let settled = false
+  return (usage, codexPlanType) => {
+    if (settled) return
+    settled = true
     recordTokenUsageEvent({
+      codexPlanType,
       ...usage,
       ...options,
       upstreamCredential,
@@ -266,7 +289,7 @@ export function createTokenUsageRecorder(
 
 export function createCopilotTokenUsageRecorder(
   options: CopilotTokenUsageRecorderOptions,
-): (usage: UsageTokens) => void {
+): UsageRecorder {
   return createTokenUsageRecorder({
     ...options,
     source: "copilot",
@@ -275,7 +298,7 @@ export function createCopilotTokenUsageRecorder(
 
 export function createProviderTokenUsageRecorder(
   options: ProviderTokenUsageRecorderOptions,
-): (usage: UsageTokens) => void {
+): UsageRecorder {
   return createTokenUsageRecorder({
     ...options,
     source: "provider",

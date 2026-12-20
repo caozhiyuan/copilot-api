@@ -191,6 +191,12 @@ OpenCode Go 使用已配置的 provider API key 和 base URL 查询 `GET /v1/usa
 
 设置 `COPILOT_API_LOG_FORMAT=json` 可将 handler 日志文件切换为按行分隔的 JSON（包含 `timestamp`、`level`、`logger`、可选 `traceId`、`message`），默认仍为纯文本格式。
 
+使用 `--verbose` 启动网关后，可在 `execution-YYYY-MM-DD.log` 中按 `traceId` 查找同一请求的执行日志。日志目录默认为应用数据目录下的 `logs`，可通过 `COPILOT_API_LOG_DIR` 指定。每个请求的日志种类取决于执行路径。
+
+- `execution.attempt` 记录模型或密钥故障转移流程中的每次尝试，包括首次调用。直接请求 `/:provider/v1/messages` 或 `/:provider/v1/responses` 时，如果只有一个密钥且使用默认策略，可能跳过该流程，因此没有这条日志。
+- `execution.usage` 在网关结算用量时记录输入、输出、缓存和总 token 数。
+- `execution.end` 在网关跟踪的请求结束时记录状态和耗时，包括失败或取消的请求。
+
 Provider 管理支持在保存和删除时校验配置版本。
 
 ### Responses WebSocket 续接

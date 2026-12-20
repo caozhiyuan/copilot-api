@@ -1,3 +1,5 @@
+import { getProviderModelConfig } from "@copilot-api/runtime/catalog/provider-model-catalog"
+import type { ResolvedProviderConfig } from "@copilot-api/runtime/config"
 import { selectResponsesTransport } from "~/services/routing/plan"
 import { getCopilotEndpoints } from "~/lib/catalog/model-capabilities"
 import type {
@@ -616,4 +618,37 @@ const containsVisionContent = (value: unknown): boolean => {
   }
 
   return false
+}
+
+export const normalizeProviderResponsesReasoningEffort = (
+  payload: ResponsesPayload,
+  providerConfig: ResolvedProviderConfig,
+): { from: string; to: ResponsesReasoningEffort } | undefined => {
+  if (!payload.reasoning || typeof payload.reasoning.effort !== "string") {
+    return undefined
+  }
+
+  const modelConfig = providerConfig.models?.[payload.model]
+  const builtinModelConfig = getProviderModelConfig(
+    providerConfig.name,
+    payload.model,
+    providerConfig,
+  )
+  const configuredEfforts = modelConfig?.reasoningEfforts
+  const supportedEfforts =
+    configuredEfforts && configuredEfforts.length > 0 ?
+      configuredEfforts
+    : builtinModelConfig?.reasoningEfforts
+
+  const resolvedEffort = resolveSupportedReasoningEffort(
+    payload.reasoning.effort,
+    supportedEfforts,
+  )
+  if (!resolvedEffort || resolvedEffort === payload.reasoning.effort) {
+    return undefined
+  }
+
+  const requestedEffort = payload.reasoning.effort
+  payload.reasoning.effort = resolvedEffort
+  return { from: requestedEffort, to: resolvedEffort }
 }

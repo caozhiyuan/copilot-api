@@ -104,6 +104,11 @@ function assertModelAccess(
   if (error) throw error
 }
 
+export function getRequestModelObserver() {
+  const store = requestContext.getStore()
+  return store?.modelObserver ?? store?.pluginRequest
+}
+
 // This check is mandatory even when the gateway has no plugin observer.
 export function prepareUpstreamAttempt(
   model: string,
@@ -112,9 +117,9 @@ export function prepareUpstreamAttempt(
 ): void {
   assertModelAccess(model, provider, endpoint)
   const name = typeof provider === "string" ? provider : provider?.name
-  requestContext
-    .getStore()
-    ?.pluginRequest?.setActualModel(formatPluginActualModel(model, name))
+  getRequestModelObserver()?.setActualModel(
+    formatPluginActualModel(model, name),
+  )
 }
 
 export function generateTraceId(): string {

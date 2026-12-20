@@ -32,10 +32,9 @@ export async function dispatchGeneration<Payload>(
     ?? resolveMappedModelTargets(mappingSource ?? requestedModel)
   const hasFallbackTargets = targets.length > 1
   const execute = (targetModel: string) => {
-    if (options.client === "gemini") {
-      const timing = requestContext.getStore()?.requestTiming
-      if (timing) timing.protocolFailed = false
-    }
+    // A failure before committing a stream must not mark the backup as failed.
+    const timing = requestContext.getStore()?.requestTiming
+    if (timing && hasFallbackTargets) timing.protocolFailed = false
     return options.execute({
       requestedModel,
       targetModel,
@@ -45,15 +44,12 @@ export async function dispatchGeneration<Payload>(
       payload: hasFallbackTargets ? structuredClone(payload) : payload,
     })
   }
-  // A single Messages request sets its own quota target after auto selection.
-  // Looking up a Copilot model here would precede provider alias resolution.
-  if (options.client === "messages" && !hasFallbackTargets) {
-    return execute(targets[0] ?? mappingSource ?? requestedModel)
-  }
   const { response } = await executeWithModelTargetFailover({
     requestedModel,
     mappingSource,
     targets,
+    // Single Messages calls resolve their provider alias before quota lookup.
+    deferSingleQuotaTarget: options.client === "messages",
     clientSignal,
     quotaTarget: { serviceTier: options.serviceTier },
     execute,

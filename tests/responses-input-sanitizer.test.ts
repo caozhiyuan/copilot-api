@@ -5,7 +5,7 @@ import type { ResponseInputItem, ResponsesPayload } from "~/lib/types/responses"
 import {
   normalizeGuardianAgentMessages,
   sanitizeUnsupportedInputFields,
-} from "~/routes/responses/utils"
+} from "~/services/execution/responses/utils"
 
 describe("normalizeGuardianAgentMessages", () => {
   const createGuardianPayload = (): ResponsesPayload & {

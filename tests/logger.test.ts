@@ -1,11 +1,33 @@
 import { afterEach, expect, mock, setSystemTime, test } from "bun:test"
+import consola from "consola"
+import { Hono } from "hono"
 import fs from "node:fs"
 import os from "node:os"
 import path from "node:path"
 
-import { requestContext } from "~/lib/http/request-context"
+import {
+  prepareUpstreamAttempt,
+  requestContext,
+} from "~/lib/http/request-context"
+import {
+  requestEventsMiddleware,
+  setPluginRequestModel,
+} from "~/lib/http/request-events"
+import { traceIdMiddleware } from "~/lib/http/trace"
+import {
+  attachConsolaLogBuffer,
+  clearGatewayLogs,
+  getGatewayLogs,
+} from "~/lib/logs/server-log-buffer"
+import {
+  closeUsageStore,
+  normalizeResponsesUsage,
+  recordTokenUsageEvent,
+} from "~/lib/token-usage"
+import { dispatchGeneration } from "~/services/routing/dispatch"
 import {
   createHandlerLogger,
+  debugExecution,
   debugJson,
   debugJsonAsync,
   debugJsonTail,
@@ -82,6 +104,122 @@ test("debugJson skips serialization when verbose logging is disabled", () => {
   expect(toJSON).not.toHaveBeenCalled()
   expect(logger.debug).not.toHaveBeenCalled()
 })
+
+test.each(["text", "json"])(
+  "verbose execution events go only to the %s log file and share a trace",
+  async (format) => {
+    const logDir = fs.mkdtempSync(
+      path.join(os.tmpdir(), "copilot-api-execution-"),
+    )
+    process.env[LOG_DIR_ENV] = logDir
+    process.env[LOG_FORMAT_ENV] = format
+    setSystemTime(localDate(2026, 2, 14))
+    const originalLevel = consola.level
+    try {
+      consola.level = 5
+      attachConsolaLogBuffer()
+      const since = clearGatewayLogs()
+      state.verbose = false
+      debugExecution("execution.attempt", { traceId: "disabled" })
+      state.verbose = true
+      const app = new Hono()
+      app.use(traceIdMiddleware)
+      app.use(requestEventsMiddleware(undefined, 5000))
+      app.post("/v1/responses", (c) => {
+        setPluginRequestModel("alias")
+        return dispatchGeneration({
+          client: "responses",
+          requestedModel: "alias",
+          targets: ["resolved"],
+          clientSignal: c.req.raw.signal,
+          payload: { input: "private-prompt" },
+          execute: ({ targetModel }) => {
+            prepareUpstreamAttempt(targetModel)
+            recordTokenUsageEvent({
+              model: targetModel,
+              source: "copilot",
+              endpoint: "responses",
+              ...normalizeResponsesUsage({
+                input_tokens: 100,
+                input_tokens_details: {
+                  cached_tokens: 70,
+                  cache_write_tokens: 10,
+                },
+                output_tokens: 11,
+                total_tokens: 111,
+              }),
+              upstreamCredential: "private-key",
+            })
+            return Promise.resolve(c.text("ok"))
+          },
+        })
+      })
+      const response = await app.request("/v1/responses", {
+        method: "POST",
+        headers: { "x-trace-id": "execution-test" },
+      })
+      expect(await response.text()).toBe("ok")
+      expect(
+        getGatewayLogs(since).some(({ text }) => text.includes("execution.")),
+      ).toBe(false)
+      shutdownLoggerRuntime()
+      const file = path.join(logDir, "execution-2026-02-14.log")
+      await waitFor(
+        () =>
+          fs.existsSync(file)
+          && fs.readFileSync(file, "utf8").includes("execution.end"),
+      )
+      const content = fs.readFileSync(file, "utf8")
+      expect(content).not.toContain("disabled")
+      expect(content).not.toContain("private-")
+      const lines = content.trim().split("\n")
+      expect(lines).toHaveLength(3)
+      const messages = lines.map((line) => {
+        if (format === "text") {
+          expect(line).toContain("[debug] [execution]")
+          return line
+        }
+        const row = JSON.parse(line) as { message: string }
+        expect(row).toMatchObject({ logger: "execution", level: "debug" })
+        return row.message
+      })
+      for (const message of messages)
+        expect(message).toContain("execution-test")
+      expect(
+        messages.some(
+          (m) =>
+            m.includes("execution.attempt ")
+            && m.includes('"target":"resolved"'),
+        ),
+      ).toBe(true)
+      const usage = messages.find((m) => m.includes("execution.usage "))
+      expect(JSON.parse(usage!.split("execution.usage ")[1])).toMatchObject({
+        inputTokens: 20,
+        outputTokens: 11,
+        cacheReadTokens: 70,
+        cacheWriteTokens: 10,
+        tokens: 111,
+      })
+      expect(
+        messages.some(
+          (m) =>
+            m.includes("execution.end ")
+            && m.includes('"actualModel":"resolved"'),
+        ),
+      ).toBe(true)
+    } finally {
+      consola.level = originalLevel
+      shutdownLoggerRuntime()
+      await closeUsageStore()
+      fs.rmSync(logDir, {
+        recursive: true,
+        force: true,
+        maxRetries: 10,
+        retryDelay: 100,
+      })
+    }
+  },
+)
 
 test("debugJson logs the serialized payload when verbose logging is enabled", () => {
   state.verbose = true

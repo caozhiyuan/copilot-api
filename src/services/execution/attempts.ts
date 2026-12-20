@@ -1,0 +1,138 @@
+import consola from "consola"
+import { HTTPError } from "@copilot-api/runtime/http/http-error"
+import {
+  classifyUpstreamError,
+  classifyUpstreamResponse,
+  type FailoverCandidate,
+  type UpstreamCooldownTracker,
+} from "@copilot-api/runtime/providers/upstream-cooldown"
+import {
+  currentAttempt,
+  withCredentialContext,
+  withModelContext,
+} from "~/lib/http/attempt"
+import { requestContext } from "~/lib/http/request-context"
+import { debugExecution } from "~/lib/logger"
+import {
+  observeHttpQuota,
+  type UpstreamQuotaCredential,
+} from "~/lib/providers/upstream-quota-cooldown"
+
+export const DEFAULT_MAX_FAILOVER_ATTEMPTS = 3
+
+type Candidate = FailoverCandidate<string>
+
+interface AttemptOptions {
+  ordered: Candidate[]
+  scope?: string
+  sessionId?: string
+  tracker?: UpstreamCooldownTracker
+  clientSignal?: AbortSignal
+  maxAttempts?: number
+  credential?: (candidate: Candidate) => UpstreamQuotaCredential
+  execute: (candidate: Candidate) => Promise<Response>
+}
+
+async function tryAttempt(
+  execute: () => Promise<Response>,
+  signal?: AbortSignal,
+) {
+  try {
+    const response = await execute()
+    return {
+      ok: true as const,
+      response,
+      failure: classifyUpstreamResponse(response),
+    }
+  } catch (error) {
+    const cause = error instanceof TypeError ? error.cause : error
+    return {
+      ok: false as const,
+      error,
+      response: cause instanceof HTTPError ? cause.response : undefined,
+      failure: classifyUpstreamError(error, signal),
+    }
+  }
+}
+
+// Model and credential failover share classification, cancellation, cleanup
+// and the same request budget, while keeping independent cooldown scopes.
+export async function runAttempts(options: AttemptOptions) {
+  const { ordered, clientSignal, tracker, scope, sessionId } = options
+  const parent = options.credential ? currentAttempt.getStore() : undefined
+  const limit = Math.max(
+    1,
+    options.maxAttempts ?? DEFAULT_MAX_FAILOVER_ATTEMPTS,
+  )
+  const budget = parent?.budget ?? { used: 0, limit }
+  const count = Math.min(ordered.length, limit)
+
+  for (let index = 0; index < count; index++) {
+    const candidate = ordered[index]
+    const credential = options.credential?.(candidate)
+    if (!parent || index > 0) budget.used++
+    const attempt = {
+      budget,
+      number: budget.used,
+      reserveBackup: !credential && index + 1 < count,
+    }
+    const start = performance.now()
+    const execute = () => options.execute(candidate)
+    const result = await currentAttempt.run(attempt, () =>
+      tryAttempt(
+        () =>
+          credential ?
+            withCredentialContext(credential.provider, execute)
+          : withModelContext(execute),
+        clientSignal,
+      ),
+    )
+    const { response, failure } = result
+    let cooldownMs: number | undefined
+    if (tracker && scope) {
+      if (result.ok && response?.ok) {
+        tracker.recordSuccess(scope, candidate.id, sessionId)
+      } else if (failure) {
+        const retryAt =
+          credential && response ?
+            await observeHttpQuota(credential, response)
+          : undefined
+        cooldownMs =
+          retryAt === undefined ?
+            tracker.recordFailure(scope, candidate.id, failure)
+          : retryAt - Date.now()
+      }
+    }
+    // Reserve one slot for the next model when a key pool could exhaust it.
+    const remaining = budget.limit - budget.used
+    const retry =
+      failure
+      && !clientSignal?.aborted
+      && index + 1 < count
+      && remaining > (parent?.reserveBackup ? 1 : 0)
+    debugExecution("execution.attempt", {
+      traceId: requestContext.getStore()?.traceId,
+      attempt: attempt.number,
+      kind: credential ? "credential" : "model",
+      target: credential?.provider ?? candidate.id,
+      durationMs: Math.round(performance.now() - start),
+      status: response?.status,
+      failure: failure?.kind,
+      retry: Boolean(retry),
+      remaining,
+    })
+    if (!retry) {
+      if (parent) parent.number = attempt.number
+      if (!result.ok) throw result.error
+      return { response: result.response, candidate }
+    }
+    void response?.body?.cancel().catch(() => undefined)
+    consola.warn("Upstream attempt failed, retrying", {
+      target: credential?.provider ?? candidate.id,
+      kind: failure.kind,
+      status: failure.status,
+      cooldownMs,
+    })
+  }
+  throw new Error("No upstream candidates available")
+}

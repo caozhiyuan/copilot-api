@@ -30,6 +30,7 @@ export interface RequestContext {
   safeguardsReview?: boolean
   parentSessionId: string | undefined
   subagent?: SubagentMarker | null
+  modelObserver?: Pick<RequestEventObserver, "setModel" | "setActualModel">
   pluginRequest?: RequestEventObserver
   requestTiming?: RequestTiming
 }

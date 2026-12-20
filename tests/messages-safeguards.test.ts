@@ -20,7 +20,7 @@ import type {
   AnthropicInputMessage,
   AnthropicMessagesPayload,
 } from "~/lib/types/anthropic"
-import type { CompletionPayloadOptions } from "~/routes/messages/handler"
+import type { CompletionPayloadOptions } from "~/services/execution/messages"
 import {
   captureSafeguardsContext,
   evaluateSafeguards,

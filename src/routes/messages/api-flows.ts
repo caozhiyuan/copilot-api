@@ -1,10 +1,13 @@
-import type { ConsolaInstance } from "consola"
+import type {
+  ChatCompletionsFlowOptions,
+  MessagesFlowOptions,
+  ProduceChatMessages,
+  ResponsesFlowOptions,
+} from "~/services/execution/messages"
 import type { Context } from "hono"
 
 import { streamSSE } from "hono/streaming"
 
-import type { CompactType } from "@copilot-api/runtime/http/compact"
-import type { SubagentMarker } from "@copilot-api/runtime/http/subagent"
 import type { Model } from "@copilot-api/core/types/models"
 
 import { getRawProviderConfig } from "@copilot-api/runtime/config"
@@ -44,7 +47,7 @@ import {
   compactInputByLatestCompaction,
   getResponsesTransportForModel,
   getResponsesRequestOptions,
-} from "~/routes/responses/utils"
+} from "~/services/execution/responses/utils"
 import type {
   ChatCompletionChunk,
   ChatCompletionResponse,
@@ -52,7 +55,6 @@ import type {
   Message,
 } from "~/lib/types/chat-completions"
 import type {
-  ResponsesTransport,
   ResponsesResult,
   ResponseStreamEvent,
 } from "~/lib/types/responses"
@@ -76,7 +78,7 @@ import {
   translateToOpenAI,
 } from "~/services/routing/translate-request"
 import { translateToAnthropic } from "~/protocols/messages-chat/translation"
-import { prepareMessagesApiPayload } from "./preprocess"
+import { prepareMessagesApiPayload } from "~/services/execution/messages-preprocess"
 import {
   flushPendingAnthropicStreamEvents,
   translateChunkToAnthropicEvents,
@@ -95,40 +97,6 @@ export const messagesApiFlowDependencies = {
   createResponses: createCopilotResponses,
   getRawProviderConfig,
 }
-
-export interface FlowBaseOptions {
-  logger: ConsolaInstance
-  subagentMarker?: SubagentMarker | null
-  requestId: string
-  sessionId?: string
-  compactType?: CompactType
-  forwardStructuredOutput?: boolean
-  usageEndpoint?: TokenUsageEndpoint
-}
-
-interface ResponsesFlowOptions extends FlowBaseOptions {
-  transport?: ResponsesTransport
-  selectedModel?: Model
-}
-
-interface MessagesFlowOptions extends FlowBaseOptions {
-  anthropicBetaHeader?: string
-  selectedModel?: Model
-}
-
-interface ChatCompletionsFlowOptions extends FlowBaseOptions {
-  selectedModel?: Model
-  omitTrailingThinkingSignature?: boolean
-  renderStream?: RenderChatMessagesStream
-}
-
-type ProduceChatMessages = (
-  emit: (event: AnthropicStreamEventData) => Promise<void>,
-) => Promise<void>
-
-export type RenderChatMessagesStream = (
-  produce: ProduceChatMessages,
-) => Response
 
 const assertStructuredOutputSupport = (
   payload: AnthropicMessagesPayload,

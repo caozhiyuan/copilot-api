@@ -11,7 +11,7 @@ import type {
 import {
   createCopilotResponsesSseMessage,
   createStreamIdTracker,
-} from "~/routes/responses/stream-id-sync"
+} from "~/services/execution/responses/stream-id-sync"
 
 const result = (
   id: string,

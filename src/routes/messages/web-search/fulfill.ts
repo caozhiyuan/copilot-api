@@ -52,13 +52,13 @@ import type {
   AnthropicWebSearchContentBlock,
   AnthropicWebSearchResultItem,
 } from "~/lib/types/anthropic"
-import { normalizeSystemMessages } from "../preprocess"
+import { normalizeSystemMessages } from "~/services/execution/messages-preprocess"
 import { collectResponsesStreamResult } from "../responses-stream-collection"
 import { translateAnthropicMessagesToResponsesPayload } from "~/services/routing/translate-request"
 import {
   getResponsesRequestOptions,
   getResponsesTransportForModel,
-} from "../../responses/utils"
+} from "~/services/execution/responses/utils"
 import {
   buildResponsesWebSearchTool,
   extractWebSearchResult,

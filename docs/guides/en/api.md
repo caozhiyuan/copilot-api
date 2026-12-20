@@ -187,6 +187,12 @@ The reload endpoint requires no request body and returns `{ configPath, reloaded
 
 Set `COPILOT_API_LOG_FORMAT=json` to write handler log files as newline-delimited JSON (`timestamp`, `level`, `logger`, optional `traceId`, `message`) instead of plain text.
 
+Start the gateway with `--verbose` and search `execution-YYYY-MM-DD.log` by `traceId` to follow a request. The log directory defaults to `logs` under the application data directory. Set `COPILOT_API_LOG_DIR` to override it. Which events appear depends on how the gateway handles the request.
+
+- `execution.attempt` records each attempt in the model or API key failover loop, including the first call. Direct requests to `/:provider/v1/messages` or `/:provider/v1/responses` with a single API key and the default strategy can bypass this loop and produce no attempt event.
+- `execution.usage` records input, output, cache, and total token counts when the gateway accounts for usage.
+- `execution.end` records the outcome and duration when a tracked request finishes, including failures and cancellations.
+
 Provider management supports revision checks on saves and deletions.
 
 ### Responses WebSocket continuation

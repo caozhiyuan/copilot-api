@@ -12,7 +12,7 @@ import {
   hasVisionInput,
   normalizeInputImageDetails,
   sanitizeOversizedInputImages,
-} from "~/routes/responses/utils"
+} from "~/services/execution/responses/utils"
 
 const imageDataUrl = (base64Length: number): string =>
   `data:image/png;base64,${"A".repeat(base64Length)}`

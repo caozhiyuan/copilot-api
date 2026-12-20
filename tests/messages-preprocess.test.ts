@@ -23,7 +23,7 @@ import {
   prepareMessagesApiPayload,
   sanitizeIdeTools,
   stripToolReferenceTurnBoundary,
-} from "~/routes/messages/preprocess"
+} from "~/services/execution/messages-preprocess"
 
 const toolAdditionBlock = {
   type: "tool_addition",

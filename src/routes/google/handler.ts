@@ -49,7 +49,7 @@ import type {
   GoogleUsageMetadata,
 } from "~/lib/types/google"
 import { translateGoogleUsage } from "~/protocols/messages-google/messages-to-google"
-import { executeMessagesTargetWithSearch } from "~/routes/messages/handler"
+import { executeMessagesTargetWithSearch } from "~/routes/messages/http-execution"
 import {
   isWebSearchOnlyRequest,
   resolveWebSearchRoute,

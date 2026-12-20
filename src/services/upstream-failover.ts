@@ -1,4 +1,6 @@
-import consola from "consola"
+import { withModelContext } from "~/lib/http/attempt"
+import { runAttempts } from "./execution/attempts"
+export { DEFAULT_MAX_FAILOVER_ATTEMPTS } from "./execution/attempts"
 
 import { getCodexSessionAccount } from "~/lib/auth/codex-session-auth"
 import { getXaiSessionAccount } from "~/lib/auth/oauth-session-account"
@@ -25,8 +27,6 @@ import {
 import { GITHUB_COPILOT_PROVIDER } from "@copilot-api/runtime/providers/github-copilot-provider"
 import { getCopilotSessionAccount } from "~/services/copilot/runtime"
 import {
-  classifyUpstreamError,
-  classifyUpstreamResponse,
   getCredentialSlotId,
   hashSessionCandidate,
   resolveActiveSessionId,
@@ -52,7 +52,6 @@ import type {
   ResponsesStream,
 } from "~/lib/types/responses"
 
-export const DEFAULT_MAX_FAILOVER_ATTEMPTS = 3
 export const UPSTREAM_PROVIDER_HEADER = "X-Upstream-Provider"
 export const UPSTREAM_MODEL_HEADER = "X-Upstream-Model"
 
@@ -254,17 +253,6 @@ export async function peekResponsesStreamForFailover(
   return { stream: replayResponsesStream(prefetched, iterator) }
 }
 
-function cancelHttpErrorBody(error: unknown): void {
-  const httpError =
-    error instanceof HTTPError ? error
-    : error instanceof TypeError && error.cause instanceof HTTPError ?
-      error.cause
-    : undefined
-  if (httpError) {
-    void httpError.response.body?.cancel().catch(() => undefined)
-  }
-}
-
 export interface FailoverOptions {
   clientSignal?: AbortSignal
   sessionId?: string
@@ -432,79 +420,28 @@ export async function executeWithProviderKeyFailover(
     providerConfig.apiKeyStrategy,
     options,
   )
-  const maxAttempts = Math.min(
-    ordered.length,
-    Math.max(1, options.maxAttempts ?? DEFAULT_MAX_FAILOVER_ATTEMPTS),
-  )
-
-  for (let index = 0; index < maxAttempts; index++) {
-    const candidate = ordered[index]
-    const hasNextAttempt = index + 1 < maxAttempts
-    const attemptConfig =
-      candidate.value === providerConfig.apiKey ?
-        providerConfig
-      : { ...providerConfig, apiKey: candidate.value }
-    const credential = {
-      provider: providerConfig.name,
-      credentialId: candidate.id,
-      target,
-    }
-
-    try {
-      const response = await execute(attemptConfig)
-      if (response.ok) {
-        attachResponseQuotaCredential(response, credential)
-        tracker.recordSuccess(scope, candidate.id, sessionId)
-        return response
-      }
-
-      const failure = classifyUpstreamResponse(response)
-      if (!failure) {
-        return response
-      }
-
-      const quotaRetryAt = await observeHttpQuota(credential, response)
-      const cooldownMs =
-        quotaRetryAt === undefined ?
-          tracker.recordFailure(scope, candidate.id, failure)
-        : quotaRetryAt - Date.now()
-      if (!hasNextAttempt || options.clientSignal?.aborted) {
-        return response
-      }
-
-      void response.body?.cancel().catch(() => undefined)
-      consola.warn(
-        `Provider '${providerConfig.name}' credential ${candidate.id} failed (${failure.kind}${failure.status ? ` ${failure.status}` : ""}), cooling down ${Math.round(cooldownMs / 1000)}s and trying next key`,
-      )
-    } catch (error) {
-      const failure = classifyUpstreamError(error, options.clientSignal)
-      if (!failure) {
-        throw error
-      }
-
-      const httpError = error instanceof TypeError ? error.cause : error
-      const quotaRetryAt =
-        httpError instanceof HTTPError ?
-          await observeHttpQuota(credential, httpError.response)
-        : undefined
-      const cooldownMs =
-        quotaRetryAt === undefined ?
-          tracker.recordFailure(scope, candidate.id, failure)
-        : quotaRetryAt - Date.now()
-      if (!hasNextAttempt || options.clientSignal?.aborted) {
-        throw error
-      }
-
-      cancelHttpErrorBody(error)
-      consola.warn(
-        `Provider '${providerConfig.name}' credential ${candidate.id} errored (${failure.kind}), cooling down ${Math.round(cooldownMs / 1000)}s and trying next key`,
-      )
-    }
-  }
-
-  throw new Error(
-    `Exhausted upstream credentials for provider '${providerConfig.name}'`,
-  )
+  const credential = ({ id }: FailoverCandidate<string>) => ({
+    provider: providerConfig.name,
+    credentialId: id,
+    target,
+  })
+  const { response, candidate } = await runAttempts({
+    ...options,
+    tracker,
+    scope,
+    sessionId,
+    ordered,
+    credential,
+    execute: ({ value }) =>
+      execute(
+        value === providerConfig.apiKey ?
+          providerConfig
+        : { ...providerConfig, apiKey: value },
+      ),
+  })
+  if (response.ok)
+    attachResponseQuotaCredential(response, credential(candidate))
+  return response
 }
 
 function resolveTargetProviderModel(target: string): {
@@ -568,6 +505,7 @@ export async function executeWithModelTargetFailover(
     requestedModel: string
     mappingSource?: string
     targets: Array<string>
+    deferSingleQuotaTarget?: boolean
     execute: (targetModel: string) => Promise<Response>
   } & FailoverOptions,
 ): Promise<{ response: Response; targetModel: string }> {
@@ -582,7 +520,16 @@ export async function executeWithModelTargetFailover(
   }
   if (targets.length <= 1) {
     const targetModel = targets[0] ?? requestedModel
-    return { response: await executeTarget(targetModel), targetModel }
+    const { response } = await runAttempts({
+      maxAttempts: options.maxAttempts,
+      clientSignal: options.clientSignal,
+      ordered: [{ id: targetModel, value: targetModel }],
+      execute: () =>
+        options.deferSingleQuotaTarget ?
+          execute(targetModel)
+        : executeTarget(targetModel),
+    })
+    return { response, targetModel }
   }
 
   const eligibleTargets = filterModelTargetsForApiKey(targets)
@@ -622,8 +569,10 @@ export async function executeWithModelTargetFailover(
     load: (options?: { persist?: boolean }) => Promise<string | undefined>,
   ) => {
     if (!target) return
-    setRequestUpstreamQuotaTarget(target.model, serviceTier)
-    return load({ persist: false }).catch(() => undefined)
+    return withModelContext(() => {
+      setRequestUpstreamQuotaTarget(target.model, serviceTier)
+      return load({ persist: false }).catch(() => undefined)
+    })
   }
   const [copilotAccount, codexAccount, xaiAccount] = await Promise.all([
     peekAccount(copilotTarget, getCopilotSessionAccount),
@@ -642,53 +591,13 @@ export async function executeWithModelTargetFailover(
   // The route prefix also lets mapping edits clear all of its account scopes.
   const scope = `route:${requestedModel}${copilotScope}${oauthScope}`
   const ordered = tracker.orderCandidates(scope, ranked, sessionId)
-  const maxAttempts = Math.min(
-    ordered.length,
-    Math.max(1, options.maxAttempts ?? DEFAULT_MAX_FAILOVER_ATTEMPTS),
-  )
-
-  for (let index = 0; index < maxAttempts; index++) {
-    const candidate = ordered[index]
-    const hasNextAttempt = index + 1 < maxAttempts
-
-    try {
-      const response = await executeTarget(candidate.value)
-      if (response.ok) {
-        tracker.recordSuccess(scope, candidate.id, sessionId)
-        return { response, targetModel: candidate.value }
-      }
-
-      const failure = classifyUpstreamResponse(response)
-      if (!failure) {
-        return { response, targetModel: candidate.value }
-      }
-
-      const cooldownMs = tracker.recordFailure(scope, candidate.id, failure)
-      if (!hasNextAttempt || options.clientSignal?.aborted) {
-        return { response, targetModel: candidate.value }
-      }
-
-      void response.body?.cancel().catch(() => undefined)
-      consola.warn(
-        `Model target '${candidate.value}' failed (${failure.kind}${failure.status ? ` ${failure.status}` : ""}), cooling down ${Math.round(cooldownMs / 1000)}s and trying fallback target`,
-      )
-    } catch (error) {
-      const failure = classifyUpstreamError(error, options.clientSignal)
-      if (!failure) {
-        throw error
-      }
-
-      const cooldownMs = tracker.recordFailure(scope, candidate.id, failure)
-      if (!hasNextAttempt || options.clientSignal?.aborted) {
-        throw error
-      }
-
-      cancelHttpErrorBody(error)
-      consola.warn(
-        `Model target '${candidate.value}' errored (${failure.kind}), cooling down ${Math.round(cooldownMs / 1000)}s and trying fallback target`,
-      )
-    }
-  }
-
-  throw new Error(`Exhausted fallback targets for model '${requestedModel}'`)
+  const { response, candidate } = await runAttempts({
+    ...options,
+    tracker,
+    scope,
+    sessionId,
+    ordered,
+    execute: ({ value }) => executeTarget(value),
+  })
+  return { response, targetModel: candidate.value }
 }

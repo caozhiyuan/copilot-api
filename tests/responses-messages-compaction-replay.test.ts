@@ -6,7 +6,7 @@ import {
   MESSAGES_COMPACTION_PREFIX,
 } from "~/protocols/messages-responses/messages-adapter"
 import { COMPACTION_REPLAY_PROMPT } from "~/protocols/messages-responses/messages-adapter/constants"
-import { replayMessagesCompactionForResponses } from "~/routes/responses/utils"
+import { replayMessagesCompactionForResponses } from "~/services/execution/responses/utils"
 
 describe("Messages compaction replay for native Responses", () => {
   const summary = "已确认用户允许读取文件。\nNext: inspect src/main.ts."

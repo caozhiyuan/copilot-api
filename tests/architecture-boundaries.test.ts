@@ -216,6 +216,27 @@ describe("architecture boundaries", () => {
     expect(violations).toEqual([])
   })
 
+  test("execution stays independent of Hono and other routes cannot call the Messages handler", () => {
+    const violations: Array<string> = []
+    for (const [from, deps] of srcGraph) {
+      if (from.startsWith("src/services/execution/")) {
+        const content = readFileSync(join(REPO_ROOT, from), "utf8")
+        for (const specifier of extractImportSpecifiers(content)) {
+          if (specifier === "hono" || specifier.startsWith("hono/")) {
+            violations.push(`${from} -> ${specifier}`)
+          }
+        }
+      }
+      if (
+        !from.startsWith("src/routes/messages/")
+        && deps.has("src/routes/messages/handler.ts")
+      ) {
+        violations.push(`${from} -> src/routes/messages/handler.ts`)
+      }
+    }
+    expect(violations).toEqual([])
+  })
+
   test("protocols only import conversion helpers, contracts and constants", () => {
     const helpers = new Set([
       "src/lib/catalog/provider-model.ts",

@@ -59,7 +59,8 @@ const { messageRoutes } = await import("~/routes/messages/route")
 const { providerMessageRoutes } =
   await import("~/routes/provider/messages/route")
 const { responsesRoutes } = await import("~/routes/responses/route")
-const { messagesFlowHandlers } = await import("~/routes/messages/handler")
+const { messagesFlowHandlers } =
+  await import("~/routes/messages/http-execution")
 const { state } = await import("@copilot-api/runtime/state")
 const { resolveCountTokensModel } =
   await import("~/routes/messages/count-tokens-handler")

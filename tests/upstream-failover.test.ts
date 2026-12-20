@@ -13,6 +13,9 @@ import os from "node:os"
 import path from "node:path"
 
 import { invalidateCodexRuntime } from "@copilot-api/runtime/auth/token"
+import { currentAttempt } from "~/lib/http/attempt"
+import * as gatewayLogger from "~/lib/logger"
+import { requestContext, type RequestContext } from "~/lib/http/request-context"
 import { createFallbackModel } from "~/lib/catalog/provider-model"
 import {
   getModelMappings,
@@ -384,6 +387,105 @@ describe("executeWithProviderKeyFailover and selectPreferredProviderConfig", () 
     apiKeys: ["sk-1", "sk-2", "sk-3"],
     authType: "x-api-key",
   }
+
+  test.each([
+    { limit: 1, expected: ["primary"] },
+    { limit: 2, expected: ["primary", "backup"] },
+    { limit: 3, expected: ["primary", "primary", "backup"] },
+  ])(
+    "shares $limit attempts across models and keys without leaking state",
+    async ({ limit, expected }) => {
+      writeTempConfig({})
+      const parent: RequestContext = {
+        traceId: "budget-test",
+        startTime: Date.now(),
+        userAgent: "test",
+        sessionAffinity: undefined,
+        parentSessionId: undefined,
+        upstreamQuotaTarget: { model: "parent" },
+      }
+      const calls: string[] = []
+      const debug = spyOn(gatewayLogger, "debugExecution")
+      try {
+        const result = await requestContext.run(parent, () =>
+          executeWithModelTargetFailover({
+            requestedModel: "alias",
+            targets: ["primary", "backup", "last"],
+            maxAttempts: limit,
+            execute: async (model) => {
+              const attempt = requestContext.getStore()!
+              expect(attempt.upstreamQuotaTarget?.model).toBe(model)
+              expect(attempt.copilotRuntime).toBeUndefined()
+              expect(attempt.upstreamCredentials).toBeUndefined()
+              expect(attempt.apiKeyUsageIds).toBe(parent.apiKeyUsageIds)
+              attempt.copilotRuntime = state
+              const response = await executeWithProviderKeyFailover(
+                { ...multiKeyProvider, name: model },
+                () => {
+                  const key = requestContext.getStore()!
+                  expect(key.upstreamCredentials?.has(model)).toBe(false)
+                  key.upstreamCredentials?.set(model, "masked")
+                  calls.push(model)
+                  expect(currentAttempt.getStore()?.number).toBe(calls.length)
+                  return Promise.resolve(new Response(model, { status: 503 }))
+                },
+              )
+              expect(attempt.upstreamCredentials).toBeUndefined()
+              return response
+            },
+          }),
+        )
+        expect(calls).toEqual([...expected])
+        expect(result.response.status).toBe(503)
+        expect(await result.response.text()).toBe(expected.at(-1)!)
+        expect(parent.upstreamQuotaTarget?.model).toBe("parent")
+        expect(parent.copilotRuntime).toBeUndefined()
+        expect(currentAttempt.getStore()).toBeUndefined()
+        const traced = debug.mock.calls.filter(
+          ([event]) => event === "execution.attempt",
+        )
+        expect(traced.length).toBeGreaterThanOrEqual(limit)
+        expect(JSON.stringify(traced)).not.toContain("sk-")
+      } finally {
+        debug.mockRestore()
+      }
+    },
+  )
+
+  test("only the successful key and its attempt number reach model settlement", async () => {
+    writeTempConfig({})
+    const request = {
+      traceId: "trace",
+      startTime: 0,
+      userAgent: "",
+      sessionAffinity: undefined,
+      parentSessionId: undefined,
+    }
+    await requestContext.run(request, () =>
+      executeWithModelTargetFailover({
+        requestedModel: "primary",
+        targets: ["primary"],
+        execute: async () => {
+          const response = await executeWithProviderKeyFailover(
+            multiKeyProvider,
+            () => {
+              const id = currentAttempt.getStore()!.number
+              requestContext
+                .getStore()!
+                .upstreamCredentials!.set("deepseek", "masked-" + id)
+              if (id === 1) throw new TypeError("fetch failed")
+              return Promise.resolve(new Response("ok"))
+            },
+          )
+          expect(currentAttempt.getStore()?.number).toBe(2)
+          expect(
+            requestContext.getStore()?.upstreamCredentials?.get("deepseek"),
+          ).toBe("masked-2")
+          return response
+        },
+      }),
+    )
+  })
 
   test("keeps a balanced session pinned to the key that succeeded after a 429", async () => {
     const provider: ResolvedProviderConfig = {
@@ -1932,7 +2034,7 @@ describe("modelMappings cross-provider failover across HTTP routes", () => {
 
   test("/v1/messages preserves claudeAutoModel mapping even when requested model uses array modelMappings", async () => {
     const { claudeAutoModelStopSequence, claudeAutoModelSystemPromptStart } =
-      await import("~/routes/messages/preprocess")
+      await import("~/services/execution/messages-preprocess")
 
     writeTempConfig({
       claudeAutoModel: "auto-review-alias",

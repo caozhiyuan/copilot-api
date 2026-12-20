@@ -24,7 +24,8 @@ const actualStateModule = await import("@copilot-api/runtime/state")
 const actualConfigModule = await import("@copilot-api/runtime/config")
 const actualModelsModule = await import("~/lib/catalog/models")
 const actualUtilsModule = await import("~/lib/utils")
-const { responsesUtilsDependencies } = await import("~/routes/responses/utils")
+const { responsesUtilsDependencies } =
+  await import("~/services/execution/responses/utils")
 const actualProviderMessagesModule =
   await import("~/routes/provider/messages/handler")
 
@@ -99,12 +100,10 @@ await mock.module("@copilot-api/runtime/config", () => ({
 await mock.module("~/lib/utils", () => ({
   ...actualUtilsModule,
 }))
-const {
-  handleCompletion,
-  handleCompletionPayload,
-  executeMessagesTarget,
-  messagesFlowHandlers,
-} = await import("~/routes/messages/handler")
+const { handleCompletion, handleCompletionPayload } =
+  await import("~/routes/messages/handler")
+const { executeMessagesTarget, messagesFlowHandlers } =
+  await import("~/routes/messages/http-execution")
 
 const defaultMessagesFlowHandlers = { ...messagesFlowHandlers }
 const defaultResponsesUtilsDependencies = { ...responsesUtilsDependencies }

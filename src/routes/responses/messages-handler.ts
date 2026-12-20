@@ -12,8 +12,8 @@ import type {
   ResponsesPayload,
   ResponseStreamEvent,
 } from "~/lib/types/responses"
-import type { RenderChatMessagesStream } from "~/routes/messages/api-flows"
-import { executeMessagesTarget } from "~/routes/messages/handler"
+import type { RenderChatMessagesStream } from "~/services/execution/messages"
+import { executeMessagesTarget } from "~/routes/messages/http-execution"
 import { isCodexUserAgent } from "~/lib/cli/user-agent"
 import { CopilotChatCompletionsContextLengthError } from "~/services/copilot/create-chat-completions"
 
@@ -28,7 +28,7 @@ import {
   translateAnthropicToResponses,
   type MessagesResponseTranslationContext,
 } from "~/protocols/messages-responses/messages-adapter"
-import { createResponsesStreamTerminalTracker } from "./stream-failure"
+import { createResponsesStreamTerminalTracker } from "~/services/execution/responses/stream-failure"
 
 const logger = createHandlerLogger("responses-messages-handler")
 

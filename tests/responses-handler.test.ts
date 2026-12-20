@@ -9,6 +9,8 @@ import {
 } from "bun:test"
 import { Hono, type Context } from "hono"
 
+import * as config from "@copilot-api/runtime/config"
+import { createAuthMiddleware } from "~/lib/auth/request-auth"
 import type {
   AnthropicMessagesPayload,
   AnthropicResponse,
@@ -23,7 +25,7 @@ import type {
   ResponsesResult,
   ResponseStreamEvent,
 } from "~/lib/types/responses"
-import type { CompletionPayloadOptions } from "~/routes/messages/handler"
+import type { CompletionPayloadOptions } from "~/services/execution/messages"
 import {
   encodeMessagesCompaction,
   MESSAGES_TOOL_CALL_TIPS,
@@ -107,9 +109,10 @@ const { responsesHandlerDependencies } =
 const { responsesMessagesDependencies } =
   await import("~/routes/responses/messages-handler")
 const { responsesRoutes } = await import("~/routes/responses/route")
-const { taskTitleDependencies } = await import("~/routes/responses/task-title")
+const { taskTitleDependencies } =
+  await import("~/services/execution/responses/task-title")
 const { normalizeResponsesReasoningContext, responsesUtilsDependencies } =
-  await import("~/routes/responses/utils")
+  await import("~/services/execution/responses/utils")
 const { generateRequestIdFromPayload, getUUID } = await import("~/lib/utils")
 
 const defaultResponsesHandlerDependencies = {
@@ -216,6 +219,42 @@ afterEach(async () => {
   Object.assign(responsesUtilsDependencies, defaultResponsesUtilsDependencies)
   Object.assign(taskTitleDependencies, defaultTaskTitleDependencies)
 })
+
+test.each([
+  { model: "gpt-test", status: 200 },
+  { model: "gpt-missing", status: 400 },
+])(
+  "preserves middleware headers on Responses JSON $status",
+  async ({ model, status }) => {
+    const setting = spyOn(config, "getConfig").mockReturnValue({
+      auth: {
+        apiKeyConfigs: [{ id: "client", key: "regular-key" }],
+        isolateApiKeyUsage: true,
+      },
+    })
+    try {
+      createResponses.mockResolvedValue(createResponsesResult(model))
+      const app = new Hono()
+      app.use(traceIdMiddleware)
+      app.use(createAuthMiddleware())
+      app.route("/v1/responses", responsesRoutes)
+      const response = await app.request("/v1/responses", {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          "x-api-key": "regular-key",
+          "x-trace-id": "responses-trace",
+        },
+        body: JSON.stringify({ input: "hello", model, stream: false }),
+      })
+      expect(response.status).toBe(status)
+      expect(response.headers.get("x-trace-id")).toBe("responses-trace")
+      expect(response.headers.get("X-API-Key-Usage-Isolated")).toBe("true")
+    } finally {
+      setting.mockRestore()
+    }
+  },
+)
 
 describe("Responses over Copilot Chat Completions", () => {
   const model = "gpt-test"
@@ -3125,6 +3164,7 @@ describe("responses handler token usage", () => {
     responsesHandlerDependencies.getResponsesImageSoftLimit = () => 3
     const blocked = await send(3)
     expect(blocked.status).toBe(400)
+    expect(blocked.headers.has("x-trace-id")).toBe(true)
     expect(await blocked.text()).toContain("responsesImageSoftLimit: 3")
     expect((await send(4)).status).toBe(400)
     expect((await send(4, true)).status).toBe(200)

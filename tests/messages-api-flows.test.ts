@@ -95,7 +95,8 @@ const {
   messagesApiFlowDependencies,
   prepareCopilotChatCompletionsPayload,
 } = await import("~/routes/messages/api-flows")
-const { responsesUtilsDependencies } = await import("~/routes/responses/utils")
+const { responsesUtilsDependencies } =
+  await import("~/services/execution/responses/utils")
 
 const defaultMessagesApiFlowDependencies = { ...messagesApiFlowDependencies }
 const defaultResponsesUtilsDependencies = { ...responsesUtilsDependencies }

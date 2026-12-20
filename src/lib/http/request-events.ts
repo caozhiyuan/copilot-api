@@ -8,9 +8,11 @@ import type {
 } from "../plugins/gateway-plugins"
 import {
   formatPluginActualModel,
+  getRequestModelObserver,
   requestContext,
   type RequestTiming,
 } from "./request-context"
+import { debugExecution } from "../logger"
 import { enqueueTokenUsageTiming } from "../token-usage/store"
 
 const TRACKED =
@@ -19,7 +21,7 @@ const IMAGE_REQUEST = /\/images\/(generations|edits)$/u
 
 // Called only where the handler already has a parsed payload.
 export function setPluginRequestModel(model: string): void {
-  requestContext.getStore()?.pluginRequest?.setModel(model)
+  getRequestModelObserver()?.setModel(model)
 }
 
 export function startRequestTiming(
@@ -109,6 +111,14 @@ export function requestEventsMiddleware(
     const finish = (outcome: GatewayPluginEvents["request.end"]["outcome"]) => {
       const finished = finishTiming(outcome)
       if (!finished) return
+      debugExecution("execution.end", {
+        traceId: info.traceId,
+        requestId: info.id,
+        model: info.model,
+        actualModel: info.actualModel,
+        status,
+        ...finished,
+      })
       requestPlugins?.publish("request.end", {
         ...info,
         ...finished,
@@ -117,31 +127,35 @@ export function requestEventsMiddleware(
       signal.removeEventListener("abort", abort)
     }
     const abort = () => finish("cancelled")
+    // Model names also belong to the request log when plugins are disabled.
+    store.modelObserver = {
+      setModel: (model) => {
+        if (
+          timing.outcome !== null
+          || typeof model !== "string"
+          || !model
+          || info.model === model
+        )
+          return
+        info.model = model
+        requestPlugins?.publish("request.model", info)
+      },
+      setActualModel: (model) => {
+        if (
+          timing.outcome !== null
+          || typeof model !== "string"
+          || !model
+          || info.actualModel === model
+        )
+          return
+        info.actualModel = model
+        requestPlugins?.publish("request.actual_model", info)
+      },
+    }
     if (requestPlugins?.enabled)
       store.pluginRequest = {
         id: info.id,
-        setModel: (model) => {
-          if (
-            timing.outcome !== null
-            || typeof model !== "string"
-            || !model
-            || info.model === model
-          )
-            return
-          info.model = model
-          requestPlugins.publish("request.model", info)
-        },
-        setActualModel: (model) => {
-          if (
-            timing.outcome !== null
-            || typeof model !== "string"
-            || !model
-            || info.actualModel === model
-          )
-            return
-          info.actualModel = model
-          requestPlugins.publish("request.actual_model", info)
-        },
+        ...store.modelObserver,
         setSessionId: (sessionId) => {
           if (!sessionId || info.sessionId === sessionId) return
           info.sessionId = sessionId

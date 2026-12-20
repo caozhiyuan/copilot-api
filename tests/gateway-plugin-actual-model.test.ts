@@ -2,6 +2,8 @@ import { afterAll, afterEach, beforeEach, expect, spyOn, test } from "bun:test"
 import { Hono } from "hono"
 
 import type { ResolvedProviderConfig } from "@copilot-api/runtime/config"
+import { createFallbackModel } from "~/lib/catalog/provider-model"
+import * as gatewayLogger from "~/lib/logger"
 import {
   GatewayPlugins,
   type GatewayPluginEvents,
@@ -285,6 +287,38 @@ test("publishes the actual model before the upstream responds, including failed 
     status: 502,
   })
   expect(usages).toHaveLength(0)
+})
+
+test("execution.end logs the alias and final target without plugins", async () => {
+  const app = new Hono()
+  app.use(traceIdMiddleware)
+  app.use(requestEventsMiddleware(undefined, 5000))
+  responsesHandlerDependencies.resolveMappedModelTargets = () => [
+    "unavailable",
+    target,
+  ]
+  responsesHandlerDependencies.findEndpointModel = (id) => ({
+    ...createFallbackModel(id),
+    supported_endpoints: ["/responses"],
+  })
+  fetchSpy.mockResolvedValueOnce(new Response(null, { status: 503 }))
+  app.post("/v1/responses", handleResponses)
+  const debug = spyOn(gatewayLogger, "debugExecution")
+  try {
+    const response = await app.request("/v1/responses", {
+      method: "POST",
+      body: JSON.stringify({ ...responses(), model: "log-alias" }),
+    })
+    await response.text()
+    expect(response.status).toBe(200)
+    expect(fetchSpy).toHaveBeenCalledTimes(2)
+    expect(debug).toHaveBeenCalledWith(
+      "execution.end",
+      expect.objectContaining({ model: "log-alias", actualModel: target }),
+    )
+  } finally {
+    debug.mockRestore()
+  }
 })
 
 test("the real Responses handler records the mapped and normalized target, preserving the request alias", async () => {

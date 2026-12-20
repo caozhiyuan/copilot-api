@@ -33,3 +33,12 @@ export function createProviderProxyResponseHeaders(
 
   return headers
 }
+
+export const buildForwardedProviderResponseHeaders = (
+  upstreamHeaders: Headers,
+): Headers => {
+  const headers = createProviderProxyResponseHeaders(upstreamHeaders)
+  headers.delete("set-cookie")
+  headers.delete("x-models-etag")
+  return headers
+}

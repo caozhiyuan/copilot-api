@@ -29,7 +29,7 @@ import type {
 } from "~/lib/types/anthropic"
 
 import { handleCompletionPayload } from "./handler"
-import { applyLastMessageCacheControl } from "./preprocess"
+import { applyLastMessageCacheControl } from "~/services/execution/messages-preprocess"
 import {
   captureSafeguardsContext,
   evaluateSafeguards,

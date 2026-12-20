@@ -13,7 +13,7 @@ import { requestContext } from "~/lib/http/request-context"
 import { state } from "@copilot-api/runtime/state"
 import { translateToOpenAI } from "~/services/routing/translate-request"
 import { RICH_TOOL_RESULT_MOVED_TEXT } from "~/protocols/messages-chat/translation"
-import { getCompactType } from "~/routes/messages/preprocess"
+import { getCompactType } from "~/services/execution/messages-preprocess"
 
 // Zod schema for a single message in the chat completion request.
 const messageSchema = z.object({
