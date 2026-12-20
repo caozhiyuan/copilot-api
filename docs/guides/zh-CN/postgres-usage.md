@@ -12,6 +12,7 @@
 services:
   usage-postgres:
     image: postgres:17
+    command: ["postgres", "-c", "max_connections=300"]
     restart: unless-stopped
     environment:
       POSTGRES_DB: copilot-gateway
@@ -26,6 +27,8 @@ secrets:
   pg_password:
     file: ./secrets/pg_password
 ```
+
+示例通过 `command` 显式将 PostgreSQL 服务端的 `max_connections` 设为 300。这不是单台网关的连接池上限。请按网关实例数、各连接池上限、数据库资源及其他客户端的连接需求调整，并为管理和监控预留连接。例如，5 台网关同时启用 PostgreSQL 用量、配置和 OAuth 存储时，连接池上限合计为 360，300 无法覆盖全部连接池同时满载。修改后需重启 PostgreSQL；可用 `SHOW max_connections;` 确认生效。
 
 宿主机网关的连接串用 localhost 的 55432 端口。若网关和数据库都在同一个私有 Compose 网络里，去掉 `ports`，改用数据库服务名和 5432 端口。不要把 PostgreSQL 暴露到公网。挂载宿主机目录只能让容器重建后保留数据，不等于备份或高可用。另做 PostgreSQL 备份并验证可恢复。
 

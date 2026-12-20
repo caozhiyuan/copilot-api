@@ -12,6 +12,7 @@ For a host-run gateway, this separate Compose file is one way to run PostgreSQL 
 services:
   usage-postgres:
     image: postgres:17
+    command: ["postgres", "-c", "max_connections=300"]
     restart: unless-stopped
     environment:
       POSTGRES_DB: copilot-gateway
@@ -26,6 +27,8 @@ secrets:
   pg_password:
     file: ./secrets/pg_password
 ```
+
+The example explicitly sets PostgreSQL's server-wide `max_connections` to 300 via `command`. This is not the per-gateway pool limit. Adjust it for the number of gateways, their pool limits, database resources, and other clients, leaving room for administration and monitoring. For example, five gateways using PostgreSQL for usage, config, and OAuth have a combined pool ceiling of 360, so 300 cannot cover all pools at full capacity. Restart PostgreSQL after changing the setting and verify it with `SHOW max_connections;`.
 
 Use localhost port 55432 in the locally run gateway's connection URL. If both services are containers on the same private Compose network, omit `ports` and use the database service name and port 5432 instead. Do not expose PostgreSQL publicly. A bind mount persists data across container recreation; it is neither a backup nor high availability. Make and test separate PostgreSQL backups.
 
