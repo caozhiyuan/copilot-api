@@ -1,19 +1,7 @@
 import { Worker } from "node:worker_threads"
 
 import type { UpstreamQuotaTarget } from "@copilot-api/runtime/http/request-context-store"
-import type { ApiKeyQuotaBucket } from "@copilot-api/core/types/api-key"
-import type {
-  PersistedTokenUsageEvent,
-  RequestTimingSnapshot,
-  TokenUsageDailySummary,
-  TokenUsageEventsPage,
-  TokenUsagePageInput,
-  TokenUsagePeriod,
-  TokenUsageQuery,
-  TokenUsageSessionsPage,
-  TokenUsageSummary,
-  VideoUsageJob,
-} from "@copilot-api/core/types/token-usage"
+import type { UsageStore } from "./usage-store"
 import type { UpstreamQuotaCooldown } from "./quota-cooldowns-db"
 
 export interface CopilotChatAttachment {
@@ -21,8 +9,7 @@ export interface CopilotChatAttachment {
   url: string
 }
 
-export interface UsageDatabaseOperations {
-  writeTokenUsageEvent: (event: PersistedTokenUsageEvent) => Promise<boolean>
+export interface UsageDatabaseOperations extends UsageStore {
   readCopilotChatAttachments: (
     accountKey: string,
     hashes: Array<string>,
@@ -56,49 +43,7 @@ export interface UsageDatabaseOperations {
     retryAt: number,
     now: number,
   ) => Promise<void>
-  writeTokenUsageTiming: (timing: RequestTimingSnapshot) => Promise<void>
-  getTokenUsageSummary: (
-    period: TokenUsagePeriod,
-    nowMs: number,
-    query?: TokenUsageQuery,
-  ) => Promise<TokenUsageSummary>
-  getTokenUsageDailySummary: (
-    period: TokenUsagePeriod,
-    nowMs: number,
-    query?: TokenUsageQuery,
-  ) => Promise<TokenUsageDailySummary>
-  getTokenUsageEventsPage: (
-    input: TokenUsagePageInput,
-    nowMs: number,
-  ) => Promise<TokenUsageEventsPage>
-  getTokenUsageSessionsPage: (
-    input: TokenUsagePageInput,
-    nowMs: number,
-  ) => Promise<TokenUsageSessionsPage>
-  pruneTokenUsageEvents: (cutoffMs: number) => Promise<number>
   closeUsageDatabase: () => Promise<void>
-  flushApiKeyQuotas: () => Promise<void>
-  readQuotaBuckets: (
-    dayStartMs: number,
-    monthStartMs: number,
-  ) => Promise<Array<ApiKeyQuotaBucket>>
-  getVideoUsageJob: (
-    provider: string,
-    requestId: string,
-  ) => Promise<VideoUsageJob | undefined>
-  saveVideoUsageJob: (
-    job: Omit<VideoUsageJob, "settled" | "next_poll_at_ms">,
-  ) => Promise<void>
-  getDueVideoUsageJobs: (
-    provider: string,
-    now: number,
-    limit: number,
-  ) => Promise<Array<VideoUsageJob>>
-  deferVideoUsageJob: (
-    job: VideoUsageJob,
-    nextPollAt: number,
-  ) => Promise<boolean>
-  stopPollingVideoUsageJob: (job: VideoUsageJob) => Promise<void>
 }
 
 export type UsageOperation = keyof UsageDatabaseOperations
