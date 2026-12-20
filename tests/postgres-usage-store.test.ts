@@ -1,4 +1,4 @@
-import { Database } from "bun:sqlite"
+import { existsSync } from "node:fs"
 import { afterAll, beforeAll, expect, test } from "bun:test"
 import { mkdtemp, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
@@ -10,6 +10,7 @@ import { getApiKeyQuotaAdmission } from "~/lib/auth/api-key-quota-runtime"
 import { apiKeyPolicyMiddleware } from "~/lib/auth/api-key-policy"
 import { requestContext } from "~/lib/http/request-context"
 import { createServer } from "~/server"
+import { makePostgresSessionResolver } from "~/lib/token-usage/postgres-sessions"
 import { createPostgresUsageStore } from "~/lib/token-usage/postgres-usage-store"
 import { closeUsageStore, getUsageWorker } from "~/lib/token-usage/runtime"
 import type {
@@ -89,6 +90,168 @@ function makeEvent(
     ...overrides,
   }
 }
+
+test.skipIf(!maintenanceUrl)(
+  "independent gateways bind one account, preserve scope and honor shared cooldowns",
+  async () => {
+    const clients = [0, 1].map(() =>
+      postgres(targetUrl.href, {
+        max: 1,
+        connection: { search_path: "copilot_usage,pg_catalog" },
+      }),
+    )
+    const cooldowns = [
+      { credentialId: "oauth:busy", retryAt: now + 5000 },
+      { credentialId: "oauth:later", retryAt: now + 6000 },
+    ]
+    const [left, right] = clients.map((client) =>
+      makePostgresSessionResolver(client, () => Promise.resolve(cooldowns)),
+    )
+    try {
+      const winners = await Promise.all([
+        left("p", "k", "session", ["busy", "first"], {}, now),
+        right("p", "k", "session", ["later", "second"], {}, now),
+      ])
+      expect(winners[0]).toEqual(winners[1])
+      expect(["first", "second"]).toContain(winners[0].accountId ?? "")
+      expect(await right("p", "k", "session", [], {}, now)).toEqual(winners[0])
+      expect(
+        await left("p", "other-key", "session", ["third"], {}, now),
+      ).toEqual({ accountId: "third" })
+      expect(
+        await right("other-provider", "k", "session", ["fourth"], {}, now),
+      ).toEqual({ accountId: "fourth" })
+      expect(
+        await right("p", "k", "probe", ["later", "busy"], {}, now),
+      ).toEqual({ retryAt: now + 5000 })
+      expect(
+        await right("p", "k", "probe", ["busy", "ok"], {}, now, false),
+      ).toEqual({ accountId: "ok" })
+      expect(await left("p", "k", "probe", [], {}, now)).toEqual({
+        accountId: undefined,
+      })
+      expect(await left("p", "k", undefined, ["ok"], {}, now)).toEqual({
+        accountId: "ok",
+      })
+    } finally {
+      await Promise.all(clients.map((client) => client.end()))
+    }
+  },
+)
+
+test.skipIf(!maintenanceUrl)(
+  "PG attachment reuse and invalidation are scoped to account, hash and the rejected URL",
+  async () => {
+    const left = createPostgresUsageStore(targetUrl.href)
+    const right = createPostgresUsageStore(targetUrl.href)
+    const one = { hash: "same-hash", url: "https://example.invalid/first" }
+    const two = { ...one, url: "https://example.invalid/second" }
+    try {
+      await left.saveCopilotChatAttachments("one", [one, one])
+      await right.saveCopilotChatAttachments("one", [two])
+      await right.saveCopilotChatAttachments("two", [two])
+      expect(await right.readCopilotChatAttachments("one", [one.hash])).toEqual(
+        [one],
+      )
+      await right.deleteCopilotChatAttachments("one", [one])
+      await left.saveCopilotChatAttachments("one", [two])
+      await right.deleteCopilotChatAttachments("one", [one])
+      expect(await left.readCopilotChatAttachments("one", [one.hash])).toEqual([
+        two,
+      ])
+      expect(await left.readCopilotChatAttachments("two", [one.hash])).toEqual([
+        two,
+      ])
+      expect(
+        await left.readCopilotChatAttachments("three", [one.hash]),
+      ).toEqual([])
+      await left.pruneTokenUsageEvents(Date.now() + 1)
+      expect(await right.readCopilotChatAttachments("two", [one.hash])).toEqual(
+        [],
+      )
+    } finally {
+      await Promise.all([left.close(), right.close()])
+    }
+  },
+)
+
+test.skipIf(!maintenanceUrl || !process.env.COPILOT_API_TEST_REDIS_URL)(
+  "independent Bun gateway worker processes share PG attachments/bindings and Redis cooldowns; Redis outages do not rebind",
+  async () => {
+    const redisUrl = process.env.COPILOT_API_TEST_REDIS_URL!
+    const provider = `process-test-${crypto.randomUUID()}`
+    const scratch = await mkdtemp(path.join(tmpdir(), "gateway-state-process-"))
+    const script = `
+      import { closeUsageStore, getUsageWorker, getUsageStoreReadiness } from "./src/lib/token-usage/runtime"
+      import { executeWithProviderKeyFailover } from "./src/services/upstream-failover"
+      const w = getUsageWorker(), p = process.env.FIXTURE_PROVIDER, now = Date.now()
+      const image = {hash:"fixture-hash",url:"https://example.invalid/fixture"}
+      try {
+        if (process.env.FIXTURE_MODE === "write") {
+          await w.execute("writeUpstreamQuotaCooldown",p,"oauth:busy",{},now+60000,now)
+          await w.execute("saveCopilotChatAttachments",p,[image])
+          const result = await w.execute("resolveOAuthSessionAccount",p,"k","s",["busy","ok"],{},now)
+          console.log(JSON.stringify(result))
+        } else if (process.env.FIXTURE_MODE === "read") {
+          const bound = await w.execute("resolveOAuthSessionAccount",p,"k","s",[],{},now)
+          const chosen = await w.execute("resolveOAuthSessionAccount",p,"k","s2",["busy","next"],{},now)
+          const images = await w.execute("readCopilotChatAttachments",p,[image.hash])
+          console.log(JSON.stringify([bound,chosen,images.length]))
+        } else {
+          const bound = await w.execute("resolveOAuthSessionAccount",p,"k","s",[],{},now)
+          let called = false, status = 0
+          try {
+            await executeWithProviderKeyFailover({name:p,type:"openai-responses",baseUrl:"https://upstream.invalid",apiKey:"fixture-1",apiKeys:["fixture-1","fixture-2"],authType:"authorization"},()=>{called=true;return Promise.resolve(new Response())})
+          } catch (err) { status = err.response?.status }
+          console.log(JSON.stringify([bound,status,called,(await getUsageStoreReadiness()).status]))
+        }
+      } finally {
+        await closeUsageStore()
+      }
+    `
+    async function run(mode: string, url: string) {
+      const localPath = path.join(scratch, mode + ".sqlite")
+      const proc = Bun.spawn([process.execPath, "-e", script], {
+        env: {
+          ...process.env,
+          COPILOT_API_SQLITE_DB_PATH: localPath,
+          COPILOT_API_USAGE_POSTGRES_URL: targetUrl.href,
+          COPILOT_API_SQLITE_INLINE: "0",
+          COPILOT_API_COOLDOWN_REDIS_URL: url,
+          FIXTURE_PROVIDER: provider,
+          FIXTURE_MODE: mode,
+        },
+        stdout: "pipe",
+        stderr: "pipe",
+      })
+      const [code, stdout, stderr] = await Promise.all([
+        proc.exited,
+        proc.stdout.text(),
+        proc.stderr.text(),
+      ])
+      if (code) throw new Error(`isolated gateway fixture failed: ${stderr}`)
+      expect(existsSync(localPath)).toBe(false)
+      return JSON.parse(stdout.trim()) as unknown
+    }
+    try {
+      expect(await run("write", redisUrl)).toEqual({ accountId: "ok" })
+      expect(await run("read", redisUrl)).toEqual([
+        { accountId: "ok" },
+        { accountId: "next" },
+        1,
+      ])
+      expect(await run("offline", "redis://127.0.0.1:1")).toEqual([
+        { accountId: "ok" },
+        503,
+        false,
+        "degraded",
+      ])
+    } finally {
+      await rm(scratch, { recursive: true, force: true })
+    }
+  },
+  30_000,
+)
 
 const page = { page: 1, pageSize: 10, period: "today" } as const
 
@@ -272,22 +435,8 @@ test.skipIf(!maintenanceUrl)(
       ).toEqual([7, 7, 7])
       await closeUsageStore()
 
-      const localDb = new Database(localDbPath, { readonly: true })
-      try {
-        expect(
-          localDb
-            .query("SELECT COUNT(*) AS rows FROM token_usage_events")
-            .get(),
-        ).toEqual({ rows: 0 })
-        expect(
-          localDb
-            .query("SELECT COUNT(*) AS rows FROM api_key_quota_usage")
-            .get(),
-        ).toEqual({ rows: 0 })
-      } finally {
-        localDb.close()
-      }
-
+      // Attachment/usage calls do not create or read a SQLite file in PG mode.
+      expect(existsSync(localDbPath)).toBe(false)
       const unavailable = new URL(targetUrl)
       unavailable.pathname += "_missing"
       process.env[postgresUrlEnv] = unavailable.href

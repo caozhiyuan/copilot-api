@@ -10,6 +10,7 @@ import type { UsageDatabaseOperations } from "./worker-client"
 // The worker serializes these database operations. Callers use store/runtime exports.
 export function createUsageDatabaseOperations(
   store: UsageStore,
+  sharedReadCooldowns?: UsageDatabaseOperations["readUpstreamQuotaCooldowns"],
 ): UsageDatabaseOperations {
   return {
     ...store,
@@ -72,9 +73,10 @@ export function createUsageDatabaseOperations(
         return { accountId: existing?.account_id }
       }
       const cooling = new Map(
-        readUpstreamQuotaCooldowns(db, provider, target, now).map(
-          ({ credentialId, retryAt }) => [credentialId, retryAt],
-        ),
+        (sharedReadCooldowns ?
+          await sharedReadCooldowns(provider, target, now)
+        : readUpstreamQuotaCooldowns(db, provider, target, now)
+        ).map(({ credentialId, retryAt }) => [credentialId, retryAt]),
       )
       const preferred = preferredAccountIds.find(
         (accountId) => !cooling.has(`oauth:${accountId}`),

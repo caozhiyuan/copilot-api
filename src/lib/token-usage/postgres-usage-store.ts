@@ -8,8 +8,20 @@ import type {
   VideoUsageJob,
 } from "@copilot-api/core/types/token-usage"
 
+import { makePostgresAttachmentOperations } from "./postgres-attachments"
+import { makePostgresSessionResolver } from "./postgres-sessions"
+import type { UsageDatabaseOperations } from "./worker-client"
 import { makePostgresUsageQueries } from "./postgres-queries"
 import type { UsageStore } from "./usage-store"
+
+type PgUsageStore = UsageStore
+  & ReturnType<typeof makePostgresAttachmentOperations> & {
+    close(): Promise<void>
+    ready(): Promise<void>
+    sessionResolver(
+      read: UsageDatabaseOperations["readUpstreamQuotaCooldowns"],
+    ): UsageDatabaseOperations["resolveOAuthSessionAccount"]
+  }
 
 async function insertEvent(
   tx: postgres.TransactionSql,
@@ -30,9 +42,7 @@ async function insertEvent(
   return true
 }
 
-export function createPostgresUsageStore(
-  url: string,
-): UsageStore & { close(): Promise<void>; ready(): Promise<void> } {
+export function createPostgresUsageStore(url: string): PgUsageStore {
   const sql = postgres(url, {
     max: 4,
     connect_timeout: 5,
@@ -52,11 +62,17 @@ export function createPostgresUsageStore(
   })
   return {
     ...makePostgresUsageQueries(sql),
+    ...makePostgresAttachmentOperations(sql),
+    sessionResolver: (read) => makePostgresSessionResolver(sql, read),
     async ready() {
       const versions = await sql<
         Array<{ version: number }>
       >`SELECT version FROM copilot_usage.schema_migrations ORDER BY version`
-      if (versions.length !== 1 || versions[0]?.version !== 1)
+      if (
+        versions.length !== 2
+        || versions[0]?.version !== 1
+        || versions[1]?.version !== 2
+      )
         throw new Error(
           "Unsupported PostgreSQL usage schema; run the matching usage migration",
         )
@@ -90,9 +106,12 @@ export function createPostgresUsageStore(
         WHERE request_id = ${timing.id}`
     },
     async pruneTokenUsageEvents(cutoffMs) {
-      return (
-        await sql`DELETE FROM token_usage_events WHERE created_at_ms < ${cutoffMs}`
-      ).count
+      return sql.begin(async (tx) => {
+        await tx`DELETE FROM copilot_chat_attachments WHERE updated_at_ms < ${cutoffMs}`
+        return (
+          await tx`DELETE FROM token_usage_events WHERE created_at_ms < ${cutoffMs}`
+        ).count
+      })
     },
     // The PG ledger is already durable in the event transaction.
     flushApiKeyQuotas: () => Promise.resolve(),
