@@ -22,3 +22,4 @@
 | [配置参考](configuration.md) | config.json 配置项、模型路由与传输设置 |
 | [API 与认证](api.md) | 端点、API Key 与管理接口认证 |
 | [故障排查](troubleshooting.md) | Copilot 模型列表中缺少 Claude 模型的处理方法 |
+| [用 PostgreSQL 共享网关配置](postgres-config.md) | 文件迁移、跨节点一致性与部署边界 |

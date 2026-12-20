@@ -31,10 +31,12 @@
     "./config/config-mutation": "./src/config/config-mutation.ts",
     "./config/config-store": "./src/config/config-store.ts",
     "./config/model-policy": "./src/config/model-policy.ts",
+    "./config/postgres-config-store": "./src/config/postgres-config-store.ts",
     "./config/provider-auth": "./src/config/provider-auth.ts",
     "./config/provider-config": "./src/config/provider-config.ts",
     "./config/provider-management": "./src/config/provider-management.ts",
     "./config/quick-providers": "./src/config/quick-providers.ts",
+    "./config/shared-config-context": "./src/config/shared-config-context.ts",
     "./http/compact": "./src/http/compact.ts",
     "./http/electron-fetch": "./src/http/electron-fetch.ts",
     "./http/http-error": "./src/http/http-error.ts",
@@ -55,6 +57,8 @@
   "dependencies": {
     "@copilot-api/core": "workspace:*",
     "consola": "^3.4.2",
+    "ioredis": "5.8.2",
+    "postgres": "3.4.7",
     "zod": "^4.6.7"
   },
   "devDependencies": {

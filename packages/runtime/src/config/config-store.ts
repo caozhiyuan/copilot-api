@@ -1,3 +1,8 @@
+import {
+  currentSharedSnapshot,
+  stageSharedConfig,
+  usesSharedConfig,
+} from "./shared-config-context"
 import consola from "consola"
 import { randomBytes } from "node:crypto"
 import fs from "node:fs"
@@ -35,6 +40,13 @@ export type {
   ToolContentSupportType,
   UpstreamTransportConfig,
 } from "@copilot-api/core/types/config"
+
+// A label for admin/UI responses. Never put connection strings in the response.
+export function getConfigSourceName(): string {
+  return usesSharedConfig() ?
+      "postgres:copilot_config.document"
+    : PATHS.CONFIG_PATH
+}
 
 export const defaultUpstreamTransportConfig = {
   codexCatalogTimeoutMs: 4_000,
@@ -171,6 +183,12 @@ function readConfigFromDisk(): AppConfig {
 }
 
 export function readEditableConfigFromDisk(): AppConfig {
+  if (usesSharedConfig())
+    return structuredClone(
+      migrateProviderAgentModels(
+        migrateApiKeyConfig(currentSharedSnapshot().config),
+      ).mergedConfig,
+    )
   try {
     const raw = fs.readFileSync(PATHS.CONFIG_PATH, "utf8")
     if (!raw.trim()) {
@@ -197,6 +215,7 @@ export function writeConfigToDisk(config: AppConfig): void {
   const { mergedConfig } = migrateProviderAgentModels(
     migrateApiKeyConfig(config),
   )
+  if (usesSharedConfig()) return stageSharedConfig(mergedConfig)
   writeFileAtomically(
     PATHS.CONFIG_PATH,
     `${JSON.stringify(mergedConfig, null, 2)}\n`,
@@ -472,6 +491,7 @@ function ensureAdminApiKey(config: AppConfig): {
 }
 
 export function mergeConfigWithDefaults(): AppConfig {
+  if (usesSharedConfig()) return getConfig()
   const config = readConfigFromDisk()
   const { mergedConfig, changed } = mergeDefaultConfig(config)
   const {
@@ -506,7 +526,19 @@ export function mergeConfigWithDefaults(): AppConfig {
   return migratedConfig
 }
 
+// Cache only normalized views of immutable, independently versioned snapshots.
+const sharedViews = new WeakMap<AppConfig, AppConfig>()
 export function getConfig(): AppConfig {
+  if (usesSharedConfig()) {
+    const raw = currentSharedSnapshot().config
+    let view = sharedViews.get(raw)
+    if (!view) {
+      const merged = mergeDefaultConfig(migrateApiKeyConfig(raw)).mergedConfig
+      view = migrateRetiredRoleModels(merged).mergedConfig
+      sharedViews.set(raw, view)
+    }
+    return view
+  }
   cachedConfig ??= mergeDefaultConfig(readConfigFromDisk()).mergedConfig
   return cachedConfig
 }

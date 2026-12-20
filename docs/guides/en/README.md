@@ -22,3 +22,4 @@ To run the gateway, follow the [quick start](../../../README.md#quick-start).
 | [Configuration Reference](configuration.md) | config.json options, model routing, and transport settings |
 | [API and Authentication](api.md) | Endpoints, API keys, and admin authentication |
 | [Troubleshooting](troubleshooting.md) | Fixes for Claude models missing from the Copilot model list |
+| [Shared gateway configuration (PostgreSQL)](postgres-config.md) | Migration from config.json, consistency and deployment limits |

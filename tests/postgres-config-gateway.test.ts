@@ -1,0 +1,212 @@
+import { SQL } from "bun"
+import { expect, test } from "bun:test"
+import { randomBytes } from "node:crypto"
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
+import { tmpdir } from "node:os"
+import path from "node:path"
+
+import { createPostgresConfigStore } from "@copilot-api/runtime/config/postgres-config-store"
+import { startGateway, startTcpRelay } from "./fixtures/postgres-config-gateway"
+
+// Opt in with a test PostgreSQL instance and a role that can create databases.
+// A unique temporary database is provisioned and removed for each run.
+const testUrl = process.env.COPILOT_API_TEST_CONFIG_POSTGRES_URL
+test.skipIf(!testUrl)(
+  "PG-backed gateways share current auth and mappings and fail closed on DB outage",
+  async () => {
+    const database = "copilot_config_test_" + randomBytes(8).toString("hex")
+    const sql = new SQL({ url: testUrl!, max: 1, connectionTimeout: 3 })
+    const destination = new URL(testUrl!)
+    destination.pathname = "/" + database
+    const encryptionKey = randomBytes(32).toString("base64")
+    const [homeA, homeB] = await Promise.all([
+      mkdtemp(path.join(tmpdir(), "copilot-pg-a-")),
+      mkdtemp(path.join(tmpdir(), "copilot-pg-b-")),
+    ])
+    const pathA = path.join(homeA, "config.json")
+    const pathB = path.join(homeB, "config.json")
+    const oldKey = "sk-test-original"
+    const newKey = "sk-test-replacement"
+    const admin = "sk-test-admin"
+    const localOnlyKey = "sk-test-local-shadow"
+    const shadow = JSON.stringify({
+      auth: {
+        adminApiKey: localOnlyKey,
+        apiKeyConfigs: [{ id: "local", key: localOnlyKey, enabled: true }],
+      },
+      modelMappings: { alias: "local-only" },
+    })
+
+    const clients: Array<Awaited<ReturnType<typeof startGateway>>> = []
+    let relay: Awaited<ReturnType<typeof startTcpRelay>> | undefined
+    let databaseCreated = false
+    try {
+      await sql`CREATE DATABASE ${sql(database)}`
+      databaseCreated = true
+      const seed = createPostgresConfigStore(destination.href, encryptionKey)
+      try {
+        await seed.provision({
+          auth: {
+            adminApiKey: admin,
+            apiKeyConfigs: [{ id: "original", key: oldKey, enabled: true }],
+          },
+          modelMappings: { alias: "gpt-5-mini" },
+          providers: {
+            xai: {
+              authType: "authorization",
+              apiKey: "fixture-xai-key",
+              enabled: false,
+            },
+            codex: { authType: "oauth2", enabled: false },
+          },
+        })
+      } finally {
+        await seed.close()
+      }
+
+      await writeFile(pathA, shadow)
+      relay = await startTcpRelay(destination, 5432)
+      clients.push(await startGateway(homeA, relay.url, encryptionKey))
+      clients.push(await startGateway(homeB, relay.url, encryptionKey))
+      await Promise.all(clients.map(({ ready }) => ready))
+      const [nodeA, nodeB] = clients
+      if (!nodeA || !nodeB) throw new Error("Both gateways must start")
+
+      function request(
+        base: string,
+        endpoint: string,
+        key?: string,
+        method = "GET",
+        body?: Record<string, unknown>,
+      ): Promise<Response> {
+        return fetch(base + endpoint, {
+          method,
+          headers: {
+            ...(key ? { "x-api-key": key } : {}),
+            ...(body ? { "content-type": "application/json" } : {}),
+          },
+          body: body && JSON.stringify(body),
+          signal: AbortSignal.timeout(8000),
+        })
+      }
+
+      async function status(
+        expected: number,
+        ...args: Parameters<typeof request>
+      ): Promise<void> {
+        const response = await request(...args)
+        expect(response.status).toBe(expected)
+        if (expected === 503) {
+          expect(await response.json()).toMatchObject({
+            error: { type: "config_unavailable" },
+          })
+        } else {
+          await response.body?.cancel()
+        }
+      }
+
+      const protectedPath = "/token-usage"
+      const mappings = "/admin/config/model-mappings"
+      for (const { base } of clients) {
+        await status(200, base, protectedPath, oldKey)
+        await status(401, base, protectedPath, localOnlyKey)
+        await status(401, base, mappings, localOnlyKey)
+        const response = await request(base, mappings, admin)
+        expect(response.status).toBe(200)
+        expect(await response.json()).toMatchObject({
+          modelMappings: { alias: "gpt-5-mini" },
+        })
+      }
+
+      // PG never exposes a decrypted full document or lets admin OAuth actions
+      // mutate only one node, but still authenticates before reporting the limit.
+      await status(401, nodeA.base, "/admin/config/document", localOnlyKey)
+      await status(409, nodeA.base, "/admin/config/document", admin)
+      await status(
+        409,
+        nodeB.base,
+        "/admin/config/document/apply",
+        admin,
+        "POST",
+      )
+      await status(409, nodeB.base, "/admin/auth/copilot/token", admin, "POST")
+
+      const oauthDelete = await request(
+        nodeA.base,
+        "/admin/providers/codex",
+        admin,
+        "DELETE",
+      )
+      expect(oauthDelete.status).toBe(400)
+      expect(await oauthDelete.json()).toMatchObject({
+        error: {
+          message:
+            "Deleting a provider with node-local credentials is not supported in shared config mode.",
+        },
+      })
+      await status(200, nodeA.base, "/admin/providers/xai", admin, "DELETE")
+      const providers = await request(nodeB.base, "/admin/providers", admin)
+      expect(providers.status).toBe(200)
+      expect(await providers.json()).toMatchObject({
+        providers: [expect.objectContaining({ name: "codex" })],
+      })
+      expect(await Bun.file(pathA + ".xai.oauth-revision").exists()).toBe(false)
+      await status(200, nodeA.base, "/admin/api-keys/original", admin, "DELETE")
+      for (const { base } of clients) {
+        await status(401, base, protectedPath, oldKey)
+        await status(401, base, protectedPath)
+      }
+
+      await status(200, nodeB.base, "/admin/api-keys", admin, "PUT", {
+        id: "replacement",
+        key: newKey,
+        enabled: true,
+      })
+      await status(200, nodeA.base, mappings, admin, "POST", {
+        modelMappings: { alias: ["dash/qwen-plus", "gpt-5-mini"] },
+      })
+      for (const { base } of clients) {
+        await status(200, base, protectedPath, newKey)
+        await status(401, base, protectedPath, oldKey)
+        const response = await request(base, mappings, admin)
+        expect(response.status).toBe(200)
+        expect(await response.json()).toMatchObject({
+          modelMappings: { alias: ["dash/qwen-plus", "gpt-5-mini"] },
+        })
+      }
+
+      // Sever established sockets as well as new connections: a warm process
+      // must not authorize with its last loaded snapshot or local config.
+      relay.stop()
+      await Promise.all(
+        clients.map(async ({ base }) => {
+          await status(503, base, protectedPath, newKey)
+          await status(503, base, mappings, admin)
+          await status(503, base, protectedPath, localOnlyKey)
+        }),
+      )
+
+      expect(await readFile(pathA, "utf8")).toBe(shadow)
+      expect(await Bun.file(pathB).exists()).toBe(false)
+    } finally {
+      relay?.stop()
+      for (const { gateway } of clients) gateway.kill("SIGKILL")
+      await Promise.allSettled(
+        clients.flatMap(({ gateway, ready }) => [gateway.exited, ready]),
+      )
+      try {
+        if (databaseCreated) {
+          await sql`DROP DATABASE ${sql(database)} WITH (FORCE)`
+        }
+      } finally {
+        await sql.close({ timeout: 2 })
+        await Promise.all(
+          [homeA, homeB].map((home) =>
+            rm(home, { recursive: true, force: true }),
+          ),
+        )
+      }
+    }
+  },
+  30_000,
+)

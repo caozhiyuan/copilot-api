@@ -1,3 +1,4 @@
+import { usesSharedConfig } from "./shared-config-context"
 import { z } from "zod"
 
 import {
@@ -31,6 +32,7 @@ import {
 import { ConfigEditorError } from "@copilot-api/core/config-editor-errors"
 import { withConfigMutation } from "./config-mutation"
 import {
+  getConfigSourceName,
   invalidateConfigCache,
   readEditableConfigFromDisk,
   writeConfigToDisk,
@@ -39,7 +41,6 @@ import {
   type ProviderConfig,
 } from "./config-store"
 import { isProviderApiKeyRequired } from "./provider-config"
-import { PATHS } from "../storage/paths"
 import type {
   CustomModelDetails,
   ProviderManagementConfig,
@@ -229,7 +230,7 @@ export function getProviderManagementConfig(
     ...config.providers,
   }
   return {
-    configPath: PATHS.CONFIG_PATH,
+    configPath: getConfigSourceName(),
     revision: createConfigRevision(JSON.stringify(config)),
     providers: Object.entries(providers)
       .filter(([name]) => name !== "copilot")
@@ -594,7 +595,12 @@ export async function deleteProviderManagementConfig(
       settings,
     )
     const provider = name.trim()
-    if (isOAuthConfigProvider(provider))
+    if (usesSharedConfig() && deletion.removedOAuthProvider)
+      throw new ConfigEditorError(
+        "validation",
+        "Deleting a provider with node-local credentials is not supported in shared config mode.",
+      )
+    if (!usesSharedConfig() && isOAuthConfigProvider(provider))
       invalidateProviderOAuthRevision(provider)
     if (deletion.removedOAuthProvider) {
       await clearRemovedProviderCredentials(deletion.removedOAuthProvider)

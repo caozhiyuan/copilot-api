@@ -12,6 +12,7 @@ import {
 import path from 'node:path'
 import electronUpdater from 'electron-updater'
 
+import { assertFileConfigMode } from '@copilot-api/runtime/config/shared-config-context'
 import { bindElectronFetch } from '@copilot-api/runtime/http/electron-fetch'
 import type {
   DesktopProxySettings,
@@ -102,6 +103,8 @@ applyCliEnvOverrides(process.argv)
 const noProxyServerOverride = hasNoProxyServerSwitch(process.argv)
 const initialSettings = readSettingsSync()
 applySettingsEnvOverrides(initialSettings)
+// Desktop manages local credentials and config; use the Web Console for clusters.
+assertFileConfigMode()
 applyElectronProxyCommandLine(getEffectiveProxySettings(initialSettings))
 // QUIC runs over UDP, which proxies and some networks cannot carry. Keep the
 // Chromium network stack (used through bindElectronFetch) on TCP.

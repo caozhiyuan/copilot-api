@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { assertFileConfigMode } from "@copilot-api/runtime/config/shared-config-context"
 
 import { defineCommand } from "citty"
 import consola from "consola"
@@ -948,6 +949,7 @@ const authCodex = defineCommand({
 })
 
 export const auth = defineCommand({
+  setup: assertFileConfigMode,
   meta: {
     name: "auth",
     description: "Run authentication flows without running the server",

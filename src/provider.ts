@@ -1,3 +1,4 @@
+import { assertFileConfigMode } from "@copilot-api/runtime/config/shared-config-context"
 import { defineCommand } from "citty"
 
 import { withConfigMutation } from "@copilot-api/runtime/config/config-mutation"
@@ -36,6 +37,7 @@ function providerStateCommand(enabled: boolean) {
 }
 
 export const provider = defineCommand({
+  setup: assertFileConfigMode,
   meta: { name: "provider", description: "Manage configured providers" },
   subCommands: {
     enable: providerStateCommand(true),

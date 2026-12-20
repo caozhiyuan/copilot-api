@@ -1,3 +1,8 @@
+import { ConfigEditorError } from "@copilot-api/core/config-editor-errors"
+import {
+  ConfigUnavailableError,
+  usesSharedConfig,
+} from "@copilot-api/runtime/config/shared-config-context"
 import type { Context } from "hono"
 import type { ContentfulStatusCode } from "hono/utils/http-status"
 
@@ -19,6 +24,20 @@ export async function forwardError(
   c: Context,
   error: unknown,
 ): Promise<Response> {
+  if (error instanceof ConfigUnavailableError)
+    return c.json(
+      { error: { type: "config_unavailable", message: error.message } },
+      503,
+    )
+  if (
+    usesSharedConfig()
+    && error instanceof ConfigEditorError
+    && error.code === "conflict"
+  )
+    return c.json(
+      { error: { type: "config_conflict", message: error.message } },
+      409,
+    )
   // Undici wraps request-body stream errors in a fetch TypeError on Node.
   if (error instanceof TypeError && error.cause instanceof HTTPError) {
     error = error.cause

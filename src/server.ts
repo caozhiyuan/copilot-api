@@ -1,3 +1,8 @@
+import {
+  withFreshSharedConfig,
+  usesSharedConfig,
+  ConfigUnavailableError,
+} from "@copilot-api/runtime/config/shared-config-context"
 import { postgresUsageAdmission } from "./lib/token-usage/postgres-admission"
 import { apiKeyPolicyMiddleware } from "./lib/auth/api-key-policy"
 import {
@@ -102,6 +107,19 @@ export function createServer(options: CreateServerOptions = {}): Hono {
   const serverStartedAtMs = Date.now()
 
   server.use(traceIdMiddleware)
+  if (usesSharedConfig()) {
+    server.use("*", async (c, next) => {
+      try {
+        return await withFreshSharedConfig(next)
+      } catch (error) {
+        if (!(error instanceof ConfigUnavailableError)) throw error
+        return c.json(
+          { error: { type: "config_unavailable", message: error.message } },
+          503,
+        )
+      }
+    })
+  }
   server.use(
     logger((message, ...rest) => {
       console.log(message, ...rest)
@@ -144,7 +162,7 @@ export function createServer(options: CreateServerOptions = {}): Hono {
         path.startsWith("/admin/")
         || ((method === "GET" || method === "HEAD")
           && (path === "/console" || path.startsWith("/console/"))),
-      allowWhenNoApiKeys: !networkExposed,
+      allowWhenNoApiKeys: !networkExposed && !usesSharedConfig(),
     }),
   )
   server.use("/admin/*", async (c, next) => {
@@ -160,6 +178,38 @@ export function createServer(options: CreateServerOptions = {}): Hono {
     }),
   )
 
+  if (usesSharedConfig()) {
+    server.use("/admin/config/document/*", (c) =>
+      Promise.resolve(
+        c.json(
+          {
+            error: {
+              type: "unsupported",
+              message:
+                "The raw config editor is disabled in shared config mode. Use the offline config tool.",
+            },
+          },
+          409,
+        ),
+      ),
+    )
+    server.use("/admin/auth/*", async (c, next) => {
+      if (c.req.method === "GET" || c.req.method === "HEAD") return next()
+      // OAuth/account mutations change node-local credential files before a
+      // config write. They cannot be atomic across replicas.
+      if (c.req.path === "/admin/auth/providers") return next()
+      return c.json(
+        {
+          error: {
+            type: "unsupported",
+            message:
+              "Node-local credential management is disabled in shared config mode.",
+          },
+        },
+        409,
+      )
+    })
+  }
   if (process.env.COPILOT_API_USAGE_POSTGRES_URL !== undefined)
     server.use("*", postgresUsageAdmission)
   server.use("*", apiKeyPolicyMiddleware)
