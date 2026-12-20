@@ -8,6 +8,7 @@ export type CopilotAccountType = "individual" | "business" | "enterprise"
 export const getCopilotUsage = async (
   githubToken?: string,
   signal?: AbortSignal,
+  redactError = false,
 ): Promise<CopilotUsageResponse | null> => {
   const resolvedGithubToken = githubToken ?? state.githubToken
   if (!resolvedGithubToken) {
@@ -24,6 +25,7 @@ export const getCopilotUsage = async (
   )
 
   if (!response.ok) {
+    if (redactError) throw new Error("GitHub Copilot usage request failed.")
     const errorText = await response.clone().text()
     consola.error("Failed to get Copilot user response body", errorText)
 

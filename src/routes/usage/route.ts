@@ -1,3 +1,5 @@
+import { readSelectedGitHubToken } from "@copilot-api/runtime/auth/copilot-accounts"
+import { usesSharedOAuth } from "@copilot-api/runtime/auth/shared-oauth"
 import consola from "consola"
 import { Hono } from "hono"
 
@@ -30,7 +32,14 @@ usageRoute.get("/:provider", async (c) => {
 usageRoute.get("/", async (c) => {
   c.header("Cache-Control", "no-store")
   try {
-    const usage = await getCopilotUsage(undefined, c.req.raw.signal)
+    const shared = usesSharedOAuth()
+    const token = shared ? await readSelectedGitHubToken() : undefined
+    if (token === null) return c.json(null)
+    const signal =
+      shared ?
+        AbortSignal.any([c.req.raw.signal, AbortSignal.timeout(15_000)])
+      : c.req.raw.signal
+    const usage = await getCopilotUsage(token, signal, shared)
     return c.json(usage)
   } catch (error) {
     consola.error("Error fetching Copilot usage:", error)

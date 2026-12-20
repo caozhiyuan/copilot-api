@@ -1,3 +1,4 @@
+import { usesSharedOAuth } from "@copilot-api/runtime/auth/shared-oauth"
 import { ConfigEditorError } from "@copilot-api/core/config-editor-errors"
 import {
   ConfigUnavailableError,
@@ -169,13 +170,16 @@ export function createAuthAdminRoutes(
   routes.get("/status", async (c) => {
     const providers = getEnabledProviders()
     const externalSource =
-      state.githubTokenSource === "cli" ? "cli"
+      usesSharedOAuth() ? undefined
+      : state.githubTokenSource === "cli" ? "cli"
       : readGitHubTokenFromEnv() ? "env"
       : undefined
     const hasCopilotToken = Boolean(
-      state.githubToken
-      ?? readGitHubTokenFromEnv()
-      ?? (await readSelectedGitHubToken().catch(() => null)),
+      usesSharedOAuth() ?
+        await readSelectedGitHubToken()
+      : (state.githubToken
+          ?? readGitHubTokenFromEnv()
+          ?? (await readSelectedGitHubToken().catch(() => null))),
     )
     const mode =
       hasCopilotToken && isGitHubCopilotEnabled() ? "copilot"

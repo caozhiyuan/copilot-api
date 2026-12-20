@@ -25,6 +25,7 @@
   "include": [
     "src/**/*",
     "tests/**/*",
+    "scripts/oauth-postgres.ts",
     "bump.config.ts",
     "eslint.config.js",
     "tsdown.config.ts",

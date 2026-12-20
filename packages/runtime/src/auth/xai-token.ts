@@ -6,6 +6,11 @@ import {
 } from "../config"
 import { withConfigMutation } from "../config/config-mutation"
 import { withCredentialFileLock } from "./credential-store"
+import { sharedOAuth, usesSharedOAuth } from "./shared-oauth"
+import {
+  assertLocalOAuthManagement,
+  getSharedOAuthAccountId,
+} from "./shared-rotating-auth"
 import { createOAuthAccountManager } from "./oauth-accounts"
 import { assertProviderOAuthRevision } from "./provider-oauth-revision"
 import {
@@ -52,14 +57,19 @@ export const clearXaiAccounts = xaiAccounts.clear
 export async function readXaiCredentials(
   accountId = getRawProviderConfig("xai")?.accountId,
 ): Promise<XaiCredentials | null> {
+  if (usesSharedOAuth()) {
+    const id = await getSharedOAuthAccountId("xai", accountId)
+    return id ? await sharedOAuth().read("xai", id) : null
+  }
   return await xaiAccounts.store.readCredentials(accountId)
 }
 
-export function persistXaiCredentials(
+export async function persistXaiCredentials(
   credentials: XaiCredentials,
   options: { alias?: string; providerRevision?: string | null } = {},
 ): Promise<void> {
-  return withConfigMutation(() =>
+  assertLocalOAuthManagement()
+  return await withConfigMutation(() =>
     xaiAccounts.withMutationLock(async () => {
       assertProviderOAuthRevision("xai", options.providerRevision)
       await xaiAccounts.store.writeCredentials(credentials, {
@@ -111,6 +121,25 @@ export async function getXaiAuthContext(
 async function loadXaiAuthContext(
   accountId?: string,
 ): Promise<XaiAuthContext | null> {
+  if (usesSharedOAuth()) {
+    const id = await getSharedOAuthAccountId("xai", accountId)
+    if (!id) return null
+    const credentials = await sharedOAuth().resolve(
+      "xai",
+      id,
+      (current) => !isXaiCredentialsExpired(current),
+      async (current) => ({
+        ...current,
+        ...(await refreshXaiCredentials(current)),
+      }),
+    )
+    return credentials ?
+        {
+          accessToken: credentials.accessToken,
+          accountId: credentials.accountId,
+        }
+      : null
+  }
   const credentials = await readXaiCredentials(accountId)
   if (!credentials) return null
   const accessToken =

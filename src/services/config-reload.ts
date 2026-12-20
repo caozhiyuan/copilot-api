@@ -11,6 +11,7 @@ import {
   applyCopilotRuntime,
   prepareCopilotRuntime,
   setupCopilotRuntime,
+  setupSharedCopilotModels,
 } from "~/services/copilot/runtime"
 import {
   readCopilotAccount,
@@ -23,6 +24,7 @@ import {
 } from "@copilot-api/runtime/auth/credential-store"
 import { isGitHubCopilotEnabled } from "@copilot-api/runtime/providers/github-copilot-provider"
 import { upstreamCooldownTracker } from "@copilot-api/runtime/providers/upstream-cooldown"
+import { usesSharedOAuth } from "@copilot-api/runtime/auth/shared-oauth"
 import { state } from "@copilot-api/runtime/state"
 import {
   invalidateCodexRuntime,
@@ -60,6 +62,13 @@ async function applyConfigReload(): Promise<void> {
     stopModelsRefreshLoop()
     state.copilotToken = undefined
     state.models = undefined
+    return
+  }
+
+  if (usesSharedOAuth()) {
+    stopModelsRefreshLoop()
+    state.models = undefined
+    await setupSharedCopilotModels()
     return
   }
 
@@ -113,6 +122,11 @@ async function applyConfigReload(): Promise<void> {
 }
 
 async function switchRunningCopilotAccount(accountId: string): Promise<void> {
+  if (usesSharedOAuth()) {
+    throw new Error(
+      "Set the shared GitHub Copilot account ID in the PostgreSQL configuration.",
+    )
+  }
   const override =
     state.githubTokenSource === "cli" ? "--github-token"
     : readGitHubTokenFromEnv() ? GITHUB_TOKEN_ENV

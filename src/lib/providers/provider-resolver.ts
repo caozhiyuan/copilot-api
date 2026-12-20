@@ -10,6 +10,7 @@ import {
 import { HTTPError } from "@copilot-api/runtime/http/http-error"
 import { state } from "@copilot-api/runtime/state"
 import { getCodexSessionCredentials } from "~/lib/auth/codex-session-auth"
+import { usesSharedOAuth } from "@copilot-api/runtime/auth/shared-oauth"
 import { setupCodexToken } from "@copilot-api/runtime/auth/token"
 import { getXaiAuthContext } from "@copilot-api/runtime/auth/xai-token"
 import {
@@ -102,17 +103,24 @@ export async function resolveProviderConfig(
 
   if (normalizedProviderName === "codex") {
     const rawProviderConfig = getRawProviderConfig(normalizedProviderName)
-    if (rawProviderConfig?.enabled === false) {
+    const shared = usesSharedOAuth()
+    if (
+      rawProviderConfig?.enabled === false
+      || (shared && !rawProviderConfig)
+    ) {
       return null
     }
 
     let credentials: Awaited<ReturnType<typeof getCodexSessionCredentials>>
     try {
       credentials =
-        options?.skipOAuthSession ? undefined : (
-          await getCodexSessionCredentials()
-        )
-      if (!credentials) await setupCodexToken()
+        !shared && options?.skipOAuthSession ?
+          undefined
+        : await getCodexSessionCredentials(options)
+      if (!credentials) {
+        if (shared) return null
+        await setupCodexToken()
+      }
     } catch (error) {
       if (isMissingCodexCredentialsError(error)) {
         return null
@@ -125,6 +133,13 @@ export async function resolveProviderConfig(
       return null
     }
 
+    if (shared && credentials) {
+      return {
+        ...providerConfig,
+        apiKey: credentials.accessToken,
+        oauthAccountId: credentials.accountId,
+      }
+    }
     return {
       ...providerConfig,
       apiKey:

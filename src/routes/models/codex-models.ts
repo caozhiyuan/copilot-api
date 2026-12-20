@@ -18,7 +18,11 @@ import {
 import { createHandlerLogger } from "~/lib/logger"
 import { stripInternalRequestHeaders } from "~/lib/http/internal-headers"
 import { resolveProviderConfig } from "~/lib/providers/provider-resolver"
-import { requireCodexAuthContext } from "~/services/codex/create-responses"
+import { usesSharedOAuth } from "@copilot-api/runtime/auth/shared-oauth"
+import {
+  requireCodexAuthContext,
+  type CodexAuthContext,
+} from "~/services/codex/create-responses"
 import { getSyntheticCodexModels } from "~/routes/models/codex-model-candidates"
 import type {
   CodexModel,
@@ -116,9 +120,11 @@ export async function handleCodexModelsProxy(
     )
   }
 
-  const upstream = await loadCodexCatalog(c, {
-    catalog: { models: FALLBACK_CODEX_MODELS },
-  })
+  const upstream = await loadCodexCatalog(
+    c,
+    codexCatalogAuth(codexProviderConfig),
+    { catalog: { models: FALLBACK_CODEX_MODELS } },
+  )
   if (upstream instanceof Response) return createProviderProxyResponse(upstream)
   if (!upstream) {
     return c.json(
@@ -481,11 +487,21 @@ function isCodexCatalogTimeout(error: unknown): boolean {
   )
 }
 
+function codexCatalogAuth(config: ResolvedProviderConfig): CodexAuthContext {
+  if (!usesSharedOAuth()) return requireCodexAuthContext()
+  if (!config.oauthAccountId || !config.apiKey) {
+    throw new Error(
+      "No shared Codex account is available for the model catalog",
+    )
+  }
+  return { accountId: config.oauthAccountId, accessToken: config.apiKey }
+}
+
 async function loadCodexCatalog(
   c: Context,
+  auth: CodexAuthContext,
   fallback: CodexCatalogResult | null = null,
 ): Promise<CodexCatalogResult | Response | null> {
-  const auth = requireCodexAuthContext()
   const { accountId } = auth
   // Codex appends its version after the configured catalog query parameters.
   const version = c.req.queries("client_version")?.at(-1)
@@ -530,7 +546,7 @@ async function tryGetCodexCatalog(
     })
     if (!providerConfig) return null
 
-    const result = await loadCodexCatalog(c)
+    const result = await loadCodexCatalog(c, codexCatalogAuth(providerConfig))
     if (result instanceof Response) {
       logger.warn("models.codex.catalog_fallback", {
         statusCode: result.status,

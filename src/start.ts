@@ -17,7 +17,10 @@ import {
   usesSharedConfig,
 } from "@copilot-api/runtime/config/shared-config-context"
 import { withConfigMutation } from "@copilot-api/runtime/config/config-mutation"
-import { setupCopilotRuntime } from "~/services/copilot/runtime"
+import {
+  setupCopilotRuntime,
+  setupSharedCopilotModels,
+} from "~/services/copilot/runtime"
 import { readSelectedGitHubToken } from "@copilot-api/runtime/auth/copilot-accounts"
 import {
   GITHUB_TOKEN_ENV,
@@ -159,6 +162,16 @@ export async function runServer(options: RunServerOptions): Promise<void> {
 
   consola.options.throttle = 0
 
+  const { usesSharedOAuth, startSharedOAuth, stopSharedOAuth } =
+    await import("@copilot-api/runtime/auth/shared-oauth")
+  if (usesSharedOAuth()) {
+    if (!usesSharedConfig() || options.showToken)
+      throw new Error(
+        "Shared OAuth requires shared configuration and prohibits --show-token.",
+      )
+    await startSharedOAuth()
+    registerProcessCleanup(stopSharedOAuth)
+  }
   if (usesSharedConfig()) {
     await startSharedConfig()
     registerProcessCleanup(stopSharedConfig)
@@ -206,8 +219,16 @@ export async function runServer(options: RunServerOptions): Promise<void> {
     hasAdminApiKey: getConfiguredAdminApiKeys().length > 0,
   })
 
+  const sharedOAuth = usesSharedOAuth()
+  if (sharedOAuth && (options.githubToken || readGitHubTokenFromEnv())) {
+    throw new Error("Do not set a GitHub token override in shared OAuth mode.")
+  }
+  const sharedCopilotReady =
+    sharedOAuth
+    && isGitHubCopilotEnabled()
+    && (await setupSharedCopilotModels())
   const resolvedGitHubToken =
-    isGitHubCopilotEnabled() ?
+    !sharedOAuth && isGitHubCopilotEnabled() ?
       await resolveGitHubToken(options.githubToken)
     : null
   if (resolvedGitHubToken && isGitHubCopilotEnabled()) {
@@ -215,7 +236,7 @@ export async function runServer(options: RunServerOptions): Promise<void> {
       resolvedGitHubToken.token,
       resolvedGitHubToken.source,
     )
-  } else {
+  } else if (!sharedCopilotReady) {
     await setupProviderMode({ allowConsoleSetup, serverUrl })
   }
 
