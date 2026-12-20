@@ -941,22 +941,21 @@ const en = {
     reloadDiscard: 'Reload and discard changes',
     mergeLatest: 'Reload and keep changes',
     mergeConflicts:
-      'Both the draft and file changed these fields: {{fields}}. Choose which values to keep for these fields; other edits will be preserved.',
+      'These fields changed in both your draft and the saved configuration: {{fields}}. Choose which values to keep. Other edits will be preserved.',
     keepMine: 'Use my values for conflicts',
-    keepDisk: 'Use file values for conflicts',
-    merged: 'Merged with the latest file. Review the draft before saving.',
+    keepDisk: 'Use saved values for conflicts',
+    merged: 'Merged with the latest configuration. Review before saving.',
     legacyWarning:
       'Unchanged legacy values are preserved: {{fields}}. The service will use its existing normalization rules.',
     errors: {
       sharedConsoleRequired:
         'For shared PostgreSQL configuration, open Advanced configuration in the running gateway’s Web Console.',
       conflict:
-        'Configuration changed on disk. Reload and keep your changes, or discard them.',
+        'The saved configuration changed. Reload and keep your changes, or discard them.',
       validation: 'Check the configuration values and try again.',
-      readFailed:
-        'Could not read the configuration. Check file access and try again.',
+      readFailed: 'Could not read the configuration. Try again.',
       saveFailed:
-        'Could not save the configuration. Check file access and try again.',
+        'Could not confirm the save. Reload and check the configuration before retrying.',
       applyFailed: 'Could not apply the configuration. Try again.',
     },
     discard: 'Discard changes',

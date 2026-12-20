@@ -3,7 +3,6 @@ import { z } from "zod"
 
 import {
   getExchangeRatePerUsd,
-  normalizeExchangeRates,
   parseConfiguredExchangeRates,
   sanitizeConfiguredExchangeRates,
   type ExchangeRatesConfig,
@@ -13,6 +12,7 @@ import { getApiKeyRateLimitUsage } from "~/lib/auth/api-key-rate-limit"
 import {
   getConfig,
   getExchangeRates,
+  getQuotaCurrencyError,
   readEditableConfigFromDisk,
   removeConfiguredApiKey,
   upsertConfiguredApiKey,
@@ -298,18 +298,11 @@ apiKeyAdminRoutes.put("/server-keys", async (c) => {
 
       const nextConfig: AppConfig = { ...editableConfig, auth }
       if (parsedExchangeRates !== undefined) {
-        const effectiveNextRates = normalizeExchangeRates(
-          parsedExchangeRates ?? undefined,
+        const error = getQuotaCurrencyError(
+          auth.apiKeyConfigs,
+          parsedExchangeRates,
         )
-        const referencedKey = normalizeApiKeyRecords(auth.apiKeyConfigs).find(
-          (entry) =>
-            entry.quota?.currency
-            && getExchangeRatePerUsd(entry.quota.currency, effectiveNextRates)
-              === undefined,
-        )
-        if (referencedKey?.quota?.currency) {
-          return `Cannot remove currency '${referencedKey.quota.currency}' while it is used by an API key spending limit`
-        }
+        if (error) return error
         if (
           parsedExchangeRates === null
           || Object.keys(parsedExchangeRates).length === 0
