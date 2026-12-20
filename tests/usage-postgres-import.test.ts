@@ -34,6 +34,36 @@ beforeAll(async () => {
   snapshotPath = path.join(scratch, "usage.sqlite")
 })
 
+// Bun sqlite statements finalize only on GC, which can keep the snapshot
+// files locked on Windows after the database is closed.
+async function removeTestDirectory(path: string): Promise<void> {
+  let lastError: unknown
+  for (let attempt = 0; attempt < 10; attempt++) {
+    try {
+      await rm(path, {
+        recursive: true,
+        force: true,
+        maxRetries: 3,
+        retryDelay: 20,
+      })
+      return
+    } catch (error) {
+      lastError = error
+      if (
+        typeof error !== "object"
+        || error === null
+        || !("code" in error)
+        || error.code !== "EBUSY"
+      ) {
+        throw error
+      }
+      Bun.gc(true)
+      await Bun.sleep(10)
+    }
+  }
+  throw lastError
+}
+
 afterAll(async () => {
   try {
     await sql?.end()
@@ -42,7 +72,7 @@ afterAll(async () => {
     }
   } finally {
     await maintenance?.end()
-    if (scratch) await rm(scratch, { recursive: true, force: true })
+    if (scratch) await removeTestDirectory(scratch)
   }
 })
 
