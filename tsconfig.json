@@ -26,6 +26,8 @@
     "src/**/*",
     "tests/**/*",
     "scripts/oauth-postgres.ts",
+    "scripts/config-postgres/**/*.ts",
+    "scripts/usage-postgres/**/*.ts",
     "bump.config.ts",
     "eslint.config.js",
     "tsdown.config.ts",

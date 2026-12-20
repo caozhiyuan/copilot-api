@@ -19,6 +19,8 @@ import {
   writeConfigToDisk,
 } from "@copilot-api/runtime/config"
 import { withConfigMutation } from "@copilot-api/runtime/config/config-mutation"
+import { usesSharedConfig } from "@copilot-api/runtime/config/shared-config-context"
+import { adminKeyRotationRoutes } from "./admin-key-rotation"
 import {
   isApiKeyActive,
   normalizeApiKeyRecord,
@@ -50,7 +52,9 @@ function buildServerKeysConfig(): ServerKeysConfig {
   const config = readEditableConfigFromDisk()
   const auth = config.auth
   const adminApiKey =
-    typeof auth?.adminApiKey === "string" ? auth.adminApiKey.trim() : ""
+    !usesSharedConfig() && typeof auth?.adminApiKey === "string" ?
+      auth.adminApiKey.trim()
+    : ""
   const exchangeRates = sanitizeConfiguredExchangeRates(config.exchangeRates)
   return {
     apiKeys: normalizeApiKeyRecords(auth?.apiKeyConfigs)
@@ -103,6 +107,7 @@ apiKeyUsageRoutes.get("/", async (c) => {
 export const apiKeyAdminRoutes = new Hono()
 
 apiKeyAdminRoutes.route("/usage", apiKeyUsageRoutes)
+apiKeyAdminRoutes.route("/admin-key-rotation", adminKeyRotationRoutes)
 
 apiKeyAdminRoutes.get("/", (c) => {
   try {
@@ -242,6 +247,9 @@ apiKeyAdminRoutes.put("/server-keys", async (c) => {
       400,
     )
   }
+
+  if (usesSharedConfig() && parsed.data.adminApiKey !== undefined)
+    return c.json({ error: { type: "use_admin_key_rotation" } }, 409)
 
   let parsedExchangeRates: ExchangeRatesConfig | null | undefined
   if (parsed.data.exchangeRates === null) {

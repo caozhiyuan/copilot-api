@@ -14,11 +14,13 @@ import { CheckboxSwitch } from './ui/FormControls'
 
 interface WebConsoleLoginProps {
   initialError?: string
+  adminKeyRotated?: boolean
   onAuthenticated: (status: AdminStatusResponse) => void
 }
 
 export default function WebConsoleLogin({
   initialError = '',
+  adminKeyRotated = false,
   onAuthenticated,
 }: WebConsoleLoginProps) {
   const { t } = useLanguage()
@@ -90,6 +92,14 @@ export default function WebConsoleLogin({
               className="mb-4 rounded-lg bg-amber-50 px-3 py-2 text-[13px] text-amber-800 dark:bg-amber-500/15 dark:text-amber-300"
             >
               {t('webConsole.insecureOrigin')}
+            </p>
+          )}
+          {adminKeyRotated && (
+            <p
+              role="status"
+              className="mb-4 rounded-lg bg-sunken px-3 py-2 text-[13px] text-ink"
+            >
+              {t('webConsole.adminKeyRotated')}
             </p>
           )}
           <form

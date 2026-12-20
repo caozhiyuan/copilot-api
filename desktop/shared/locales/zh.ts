@@ -1099,6 +1099,25 @@ const zh: Locale = {
     keyRequired: '请输入 Admin API Key。',
     invalidKey: 'Admin API Key 无效，或服务端尚未配置 auth.adminApiKey。',
     sessionExpired: '登录已失效，请重新输入 Admin API Key。',
+    adminKeyRotated: '管理员密钥已更换，请使用新密钥登录。',
+    rotationDescription:
+      '更换所有网关实例的管理员密钥。继续前请将新密钥保存在密码管理器中。更换后需要重新登录，客户端 API Key 不受影响。',
+    rotationCurrentKey: '当前管理员密钥',
+    rotationNewKey: '新管理员密钥',
+    rotationConfirmKey: '确认新管理员密钥',
+    rotationAction: '更换密钥',
+    rotationRequired: '请输入当前密钥和新密钥。',
+    rotationMismatch: '两次输入的新密钥不一致。',
+    rotationIncorrectCurrent: '当前管理员密钥不正确。',
+    rotationKeyHint:
+      '请使用 32 至 256 位随机密钥，可包含英文字母、数字、连字符和下划线。',
+    rotationKeyNotUnique: '新密钥不能与当前管理员密钥或客户端 API Key 相同。',
+    rotationConflict: '更换期间配置已更新。请确认当前密钥后重试。',
+    rotationUnconfirmed:
+      '未能确认是否更换成功。请先尝试用新密钥登录，再决定是否重试。',
+    rotationSecureRequired:
+      '请通过 HTTPS 或本机回环地址打开 Web 控制台来更换密钥。',
+    rotationFailed: '无法更换管理员密钥。',
     setupHint:
       '可在网关 config.json 的 auth.adminApiKey 中查看或配置（Docker 部署在挂载的 /data 目录内）。',
     reloadConfig: '重载配置',

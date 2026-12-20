@@ -1176,6 +1176,27 @@ const en = {
     invalidKey:
       'Invalid Admin API Key, or auth.adminApiKey is not configured on the server.',
     sessionExpired: 'Session expired. Please sign in again.',
+    adminKeyRotated: 'Admin API Key rotated. Sign in with your new key.',
+    rotationDescription:
+      'Rotate the Admin API Key for all gateway replicas. Save the new key in your password manager before continuing. You will be signed out; Client API Keys are not changed.',
+    rotationCurrentKey: 'Current Admin API Key',
+    rotationNewKey: 'New Admin API Key',
+    rotationConfirmKey: 'Confirm new Admin API Key',
+    rotationAction: 'Rotate key',
+    rotationRequired: 'Enter your current and new keys.',
+    rotationMismatch: 'The new keys do not match.',
+    rotationIncorrectCurrent: 'The current Admin API Key is incorrect.',
+    rotationKeyHint:
+      'Use a random key of 32–256 characters: letters, numbers, hyphens, or underscores.',
+    rotationKeyNotUnique:
+      'Use a different key from the current Admin API Key and your Client API Keys.',
+    rotationConflict:
+      'Configuration changed during the rotation. Confirm the current key and try again.',
+    rotationUnconfirmed:
+      'Could not confirm the change. Try signing in with the new key before retrying the rotation.',
+    rotationSecureRequired:
+      'Open the Web Console through HTTPS or a loopback address to rotate the key.',
+    rotationFailed: 'Could not rotate the Admin API Key.',
     setupHint:
       'Find or set auth.adminApiKey in your gateway config.json (for Docker, inside the mounted /data volume).',
     reloadConfig: 'Reload config',

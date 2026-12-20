@@ -10,10 +10,14 @@ import AppUpdatePanel from './AppUpdatePanel'
 import LanguageSelect from './LanguageSelect'
 import TitleBarMenu from './TitleBarMenu'
 import WindowControls from './WindowControls'
+import { IconSecurity } from './settings/SettingsPrimitives'
 import { useLanguage } from '../contexts/LanguageContext'
 import { useTheme } from '../contexts/ThemeContext'
 import { getRuntimeCapabilities } from '../lib/runtime-mode'
 import { isRemoteHttpConsole, reloadGatewayConfig } from '../lib/web-api'
+import { supportsAdminKeyRotation } from '../lib/web-api/admin-key-rotation'
+
+const WebSecuritySettings = lazy(() => import('./settings/WebSecuritySettings'))
 
 const SettingsModal = lazy(() => import('./SettingsModal'))
 const ProviderManagementModal = lazy(() => import('./ProviderManagementModal'))
@@ -34,11 +38,23 @@ function WebHeaderActions({
 }) {
   const { t } = useLanguage()
   const { resolvedTheme, setThemePref } = useTheme()
+  const [canRotateKey, setCanRotateKey] = useState(false)
+  const [showSecurity, setShowSecurity] = useState(false)
   const [reloading, setReloading] = useState(false)
   const [reloadState, setReloadState] = useState<'idle' | 'ok' | 'error'>(
     'idle',
   )
   const feedbackTimerRef = useRef<ReturnType<typeof setTimeout>>()
+
+  useEffect(() => {
+    let active = true
+    void supportsAdminKeyRotation().then((supported) => {
+      if (active) setCanRotateKey(supported)
+    })
+    return () => {
+      active = false
+    }
+  }, [])
 
   useEffect(
     () => () => {
@@ -142,6 +158,24 @@ function WebHeaderActions({
       </button>
 
       <LanguageSelect className="pl-2.5 pr-5 py-1 text-[13px]" />
+
+      {canRotateKey && (
+        <button
+          type="button"
+          onClick={() => setShowSecurity(true)}
+          aria-label={t('settings.title')}
+          title={t('settings.title')}
+          className="inline-flex items-center gap-1.5 rounded-md border border-line px-2.5 py-1 text-[13px] text-ink-soft hover:bg-sunken hover:text-ink"
+        >
+          <IconSecurity />
+          <span className="hidden md:inline">{t('settings.title')}</span>
+        </button>
+      )}
+      {showSecurity && (
+        <Suspense fallback={null}>
+          <WebSecuritySettings onClose={() => setShowSecurity(false)} />
+        </Suspense>
+      )}
 
       {onSignOut && (
         <button
