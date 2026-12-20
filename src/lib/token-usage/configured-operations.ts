@@ -2,6 +2,8 @@ import {
   createUsageDatabaseOperations,
   usageDatabaseOperations,
 } from "./operations"
+import { sqliteUsageStore } from "./sqlite-usage-store"
+import { createRedisQuotaCooldowns } from "./redis-quota-cooldowns"
 import { createPostgresUsageStore } from "./postgres-usage-store"
 import { InlineUsageWorker } from "./worker-client"
 
@@ -15,25 +17,43 @@ export function createConfiguredUsageWorker(onTerminate?: () => void) {
 }
 
 function createConfiguredUsageDatabaseOperations(url: string | undefined) {
-  if (url === undefined) return usageDatabaseOperations
+  const redisUrl = process.env.COPILOT_API_COOLDOWN_REDIS_URL
+  if (url === undefined && redisUrl === undefined)
+    return usageDatabaseOperations
   // An explicitly invalid URL must not route usage to a local fallback.
   if (
-    !URL.canParse(url)
-    || !["postgres:", "postgresql:"].includes(new URL(url).protocol)
+    url !== undefined
+    && (!URL.canParse(url)
+      || !["postgres:", "postgresql:"].includes(new URL(url).protocol))
   ) {
     throw new Error("Invalid COPILOT_API_USAGE_POSTGRES_URL")
   }
-  const store = createPostgresUsageStore(url)
-  const handlers = createUsageDatabaseOperations(store)
+  const cooldown =
+    redisUrl === undefined ? undefined : createRedisQuotaCooldowns(redisUrl)
+  const pg = url === undefined ? undefined : createPostgresUsageStore(url)
+  const local = createUsageDatabaseOperations(
+    sqliteUsageStore,
+    cooldown?.readUpstreamQuotaCooldowns,
+  )
+  const readCooldowns =
+    cooldown?.readUpstreamQuotaCooldowns ?? local.readUpstreamQuotaCooldowns
   return {
-    ...handlers,
-    checkUsageDatabase: () => store.ready(),
+    ...local,
+    ...pg,
+    readUpstreamQuotaCooldowns: readCooldowns,
+    writeUpstreamQuotaCooldown:
+      cooldown?.writeUpstreamQuotaCooldown ?? local.writeUpstreamQuotaCooldown,
+    resolveOAuthSessionAccount:
+      pg?.sessionResolver(readCooldowns) ?? local.resolveOAuthSessionAccount,
+    async checkUsageDatabase() {
+      await Promise.all([pg?.ready(), cooldown?.ready()])
+    },
     async closeUsageDatabase() {
-      try {
-        await handlers.closeUsageDatabase()
-      } finally {
-        await store.close()
-      }
+      await Promise.all([
+        local.closeUsageDatabase(),
+        pg?.close(),
+        cooldown?.close(),
+      ])
     },
   }
 }

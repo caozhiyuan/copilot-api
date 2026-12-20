@@ -80,6 +80,7 @@
     "fetch-event-stream": "^0.1.6",
     "gpt-tokenizer": "^3.4.0",
     "hono": "^4.13.27",
+    "ioredis": "5.8.2",
     "postgres": "3.4.7",
     "proxy-from-env": "^1.1.0",
     "srvx": "^0.11.22",

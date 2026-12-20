@@ -122,6 +122,17 @@ export async function readQuotaCooldowns(
       rows.map(({ credentialId, retryAt }) => [credentialId, retryAt]),
     )
   } catch (error) {
+    if (process.env.COPILOT_API_COOLDOWN_REDIS_URL !== undefined) {
+      const message = "Shared upstream quota cooldowns unavailable"
+      throw new HTTPError(
+        message,
+        Response.json(
+          { error: { message, type: "service_unavailable" } },
+          { status: 503 },
+        ),
+        { local: true },
+      )
+    }
     consola.warn("Failed to read upstream quota cooldowns", error)
     return new Map()
   }
