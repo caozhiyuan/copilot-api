@@ -1,6 +1,7 @@
 import { test, expect } from "bun:test"
 import { randomBytes, randomUUID, createHash } from "node:crypto"
 import { SQL, RedisClient } from "bun"
+import { createConnection, createServer } from "node:net"
 
 import {
   createOAuthBackend,
@@ -203,4 +204,93 @@ test.skipIf(!primary || !redisUrl)(
     }
   },
   20000,
+)
+
+test.skipIf(!primary || !redisUrl)(
+  "a delayed PostgreSQL claim acknowledgement does not strand a rotating account",
+  async () => {
+    const admin = new SQL(primary!)
+    const name = "oauth_claim_" + randomBytes(8).toString("hex")
+    const target = new URL(primary!)
+    target.pathname = "/" + name
+    const direct = createOAuthBackend({
+      postgresUrl: target.href,
+      redisUrl: redisUrl!,
+      encryptionKey: key,
+    })
+    // Simulate a slow acknowledgement after real PostgreSQL has committed the
+    // intent. This proxy is test-only and sees only synthetic loopback traffic.
+    let holdClaim = true
+    const listener = createServer((client) => {
+      const upstream = createConnection({
+        host: target.hostname,
+        port: Number(target.port || 5432),
+      })
+      upstream.on("error", () => client.destroy())
+      upstream.on("close", () => client.destroy())
+      client.on("error", () => upstream.destroy())
+      client.on("close", () => upstream.destroy())
+      client.pipe(upstream)
+      upstream.on("data", (chunk: Buffer) => {
+        if (holdClaim && chunk.includes("UPDATE 1\0")) {
+          holdClaim = false
+          upstream.pause()
+          setTimeout(() => {
+            client.write(chunk)
+            upstream.resume()
+          }, 5_250).unref()
+        } else {
+          client.write(chunk)
+        }
+      })
+    })
+    let delayed: ReturnType<typeof createOAuthBackend> | undefined
+    let created = false
+    try {
+      await admin`CREATE DATABASE ${admin(name)}`
+      created = true
+      await direct.provision()
+      await direct.seed("codex", tokens)
+      await new Promise<void>((resolve, reject) => {
+        listener.once("error", reject)
+        listener.listen(0, "127.0.0.1", resolve)
+      })
+      const address = listener.address()
+      if (!address || typeof address === "string") throw new Error()
+      const viaProxy = new URL(target.href)
+      viaProxy.hostname = address.address
+      viaProxy.port = String(address.port)
+      delayed = createOAuthBackend({
+        postgresUrl: viaProxy.href,
+        redisUrl: redisUrl!,
+        encryptionKey: key,
+      })
+      let upstreamCalls = 0
+      const next = { ...tokens, refreshToken: "fixture-next", expiresAt: 2 }
+      const refresh = () => {
+        upstreamCalls++
+        return Promise.resolve(next)
+      }
+      await expect(
+        delayed.resolve("codex", tokens.accountId, () => false, refresh),
+      ).rejects.toThrow("claim confirmation timed out")
+      expect(holdClaim).toBe(false)
+      expect(upstreamCalls).toBe(0)
+      expect(await direct.status("codex", tokens.accountId)).toEqual({
+        revision: 1,
+        pending: false,
+      })
+      expect(
+        await direct.resolve("codex", tokens.accountId, () => false, refresh),
+      ).toEqual(next)
+      expect(upstreamCalls).toBe(1)
+    } finally {
+      await delayed?.close()
+      listener.close()
+      await direct.close()
+      if (created) await admin`DROP DATABASE ${admin(name)}`
+      await admin.close()
+    }
+  },
+  20_000,
 )

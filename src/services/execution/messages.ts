@@ -18,7 +18,11 @@ import {
   resolveConfiguredProviderModelAlias,
   type ProviderConfigResolver,
 } from "~/lib/providers/provider-resolver"
-import { resolveCopilotRequestRuntime } from "~/services/copilot/runtime"
+import { usesSharedOAuth } from "@copilot-api/runtime/auth/shared-oauth"
+import {
+  isCopilotAvailableForDefaultRouting,
+  resolveCopilotRequestRuntime,
+} from "~/services/copilot/runtime"
 import { setRequestUpstreamQuotaTarget } from "~/lib/providers/upstream-quota-cooldown"
 import { requestContext } from "~/lib/http/request-context"
 import type { SubagentMarker } from "@copilot-api/runtime/http/subagent"
@@ -191,10 +195,15 @@ export async function executeMessages(
     )
     if (result) return result
   }
-  const autoModel = review ? undefined : getClaudeAutoModel(true)
-  const useAuto = Boolean(
-    autoModel && isClaudeAutoModelRequest(anthropicPayload),
-  )
+  const autoRequested = !review && isClaudeAutoModelRequest(anthropicPayload)
+  let autoModel = autoRequested ? getClaudeAutoModel(true) : undefined
+  if (autoRequested && !autoModel && usesSharedOAuth()) {
+    const sharedDefault = getClaudeAutoModel(true, true)
+    if (sharedDefault && (await isCopilotAvailableForDefaultRouting())) {
+      autoModel = sharedDefault
+    }
+  }
+  const useAuto = Boolean(autoModel)
   const mappingSource = autoModel && useAuto ? autoModel : requestedModel
   const targets =
     mappingSource === requestedModel ? requestedTargets : (

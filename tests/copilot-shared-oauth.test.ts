@@ -47,15 +47,31 @@ async function checkCopilotGateway(
       process.execPath,
       "--eval",
       `
-      globalThis.fetch = (input, options) => {
+      globalThis.fetch = async (input, options) => {
         const url = new URL(input)
         const auth = new Headers(options?.headers).get("authorization")
         if (url.hostname === "models.dev") return Promise.resolve(Response.json({ "opencode-go": { models: { fixture: { id: "fixture", name: "Fixture" } } } }))
         if (url.pathname.endsWith("/copilot_internal/user") && auth === "token fake-gh") {
           return Promise.resolve(Response.json({ login: "test", endpoints: { api: "https://api.usage.test" }, copilot_plan: "individual" }))
         }
+        if (url.origin === "https://api.exchange.test" && url.pathname === "/v1/images/generations" && auth === "Bearer fake-gh") {
+          const { model } = await new Response(options?.body).json()
+          return Response.json({ data: [{ b64_json: "aW1hZ2U=", revised_prompt: model }] })
+        }
         if (url.origin === "https://api.exchange.test" && auth === "Bearer fake-short-lived-copilot") {
-          if (url.pathname === "/models") return Promise.resolve(Response.json({ object: "list", data: [] }))
+          if (url.pathname === "/models") return Response.json({ object: "list", data: [{
+            id: "gpt-6-luna", name: "Luna", model_picker_enabled: true,
+            capabilities: { type: "chat", family: "gpt", tokenizer: "o200k_base", supports: {}, limits: {} },
+            supported_endpoints: ["/v1/messages"],
+          }] })
+          if (url.pathname === "/v1/messages") {
+            const { model } = await new Response(options?.body).json()
+            return Response.json({
+              id: "msg-fixture", type: "message", role: "assistant", model,
+              content: [{ type: "text", text: "fixture-auto" }],
+              stop_reason: "end_turn", stop_sequence: null, usage: { input_tokens: 1, output_tokens: 1 },
+            })
+          }
           if (url.pathname === "/chat/completions") {
             return Promise.resolve(Response.json({
               id: "chatcmpl-fixture", object: "chat.completion", created: 1, model: "fixture",
@@ -127,6 +143,31 @@ async function checkCopilotGateway(
     expect(chat.status).toBe(200)
     expect(await chat.json()).toMatchObject({
       choices: [{ message: { content: "fixture-upstream-ok" } }],
+    })
+    const image = await networkFetch(base + "/v1/images/generations", {
+      method: "POST",
+      headers,
+      body: JSON.stringify({ prompt: "fixture" }),
+    })
+    expect(image.status).toBe(200)
+    expect(await image.json()).toMatchObject({
+      data: [{ revised_prompt: "gpt-image-2.5-flare" }],
+    })
+    const auto = await networkFetch(base + "/v1/messages", {
+      method: "POST",
+      headers,
+      body: JSON.stringify({
+        model: "fixture",
+        max_tokens: 16,
+        stop_sequences: ["</block>"],
+        system: "You are a security monitor for autonomous AI coding agents.",
+        messages: [{ role: "user", content: "fixture" }],
+      }),
+    })
+    const autoBody: unknown = await auto.json()
+    expect({ status: auto.status, body: autoBody }).toMatchObject({
+      status: 200,
+      body: { model: "gpt-6-luna" },
     })
   } finally {
     gateway.kill("SIGKILL")

@@ -5,7 +5,14 @@ const host = "127.0.0.1"
 
 export async function startTcpRelay(destination: URL, defaultPort: number) {
   const sockets = new Set<Socket>()
+  let paused = false
+  let rejectedConnections = 0
   const server = createServer((client) => {
+    if (paused) {
+      rejectedConnections += 1
+      client.destroy()
+      return
+    }
     const upstream = connect(
       Number(destination.port || defaultPort),
       destination.hostname,
@@ -36,6 +43,16 @@ export async function startTcpRelay(destination: URL, defaultPort: number) {
   let stopped = false
   return {
     url: url.href,
+    get rejectedConnections() {
+      return rejectedConnections
+    },
+    pause() {
+      paused = true
+      for (const socket of sockets) socket.destroy()
+    },
+    resume() {
+      paused = false
+    },
     stop() {
       if (stopped) return
       stopped = true

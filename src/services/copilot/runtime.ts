@@ -22,7 +22,10 @@ import {
   type GetCopilotTokenResponse,
 } from "@copilot-api/runtime/auth/github/get-copilot-token"
 import { isOpencodeOauthApp } from "@copilot-api/runtime/providers/api-config"
-import { isGitHubCopilotEnabled } from "@copilot-api/runtime/providers/github-copilot-provider"
+import {
+  isGitHubCopilotAvailable,
+  isGitHubCopilotEnabled,
+} from "@copilot-api/runtime/providers/github-copilot-provider"
 import { HTTPError } from "@copilot-api/runtime/http/http-error"
 import {
   getRequestUpstreamQuotaTarget,
@@ -109,6 +112,18 @@ export async function getCopilotSessionAccount(options?: {
       return accountIds
     },
     options,
+  )
+}
+
+export async function isCopilotAvailableForDefaultRouting(): Promise<boolean> {
+  if (!usesSharedOAuth()) return isGitHubCopilotAvailable()
+  if (!isGitHubCopilotEnabled()) return false
+  const id =
+    (await getCopilotSessionAccount())
+    ?? (await getSelectedSharedCopilotAccountId())
+  return Boolean(
+    id
+    && (await sharedOAuth().status("github-copilot", id, copilotSharedScope())),
   )
 }
 

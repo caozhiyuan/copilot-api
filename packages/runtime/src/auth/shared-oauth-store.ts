@@ -21,6 +21,7 @@ const BUSY = "OAuth refresh in progress; retry shortly."
 type Entry = { revision: number; ciphertext: string; owner: string | null }
 type Key = [SharedProvider, string, string]
 const WAIT_MS = 4_000
+const DB_TIMEOUT_MS = 5_000
 const LEASE_MS = 30_000
 const unlock =
   "if redis.call('get',KEYS[1]) == ARGV[1] then return redis.call('del',KEYS[1]) else return 0 end"
@@ -75,13 +76,17 @@ export function createOAuthBackend(options: OAuthBackendOptions) {
   const inflight = new Map<string, Promise<unknown>>()
 
   // SQL drivers can include bound parameters in errors. Never expose driver errors.
-  async function db<T>(fn: () => Promise<T>): Promise<T> {
+  async function db<T>(
+    fn: () => Promise<T>,
+    { awaitOutcome = false } = {},
+  ): Promise<T> {
     let timer: ReturnType<typeof setTimeout> | undefined
     try {
+      if (awaitOutcome) return await fn()
       return await Promise.race([
         fn(),
         new Promise<never>((_, reject) => {
-          timer = setTimeout(() => reject(new Error()), 5_000)
+          timer = setTimeout(() => reject(new Error()), DB_TIMEOUT_MS)
           timer.unref()
         }),
       ])
@@ -176,12 +181,33 @@ export function createOAuthBackend(options: OAuthBackendOptions) {
         // consume the same token, even after Redis restart or lease expiry.
         // GitHub exchanges are non-rotating and may safely replace a stale owner.
         if (latest.owner && p !== "github-copilot") throw new Error(UNKNOWN)
+        const clearUnsentClaim = () =>
+          db(
+            () => sql`UPDATE copilot_config.oauth_account SET owner=NULL
+            WHERE provider=${p} AND scope=${s} AND account_id=${id} AND revision=${latest.revision} AND owner=${owner}`,
+            { awaitOutcome: true },
+          )
+        const claimStarted = performance.now()
         const claimed = await db(
           () => sql`UPDATE copilot_config.oauth_account SET owner=${owner}
           WHERE provider=${p} AND scope=${s} AND account_id=${id} AND revision=${latest.revision}
           AND owner IS NOT DISTINCT FROM ${latest.owner} RETURNING revision`,
-        )
+          // Wait for SQL to settle instead of releasing Redis while an UPDATE
+          // is still queued. The database enforces statement and lock timeouts.
+          { awaitOutcome: true },
+        ).catch(async (error: unknown) => {
+          // A lost acknowledgement could disguise a committed claim. No
+          // provider request has been sent, so clear only this attempt's owner.
+          await clearUnsentClaim()
+          throw error
+        })
         if (!claimed.length) continue
+        if (performance.now() - claimStarted >= DB_TIMEOUT_MS) {
+          await clearUnsentClaim()
+          throw new Error(
+            "OAuth refresh claim confirmation timed out; retry shortly.",
+          )
+        }
 
         let next: SharedCredential<P>
         try {

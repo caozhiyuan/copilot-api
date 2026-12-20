@@ -2,10 +2,8 @@ import consola from "consola"
 
 import { resolveMappedModel } from "@copilot-api/runtime/config"
 import { HTTPError } from "~/lib/http/error"
-import {
-  GITHUB_COPILOT_PROVIDER,
-  isGitHubCopilotAvailable,
-} from "@copilot-api/runtime/providers/github-copilot-provider"
+import { GITHUB_COPILOT_PROVIDER } from "@copilot-api/runtime/providers/github-copilot-provider"
+import { isCopilotAvailableForDefaultRouting } from "~/services/copilot/runtime"
 import { createHandlerLogger } from "~/lib/logger"
 import type { ProviderModelAlias } from "~/lib/catalog/provider-model"
 import { resolveProviderConfig } from "~/lib/providers/provider-resolver"
@@ -22,7 +20,8 @@ import { resolveImageRequestModel } from "~/routes/images/default-model"
 export const logger = createHandlerLogger("images-handler")
 
 export const imageRouteDependencies = {
-  isGitHubCopilotAvailable,
+  isGitHubCopilotAvailable: isCopilotAvailableForDefaultRouting as () =>
+    boolean | Promise<boolean>,
   resolveMappedModel,
   resolveProviderConfig,
 }
