@@ -6,8 +6,8 @@
 
 1. 停止编辑，安全备份一份确认正确的完整配置。保留非空的 `auth.adminApiKey`，并准备 Client API Key。共享模式下即使监听回环地址，没有 Client API Key 也不会放行受保护请求。
 2. 准备仅内网访问的 PostgreSQL 主库，初期可以用 Docker 挂载持久卷。跨主机连接启用 TLS。用 `openssl rand -base64 32` 等方式生成 32 字节随机密钥，通过密钥管理工具分别注入 `COPILOT_API_CONFIG_ENCRYPTION_KEY`（密钥）和 `COPILOT_API_CONFIG_POSTGRES_URL`（主库连接串），不要提交、打印或写进共享文档。数据库备份和密钥分开保管；丢失密钥将无法解密。
-3. 在同版本源码目录装好 Bun 依赖后，用建表账号执行一次 `bun scripts/config-postgres/seed.ts /secure/config.json`。工具先验证文件，再加密整个文档并存入 `copilot_config.document`。重复导入会拒绝覆盖；不要把它写成容器的启动命令。
-4. 给运行账号授予数据库 CONNECT、schema USAGE 和该表的 SELECT/UPDATE。所有网关注入同一主库连接和同一密钥，不要连只读副本。原文件只作受保护的备份；缺少初始数据、数据库不可用、密钥错误都不能正常启动。
+3. 在同版本源码目录装好 Bun 依赖后，用建表账号执行一次 `bun scripts/config-postgres/seed.ts /secure/config.json`。工具先验证文件，把每个客户端 Key 独立存入 `copilot_config.client_api_keys`。只有 Key 原文加密，授权的控制台仍可复制；名称、启用状态、到期时间、允许的模型和策略字段对数据库角色可读。其余配置加密存入 `copilot_config.document`。重复导入会拒绝覆盖；不要把它写成容器的启动命令。
+4. 给运行账号授予数据库 CONNECT、schema USAGE、`copilot_config.document` 的 SELECT/UPDATE，以及 `copilot_config.client_api_keys` 的 SELECT/INSERT/UPDATE/DELETE。所有网关注入同一主库连接和同一密钥，不要连只读副本。原文件只作受保护的备份；缺少初始数据、数据库不可用、密钥错误都不能正常启动。
 5. 上线验收：在 A 修改一个模型映射，到 B 查看；在 A 撤销一把测试 Key，在 A、B 各发一个新的受保护请求，应都返回 401。
 
 ## 日常管理和边界

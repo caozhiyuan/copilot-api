@@ -2,6 +2,7 @@ import { expect, test } from "bun:test"
 import { randomBytes } from "node:crypto"
 import postgres from "postgres"
 
+import { legacyApiKeyId } from "../src/config/api-key-config"
 import {
   createPostgresConfigStore,
   PostgresConfigConflictError,
@@ -9,7 +10,6 @@ import {
 } from "../src/config/postgres-config-store"
 
 const testUrl = process.env.COPILOT_API_TEST_CONFIG_POSTGRES_URL
-
 test("rejects invalid shared configuration settings without connecting", () => {
   expect(() => createPostgresConfigStore("", "")).toThrow("URL")
   expect(() =>
@@ -96,6 +96,151 @@ test.skipIf(!testUrl)(
       ])
       await testAdmin`DROP DATABASE ${testAdmin(database)}`
       await testAdmin.end()
+    }
+  },
+  20_000,
+)
+
+test.skipIf(!testUrl)(
+  "stores typed policies independently and encrypts only the copyable bearer secret",
+  async () => {
+    const admin = postgres(testUrl!, { max: 1 })
+    const database = "copilot_keys_test_" + randomBytes(7).toString("hex")
+    const url = new URL(testUrl!)
+    url.pathname = "/" + database
+    await admin`CREATE DATABASE ${admin(database)}`
+    const observer = postgres(url.href, { max: 1 })
+    const store = createPostgresConfigStore(
+      url.href,
+      randomBytes(32).toString("base64"),
+    )
+    const first = {
+      id: "first",
+      key: "fixture-first-client-key",
+      name: "Example",
+      enabled: false,
+      expiresAt: "2030-02-01T00:00:00.000Z",
+      allowedModels: [],
+      quota: { period: "month", amount: 0, currency: "USD", future: true },
+      rateLimit: { rpm: 6, tpm: 600, maxConcurrency: 2, future: true },
+      futureOption: { retain: true },
+    }
+    const second = { id: "second", key: "fixture-second-client-key" }
+    const config = { auth: { apiKeyConfigs: [second, first] } }
+    try {
+      await store.provision(config)
+      expect(await store.read()).toEqual({ config, revision: 1 })
+      const rows = () =>
+        observer<
+          Array<{ encrypted_key: string }>
+        >`SELECT *, xmin::text AS last_write FROM copilot_config.client_api_keys ORDER BY id`
+      const before = await rows()
+      expect(before[0]).toMatchObject({
+        id: "first",
+        name: first.name,
+        enabled: false,
+        expires_at: new Date(first.expiresAt),
+        allowed_models: [],
+        quota_period: "month",
+        quota_amount: "0",
+        quota_currency: "USD",
+        rpm: "6",
+        tpm: "600",
+        max_concurrency: "2",
+        extra: {
+          quota: { future: true },
+          rateLimit: { future: true },
+          futureOption: first.futureOption,
+        },
+      })
+      expect(before[1]).toMatchObject({
+        id: "second",
+        name: null,
+        enabled: null,
+        expires_at: null,
+        allowed_models: null,
+        quota_period: null,
+        quota_amount: null,
+        quota_currency: null,
+        rpm: null,
+        tpm: null,
+        max_concurrency: null,
+        extra: null,
+      })
+      expect(JSON.stringify(before)).not.toContain(first.key)
+      expect(JSON.stringify(before)).not.toContain(second.key)
+      expect(before[0].encrypted_key).toBeString()
+      expect(before[0]).not.toHaveProperty("encrypted_record")
+
+      // A non-key config edit and reordering must not rewrite unchanged rows.
+      const reordered = { other: 1, auth: { apiKeyConfigs: [first, second] } }
+      expect(await store.write(reordered, 1)).toBe(2)
+      expect(await store.read()).toEqual({ config: reordered, revision: 2 })
+      expect(await rows()).toEqual(before)
+      const changed = {
+        auth: { apiKeyConfigs: [{ ...first, name: "Renamed" }] },
+      }
+      await observer`ALTER TABLE copilot_config.document ADD CONSTRAINT fixture_block_write CHECK (revision < 3)`
+      await expect(store.write(changed, 2)).rejects.toBeInstanceOf(
+        PostgresConfigWriteOutcomeUnknownError,
+      )
+      expect(await rows()).toEqual(before)
+      expect(await store.read()).toEqual({ config: reordered, revision: 2 })
+      await observer`ALTER TABLE copilot_config.document DROP CONSTRAINT fixture_block_write`
+      expect(await store.write(changed, 2)).toBe(3)
+      const after = await rows()
+      expect(after).toHaveLength(1)
+      expect(after[0]).toMatchObject({
+        name: "Renamed",
+        encrypted_key: before[0].encrypted_key,
+      })
+      expect(await store.read()).toEqual({ config: changed, revision: 3 })
+      const rotated = {
+        auth: { apiKeyConfigs: [{ ...first, key: "rotated-test-key" }] },
+      }
+      expect(await store.write(rotated, 3)).toBe(4)
+      expect((await rows())[0].encrypted_key).not.toEqual(
+        before[0].encrypted_key,
+      )
+      expect(await store.read()).toEqual({ config: rotated, revision: 4 })
+
+      const legacyKey = "fixture-legacy-client-key"
+      expect(
+        await store.write({ auth: { apiKeys: [legacyKey, legacyKey] } }, 4),
+      ).toBe(5)
+      expect((await store.read()).config).toEqual({
+        auth: {
+          apiKeyConfigs: [{ id: legacyApiKeyId(legacyKey), key: legacyKey }],
+        },
+      })
+      expect(
+        await store.write(
+          { auth: { apiKeys: [legacyKey], apiKeyConfigs: [] } },
+          5,
+        ),
+      ).toBe(6)
+      expect(await store.read()).toEqual({
+        config: { auth: { apiKeyConfigs: [] } },
+        revision: 6,
+      })
+      expect(await rows()).toHaveLength(0)
+      const decimal = {
+        auth: {
+          apiKeyConfigs: [
+            {
+              ...second,
+              rateLimit: {},
+              quota: { period: "day", amount: 0.000000001 },
+            },
+          ],
+        },
+      }
+      expect(await store.write(decimal, 6)).toBe(7)
+      expect(await store.read()).toEqual({ config: decimal, revision: 7 })
+    } finally {
+      await Promise.allSettled([observer.end(), store.close()])
+      await admin`DROP DATABASE ${admin(database)}`
+      await admin.end()
     }
   },
   20_000,

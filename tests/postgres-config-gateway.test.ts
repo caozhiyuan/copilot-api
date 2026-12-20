@@ -26,6 +26,7 @@ test.skipIf(!testUrl)(
     const pathA = path.join(homeA, "config.json")
     const pathB = path.join(homeB, "config.json")
     const oldKey = "sk-test-original"
+    const survivorKey = "sk-test-survivor"
     const newKey = "sk-test-replacement"
     const admin = "sk-test-admin"
     const localOnlyKey = "sk-test-local-shadow"
@@ -48,7 +49,10 @@ test.skipIf(!testUrl)(
         await seed.provision({
           auth: {
             adminApiKey: admin,
-            apiKeyConfigs: [{ id: "original", key: oldKey, enabled: true }],
+            apiKeyConfigs: [
+              { id: "original", key: oldKey, enabled: true },
+              { id: "survivor", key: survivorKey, enabled: true },
+            ],
           },
           modelMappings: { alias: "gpt-5-mini" },
           providers: {
@@ -109,8 +113,15 @@ test.skipIf(!testUrl)(
       const mappings = "/admin/config/model-mappings"
       for (const { base } of clients) {
         await status(200, base, protectedPath, oldKey)
+        await status(200, base, protectedPath, survivorKey)
         await status(401, base, protectedPath, localOnlyKey)
         await status(401, base, mappings, localOnlyKey)
+        const saved = await request(base, "/admin/api-keys", admin)
+        expect(saved.status).toBe(200)
+        expect(await saved.json()).toEqual([
+          { id: "original", key: oldKey, enabled: true },
+          { id: "survivor", key: survivorKey, enabled: true },
+        ])
         const response = await request(base, mappings, admin)
         expect(response.status).toBe(200)
         expect(await response.json()).toMatchObject({
@@ -152,8 +163,13 @@ test.skipIf(!testUrl)(
       })
       expect(await Bun.file(pathA + ".xai.oauth-revision").exists()).toBe(false)
       await status(200, nodeA.base, "/admin/api-keys/original", admin, "DELETE")
+      // Without Redis, B's next request must see A's committed revocation.
+      await status(401, nodeB.base, protectedPath, oldKey)
+      await status(200, nodeB.base, protectedPath, survivorKey)
+      await status(200, nodeA.base, "/admin/api-keys/survivor", admin, "DELETE")
       for (const { base } of clients) {
         await status(401, base, protectedPath, oldKey)
+        await status(401, base, protectedPath, survivorKey)
         await status(401, base, protectedPath)
       }
 
@@ -168,6 +184,11 @@ test.skipIf(!testUrl)(
       for (const { base } of clients) {
         await status(200, base, protectedPath, newKey)
         await status(401, base, protectedPath, oldKey)
+        const saved = await request(base, "/admin/api-keys", admin)
+        expect(saved.status).toBe(200)
+        expect(await saved.json()).toEqual([
+          { id: "replacement", key: newKey, enabled: true },
+        ])
         const response = await request(base, mappings, admin)
         expect(response.status).toBe(200)
         expect(await response.json()).toMatchObject({
