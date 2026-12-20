@@ -34,7 +34,7 @@ export function createPostgresUsageStore(
   url: string,
 ): UsageStore & { close(): Promise<void>; ready(): Promise<void> } {
   const sql = postgres(url, {
-    max: 4,
+    max: 64,
     connect_timeout: 5,
     idle_timeout: 30,
     connection: {

@@ -4,7 +4,7 @@
 
 ## 单机试点
 
-用独立数据库，并通过服务的密钥配置注入 PostgreSQL 连接串，不要写入 Git、Compose 示例、命令历史或日志。为网关创建单独的运行账号，授予数据库连接权限、`copilot_usage` schema 的 USAGE 权限、用量表的数据读写权限、`schema_migrations` 读取权限，以及自增序列的 USAGE 权限。迁移、导入用 schema 所有者或具备相应权限的部署账号。每个网关实例的连接池上限为 4。
+用独立数据库，并通过服务的密钥配置注入 PostgreSQL 连接串，不要写入 Git、Compose 示例、命令历史或日志。为网关创建单独的运行账号，授予数据库连接权限、`copilot_usage` schema 的 USAGE 权限、用量表的数据读写权限、`schema_migrations` 读取权限，以及自增序列的 USAGE 权限。迁移、导入用 schema 所有者或具备相应权限的部署账号。每个网关实例的连接池上限为 64。
 
 网关直接跑在宿主机时，可用以下独立 Compose 文件在本机启动 PostgreSQL。先创建 `./pgdata`，再把强密码放到受权限保护、不提交到 Git 的 `./secrets/pg_password`，用 `docker compose up -d` 启动。启动网关前另建运行账号，不要用镜像初始化时的超级用户跑网关。[PostgreSQL 镜像文档](https://github.com/docker-library/docs/blob/master/postgres/README.md#docker-secrets)有密码文件和挂载目录的说明。
 
