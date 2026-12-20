@@ -14,7 +14,7 @@ services:
     image: postgres:17
     restart: unless-stopped
     environment:
-      POSTGRES_DB: copilot_usage
+      POSTGRES_DB: copilot-gateway
       POSTGRES_PASSWORD_FILE: /run/secrets/pg_password
     ports:
       - "127.0.0.1:55432:5432"
