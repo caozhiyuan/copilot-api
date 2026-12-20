@@ -10,7 +10,7 @@ export interface CopilotChatAttachment {
 }
 
 export interface UsageDatabaseOperations extends UsageStore {
-  checkUsageDatabase: () => Promise<void>
+  checkUsageDatabase: (mode?: "readiness") => Promise<void>
   readCopilotChatAttachments: (
     accountKey: string,
     hashes: Array<string>,

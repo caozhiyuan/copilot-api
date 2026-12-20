@@ -91,7 +91,7 @@ export async function getUsageStoreReadiness(): Promise<
   )
     return health
   try {
-    await getUsageWorker().execute("checkUsageDatabase")
+    await getUsageWorker().execute("checkUsageDatabase", "readiness")
     return health
   } catch {
     return { enabled: true, status: "degraded" }

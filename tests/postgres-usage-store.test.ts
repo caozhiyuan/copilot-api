@@ -9,6 +9,7 @@ import postgres from "postgres"
 import { getApiKeyQuotaAdmission } from "~/lib/auth/api-key-quota-runtime"
 import { apiKeyPolicyMiddleware } from "~/lib/auth/api-key-policy"
 import { requestContext } from "~/lib/http/request-context"
+import { providerResponsesHandlerDependencies } from "~/routes/provider/responses/handler"
 import { createServer } from "~/server"
 import { makePostgresSessionResolver } from "~/lib/token-usage/postgres-sessions"
 import { createPostgresUsageStore } from "~/lib/token-usage/postgres-usage-store"
@@ -251,6 +252,85 @@ test.skipIf(!maintenanceUrl || !process.env.COPILOT_API_TEST_REDIS_URL)(
     }
   },
   30_000,
+)
+
+test.skipIf(!maintenanceUrl)(
+  "the gateway only blocks requests that need cooldown routing when Redis is down",
+  async () => {
+    const provider = "quota-redis-fixture"
+    let upstreamCalls = 0
+    const upstream = Bun.serve({
+      hostname: "127.0.0.1",
+      port: 0,
+      fetch() {
+        upstreamCalls++
+        return Response.json({ id: "resp_fixture", output: [] })
+      },
+    })
+    const previousResolver =
+      providerResponsesHandlerDependencies.resolveProviderConfig
+    const redisUrlEnv = "COPILOT_API_COOLDOWN_REDIS_URL"
+    const prior = [postgresUrlEnv, redisUrlEnv, inlineEnv].map(
+      (key) => [key, process.env[key]] as const,
+    )
+    try {
+      await closeUsageStore()
+      process.env[postgresUrlEnv] = targetUrl.href
+      process.env[redisUrlEnv] = "redis://127.0.0.1:1"
+      process.env[inlineEnv] = "1"
+      let apiKeys = ["fixture-upstream-key"]
+      providerResponsesHandlerDependencies.resolveProviderConfig = (name) =>
+        Promise.resolve(
+          name === provider ?
+            {
+              name,
+              type: "openai-responses",
+              baseUrl: new URL("/v1", upstream.url).href,
+              apiKey: apiKeys[0],
+              apiKeys,
+              authType: "authorization",
+            }
+          : null,
+        )
+      const gateway = createServer({
+        getApiKeys: () => ["fixture-gateway-key"],
+      })
+      const request = () =>
+        gateway.request(`/${provider}/v1/responses`, {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            Authorization: "Bearer fixture-gateway-key",
+          },
+          body: JSON.stringify({ model: "fixture-model", input: "fixture" }),
+        })
+
+      expect((await request()).status).toBe(200)
+      expect(upstreamCalls).toBe(1)
+      expect((await gateway.request("/health")).status).toBe(503)
+
+      apiKeys = ["fixture-upstream-key", "fixture-backup-key"]
+      const blocked = await request()
+      expect(blocked.status).toBe(503)
+      expect(await blocked.json()).toMatchObject({
+        error: { message: "Shared upstream quota cooldowns unavailable" },
+      })
+      expect(upstreamCalls).toBe(1)
+    } finally {
+      providerResponsesHandlerDependencies.resolveProviderConfig =
+        previousResolver
+      void upstream.stop(true)
+      try {
+        await closeUsageStore()
+      } finally {
+        for (const [key, previous] of prior) {
+          if (previous === undefined) Reflect.deleteProperty(process.env, key)
+          else process.env[key] = previous
+        }
+      }
+    }
+  },
+  15_000,
 )
 
 const page = { page: 1, pageSize: 10, period: "today" } as const

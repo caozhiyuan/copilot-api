@@ -45,8 +45,13 @@ function createConfiguredUsageDatabaseOperations(url: string | undefined) {
       cooldown?.writeUpstreamQuotaCooldown ?? local.writeUpstreamQuotaCooldown,
     resolveOAuthSessionAccount:
       pg?.sessionResolver(readCooldowns) ?? local.resolveOAuthSessionAccount,
-    async checkUsageDatabase() {
-      await Promise.all([pg?.ready(), cooldown?.ready()])
+    async checkUsageDatabase(mode?: "readiness") {
+      // Metered request admission requires only the ledger. Readiness also
+      // checks optional shared cooldowns, which are enforced by routing.
+      await Promise.all([
+        pg?.ready(),
+        mode === "readiness" ? cooldown?.ready() : undefined,
+      ])
     },
     async closeUsageDatabase() {
       await Promise.all([
