@@ -165,6 +165,9 @@ function toPersistedEvent(
   const timing = requestContext.getStore()?.requestTiming
   const apiKey = input.apiKey ?? requestContext.getStore()?.apiKey
   return {
+    ...(process.env.COPILOT_API_USAGE_POSTGRES_URL !== undefined ?
+      { usage_event_id: crypto.randomUUID() }
+    : {}),
     api_key_id: apiKey?.id ?? null,
     api_key_name: apiKey?.name ?? null,
     api_key_cost_nanos:

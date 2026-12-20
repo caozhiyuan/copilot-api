@@ -90,7 +90,14 @@ export function getPeriodRangeFromDb(
   `,
     )
     .get(nowMs)
-  const earliestEventMs = row?.start_ms
+  return resolveLifetimeRange(nowMs, scope, row?.start_ms)
+}
+
+export function resolveLifetimeRange(
+  nowMs: number,
+  scope: TokenUsageFilter,
+  earliestEventMs: unknown,
+): UsageTimeRange {
   const hasEarliestEvent =
     typeof earliestEventMs === "number" && Number.isFinite(earliestEventMs)
   const startMs = hasEarliestEvent ? earliestEventMs : nowMs + 1

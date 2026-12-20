@@ -225,6 +225,15 @@ export async function runServer(options: RunServerOptions): Promise<void> {
   const { startVideoUsageSettlement } = await import("./lib/video-settlement")
   const { settlePendingVideoUsage } =
     await import("./services/xai/video-usage-settlement")
+  if (process.env.COPILOT_API_USAGE_POSTGRES_URL !== undefined) {
+    const { getUsageWorker, isTokenUsageStorageEnabled } =
+      await import("./lib/token-usage/runtime")
+    if (!isTokenUsageStorageEnabled())
+      throw new Error(
+        "PostgreSQL usage requires a supported SQLite runtime for local gateway state",
+      )
+    await getUsageWorker().execute("checkUsageDatabase")
+  }
   await startTokenUsageRetention()
   if (config.auth?.apiKeyConfigs?.some((key) => key.quota)) {
     try {
