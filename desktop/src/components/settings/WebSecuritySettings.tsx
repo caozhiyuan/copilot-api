@@ -158,7 +158,7 @@ export default function WebSecuritySettings({
               <button
                 type="submit"
                 disabled={saving}
-                className={`${primaryButtonClass} text-sm`}
+                className={`${primaryButtonClass} min-w-28 whitespace-nowrap px-4 py-2 text-sm`}
               >
                 {saving ? t('settings.saving') : t('webConsole.rotationAction')}
               </button>
