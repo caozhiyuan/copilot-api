@@ -90,7 +90,9 @@ apiKeyUsageRoutes.get("/", async (c) => {
       return {
         id: key.id,
         ...quotaUsage,
-        ...(key.rateLimit ? { rateLimit: getApiKeyRateLimitUsage(key) } : {}),
+        ...(key.rateLimit ?
+          { rateLimit: await getApiKeyRateLimitUsage(key) }
+        : {}),
       }
     }),
   )

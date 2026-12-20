@@ -1,11 +1,14 @@
 import type {
   ApiKeyRateLimitConfig,
-  ApiKeyRateLimitLease,
+  ApiKeyRateLimitLease as MemoryLease,
   ApiKeyRateLimitUsage,
   GatewayApiKeyConfig,
 } from "@copilot-api/core/types/api-key"
 
-export type { ApiKeyRateLimitLease } from "@copilot-api/core/types/api-key"
+export interface ApiKeyRateLimitLease extends Omit<MemoryLease, "release"> {
+  readonly lost?: AbortSignal
+  release: (options?: { refundRequest?: boolean }) => void | Promise<void>
+}
 
 export const RATE_LIMIT_WINDOW_SECONDS = 60
 const RATE_LIMIT_WINDOW_MS = RATE_LIMIT_WINDOW_SECONDS * 1000
@@ -30,10 +33,10 @@ export interface ApiKeyRateLimitHeaders {
   resetTokensSec?: number
 }
 
-export type ApiKeyRateLimitDecision =
+export type ApiKeyRateLimitDecision<Lease = ApiKeyRateLimitLease> =
   | {
       allowed: true
-      lease: ApiKeyRateLimitLease
+      lease: Lease
       headers: ApiKeyRateLimitHeaders
     }
   | {
@@ -193,7 +196,17 @@ function buildHeaders(
   return headers
 }
 
-export class ApiKeyRateLimiter {
+/** Shared admission boundary; file-backed deployments retain the in-process implementation. */
+export interface RateLimitStore {
+  acquire(
+    key: GatewayApiKeyConfig,
+  ): ApiKeyRateLimitDecision | null | Promise<ApiKeyRateLimitDecision | null>
+  inspect(
+    key: GatewayApiKeyConfig,
+  ): ApiKeyRateLimitUsage | Promise<ApiKeyRateLimitUsage>
+}
+
+export class ApiKeyRateLimiter implements RateLimitStore {
   private readonly states = new Map<string, KeyRateLimitState>()
   private readonly now: () => number
 
@@ -216,7 +229,9 @@ export class ApiKeyRateLimiter {
     return state
   }
 
-  acquire(key: GatewayApiKeyConfig): ApiKeyRateLimitDecision | null {
+  acquire(
+    key: GatewayApiKeyConfig,
+  ): ApiKeyRateLimitDecision<MemoryLease> | null {
     const rateLimit = key.rateLimit
     if (!hasApiKeyRateLimit(rateLimit)) return null
 
@@ -286,7 +301,7 @@ export class ApiKeyRateLimiter {
     const recordedReqSec = state.requests.add(nowMs, 1)
     let released = false
 
-    const lease: ApiKeyRateLimitLease = {
+    const lease: MemoryLease = {
       apiKeyId: key.id,
       settleTokens: (tokens: number) => {
         if (!Number.isFinite(tokens) || tokens <= 0) return
@@ -375,6 +390,13 @@ export class ApiKeyRateLimiter {
 }
 
 const defaultLimiter = new ApiKeyRateLimiter()
+let sharedStore: RateLimitStore | undefined
+
+export function setSharedRateLimitStore(
+  store: RateLimitStore | undefined,
+): void {
+  sharedStore = store
+}
 let pruneTimer: ReturnType<typeof setInterval> | undefined
 
 function ensurePruneTimer(): void {
@@ -387,7 +409,8 @@ function ensurePruneTimer(): void {
 
 export function acquireApiKeyRateLimit(
   key: GatewayApiKeyConfig,
-): ApiKeyRateLimitDecision | null {
+): ReturnType<RateLimitStore["acquire"]> {
+  if (sharedStore) return sharedStore.acquire(key)
   const decision = defaultLimiter.acquire(key)
   if (decision) ensurePruneTimer()
   return decision
@@ -395,8 +418,8 @@ export function acquireApiKeyRateLimit(
 
 export function getApiKeyRateLimitUsage(
   key: GatewayApiKeyConfig,
-): ApiKeyRateLimitUsage {
-  return defaultLimiter.inspect(key)
+): ReturnType<RateLimitStore["inspect"]> {
+  return (sharedStore ?? defaultLimiter).inspect(key)
 }
 
 export function syncApiKeyRateLimitKeys(validKeyIds: Iterable<string>): void {
