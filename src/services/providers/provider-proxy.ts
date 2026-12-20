@@ -446,9 +446,11 @@ export async function forwardProviderAlphaSearch(
     request.url,
     "/v1/alpha/search",
   )
+  let attemptedCredential: string | undefined
   const response = await executeWithProviderKeyFailover(
     providerConfig,
     async (attemptConfig) => {
+      attemptedCredential = getProviderUpstreamCredential(attemptConfig)
       const headers = buildProviderUpstreamHeaders(
         supportsNativeDeepSeekAlphaSearch(attemptConfig) ?
           {
@@ -481,6 +483,7 @@ export async function forwardProviderAlphaSearch(
     requestHeaders: request.headers,
     officialDeepSeek: supportsNativeDeepSeekAlphaSearch(providerConfig),
     pricingCurrency: providerConfig.pricingCurrency,
+    upstreamCredential: attemptedCredential ?? null,
   })
   return response
 }

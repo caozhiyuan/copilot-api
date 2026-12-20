@@ -78,6 +78,7 @@ export async function recordNativeAlphaSearchUsage(
     requestHeaders: Headers
     officialDeepSeek?: boolean
     pricingCurrency?: string
+    upstreamCredential?: string | null
   },
 ): Promise<void> {
   const payload = parseObject(new TextDecoder().decode(options.requestBody))
@@ -103,6 +104,7 @@ export async function recordNativeAlphaSearchUsage(
     model: `${usageModel}_search`,
     sessionId: text(metadata.session_id) ?? text(metadata.thread_id),
     fallbackSessionId: text(payload.id),
+    upstreamCredential: options.upstreamCredential,
     cost:
       options.providerName === "codex" ? 0
       : options.officialDeepSeek ?

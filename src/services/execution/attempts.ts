@@ -60,11 +60,15 @@ async function tryAttempt(
 export async function runAttempts(options: AttemptOptions) {
   const { ordered, clientSignal, tracker, scope, sessionId } = options
   const parent = options.credential ? currentAttempt.getStore() : undefined
-  const limit = Math.max(
-    1,
-    options.maxAttempts ?? DEFAULT_MAX_FAILOVER_ATTEMPTS,
-  )
-  const budget = parent?.budget ?? { used: 0, limit }
+  const requestedLimit =
+    options.maxAttempts === undefined ?
+      undefined
+    : Math.max(1, options.maxAttempts)
+  const budget = parent?.budget ?? {
+    used: 0,
+    limit: requestedLimit ?? DEFAULT_MAX_FAILOVER_ATTEMPTS,
+  }
+  const limit = Math.min(budget.limit, requestedLimit ?? budget.limit)
   const count = Math.min(ordered.length, limit)
 
   for (let index = 0; index < count; index++) {
@@ -76,6 +80,7 @@ export async function runAttempts(options: AttemptOptions) {
       number: budget.used,
       reserveBackup: !credential && index + 1 < count,
     }
+    const attemptNumber = attempt.number
     const start = performance.now()
     const execute = () => options.execute(candidate)
     const result = await currentAttempt.run(attempt, () =>
@@ -112,7 +117,7 @@ export async function runAttempts(options: AttemptOptions) {
       && remaining > (parent?.reserveBackup ? 1 : 0)
     debugExecution("execution.attempt", {
       traceId: requestContext.getStore()?.traceId,
-      attempt: attempt.number,
+      attempt: attemptNumber,
       kind: credential ? "credential" : "model",
       target: credential?.provider ?? candidate.id,
       durationMs: Math.round(performance.now() - start),

@@ -452,6 +452,41 @@ describe("executeWithProviderKeyFailover and selectPreferredProviderConfig", () 
     },
   )
 
+  test("keeps the shared budget above the default credential limit", async () => {
+    const apiKeys = [
+      "sk-budget-1",
+      "sk-budget-2",
+      "sk-budget-3",
+      "sk-budget-4",
+      "sk-budget-5",
+    ]
+    const attemptedKeys: Array<string | undefined> = []
+    const tracker = new UpstreamCooldownTracker()
+    const result = await executeWithModelTargetFailover({
+      requestedModel: "primary",
+      targets: ["primary"],
+      maxAttempts: 5,
+      tracker,
+      execute: (model) =>
+        executeWithProviderKeyFailover(
+          {
+            ...multiKeyProvider,
+            name: model,
+            apiKey: apiKeys[0],
+            apiKeys,
+          },
+          (config) => {
+            attemptedKeys.push(config.apiKey)
+            return Promise.resolve(new Response(null, { status: 503 }))
+          },
+          { tracker },
+        ),
+    })
+
+    expect(attemptedKeys).toEqual(apiKeys)
+    expect(result.response.status).toBe(503)
+  })
+
   test("only the successful key and its attempt number reach model settlement", async () => {
     writeTempConfig({})
     const request = {
