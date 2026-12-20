@@ -6,12 +6,8 @@ import { PATHS } from "@copilot-api/runtime/storage/paths"
 import { isSqliteRuntimeSupported } from "~/lib/storage/sqlite"
 
 import { setInlineUsageDbPath } from "./db"
-import { createConfiguredUsageDatabaseOperations } from "./configured-operations"
-import {
-  InlineUsageWorker,
-  UsageWorker,
-  type UsageWorkerClient,
-} from "./worker-client"
+import { createConfiguredUsageWorker } from "./configured-operations"
+import { UsageWorker, type UsageWorkerClient } from "./worker-client"
 
 const DB_PATH_ENV = "COPILOT_API_SQLITE_DB_PATH"
 const INLINE_WORKER_ENV = "COPILOT_API_SQLITE_INLINE"
@@ -44,10 +40,7 @@ function createUsageWorker(): UsageWorkerClient {
   const dbPath = getDbPath()
   if (process.env[INLINE_WORKER_ENV] === "1") {
     setInlineUsageDbPath(dbPath)
-    return new InlineUsageWorker({
-      handlers: createConfiguredUsageDatabaseOperations(),
-      onTerminate: () => setInlineUsageDbPath(null),
-    })
+    return createConfiguredUsageWorker(() => setInlineUsageDbPath(null))
   }
   return new UsageWorker(dbPath)
 }

@@ -3,9 +3,18 @@ import {
   usageDatabaseOperations,
 } from "./operations"
 import { createPostgresUsageStore } from "./postgres-usage-store"
+import { InlineUsageWorker } from "./worker-client"
 
-export function createConfiguredUsageDatabaseOperations() {
+export function createConfiguredUsageWorker(onTerminate?: () => void) {
   const url = process.env.COPILOT_API_USAGE_POSTGRES_URL
+  return new InlineUsageWorker({
+    handlers: createConfiguredUsageDatabaseOperations(url),
+    postgres: url !== undefined,
+    onTerminate,
+  })
+}
+
+function createConfiguredUsageDatabaseOperations(url: string | undefined) {
   if (url === undefined) return usageDatabaseOperations
   // An explicitly invalid URL must not route usage to a local fallback.
   if (

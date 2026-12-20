@@ -40,6 +40,8 @@ export function createPostgresUsageStore(
     connection: {
       search_path: "copilot_usage,pg_catalog",
       application_name: "copilot-api-usage",
+      statement_timeout: 30_000,
+      lock_timeout: 5_000,
     },
     transform: {
       undefined: null,

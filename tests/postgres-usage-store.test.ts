@@ -396,3 +396,84 @@ test.skipIf(!maintenanceUrl)(
   },
   30_000,
 )
+
+for (const inline of ["0", "1"]) {
+  test.skipIf(!maintenanceUrl)(
+    `PG worker (inline=${inline}) allows unrelated writes while preserving charge and timing order`,
+    async () => {
+      const previous = process.env[postgresUrlEnv]
+      const previousInline = process.env[inlineEnv]
+      const blocker = postgres(targetUrl.href, { max: 1 })
+      const id = "blocked-" + inline
+      const other = "other-" + inline
+      try {
+        await closeUsageStore()
+        process.env[postgresUrlEnv] = targetUrl.href
+        process.env[inlineEnv] = inline
+        const worker = getUsageWorker()
+        const event = makeEvent({
+          api_key_id: id,
+          upstream_request_id: id,
+          request_id: id,
+        })
+        await worker.execute("writeTokenUsageEvent", {
+          ...event,
+          upstream_request_id: id + "-seed",
+          request_id: null,
+        })
+        const pending = await blocker.begin(async (tx) => {
+          await tx`SELECT * FROM copilot_usage.api_key_quota_usage
+            WHERE api_key_id = ${id} FOR UPDATE`
+          const write = worker.execute("writeTokenUsageEvent", event)
+          const timing = worker.execute("writeTokenUsageTiming", {
+            id,
+            firstTokenMs: 50,
+            durationMs: 123,
+            safeguardDurationMs: null,
+            outcome: "completed",
+          })
+          const balance = worker.execute("readQuotaBuckets", 0, 0, id)
+          const report = worker.execute(
+            "getTokenUsageEventsPage",
+            {
+              ...page,
+              apiKeyId: id,
+            },
+            now + 1,
+          )
+          await worker.execute("checkUsageDatabase")
+          expect(
+            await worker.execute("writeTokenUsageEvent", {
+              ...event,
+              api_key_id: other,
+              request_id: other,
+              upstream_request_id: other,
+            }),
+          ).toBe(true)
+          expect(
+            await worker.execute("readQuotaBuckets", 0, 0, other),
+          ).toHaveLength(3)
+          return { write, timing, balance, report }
+        })
+        expect(await pending.write).toBe(true)
+        await pending.timing
+        expect((await pending.balance).map((b) => b.used_cost_nanos)).toEqual([
+          14, 14, 14,
+        ])
+        expect((await pending.report).items[0]).toMatchObject({
+          request_id: id,
+          duration_ms: 123,
+        })
+      } finally {
+        await Promise.all([closeUsageStore(), blocker.end()])
+        if (previous === undefined)
+          Reflect.deleteProperty(process.env, postgresUrlEnv)
+        else process.env[postgresUrlEnv] = previous
+        if (previousInline === undefined)
+          Reflect.deleteProperty(process.env, inlineEnv)
+        else process.env[inlineEnv] = previousInline
+      }
+    },
+    15_000,
+  )
+}
