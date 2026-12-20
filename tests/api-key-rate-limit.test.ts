@@ -524,7 +524,7 @@ describe("apiKeyPolicyMiddleware rate limiting", () => {
     while (!(await reader.read()).done) {
       // drain
     }
-    expect(getApiKeyRateLimitUsage(key)).toMatchObject({
+    expect(await getApiKeyRateLimitUsage(key)).toMatchObject({
       activeRequests: 0,
       tokensInWindow: 550,
     })
@@ -541,10 +541,10 @@ describe("apiKeyPolicyMiddleware rate limiting", () => {
     const cancelRes = await app.request("/v1/responses", { method: "POST" })
     const cancelReader = cancelRes.body!.getReader()
     await cancelReader.read()
-    expect(getApiKeyRateLimitUsage(key).activeRequests).toBe(1)
+    expect((await getApiKeyRateLimitUsage(key)).activeRequests).toBe(1)
     await cancelReader.cancel()
     releaseStream?.()
-    expect(getApiKeyRateLimitUsage(key).activeRequests).toBe(0)
+    expect((await getApiKeyRateLimitUsage(key)).activeRequests).toBe(0)
 
     const abortController = new AbortController()
     const abortRes = await app.request("/v1/responses", {
@@ -552,21 +552,21 @@ describe("apiKeyPolicyMiddleware rate limiting", () => {
       signal: abortController.signal,
     })
     expect(abortRes.status).toBe(200)
-    expect(getApiKeyRateLimitUsage(key).activeRequests).toBe(1)
+    expect((await getApiKeyRateLimitUsage(key)).activeRequests).toBe(1)
     abortController.abort()
-    expect(getApiKeyRateLimitUsage(key).activeRequests).toBe(0)
+    expect((await getApiKeyRateLimitUsage(key)).activeRequests).toBe(0)
     releaseStream?.()
     await Bun.sleep(10)
     // Even after abort releases concurrency, upstream usage reported on teardown still counts toward TPM.
-    expect(getApiKeyRateLimitUsage(key).tokensInWindow).toBeGreaterThanOrEqual(
-      550,
-    )
+    expect(
+      (await getApiKeyRateLimitUsage(key)).tokensInWindow,
+    ).toBeGreaterThanOrEqual(550)
 
     // 3. Handler error releases concurrency slot cleanly.
     resetApiKeyRateLimits()
     const errRes = await app.request("/v1/chat/completions", { method: "POST" })
     expect(errRes.status).toBe(500)
-    expect(getApiKeyRateLimitUsage(key).activeRequests).toBe(0)
+    expect((await getApiKeyRateLimitUsage(key)).activeRequests).toBe(0)
   })
 
   test("rolls back RPM and concurrency if spending quota rejects the request", async () => {
@@ -587,7 +587,7 @@ describe("apiKeyPolicyMiddleware rate limiting", () => {
       error: { code: "api_key_quota_exceeded" },
     })
     expect(res.headers.get("X-RateLimit-Remaining-Requests")).toBeNull()
-    expect(getApiKeyRateLimitUsage(key)).toMatchObject({
+    expect(await getApiKeyRateLimitUsage(key)).toMatchObject({
       requestsInWindow: 0,
       activeRequests: 0,
       remainingRequests: 1,
@@ -650,7 +650,7 @@ describe("apiKeyPolicyMiddleware rate limiting", () => {
       body: JSON.stringify({ input: 120 }),
     })
     expect(
-      getApiKeyRateLimitUsage({
+      await getApiKeyRateLimitUsage({
         id: "k-limited",
         key: "sk-limited",
         rateLimit: { rpm: 5, tpm: 1000, maxConcurrency: 2 },
@@ -672,7 +672,7 @@ describe("apiKeyPolicyMiddleware rate limiting", () => {
     await reloadServerConfig()
 
     expect(
-      getApiKeyRateLimitUsage({
+      await getApiKeyRateLimitUsage({
         id: "k-limited",
         key: "sk-limited",
         rateLimit: { rpm: 5, tpm: 1000, maxConcurrency: 2 },

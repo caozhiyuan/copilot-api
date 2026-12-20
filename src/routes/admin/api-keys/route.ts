@@ -8,7 +8,7 @@ import {
   sanitizeConfiguredExchangeRates,
   type ExchangeRatesConfig,
 } from "@copilot-api/core/currency"
-import { getApiKeyQuotaUsage } from "~/lib/auth/api-key-quota-runtime"
+import { createApiKeyQuotaUsageReader } from "~/lib/auth/api-key-quota-runtime"
 import { getApiKeyRateLimitUsage } from "~/lib/auth/api-key-rate-limit"
 import {
   getConfig,
@@ -73,11 +73,12 @@ function readManagedKeys(): Array<GatewayApiKeyConfig> {
 export const apiKeyUsageRoutes = new Hono()
 apiKeyUsageRoutes.get("/", async (c) => {
   const keys = normalizeApiKeyRecords(getConfig().auth?.apiKeyConfigs)
+  const readUsage = createApiKeyQuotaUsageReader()
   const usage: Array<ApiKeyQuotaUsage> = await Promise.all(
     keys.map(async (key) => {
       let quotaUsage: Omit<ApiKeyQuotaUsage, "id">
       try {
-        quotaUsage = await getApiKeyQuotaUsage(key)
+        quotaUsage = await readUsage(key)
       } catch (error) {
         if (key.quota) throw error
         quotaUsage = {
@@ -90,7 +91,9 @@ apiKeyUsageRoutes.get("/", async (c) => {
       return {
         id: key.id,
         ...quotaUsage,
-        ...(key.rateLimit ? { rateLimit: getApiKeyRateLimitUsage(key) } : {}),
+        ...(key.rateLimit ?
+          { rateLimit: await getApiKeyRateLimitUsage(key) }
+        : {}),
       }
     }),
   )
