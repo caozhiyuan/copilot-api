@@ -244,12 +244,18 @@ export const apiKeyPolicyMiddleware: MiddlewareHandler = async (c, next) => {
     })
   }
   const signal = c.req.raw.signal
+  // AbortSignal.any keeps the first reason, even if both sources later abort.
+  const isLeaseAbort = (status: number) =>
+    status === 499
+    && activeLease.lost?.aborted
+    && signal.reason === activeLease.lost.reason
   const onAbort = () => activeLease.release()
   signal.addEventListener("abort", onAbort, { once: true })
   if (signal.aborted) void activeLease.release()
 
   try {
     await next()
+    if (isLeaseAbort(c.res.status)) c.res = unavailableRateLimitResponse(c)
     if (rateLimitHeaders && c.res.status !== 429) {
       applyRateLimitHeaders(c, rateLimitHeaders)
     }
@@ -258,6 +264,7 @@ export const apiKeyPolicyMiddleware: MiddlewareHandler = async (c, next) => {
     })
   } catch (error) {
     const response = await forwardError(c, error)
+    if (isLeaseAbort(response.status)) return unavailableRateLimitResponse(c)
     if (rateLimitHeaders && response.status !== 429) {
       for (const [name, value] of rateLimitHeaderEntries(rateLimitHeaders)) {
         response.headers.set(name, value)

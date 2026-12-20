@@ -4,8 +4,12 @@ import { Hono } from "hono"
 import { createServer, type Socket } from "node:net"
 
 import { RedisRateLimitStore } from "~/lib/auth/redis-rate-limit-store"
-import { setSharedRateLimitStore } from "~/lib/auth/api-key-rate-limit"
+import {
+  ApiKeyRateLimiter,
+  setSharedRateLimitStore,
+} from "~/lib/auth/api-key-rate-limit"
 import { apiKeyPolicyMiddleware } from "~/lib/auth/api-key-policy"
+import { forwardError } from "~/lib/http/error"
 import { traceIdMiddleware } from "~/lib/http/trace"
 import { requestContext } from "~/lib/http/request-context"
 
@@ -178,6 +182,47 @@ describe.skipIf(!url)("Redis Client API key rate limits", () => {
     if (next?.allowed) await next.lease.release()
   })
 })
+
+test.each(["lease", "client"])(
+  "reports the first abort source before headers: %s",
+  async (source) => {
+    const client = new AbortController()
+    const lost = new AbortController()
+    const limiter = new ApiKeyRateLimiter()
+    const key = { id: "fixture", key: "fixture", rateLimit: { rpm: 5 } }
+    setSharedRateLimitStore({
+      inspect: (k) => limiter.inspect(k),
+      acquire(k) {
+        const decision = limiter.acquire(k)
+        if (!decision?.allowed) return decision
+        return { ...decision, lease: { ...decision.lease, lost: lost.signal } }
+      },
+    })
+    const app = new Hono()
+    app.use("*", traceIdMiddleware)
+    app.use("*", async (_c, next) => {
+      requestContext.getStore()!.apiKey = key
+      await next()
+    })
+    app.use("*", apiKeyPolicyMiddleware)
+    app.post("/v1/images/generations", (c) => {
+      if (source === "client") client.abort()
+      lost.abort(new Error("lease lost"))
+      return forwardError(c, new DOMException("Aborted", "AbortError"))
+    })
+    const res = await app.request("/v1/images/generations", {
+      method: "POST",
+      signal: client.signal,
+    })
+    expect(res.status).toBe(source === "lease" ? 503 : 499)
+    if (source === "lease") {
+      expect(await res.json()).toMatchObject({
+        error: { code: "api_key_rate_limit_unavailable" },
+      })
+    }
+    expect(limiter.inspect(key).activeRequests).toBe(0)
+  },
+)
 
 test("Redis outage fails closed (503) rather than admitting locally", async () => {
   const store = new RedisRateLimitStore("redis://127.0.0.1:1")
