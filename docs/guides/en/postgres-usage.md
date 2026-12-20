@@ -1,0 +1,59 @@
+# PostgreSQL usage storage
+
+SQLite remains the default. To put token usage events, accumulated Client API Key costs, and video settlement jobs in PostgreSQL, set `COPILOT_API_USAGE_POSTGRES_URL` on the gateway. Attachment caches, OAuth affinity, provider cooldowns, config, and credentials remain local. No Redis or second gateway instance is needed.
+
+## Single-host pilot
+
+Use a dedicated database. Inject its PostgreSQL connection URL via your service's secret configuration; do not store the URL in Git, Compose examples, shell history, or logs. Use a separate gateway role with CONNECT on the database, USAGE on the `copilot_usage` schema, data access to its usage tables, read access to `schema_migrations`, and USAGE on its identity sequence. Use the schema owner (or an appropriately privileged deployment role) for migration and import. The gateway pool is capped at 64 connections per instance. Runtime connections default to a 30-second statement timeout and a 5-second lock timeout. These limits do not apply to the offline migration and import commands.
+
+For a host-run gateway, this separate Compose file is one way to run PostgreSQL privately. Create `./pgdata` and store a strong password in `./secrets/pg_password` outside version control with restricted access. Start with `docker compose up -d`. Create the dedicated gateway role before running the gateway; do not use the image's initial superuser account for the gateway. See the [PostgreSQL image documentation](https://github.com/docker-library/docs/blob/master/postgres/README.md#docker-secrets) for the password file and data mount.
+
+```yaml
+services:
+  usage-postgres:
+    image: postgres:17
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: copilot-gateway
+      POSTGRES_PASSWORD_FILE: /run/secrets/pg_password
+    ports:
+      - "127.0.0.1:55432:5432"
+    volumes:
+      - ./pgdata:/var/lib/postgresql/data
+    secrets:
+      - pg_password
+secrets:
+  pg_password:
+    file: ./secrets/pg_password
+```
+
+Use localhost port 55432 in the locally run gateway's connection URL. If both services are containers on the same private Compose network, omit `ports` and use the database service name and port 5432 instead. Do not expose PostgreSQL publicly. A bind mount persists data across container recreation; it is neither a backup nor high availability. Make and test separate PostgreSQL backups.
+
+## Migrate and import
+
+From a checkout at the **same tag or commit** as the gateway you plan to run, use the Bun version required by that checkout and install the dependencies from its lockfile. Set `COPILOT_API_USAGE_POSTGRES_URL` temporarily to the deployment role's URL. Run the migration once per deployment, not automatically on every gateway startup:
+
+```sh
+bun install --frozen-lockfile
+bun scripts/usage-postgres/migrate.ts
+```
+
+For a new deployment without old usage history, skip import. To migrate existing history:
+
+1. First ensure the old SQLite gateway has initialized the current schema. Record its Usage and Client API Key budget totals; drain and gracefully stop the writer. Take a consistent SQLite backup/snapshot. Do not copy a live main database file alone while WAL writes may still be pending.
+2. Use the same time zone (`TZ`) as the old gateway when importing so previously uncheckpointed day/month quota charges end up in the same buckets.
+3. Run the read-only SQLite import against the empty PostgreSQL usage tables:
+
+   ```sh
+   bun scripts/usage-postgres/import-sqlite.ts /path/to/copilot-api.sqlite
+   ```
+
+The import preserves usage event IDs and checks event, token, cost, quota, and job totals before committing. It restores quota totals for events already removed by retention, then adds charges not yet reflected in the SQLite ledger. It writes no changes to the SQLite snapshot. The exact same snapshot is safe to re-run as a no-op; importing another snapshot into that PostgreSQL database is not supported. Keep the original backup.
+
+Set the gateway's URL to the runtime role, start **one** instance, and check health, the Usage view, daily token/cost totals, and remaining budgets per Client API Key against the recorded values. Make one request with an isolated test key, then verify its event, timing, and cost show up and survive restart. Do not operate both the old SQLite writer and the new PostgreSQL writer during cutover.
+
+## Failure and rollback
+
+There is no automatic fallback to SQLite for PostgreSQL-backed data. If the database becomes unavailable, pause traffic that depends on metering, recover PostgreSQL, and reconcile usage before resuming. Each new logical usage event has its own stable ID for PostgreSQL. Replaying the same event does not charge it twice, but this cannot deduplicate an upstream call that actually executes again with an unknown prior outcome and no upstream request ID. Writes are queued, so a database outage or process crash can still leave requests without a usage record. Switching to the old SQLite snapshot after PostgreSQL has new writes would drop that history and budget usage. Instead, keep a single instance on a compatible PostgreSQL schema or stop writes and plan a reconciled data rollback. There is no reverse import in this release.
+
+This is a storage pilot, not full multi-instance budget enforcement or WebSocket failover. Rate-limit counters, request admission state, and active connections are not shared by selecting PostgreSQL. Keep the gateway single-instance until the separate shared-state and routing work is deployed and verified. Keep all future replicas in the same time zone.

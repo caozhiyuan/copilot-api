@@ -74,6 +74,8 @@ export interface TokenUsageTiming {
 }
 
 export interface PersistedTokenUsageEvent extends TokenUsageTiming {
+  /** Stable across storage retries, distinct for each billable call. */
+  usage_event_id?: string
   api_key_cost_nanos?: number | null
   api_key_id?: string | null
   api_key_name?: string | null

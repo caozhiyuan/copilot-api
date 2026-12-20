@@ -933,3 +933,95 @@ describe("api-key-quota-runtime and retention lifecycle", () => {
     }
   })
 })
+
+test("PG reports and failed writes do not block unrelated operations or idle cleanup", async () => {
+  const report = Promise.withResolvers<void>()
+  const charge = Promise.withResolvers<boolean>()
+  const calls: Array<string> = []
+  const worker = new InlineUsageWorker({
+    postgres: true,
+    handlers: {
+      ...usageDatabaseOperations,
+      getTokenUsageSummary: async () => {
+        calls.push("summary")
+        await report.promise
+        return createEmptySummary("today")
+      },
+      writeTokenUsageEvent: () => charge.promise,
+      readQuotaBuckets: (_day, _month, id) => {
+        calls.push(id ?? "all")
+        return Promise.resolve([])
+      },
+      checkUsageDatabase: () => {
+        calls.push("health")
+        return Promise.resolve()
+      },
+    },
+  })
+  const summary = worker.execute("getTokenUsageSummary", "today", Date.now())
+  const write = worker.execute(
+    "writeTokenUsageEvent",
+    makeEvent({ api_key_id: "one" }),
+  )
+  const same = worker.execute("readQuotaBuckets", 0, 0, "one")
+  const all = worker.execute("readQuotaBuckets", 0, 0)
+  await worker.execute("readQuotaBuckets", 0, 0, "two")
+  await worker.execute("checkUsageDatabase")
+  expect(calls).toEqual(["summary", "two", "health"])
+  const idle = worker.waitForIdle().then(() => calls.push("idle"))
+  charge.reject(new Error("lock timeout"))
+  await expect(write).rejects.toThrow("lock timeout")
+  await Promise.all([same, all])
+  expect(calls).toEqual(["summary", "two", "health", "one", "all"])
+  report.resolve()
+  await Promise.all([summary, idle])
+  expect(calls.at(-1)).toBe("idle")
+})
+
+test("PG keeps video settlement behind job creation and lets other jobs proceed", async () => {
+  const gate = Promise.withResolvers<void>()
+  const calls: Array<string> = []
+  const worker = new InlineUsageWorker({
+    postgres: true,
+    handlers: {
+      ...usageDatabaseOperations,
+      saveVideoUsageJob: () => gate.promise,
+      writeTokenUsageEvent: () => {
+        calls.push("settle")
+        return Promise.resolve(true)
+      },
+      getVideoUsageJob: (_, id) => {
+        calls.push(id)
+        return Promise.resolve(undefined)
+      },
+      getDueVideoUsageJobs: () => {
+        calls.push("poll")
+        return Promise.resolve([])
+      },
+    },
+  })
+  const saved = worker.execute("saveVideoUsageJob", {
+    provider_name: "xai",
+    request_id: "first",
+    api_key_id: "key",
+    api_key_name: null,
+    model: "video",
+    trace_id: "trace",
+    session_id: "",
+  })
+  const settled = worker.execute(
+    "writeTokenUsageEvent",
+    makeEvent({
+      endpoint: "videos_generations",
+      provider_name: "xai",
+      upstream_request_id: "first",
+    }),
+  )
+  const first = worker.execute("getVideoUsageJob", "xai", "first")
+  const due = worker.execute("getDueVideoUsageJobs", "xai", Date.now(), 5)
+  await worker.execute("getVideoUsageJob", "xai", "other")
+  expect(calls).toEqual(["other"])
+  gate.resolve()
+  await Promise.all([saved, settled, first, due])
+  expect(calls).toEqual(["other", "settle", "first", "poll"])
+})
