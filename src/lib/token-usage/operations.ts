@@ -13,6 +13,7 @@ export function createUsageDatabaseOperations(
 ): UsageDatabaseOperations {
   return {
     ...store,
+    checkUsageDatabase: () => Promise.resolve(),
     readCopilotChatAttachments: async (accountKey, hashes) => {
       const db = await getUsageDb()
       return db

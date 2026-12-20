@@ -1,3 +1,4 @@
+import { postgresUsageAdmission } from "./lib/token-usage/postgres-admission"
 import { apiKeyPolicyMiddleware } from "./lib/auth/api-key-policy"
 import {
   appendGatewayLog,
@@ -159,6 +160,8 @@ export function createServer(options: CreateServerOptions = {}): Hono {
     }),
   )
 
+  if (process.env.COPILOT_API_USAGE_POSTGRES_URL !== undefined)
+    server.use("*", postgresUsageAdmission)
   server.use("*", apiKeyPolicyMiddleware)
 
   server.use(

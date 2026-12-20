@@ -1,4 +1,4 @@
-import type { SqliteDatabase, SqliteRow } from "~/lib/storage/sqlite"
+import type { SqliteDatabase } from "~/lib/storage/sqlite"
 import type {
   RequestTiming,
   TokenUsageCost,
@@ -8,6 +8,7 @@ import type {
   TokenUsageEventCost,
   TokenUsageEventRecord,
   TokenUsageEventsPage,
+  TokenUsageFilter,
   TokenUsageModelSummary,
   TokenUsagePageInput,
   TokenUsagePeriod,
@@ -20,42 +21,51 @@ import type {
   TokenUsageUpstreamCredential,
 } from "@copilot-api/core/types/token-usage"
 
-import { getUsageDb, tokenUsageProviderColumn, tokenUsageTable } from "./db"
+import { getUsageDb, tokenUsageProviderColumn } from "./db"
 import {
   addTotals,
   createCost,
   createDailyIntervals,
   createEmptyTotals,
-  getPeriodRangeFromDb,
+  getPeriodRange,
+  resolveLifetimeRange,
   rangePayload,
   type UsageDailyInterval,
   type UsageTimeRange,
 } from "./period"
+import {
+  createSqliteUsageQueryReader,
+  type UsageQueryReader,
+  type UsageQueryRow,
+} from "./query-reader"
 
-function numberFromRow(row: SqliteRow | null | undefined, key: string): number {
+function numberFromRow(
+  row: UsageQueryRow | null | undefined,
+  key: string,
+): number {
   const value = row?.[key]
   return typeof value === "number" && Number.isFinite(value) ? value : 0
 }
 
 function nullableNumberFromRow(
-  row: SqliteRow | null | undefined,
+  row: UsageQueryRow | null | undefined,
   key: string,
 ): number | null {
   const value = row?.[key]
   return typeof value === "number" && Number.isFinite(value) ? value : null
 }
 
-function stringFromRow(row: SqliteRow, key: string): string {
+function stringFromRow(row: UsageQueryRow, key: string): string {
   const value = row[key]
   return typeof value === "string" ? value : ""
 }
 
-function nullableStringFromRow(row: SqliteRow, key: string): string | null {
+function nullableStringFromRow(row: UsageQueryRow, key: string): string | null {
   const value = row[key]
   return typeof value === "string" ? value : null
 }
 
-function costFromRow(row: SqliteRow): TokenUsageCost | null {
+function costFromRow(row: UsageQueryRow): TokenUsageCost | null {
   const currency = row.cost_currency
   const totalCostNanos = row.total_cost_nanos
   if (
@@ -70,7 +80,7 @@ function costFromRow(row: SqliteRow): TokenUsageCost | null {
   return createCost(currency, totalCostNanos)
 }
 
-function eventCostFromRow(row: SqliteRow): TokenUsageEventCost | null {
+function eventCostFromRow(row: UsageQueryRow): TokenUsageEventCost | null {
   const cost = costFromRow(row)
   const source = row.cost_source
   if (!cost || typeof source !== "string" || !source) {
@@ -84,7 +94,7 @@ function eventCostFromRow(row: SqliteRow): TokenUsageEventCost | null {
 }
 
 function totalsFromRow(
-  row: SqliteRow | null | undefined,
+  row: UsageQueryRow | null | undefined,
   costs: Array<TokenUsageCost> = [],
 ): TokenUsageTotals {
   return {
@@ -103,7 +113,7 @@ function totalsFromRow(
 }
 
 function modelSummaryFromRow(
-  row: SqliteRow,
+  row: UsageQueryRow,
   costs: Array<TokenUsageCost> = [],
 ): TokenUsageModelSummary {
   return {
@@ -124,7 +134,7 @@ function modelSummaryFromRow(
 const generationTimeSql =
   "duration_ms - first_token_ms - COALESCE(safeguard_duration_ms, 0)"
 
-function outputTokensPerSecond(row: SqliteRow): number | null {
+function outputTokensPerSecond(row: UsageQueryRow): number | null {
   const first = nullableNumberFromRow(row, "first_token_ms")
   const generationMs = nullableNumberFromRow(row, "generation_ms")
   const output = numberFromRow(row, "output_tokens")
@@ -143,7 +153,7 @@ function outputTokensPerSecond(row: SqliteRow): number | null {
   return Number.isFinite(rate) ? rate : null
 }
 
-function usageEventFromRow(row: SqliteRow): TokenUsageEventRecord {
+function usageEventFromRow(row: UsageQueryRow): TokenUsageEventRecord {
   return {
     request_id: nullableStringFromRow(row, "request_id"),
     first_token_ms: nullableNumberFromRow(row, "first_token_ms"),
@@ -184,13 +194,13 @@ function usageEventFromRow(row: SqliteRow): TokenUsageEventRecord {
   }
 }
 
-function getTotalsRow(
-  db: SqliteDatabase,
+async function getTotalsRow(
+  reader: UsageQueryReader,
   range: UsageTimeRange,
-): SqliteRow | null | undefined {
-  return db
-    .prepare(
-      `
+): Promise<UsageQueryRow | null | undefined> {
+  const db = reader.scope(range)
+  const [row] = await db.all(
+    `
     SELECT
       COUNT(*) AS request_count,
       COALESCE(SUM(input_tokens), 0) AS input_tokens,
@@ -199,20 +209,22 @@ function getTotalsRow(
       COALESCE(SUM(cache_creation_input_tokens), 0) AS cache_creation_input_tokens,
       SUM(total_nano_aiu) AS total_nano_aiu,
       COALESCE(SUM(total_tokens), 0) AS total_tokens
-    FROM ${tokenUsageTable(range)}
+    FROM ${db.table()}
     WHERE created_at_ms >= ? AND created_at_ms < ?
   `,
-    )
-    .get(range.startMs, range.endMs)
+    range.startMs,
+    range.endMs,
+  )
+  return row
 }
 
-function getModelRows(
-  db: SqliteDatabase,
+async function getModelRows(
+  reader: UsageQueryReader,
   range: UsageTimeRange,
-): Array<SqliteRow> {
-  return db
-    .prepare(
-      `
+): Promise<Array<UsageQueryRow>> {
+  const db = reader.scope(range)
+  return db.all(
+    `
     SELECT
       model,
       COUNT(*) AS request_count,
@@ -222,28 +234,29 @@ function getModelRows(
       COALESCE(SUM(cache_creation_input_tokens), 0) AS cache_creation_input_tokens,
       SUM(total_nano_aiu) AS total_nano_aiu,
       COALESCE(SUM(total_tokens), 0) AS total_tokens
-    FROM ${tokenUsageTable(range)}
+    FROM ${db.table()}
     WHERE created_at_ms >= ? AND created_at_ms < ?
     GROUP BY model
     ORDER BY
       total_tokens DESC,
       model ASC
   `,
-    )
-    .all(range.startMs, range.endMs)
+    range.startMs,
+    range.endMs,
+  )
 }
 
-function getCostRows(
-  db: SqliteDatabase,
+async function getCostRows(
+  reader: UsageQueryReader,
   range: UsageTimeRange,
-): Array<TokenUsageCost> {
-  const rows = db
-    .prepare(
-      `
+): Promise<Array<TokenUsageCost>> {
+  const db = reader.scope(range)
+  const rows = await db.all(
+    `
     SELECT
       cost_currency,
       COALESCE(SUM(total_cost_nanos), 0) AS total_cost_nanos
-    FROM ${tokenUsageTable(range)}
+    FROM ${db.table()}
     WHERE
       created_at_ms >= ?
       AND created_at_ms < ?
@@ -252,8 +265,9 @@ function getCostRows(
     GROUP BY cost_currency
     ORDER BY cost_currency ASC
   `,
-    )
-    .all(range.startMs, range.endMs)
+    range.startMs,
+    range.endMs,
+  )
 
   return rows.flatMap((row) => {
     const cost = costFromRow(row)
@@ -261,18 +275,18 @@ function getCostRows(
   })
 }
 
-function getModelCostMap(
-  db: SqliteDatabase,
+async function getModelCostMap(
+  reader: UsageQueryReader,
   range: UsageTimeRange,
-): Map<string, Array<TokenUsageCost>> {
-  const rows = db
-    .prepare(
-      `
+): Promise<Map<string, Array<TokenUsageCost>>> {
+  const db = reader.scope(range)
+  const rows = await db.all(
+    `
     SELECT
       model,
       cost_currency,
       COALESCE(SUM(total_cost_nanos), 0) AS total_cost_nanos
-    FROM ${tokenUsageTable(range)}
+    FROM ${db.table()}
     WHERE
       created_at_ms >= ?
       AND created_at_ms < ?
@@ -281,8 +295,9 @@ function getModelCostMap(
     GROUP BY model, cost_currency
     ORDER BY model ASC, cost_currency ASC
   `,
-    )
-    .all(range.startMs, range.endMs)
+    range.startMs,
+    range.endMs,
+  )
 
   const costMap = new Map<string, Array<TokenUsageCost>>()
   for (const row of rows) {
@@ -297,15 +312,15 @@ function getModelCostMap(
   return costMap
 }
 
-function getSessionSummaries(
-  db: SqliteDatabase,
+async function getSessionSummaries(
+  reader: UsageQueryReader,
   range: UsageTimeRange,
   limit: number,
   offset: number,
-): Array<TokenUsageSessionSummary> {
-  const rows = db
-    .prepare(
-      `
+): Promise<Array<TokenUsageSessionSummary>> {
+  const db = reader.scope(range)
+  const rows = await db.all(
+    `
     SELECT
       session_id,
       COUNT(*) AS request_count,
@@ -315,23 +330,26 @@ function getSessionSummaries(
       COALESCE(SUM(cache_creation_input_tokens), 0) AS cache_creation_input_tokens,
       SUM(total_nano_aiu) AS total_nano_aiu,
       COALESCE(SUM(total_tokens), 0) AS total_tokens
-    FROM ${tokenUsageTable(range)}
+    FROM ${db.table()}
     WHERE created_at_ms >= ? AND created_at_ms < ?
     GROUP BY session_id
     ORDER BY total_tokens DESC, session_id ASC
     LIMIT ? OFFSET ?
   `,
-    )
-    .all(range.startMs, range.endMs, limit, offset)
+    range.startMs,
+    range.endMs,
+    limit,
+    offset,
+  )
+  if (rows.length === 0) return []
   const sessionIds = rows.map((row) => stringFromRow(row, "session_id"))
-  const costRows = db
-    .prepare(
-      `
+  const costRows = await db.all(
+    `
     SELECT
       session_id,
       cost_currency,
       COALESCE(SUM(total_cost_nanos), 0) AS total_cost_nanos
-    FROM ${tokenUsageTable(range)}
+    FROM ${db.table()}
     WHERE
       created_at_ms >= ?
       AND created_at_ms < ?
@@ -341,8 +359,10 @@ function getSessionSummaries(
     GROUP BY session_id, cost_currency
     ORDER BY session_id ASC, cost_currency ASC
   `,
-    )
-    .all(range.startMs, range.endMs, ...sessionIds)
+    range.startMs,
+    range.endMs,
+    ...sessionIds,
+  )
   const costMap = new Map<string, Array<TokenUsageCost>>()
   for (const row of costRows) {
     const cost = costFromRow(row)
@@ -364,16 +384,16 @@ function getSessionSummaries(
 // Expand candidate IDs through the request index before grouping. A request
 // contributes once even when usage arrives in several rows. Mixed-model calls
 // and requests crossing a bucket boundary have no unambiguous per-model timing.
-function getModelTimingRows(
-  db: SqliteDatabase,
+async function getModelTimingRows(
+  reader: UsageQueryReader,
   intervals: Array<UsageDailyInterval>,
-): Array<SqliteRow> {
+): Promise<Array<UsageQueryRow>> {
   if (intervals.length === 0) return []
-  return db
-    .prepare(
-      `
+  const db = reader.scope(intervals[0])
+  return db.all(
+    `
     WITH selected_requests AS (
-      SELECT DISTINCT request_id FROM ${tokenUsageTable(intervals[0])}
+      SELECT DISTINCT request_id FROM ${db.table()}
       WHERE created_at_ms >= ? AND created_at_ms < ? AND request_id IS NOT NULL
     -- The bucket join would otherwise re-run request grouping for every day.
     ), requests AS MATERIALIZED (
@@ -383,7 +403,7 @@ function getModelTimingRows(
         SUM(e.output_tokens) AS output_tokens,
         MAX(e.first_token_ms) AS first_token_ms,
         MAX(${generationTimeSql}) AS generation_ms
-      FROM selected_requests r JOIN ${tokenUsageTable(intervals[0])} e USING (request_id)
+      FROM selected_requests r JOIN ${db.table("e")} USING (request_id)
       GROUP BY e.request_id
       HAVING COUNT(DISTINCT e.model) = 1
         AND COUNT(e.first_token_ms) = COUNT(*)
@@ -393,7 +413,7 @@ function getModelTimingRows(
         AND MAX(e.request_outcome) = 'completed'
         AND MIN(e.first_token_ms) >= 0
         AND MIN(e.duration_ms) >= MAX(e.first_token_ms)
-    ), buckets(usage_date, start_ms, end_ms) AS (VALUES ${intervals.map(() => "(?, ?, ?)").join(", ")})
+    ), buckets(usage_date, start_ms, end_ms) AS (VALUES ${intervals.map(() => reader.dayTuple).join(", ")})
     SELECT buckets.usage_date, model,
       AVG(first_token_ms) AS average_first_token_ms,
       1000.0 * SUM(CASE WHEN generation_ms > 0 AND output_tokens > 0 THEN output_tokens END)
@@ -403,30 +423,25 @@ function getModelTimingRows(
       ON first_usage_at_ms >= start_ms AND last_usage_at_ms < end_ms
     GROUP BY buckets.usage_date, model
   `,
-    )
-    .all(
-      intervals[0].startMs,
-      intervals[intervals.length - 1].endMs,
-      ...intervals.flatMap(({ date, startMs, endMs }) => [
-        date,
-        startMs,
-        endMs,
-      ]),
-    )
+
+    intervals[0].startMs,
+    intervals[intervals.length - 1].endMs,
+    ...intervals.flatMap(({ date, startMs, endMs }) => [date, startMs, endMs]),
+  )
 }
 
-function getModelSummaries(
-  db: SqliteDatabase,
+async function getModelSummaries(
+  reader: UsageQueryReader,
   range: UsageTimeRange,
-): Array<TokenUsageModelSummary> {
-  const costMap = getModelCostMap(db, range)
+): Promise<Array<TokenUsageModelSummary>> {
+  const costMap = await getModelCostMap(reader, range)
   const timings = new Map(
-    getModelTimingRows(db, [{ date: "", ...range }]).map((row) => [
+    (await getModelTimingRows(reader, [{ date: "", ...range }])).map((row) => [
       stringFromRow(row, "model"),
       row,
     ]),
   )
-  return getModelRows(db, range).map((row) => {
+  return (await getModelRows(reader, range)).map((row) => {
     const model = stringFromRow(row, "model") || "unknown"
     return modelSummaryFromRow(
       { ...row, ...timings.get(model) },
@@ -435,29 +450,29 @@ function getModelSummaries(
   })
 }
 
-function getDailyModelSummaries(
-  db: SqliteDatabase,
+async function getDailyModelSummaries(
+  reader: UsageQueryReader,
   intervals: Array<UsageDailyInterval>,
-): Map<string, Array<TokenUsageModelSummary>> {
+): Promise<Map<string, Array<TokenUsageModelSummary>>> {
   if (intervals.length === 0) {
     return new Map()
   }
 
+  const db = reader.scope(intervals[0])
   // Bucket events by the same local-day intervals the response reports.
   // SQLite's 'localtime' follows the C library timezone, which can disagree
   // with the JavaScript runtime (bun test forces UTC; images without tzdata
   // ignore TZ), putting events in the wrong day.
   const usageDays = `usage_days(usage_date, day_start_ms, day_end_ms) AS (VALUES ${intervals
-    .map(() => "(?, ?, ?)")
+    .map(() => reader.dayTuple)
     .join(", ")})`
   const dayParams = intervals.flatMap((interval) => [
     interval.date,
     interval.startMs,
     interval.endMs,
   ])
-  const rows = db
-    .prepare(
-      `
+  const rows = await db.all(
+    `
     WITH ${usageDays}
     SELECT
       usage_days.usage_date AS usage_date,
@@ -470,17 +485,16 @@ function getDailyModelSummaries(
       SUM(total_nano_aiu) AS total_nano_aiu,
       COALESCE(SUM(total_tokens), 0) AS total_tokens
     FROM usage_days
-    JOIN ${tokenUsageTable(intervals[0])}
+    JOIN ${db.table()}
       ON created_at_ms >= usage_days.day_start_ms
       AND created_at_ms < usage_days.day_end_ms
     GROUP BY usage_days.usage_date, model
     ORDER BY usage_days.usage_date ASC, total_tokens DESC, model ASC
   `,
-    )
-    .all(...dayParams)
-  const costRows = db
-    .prepare(
-      `
+    ...dayParams,
+  )
+  const costRows = await db.all(
+    `
     WITH ${usageDays}
     SELECT
       usage_days.usage_date AS usage_date,
@@ -488,7 +502,7 @@ function getDailyModelSummaries(
       cost_currency,
       COALESCE(SUM(total_cost_nanos), 0) AS total_cost_nanos
     FROM usage_days
-    JOIN ${tokenUsageTable(intervals[0])}
+    JOIN ${db.table()}
       ON created_at_ms >= usage_days.day_start_ms
       AND created_at_ms < usage_days.day_end_ms
     WHERE cost_currency IS NOT NULL
@@ -496,8 +510,8 @@ function getDailyModelSummaries(
     GROUP BY usage_days.usage_date, model, cost_currency
     ORDER BY usage_days.usage_date ASC, model ASC, cost_currency ASC
   `,
-    )
-    .all(...dayParams)
+    ...dayParams,
+  )
   const costsByDateAndModel = new Map<string, Array<TokenUsageCost>>()
   for (const row of costRows) {
     const date = stringFromRow(row, "usage_date")
@@ -515,7 +529,7 @@ function getDailyModelSummaries(
   }
 
   const timings = new Map(
-    getModelTimingRows(db, intervals).map((row) => [
+    (await getModelTimingRows(reader, intervals)).map((row) => [
       `${stringFromRow(row, "usage_date")}\u0000${stringFromRow(row, "model")}`,
       row,
     ]),
@@ -559,28 +573,56 @@ function createDailyBucket(
   }
 }
 
+async function resolveQueryReader(db?: SqliteDatabase | UsageQueryReader) {
+  return db && "scope" in db ?
+      db
+    : createSqliteUsageQueryReader(db ?? (await getUsageDb()))
+}
+
+async function readPeriodRange(
+  reader: UsageQueryReader,
+  period: TokenUsagePeriod,
+  now: Date,
+  filter: TokenUsageFilter = {},
+): Promise<UsageTimeRange> {
+  const { apiKeyId, upstreamCredential } = filter
+  const scope = {
+    apiKeyId,
+    ...(upstreamCredential ? { upstreamCredential } : {}),
+  }
+  if (period !== "lifetime") {
+    return { ...getPeriodRange(period, now), ...scope }
+  }
+  const db = reader.scope(scope)
+  const [row] = await db.all(
+    `SELECT MIN(created_at_ms) AS start_ms FROM ${db.table()} WHERE created_at_ms <= ?`,
+    now.getTime(),
+  )
+  return resolveLifetimeRange(now.getTime(), scope, row?.start_ms)
+}
+
 export async function queryTokenUsageSummary(
   period: TokenUsagePeriod,
   nowMs: number,
   query: TokenUsageQuery = {},
-  db?: SqliteDatabase,
+  db?: SqliteDatabase | UsageQueryReader,
 ): Promise<TokenUsageSummary> {
-  const resolvedDb = db ?? (await getUsageDb())
+  const reader = await resolveQueryReader(db)
   const now = new Date(nowMs)
-  const range = getPeriodRangeFromDb(resolvedDb, period, now, query)
-  const totalsRow = getTotalsRow(resolvedDb, range)
+  const range = await readPeriodRange(reader, period, now, query)
+  const totalsRow = await getTotalsRow(reader, range)
 
   return {
-    byModel: getModelSummaries(resolvedDb, range),
+    byModel: await getModelSummaries(reader, range),
     period,
     range: rangePayload(range),
-    totals: totalsFromRow(totalsRow, getCostRows(resolvedDb, range)),
+    totals: totalsFromRow(totalsRow, await getCostRows(reader, range)),
     ...(query.includeUpstreamCredentials ?
       {
-        upstreamCredentials: listUpstreamCredentials(
-          resolvedDb,
+        upstreamCredentials: await listUpstreamCredentials(
+          reader,
           query.upstreamCredential ?
-            getPeriodRangeFromDb(resolvedDb, period, now, {
+            await readPeriodRange(reader, period, now, {
               apiKeyId: query.apiKeyId,
             })
           : range,
@@ -590,45 +632,50 @@ export async function queryTokenUsageSummary(
   }
 }
 
-function listUpstreamCredentials(
-  db: SqliteDatabase,
+async function listUpstreamCredentials(
+  reader: UsageQueryReader,
   range: UsageTimeRange,
-): Array<TokenUsageUpstreamCredential> {
-  return db
-    .prepare<TokenUsageUpstreamCredential>(
-      `
+): Promise<Array<TokenUsageUpstreamCredential>> {
+  const db = reader.scope(range)
+  const rows = await db.all(
+    `
     SELECT DISTINCT ${tokenUsageProviderColumn} AS provider, upstream_credential AS credential
-    FROM ${tokenUsageTable(range)}
+    FROM ${db.table()}
     WHERE created_at_ms >= ? AND created_at_ms < ?
       AND TRIM(upstream_credential) <> ''
       AND (${tokenUsageProviderColumn}) IS NOT NULL
     ORDER BY provider, credential
   `,
-    )
-    .all(range.startMs, range.endMs)
+    range.startMs,
+    range.endMs,
+  )
+  return rows.map((row) => ({
+    provider: stringFromRow(row, "provider"),
+    credential: stringFromRow(row, "credential"),
+  }))
 }
 
 export async function queryTokenUsageDailySummary(
   period: TokenUsagePeriod,
   nowMs: number,
   query?: TokenUsageQuery,
-  db?: SqliteDatabase,
+  db?: SqliteDatabase | UsageQueryReader,
 ): Promise<TokenUsageDailySummary> {
-  const resolvedDb = db ?? (await getUsageDb())
-  const range = getPeriodRangeFromDb(resolvedDb, period, new Date(nowMs), query)
+  const reader = await resolveQueryReader(db)
+  const range = await readPeriodRange(reader, period, new Date(nowMs), query)
   const intervals = createDailyIntervals(range)
-  const dailySummaries = getDailyModelSummaries(resolvedDb, intervals)
+  const dailySummaries = await getDailyModelSummaries(reader, intervals)
 
   return {
-    byModel: getModelSummaries(resolvedDb, range),
+    byModel: await getModelSummaries(reader, range),
     days: intervals.map((interval) =>
       createDailyBucket(interval, dailySummaries.get(interval.date) ?? []),
     ),
     period,
     range: rangePayload(range),
     totals: totalsFromRow(
-      getTotalsRow(resolvedDb, range),
-      getCostRows(resolvedDb, range),
+      await getTotalsRow(reader, range),
+      await getCostRows(reader, range),
     ),
   }
 }
@@ -636,32 +683,32 @@ export async function queryTokenUsageDailySummary(
 export async function queryTokenUsageEventsPage(
   input: TokenUsagePageInput,
   nowMs: number,
-  db?: SqliteDatabase,
+  db?: SqliteDatabase | UsageQueryReader,
 ): Promise<TokenUsageEventsPage> {
   const page = Math.max(1, Math.floor(input.page))
   const pageSize = Math.min(100, Math.max(1, Math.floor(input.pageSize)))
   const offset = (page - 1) * pageSize
-  const resolvedDb = db ?? (await getUsageDb())
-  const range = getPeriodRangeFromDb(
-    resolvedDb,
+  const reader = await resolveQueryReader(db)
+  const range = await readPeriodRange(
+    reader,
     input.period,
     new Date(nowMs),
     input,
   )
 
-  const totalRow = resolvedDb
-    .prepare(
-      `
+  const dbScope = reader.scope(range)
+  const [totalRow] = await dbScope.all(
+    `
     SELECT COUNT(*) AS total
-    FROM ${tokenUsageTable(range)} AS token_usage_events
+    FROM ${dbScope.table("token_usage_events")}
     WHERE created_at_ms >= ? AND created_at_ms < ?
   `,
-    )
-    .get(range.startMs, range.endMs)
+    range.startMs,
+    range.endMs,
+  )
 
-  const rows = resolvedDb
-    .prepare(
-      `
+  const rows = await dbScope.all(
+    `
     SELECT
       id,
       created_at_ms,
@@ -693,15 +740,18 @@ export async function queryTokenUsageEventsPage(
       ${generationTimeSql} AS generation_ms,
       request_outcome,
       user_agent,
-      (SELECT COUNT(*) FROM ${tokenUsageTable(range)} sibling
+      (SELECT COUNT(*) FROM ${dbScope.table("sibling")}
         WHERE sibling.request_id = token_usage_events.request_id) AS usage_event_count
-    FROM ${tokenUsageTable(range)} AS token_usage_events
+    FROM ${dbScope.table("token_usage_events")}
     WHERE created_at_ms >= ? AND created_at_ms < ?
     ORDER BY created_at_ms DESC, id DESC
     LIMIT ? OFFSET ?
   `,
-    )
-    .all(range.startMs, range.endMs, pageSize, offset)
+    range.startMs,
+    range.endMs,
+    pageSize,
+    offset,
+  )
 
   const total = numberFromRow(totalRow, "total")
 
@@ -719,31 +769,32 @@ export async function queryTokenUsageEventsPage(
 export async function queryTokenUsageSessionsPage(
   input: TokenUsagePageInput,
   nowMs: number,
-  db?: SqliteDatabase,
+  db?: SqliteDatabase | UsageQueryReader,
 ): Promise<TokenUsageSessionsPage> {
   const page = Math.max(1, Math.floor(input.page))
   const pageSize = Math.min(100, Math.max(1, Math.floor(input.pageSize)))
-  const resolvedDb = db ?? (await getUsageDb())
-  const range = getPeriodRangeFromDb(
-    resolvedDb,
+  const reader = await resolveQueryReader(db)
+  const range = await readPeriodRange(
+    reader,
     input.period,
     new Date(nowMs),
     input,
   )
-  const totalRow = resolvedDb
-    .prepare(
-      `
+  const dbScope = reader.scope(range)
+  const [totalRow] = await dbScope.all(
+    `
     SELECT COUNT(DISTINCT session_id) AS total
-    FROM ${tokenUsageTable(range)}
+    FROM ${dbScope.table()}
     WHERE created_at_ms >= ? AND created_at_ms < ?
   `,
-    )
-    .get(range.startMs, range.endMs)
+    range.startMs,
+    range.endMs,
+  )
   const total = numberFromRow(totalRow, "total")
 
   return {
-    items: getSessionSummaries(
-      resolvedDb,
+    items: await getSessionSummaries(
+      reader,
       range,
       pageSize,
       (page - 1) * pageSize,

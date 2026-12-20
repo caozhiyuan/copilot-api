@@ -175,7 +175,7 @@ function resolveQuotaLimitUsdNanos(
 }
 
 function readQuotaBalance(
-  state: QuotaState,
+  state: Pick<QuotaState, "ledger">,
   key: GatewayApiKeyConfig,
   now: number,
 ) {
@@ -204,6 +204,23 @@ function readQuotaBalance(
 async function readSettledQuotaBalance(
   key: GatewayApiKeyConfig,
 ): Promise<ReturnType<typeof readQuotaBalance>> {
+  if (process.env.COPILOT_API_USAGE_POSTGRES_URL !== undefined) {
+    // This read is queued behind local writes and sees committed remote charges.
+    const now = Date.now()
+    const buckets = await getUsageWorker()
+      .execute(
+        "readQuotaBuckets",
+        apiKeyQuotaWindow("day", now).startMs,
+        apiKeyQuotaWindow("month", now).startMs,
+        key.id,
+      )
+      .catch(() => {
+        throw new Error("PostgreSQL usage accounting unavailable")
+      })
+    const ledger = new ApiKeyQuotaLedger()
+    ledger.restore(buckets)
+    return readQuotaBalance({ ledger }, key, now)
+  }
   const state = loadQuotaState()
   await state.ready
   let pending = state.pending.get(key.id)
@@ -252,6 +269,8 @@ export async function getApiKeyQuotaUsage(
 export async function getApiKeyQuotaAdmission(
   key: GatewayApiKeyConfig,
 ): Promise<ReturnType<typeof readQuotaBalance>> {
+  if (process.env.COPILOT_API_USAGE_POSTGRES_URL !== undefined)
+    return readSettledQuotaBalance(key)
   const state = loadQuotaState()
   await state.ready
   const now = Date.now()

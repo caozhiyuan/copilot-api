@@ -1,6 +1,6 @@
 import { parentPort } from "node:worker_threads"
 
-import { usageDatabaseOperations } from "./operations"
+import { createConfiguredUsageDatabaseOperations } from "./configured-operations"
 import type {
   UsageDatabaseHandlers,
   UsageOperation,
@@ -11,7 +11,8 @@ import type {
 if (!parentPort) throw new Error("SQLite usage worker requires a parent port")
 
 const port = parentPort
-const handlers: UsageDatabaseHandlers = usageDatabaseOperations
+const handlers: UsageDatabaseHandlers =
+  createConfiguredUsageDatabaseOperations()
 let queue = Promise.resolve()
 
 port.on(

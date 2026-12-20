@@ -6,7 +6,7 @@ import { PATHS } from "@copilot-api/runtime/storage/paths"
 import { isSqliteRuntimeSupported } from "~/lib/storage/sqlite"
 
 import { setInlineUsageDbPath } from "./db"
-import { usageDatabaseOperations } from "./operations"
+import { createConfiguredUsageDatabaseOperations } from "./configured-operations"
 import {
   InlineUsageWorker,
   UsageWorker,
@@ -45,7 +45,7 @@ function createUsageWorker(): UsageWorkerClient {
   if (process.env[INLINE_WORKER_ENV] === "1") {
     setInlineUsageDbPath(dbPath)
     return new InlineUsageWorker({
-      handlers: usageDatabaseOperations,
+      handlers: createConfiguredUsageDatabaseOperations(),
       onTerminate: () => setInlineUsageDbPath(null),
     })
   }
@@ -85,6 +85,23 @@ export function getUsageStoreHealthStatus(): {
     return { enabled: true, status: "degraded" }
   }
   return { enabled: true, status: "ok" }
+}
+
+export async function getUsageStoreReadiness(): Promise<
+  ReturnType<typeof getUsageStoreHealthStatus>
+> {
+  const health = getUsageStoreHealthStatus()
+  if (
+    health.status !== "ok"
+    || process.env.COPILOT_API_USAGE_POSTGRES_URL === undefined
+  )
+    return health
+  try {
+    await getUsageWorker().execute("checkUsageDatabase")
+    return health
+  } catch {
+    return { enabled: true, status: "degraded" }
+  }
 }
 
 export function getUsageWorker(): UsageWorkerClient {

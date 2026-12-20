@@ -1,0 +1,398 @@
+import { Database } from "bun:sqlite"
+import { afterAll, beforeAll, expect, test } from "bun:test"
+import { mkdtemp, rm } from "node:fs/promises"
+import { tmpdir } from "node:os"
+import path from "node:path"
+import { Hono } from "hono"
+import postgres from "postgres"
+
+import { getApiKeyQuotaAdmission } from "~/lib/auth/api-key-quota-runtime"
+import { apiKeyPolicyMiddleware } from "~/lib/auth/api-key-policy"
+import { requestContext } from "~/lib/http/request-context"
+import { createServer } from "~/server"
+import { createPostgresUsageStore } from "~/lib/token-usage/postgres-usage-store"
+import { closeUsageStore, getUsageWorker } from "~/lib/token-usage/runtime"
+import type {
+  PersistedTokenUsageEvent,
+  VideoUsageJob,
+} from "@copilot-api/core/types/token-usage"
+
+import { migrateUsageDatabase } from "../scripts/usage-postgres/migrate"
+
+const maintenanceUrl = process.env.COPILOT_API_TEST_POSTGRES_URL
+const database = `usage_runtime_${process.pid}_${crypto.randomUUID().slice(0, 8)}`
+const postgresUrlEnv = "COPILOT_API_USAGE_POSTGRES_URL"
+const dbPathEnv = "COPILOT_API_SQLITE_DB_PATH"
+const inlineEnv = "COPILOT_API_SQLITE_INLINE"
+const now = Date.parse("2026-06-15T12:00:00.000Z")
+let maintenance: postgres.Sql | undefined
+let targetUrl: URL
+let created = false
+
+beforeAll(async () => {
+  if (!maintenanceUrl) return
+  maintenance = postgres(maintenanceUrl, { max: 1, onnotice: () => {} })
+  await maintenance`CREATE DATABASE ${maintenance(database)}`
+  created = true
+  targetUrl = new URL(maintenanceUrl)
+  targetUrl.pathname = `/${database}`
+  const migration = postgres(targetUrl.href, { max: 1, onnotice: () => {} })
+  try {
+    await migrateUsageDatabase(migration)
+  } finally {
+    await migration.end()
+  }
+})
+
+afterAll(async () => {
+  try {
+    if (created && maintenance) {
+      await maintenance`DROP DATABASE ${maintenance(database)}`
+    }
+  } finally {
+    await maintenance?.end()
+  }
+})
+
+function makeEvent(
+  overrides: Partial<PersistedTokenUsageEvent> = {},
+): PersistedTokenUsageEvent {
+  return {
+    api_key_cost_nanos: 7,
+    api_key_id: "fixture-key",
+    api_key_name: "Test Key",
+    cache_creation_input_tokens: 0,
+    cache_read_input_tokens: 0,
+    cost_currency: "USD",
+    cost_source: "pricing",
+    created_at_ms: now,
+    created_at_utc: new Date(now).toISOString(),
+    duration_ms: null,
+    endpoint: "responses",
+    first_token_ms: null,
+    input_tokens: 13,
+    model: "fixture-model",
+    output_tokens: 17,
+    provider_name: "fixture-provider",
+    request_id: "fixture-request",
+    request_outcome: null,
+    safeguard_duration_ms: null,
+    session_id: "fixture-session",
+    source: "provider",
+    total_cost_nanos: 7,
+    total_nano_aiu: null,
+    total_tokens: 30,
+    trace_id: "fixture-trace",
+    upstream_request_id: "fixture-upstream",
+    user_agent: "",
+    user_id: "",
+    ...overrides,
+  }
+}
+
+const page = { page: 1, pageSize: 10, period: "today" } as const
+
+test.skipIf(!maintenanceUrl)(
+  "PG accounts once on duplicate concurrent inserts, records timing, and keeps quota after retention",
+  async () => {
+    const first = createPostgresUsageStore(targetUrl.href)
+    const second = createPostgresUsageStore(targetUrl.href)
+    try {
+      await Promise.all([first.ready(), second.ready()])
+      const event = makeEvent()
+      const writes = await Promise.all([
+        first.writeTokenUsageEvent(event),
+        second.writeTokenUsageEvent(event),
+      ])
+      expect(writes.filter(Boolean)).toHaveLength(1)
+
+      await first.writeTokenUsageTiming({
+        id: "fixture-request",
+        firstTokenMs: 125,
+        durationMs: 1000,
+        safeguardDurationMs: 25,
+        outcome: "completed",
+      })
+      const events = await second.getTokenUsageEventsPage(page, now + 1)
+      expect(events.items).toHaveLength(1)
+      expect(events.items[0]).toMatchObject({
+        duration_ms: 1000,
+        first_token_ms: 125,
+        safeguard_duration_ms: 25,
+        request_outcome: "completed",
+        total_tokens: 30,
+      })
+
+      const buckets = (await second.readQuotaBuckets(0, 0)).filter(
+        (bucket) => bucket.api_key_id === "fixture-key",
+      )
+      expect(buckets).toHaveLength(3)
+      expect(buckets.map((bucket) => bucket.used_cost_nanos)).toEqual([7, 7, 7])
+      expect(await first.pruneTokenUsageEvents(now + 1)).toBe(1)
+      expect(
+        (await second.getTokenUsageEventsPage(page, now + 1)).items,
+      ).toEqual([])
+      expect(
+        (await second.readQuotaBuckets(0, 0)).filter(
+          (bucket) => bucket.api_key_id === "fixture-key",
+        ),
+      ).toEqual(buckets)
+    } finally {
+      await Promise.all([first.close(), second.close()])
+    }
+  },
+)
+
+test.skipIf(!maintenanceUrl)(
+  "PG settles a durable video job and records its charge once",
+  async () => {
+    const store = createPostgresUsageStore(targetUrl.href)
+    try {
+      const job: Omit<VideoUsageJob, "settled" | "next_poll_at_ms"> = {
+        api_key_id: "video-key",
+        api_key_name: "Test Key",
+        model: "fixture-model",
+        provider_name: "fixture-provider",
+        request_id: "fixture-video",
+        session_id: "fixture-session",
+        trace_id: "fixture-trace",
+        upstream_credential: "fixture-credential",
+      }
+      await store.saveVideoUsageJob(job)
+      const saved = await store.getVideoUsageJob(
+        job.provider_name,
+        job.request_id,
+      )
+      if (!saved || saved.next_poll_at_ms === null)
+        throw new Error("Expected persisted video poll time")
+      const nextPoll = saved.next_poll_at_ms + 1000
+      expect(await store.deferVideoUsageJob(saved, nextPoll)).toBe(true)
+      expect(await store.deferVideoUsageJob(saved, nextPoll + 1000)).toBe(false)
+      expect(
+        await store.getDueVideoUsageJobs(job.provider_name, nextPoll, 10),
+      ).toContainEqual({ ...saved, next_poll_at_ms: nextPoll })
+      await store.stopPollingVideoUsageJob(saved)
+      expect(
+        await store.getDueVideoUsageJobs(job.provider_name, nextPoll, 10),
+      ).toEqual([])
+
+      const event = makeEvent({
+        api_key_id: job.api_key_id,
+        endpoint: "videos_generations",
+        upstream_request_id: job.request_id,
+      })
+      expect(await store.writeTokenUsageEvent(event)).toBe(true)
+      expect(await store.writeTokenUsageEvent(event)).toBe(false)
+      expect(
+        await store.getVideoUsageJob(job.provider_name, job.request_id),
+      ).toMatchObject({
+        settled: 1,
+        next_poll_at_ms: null,
+      })
+      expect(
+        await store.getDueVideoUsageJobs(job.provider_name, nextPoll, 10),
+      ).toEqual([])
+      const buckets = (await store.readQuotaBuckets(0, 0)).filter(
+        (bucket) => bucket.api_key_id === job.api_key_id,
+      )
+      expect(buckets.map((bucket) => bucket.used_cost_nanos)).toEqual([7, 7, 7])
+    } finally {
+      await store.close()
+    }
+  },
+)
+
+test.skipIf(!maintenanceUrl)(
+  "gateway worker selects PG across restarts and never falls back to a local usage ledger",
+  async () => {
+    const prior = new Map(
+      [postgresUrlEnv, dbPathEnv, inlineEnv].map(
+        (key) => [key, process.env[key]] as const,
+      ),
+    )
+    const scratch = await mkdtemp(path.join(tmpdir(), "copilot-usage-runtime-"))
+    const localDbPath = path.join(scratch, "runtime.sqlite")
+    try {
+      await closeUsageStore()
+      process.env[dbPathEnv] = localDbPath
+      process.env[inlineEnv] = "0"
+      process.env[postgresUrlEnv] = targetUrl.href
+      const workerEvent = makeEvent({
+        api_key_id: "worker-key",
+        upstream_request_id: "worker-upstream",
+      })
+      const stableEvent = makeEvent({
+        api_key_id: "stable-worker-key",
+        request_id: "same-gateway-request",
+        upstream_request_id: null,
+        usage_event_id: crypto.randomUUID(),
+      })
+      const attachment = {
+        hash: "fixture-image",
+        url: "https://example.com/fixture",
+      }
+      const worker = getUsageWorker()
+      await worker.execute("saveCopilotChatAttachments", "fixture-account", [
+        attachment,
+      ])
+      expect(
+        await worker.execute("readCopilotChatAttachments", "fixture-account", [
+          attachment.hash,
+        ]),
+      ).toEqual([attachment])
+      expect(await worker.execute("writeTokenUsageEvent", workerEvent)).toBe(
+        true,
+      )
+      expect(await worker.execute("writeTokenUsageEvent", stableEvent)).toBe(
+        true,
+      )
+      await closeUsageStore()
+      const restarted = getUsageWorker()
+      expect(await restarted.execute("writeTokenUsageEvent", stableEvent)).toBe(
+        false,
+      )
+      expect(
+        await restarted.execute("writeTokenUsageEvent", {
+          ...stableEvent,
+          usage_event_id: crypto.randomUUID(),
+        }),
+      ).toBe(true)
+      expect(
+        (await restarted.execute("readQuotaBuckets", 0, 0))
+          .filter((bucket) => bucket.api_key_id === "stable-worker-key")
+          .map((bucket) => bucket.used_cost_nanos),
+      ).toEqual([14, 14, 14])
+      expect(await restarted.execute("writeTokenUsageEvent", workerEvent)).toBe(
+        false,
+      )
+      expect(
+        (await getUsageWorker().execute("readQuotaBuckets", 0, 0))
+          .filter((bucket) => bucket.api_key_id === "worker-key")
+          .map((bucket) => bucket.used_cost_nanos),
+      ).toEqual([7, 7, 7])
+      await closeUsageStore()
+
+      const localDb = new Database(localDbPath, { readonly: true })
+      try {
+        expect(
+          localDb
+            .query("SELECT COUNT(*) AS rows FROM token_usage_events")
+            .get(),
+        ).toEqual({ rows: 0 })
+        expect(
+          localDb
+            .query("SELECT COUNT(*) AS rows FROM api_key_quota_usage")
+            .get(),
+        ).toEqual({ rows: 0 })
+      } finally {
+        localDb.close()
+      }
+
+      const unavailable = new URL(targetUrl)
+      unavailable.pathname += "_missing"
+      process.env[postgresUrlEnv] = unavailable.href
+      const failed = getUsageWorker()
+      await expect(
+        failed.execute("writeTokenUsageEvent", workerEvent),
+      ).rejects.toThrow()
+      await expect(failed.execute("readQuotaBuckets", 0, 0)).rejects.toThrow()
+      const app = new Hono()
+      app.use("*", apiKeyPolicyMiddleware)
+      app.post("/v1/responses", (c) => c.text("unexpected admission"))
+      const response = await requestContext.run(
+        {
+          apiKey: {
+            id: "worker-key",
+            key: "fixture",
+            quota: { period: "lifetime", amount: 1 },
+          },
+          traceId: "fixture",
+          startTime: Date.now(),
+          userAgent: "",
+          sessionAffinity: undefined,
+          parentSessionId: undefined,
+        },
+        () => app.request("/v1/responses", { method: "POST" }),
+      )
+      expect(response.status).toBe(503)
+
+      // Exercise the real gateway mount without a quota configured: accounting
+      // must remain fail-closed even when the key only provides authentication.
+      const gateway = createServer({
+        getApiKeys: () => ["fixture-gateway-key"],
+      })
+      const result = await gateway.request("/v1/responses", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: "Bearer fixture-gateway-key",
+        },
+        body: JSON.stringify({
+          model: "fixture-provider/fixture-model",
+          input: "fixture",
+        }),
+      })
+      expect(result.status).toBe(503)
+      expect(result.headers.get("Retry-After")).not.toBeNull()
+      expect((await gateway.request("/health")).status).toBe(503)
+    } finally {
+      try {
+        await closeUsageStore()
+      } finally {
+        for (const [key, previous] of prior) {
+          if (previous === undefined) Reflect.deleteProperty(process.env, key)
+          else process.env[key] = previous
+        }
+        await rm(scratch, { recursive: true, force: true })
+      }
+    }
+  },
+  30_000,
+)
+
+test.skipIf(!maintenanceUrl)(
+  "gateway quota admission sees externally committed spend without a worker restart",
+  async () => {
+    const previous = process.env[postgresUrlEnv]
+    const previousPath = process.env[dbPathEnv]
+    const remote = createPostgresUsageStore(targetUrl.href)
+    const key = {
+      id: "authoritative-key",
+      key: "fixture-key",
+      quota: { period: "lifetime", amount: 0.000000007 },
+    } as const
+    try {
+      await closeUsageStore()
+      process.env[dbPathEnv] = ":memory:"
+      process.env[postgresUrlEnv] = targetUrl.href
+      expect(await getApiKeyQuotaAdmission(key)).toMatchObject({
+        usedCostNanos: 0,
+        remainingCostNanos: 7,
+      })
+      expect(
+        await remote.writeTokenUsageEvent(
+          makeEvent({
+            api_key_id: key.id,
+            upstream_request_id: "other-instance-upstream",
+          }),
+        ),
+      ).toBe(true)
+      expect(await getApiKeyQuotaAdmission(key)).toMatchObject({
+        usedCostNanos: 7,
+        remainingCostNanos: 0,
+      })
+    } finally {
+      try {
+        await Promise.all([remote.close(), closeUsageStore()])
+      } finally {
+        if (previous === undefined)
+          Reflect.deleteProperty(process.env, postgresUrlEnv)
+        else process.env[postgresUrlEnv] = previous
+        if (previousPath === undefined)
+          Reflect.deleteProperty(process.env, dbPathEnv)
+        else process.env[dbPathEnv] = previousPath
+      }
+    }
+  },
+  30_000,
+)
