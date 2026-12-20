@@ -44,6 +44,12 @@ import { createOAuthAccountManager } from "./oauth-accounts"
 import type { OAuthAccountSummary } from "@copilot-api/core/types/oauth"
 import { PATHS } from "../storage/paths"
 
+import { sharedOAuth, usesSharedOAuth } from "./shared-oauth"
+import {
+  assertLocalOAuthManagement,
+  getSharedOAuthAccountId,
+} from "./shared-rotating-auth"
+
 let copilotRefreshLoopController: AbortController | null = null
 let codexRefreshLoopController: AbortController | null = null
 let codexRuntimeGeneration = 0
@@ -178,6 +184,7 @@ export async function persistCodexCredentials(
   credentials: CodexCredentials,
   options: PersistCodexCredentialsOptions = {},
 ): Promise<void> {
+  assertLocalOAuthManagement()
   const generation = options.runtimeGeneration ?? codexRuntimeGeneration
   const persist = async (): Promise<void> => {
     await writeCodexCredentials(credentials, {
@@ -261,6 +268,7 @@ export function refreshCodexCredentialsOnce(
   credentials: CodexCredentials,
   dependencies?: CodexRefreshDependencies,
 ): Promise<CodexCredentials> {
+  assertLocalOAuthManagement()
   // Prefer a newer snapshot before choosing the single-flight key so callers
   // with old snapshots still share a refresh of the same rotated token.
   const current =
@@ -396,7 +404,34 @@ export function startCopilotRefreshLoop(
     })
 }
 
+export async function getSharedCodexCredentials(
+  accountId?: string,
+): Promise<CodexCredentials | undefined> {
+  const provider = getRawProviderConfig("codex")
+  if (!provider || provider.enabled === false) return
+  const id = await getSharedOAuthAccountId("codex", accountId)
+  if (!id) return
+  return (
+    (await sharedOAuth().resolve(
+      "codex",
+      id,
+      (current) => !isCodexCredentialsExpired(current),
+      async (current) => ({
+        ...current,
+        ...(await refreshCodexCredentials(current)),
+      }),
+    )) ?? undefined
+  )
+}
+
 export const setupCodexToken = async (): Promise<void> => {
+  if (usesSharedOAuth()) {
+    // Shared mode never mirrors a refresh token into global state or starts
+    // the process-local refresh loop.
+    invalidateCodexRuntime()
+    return
+  }
+
   // A config reload can supersede an initialization awaiting disk or OAuth.
   // Re-resolve the current selection rather than returning stale credentials.
   while (getRawProviderConfig("codex")?.enabled !== false) {

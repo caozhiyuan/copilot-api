@@ -1,4 +1,6 @@
 import consola from "consola"
+import { getRawProviderConfig } from "../config/provider-config"
+import { sharedOAuth, usesSharedOAuth } from "./shared-oauth"
 import { createHash } from "node:crypto"
 import fs from "node:fs/promises"
 import path from "node:path"
@@ -204,7 +206,36 @@ function findAccount(
   return account
 }
 
+/** Match the explicit scope selected by the offline import command. */
+export function copilotSharedScope(): string {
+  return `${(getEnterpriseDomain() ?? "github.com").toLowerCase()}/${isOpencodeOauthApp() ? "opencode" : "copilot"}`
+}
+
+export async function getSelectedSharedCopilotAccountId() {
+  const configured = getRawProviderConfig("github-copilot")?.accountId?.trim()
+  if (configured) return configured
+  const ids = await sharedOAuth().list("github-copilot", copilotSharedScope())
+  if (ids.length > 1) {
+    throw new Error(
+      "Set providers.github-copilot.accountId when multiple shared GitHub Copilot accounts are provisioned.",
+    )
+  }
+  return ids[0]
+}
+
+function assertLocalCopilotManagement(): void {
+  if (usesSharedOAuth()) {
+    throw new Error(
+      "Manage shared GitHub Copilot credentials with the offline shared OAuth tool.",
+    )
+  }
+}
+
 export async function readSelectedGitHubToken(): Promise<string | null> {
+  if (usesSharedOAuth()) {
+    const id = await getSelectedSharedCopilotAccountId()
+    return id ? ((await readCopilotAccountById(id))?.token ?? null) : null
+  }
   const filePath = credentialPath()
   let store = await readStore(filePath)
   if (!store) {
@@ -221,6 +252,20 @@ export async function readSelectedGitHubToken(): Promise<string | null> {
 }
 
 async function readAccounts(): Promise<CopilotAccountStore> {
+  if (usesSharedOAuth()) {
+    const scope = copilotSharedScope()
+    const ids = await sharedOAuth().list("github-copilot", scope)
+    const accounts = await Promise.all(
+      ids.map((id) => sharedOAuth().read("github-copilot", id, scope)),
+    )
+    return {
+      version: 1,
+      activeAccountId:
+        getRawProviderConfig("github-copilot")?.accountId?.trim()
+        || (ids.length === 1 ? ids[0] : null),
+      accounts: accounts.flatMap((account) => (account ? [account] : [])),
+    }
+  }
   const filePath = credentialPath()
   return (
     (await readStore(filePath))
@@ -249,6 +294,7 @@ export async function saveCopilotAccount(
     providerRevision?: string | null
   } = {},
 ): Promise<OAuthAccountSummary & { accountType: CopilotAccountType }> {
+  assertLocalCopilotManagement()
   const normalizedToken = token.trim()
   if (!normalizedToken)
     throw new Error("GitHub token must be a non-empty string")
@@ -304,6 +350,15 @@ export async function readCopilotAccount(
 }
 
 export async function readCopilotAccountById(accountId: string) {
+  if (usesSharedOAuth()) {
+    return (
+      (await sharedOAuth().read(
+        "github-copilot",
+        accountId,
+        copilotSharedScope(),
+      )) ?? undefined
+    )
+  }
   return (await readAccounts()).accounts.find(
     (account) => account.accountId === accountId,
   )
@@ -313,6 +368,7 @@ export async function selectCopilotAccount(
   selector: string,
   expectedToken?: string,
 ): Promise<OAuthAccountSummary> {
+  assertLocalCopilotManagement()
   const filePath = credentialPath()
   if (expectedToken === undefined) {
     const account = await readCopilotAccount(selector)
@@ -339,6 +395,7 @@ export async function selectCopilotAccount(
 export async function removeCopilotAccount(
   selector: string,
 ): Promise<OAuthAccountSummary> {
+  assertLocalCopilotManagement()
   const filePath = credentialPath()
   return withCredentialFileLock(filePath, async () => {
     const store = await loadAccounts(filePath)
@@ -357,6 +414,7 @@ export async function removeCopilotAccount(
 }
 
 export async function clearSelectedGitHubToken(): Promise<void> {
+  assertLocalCopilotManagement()
   const filePath = credentialPath()
   await withCredentialFileLock(filePath, async () => {
     const store = await readStore(filePath)
@@ -373,6 +431,7 @@ export async function clearSelectedGitHubToken(): Promise<void> {
 }
 
 export async function clearAllCopilotAccounts(): Promise<void> {
+  assertLocalCopilotManagement()
   const filePath = credentialPath()
   await withCredentialFileLock(filePath, async () => {
     const store = await readStore(filePath)

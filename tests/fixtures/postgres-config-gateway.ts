@@ -72,6 +72,7 @@ export async function startGateway(
   url: string,
   key: string,
   redisUrl?: string,
+  sharedOAuth = false,
 ) {
   let reading: SnapshotReading | undefined
 
@@ -106,6 +107,7 @@ export async function startGateway(
       cwd: fileURLToPath(new URL("../../", import.meta.url)),
       env: {
         COPILOT_API_HOME: home,
+        COPILOT_API_SHARED_OAUTH: sharedOAuth ? "1" : "0",
         COPILOT_API_CONFIG_POSTGRES_URL: url,
         COPILOT_API_CONFIG_ENCRYPTION_KEY: key,
         ...(redisUrl ? { COPILOT_API_CONFIG_REDIS_URL: redisUrl } : {}),

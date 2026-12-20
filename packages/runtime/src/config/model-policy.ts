@@ -301,6 +301,7 @@ export function getReasoningEffortForModel(
 
 export function getClaudeAutoModel(
   useDefault: boolean = false,
+  copilotAvailable?: boolean,
 ): string | undefined {
   const config = getConfig()
   const model = config.claudeAutoModel
@@ -317,5 +318,6 @@ export function getClaudeAutoModel(
     return "codex-auto-review"
   }
 
-  return isGitHubCopilotAvailable(config) ? "gpt-6-luna" : undefined
+  return (copilotAvailable ?? isGitHubCopilotAvailable(config)) ? "gpt-6-luna"
+    : undefined
 }

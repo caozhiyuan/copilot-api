@@ -16,7 +16,11 @@ function isRevision(revision: number): boolean {
   return Number.isSafeInteger(revision) && revision > 0
 }
 
-function createClient(url: string, reconnect: boolean): Redis {
+export function createRedisConnection(
+  url: string,
+  reconnect: boolean,
+  commandTimeout?: number,
+): Redis {
   const parsed = new URL(url)
   if (
     !parsed.hostname
@@ -38,6 +42,7 @@ function createClient(url: string, reconnect: boolean): Redis {
       : undefined,
     lazyConnect: true,
     connectTimeout: DEADLINE_MS,
+    ...(commandTimeout ? { commandTimeout } : {}),
     disconnectTimeout: 0,
     enableReadyCheck: false,
     disableClientInfo: true,
@@ -55,6 +60,7 @@ function createClient(url: string, reconnect: boolean): Redis {
 export function createRedisConfigRevisionNotifier(
   url: string,
   onRevision: (revision: number) => Promise<void>,
+  channel = CONFIG_REVISION_CHANNEL,
 ): ConfigRevisionNotifier {
   let closed = false
   let warned = false
@@ -140,10 +146,7 @@ export function createRedisConfigRevisionNotifier(
     if (revision === undefined) return
     pendingPublication = undefined
     publishing = true
-    void boundCommand(
-      publisher,
-      publisher.publish(CONFIG_REVISION_CHANNEL, String(revision)),
-    )
+    void boundCommand(publisher, publisher.publish(channel, String(revision)))
       .catch(warn)
       .finally(() => {
         publishing = false
@@ -152,25 +155,22 @@ export function createRedisConfigRevisionNotifier(
   }
 
   try {
-    publisher = createClient(url, true)
-    subscriber = createClient(url, true)
+    publisher = createRedisConnection(url, true)
+    subscriber = createRedisConnection(url, true)
     publisher.on("error", warn)
     subscriber.on("error", warn)
     publisher.on("ready", flushPublication)
     subscriber.on("ready", () => {
       if (closed || subscriber?.status !== "ready") return
       // Force a read only after SUBSCRIBE succeeds, including after reconnect.
-      void boundCommand(
-        subscriber,
-        subscriber.subscribe(CONFIG_REVISION_CHANNEL),
-      ).then(() => {
+      void boundCommand(subscriber, subscriber.subscribe(channel)).then(() => {
         if (!closed) queueRefresh(0)
       }, warn)
     })
-    subscriber.on("message", (channel, payload: string) => {
+    subscriber.on("message", (receivedChannel, payload: string) => {
       if (
         closed
-        || channel !== CONFIG_REVISION_CHANNEL
+        || receivedChannel !== channel
         || !/^[1-9]\d{0,15}$/.test(payload)
       )
         return
@@ -211,17 +211,18 @@ export function createRedisConfigRevisionNotifier(
 export async function publishConfigRevisionOnce(
   url: string,
   revision: number,
+  channel = CONFIG_REVISION_CHANNEL,
 ): Promise<boolean> {
   if (!isRevision(revision)) return false
   let publisher: Redis | undefined
   let timer: ReturnType<typeof setTimeout> | undefined
   try {
-    const client = createClient(url, false)
+    const client = createRedisConnection(url, false)
     publisher = client
     client.on("error", () => {})
     return await Promise.race([
       client.connect().then(async () => {
-        await client.publish(CONFIG_REVISION_CHANNEL, String(revision))
+        await client.publish(channel, String(revision))
         return true
       }),
       new Promise<false>((resolve) => {

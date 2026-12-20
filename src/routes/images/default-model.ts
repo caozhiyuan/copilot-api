@@ -1,5 +1,5 @@
 import { HTTPError } from "~/lib/http/error"
-import { isGitHubCopilotAvailable } from "@copilot-api/runtime/providers/github-copilot-provider"
+import { isCopilotAvailableForDefaultRouting } from "~/services/copilot/runtime"
 import {
   DEFAULT_IMAGE_MODELS,
   IMAGE_PROVIDER_PRIORITY,
@@ -20,7 +20,7 @@ export async function resolveImageRequestModel(
   requestedModel: string | undefined,
   options: {
     resolveProviderConfig?: typeof resolveProviderConfig
-    isGitHubCopilotAvailable?: typeof isGitHubCopilotAvailable
+    isGitHubCopilotAvailable?: () => boolean | Promise<boolean>
   } = {},
 ): Promise<ProviderModelAlias> {
   const requested = requestedModel?.trim()
@@ -36,7 +36,12 @@ export async function resolveImageRequestModel(
     const model = DEFAULT_IMAGE_MODELS[provider]
     setRequestUpstreamQuotaTarget(model)
     if (provider === "github-copilot") {
-      if ((options.isGitHubCopilotAvailable ?? isGitHubCopilotAvailable)()) {
+      if (
+        await (
+          options.isGitHubCopilotAvailable
+          ?? isCopilotAvailableForDefaultRouting
+        )()
+      ) {
         return { provider, model }
       }
       continue

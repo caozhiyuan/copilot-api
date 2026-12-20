@@ -11,6 +11,14 @@ on:
       - "packages/runtime/src/storage/paths.ts"
       - "packages/runtime/tests/*config*.test.ts"
       - "scripts/config-postgres/**"
+      - "scripts/oauth-postgres.ts"
+      - "packages/runtime/src/auth/**"
+      - "packages/runtime/tests/shared-oauth*.test.ts"
+      - "src/lib/auth/**"
+      - "src/lib/providers/provider-resolver.ts"
+      - "src/services/copilot/**"
+      - "src/services/codex/**"
+      - "tests/*oauth*.test.ts"
       - "src/server.ts"
       - "src/start.ts"
       - "src/lib/auth/request-auth.ts"
@@ -28,6 +36,14 @@ on:
       - "packages/runtime/src/storage/paths.ts"
       - "packages/runtime/tests/*config*.test.ts"
       - "scripts/config-postgres/**"
+      - "scripts/oauth-postgres.ts"
+      - "packages/runtime/src/auth/**"
+      - "packages/runtime/tests/shared-oauth*.test.ts"
+      - "src/lib/auth/**"
+      - "src/lib/providers/provider-resolver.ts"
+      - "src/services/copilot/**"
+      - "src/services/codex/**"
+      - "tests/*oauth*.test.ts"
       - "src/server.ts"
       - "src/start.ts"
       - "src/lib/auth/request-auth.ts"
@@ -63,4 +79,4 @@ jobs:
         env:
           COPILOT_API_TEST_CONFIG_REDIS_URL: redis://127.0.0.1:${{ job.services['config-redis'].ports['6379'] }}/0
           COPILOT_API_TEST_CONFIG_POSTGRES_URL: postgres://postgres:ci-only@127.0.0.1:${{ job.services['config-postgres'].ports['5432'] }}/postgres
-        run: bun test --isolate packages/runtime/tests/postgres-config-store.test.ts packages/runtime/tests/shared-config-context.test.ts packages/runtime/tests/config-revision-notifier.test.ts tests/postgres-config*.test.ts
+        run: bun test --isolate packages/runtime/tests/postgres-config-store.test.ts packages/runtime/tests/shared-config-context.test.ts packages/runtime/tests/config-revision-notifier.test.ts tests/postgres-config*.test.ts packages/runtime/tests/shared-oauth-store.test.ts tests/postgres-oauth-gateway.test.ts tests/copilot-shared-oauth.test.ts tests/shared-rotating-oauth.test.ts

@@ -61,3 +61,11 @@ COPILOT_API_OAUTH_APP=opencode
 ```
 
 Token and proxy variables can be overridden in the same file. Proxy addresses must be reachable from inside the container. Keep the internal port at `4141` so the health check remains valid.
+
+### One HTTPS endpoint for multiple gateways
+
+The optional [NGINX OSS example](../../examples/nginx-client-affinity.conf) sends requests with the same Client API Key to the same replica while the pool is stable. Install the example under NGINX's `http` context, replace the two private backend names and TLS certificate paths, then run `nginx -t` before reloading. Expose only the proxy; do not publish gateway ports, PostgreSQL or Redis publicly. The example uses HTTP on a trusted private network; use verified upstream TLS across untrusted links.
+
+- Configure the same active Client API Keys on every replica (see [shared configuration](postgres-config.md)). NGINX rejects a missing key; **the gateway still authenticates every request**. Use one nonempty, single-token key in a header: `x-api-key` takes priority over `x-goog-api-key`, then `Authorization: Bearer`. Don't send credentials in a URL or log authorization headers or the hash input.
+- Only the listed inference and model paths are proxied. The Console, admin API, health endpoints, and provider-prefixed routes aren't exposed. Add individual public routes only if a client needs them. SSE response buffering is off; upgrade forwarding doesn't enable WebSocket support on a gateway that lacks it. The 32 MiB HTTP body limit is a proxy setting, not an increase in provider or WebSocket limits.
+- This selects a **gateway replica, not an OAuth account**. One heavily used key stays on one replica. A pool change or failure can remap a key. NGINX does not migrate a live WebSocket, transfer a gateway's upstream pool, or replay a failed generation. Reconnect as a new request; if continuation state was lost, restart from client-held context. Validate shared credentials and refresh for each OAuth provider before sending it traffic; don't share a writable credential directory.

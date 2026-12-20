@@ -1,5 +1,9 @@
 import { getRawProviderConfig } from "@copilot-api/runtime/config"
 import { readXaiCredentialStore } from "@copilot-api/runtime/auth/xai-token"
+import {
+  sharedOAuth,
+  usesSharedOAuth,
+} from "@copilot-api/runtime/auth/shared-oauth"
 import { HTTPError } from "@copilot-api/runtime/http/http-error"
 import {
   requestContext,
@@ -44,9 +48,11 @@ export function getXaiSessionAccount(options?: { persist?: boolean }) {
   return resolveOAuthSessionAccount(
     "xai",
     async () =>
-      (await readXaiCredentialStore())?.accounts.map(
-        ({ accountId }) => accountId,
-      ) ?? [],
+      usesSharedOAuth() ?
+        await sharedOAuth().list("xai")
+      : ((await readXaiCredentialStore())?.accounts.map(
+          ({ accountId }) => accountId,
+        ) ?? []),
     options,
   )
 }

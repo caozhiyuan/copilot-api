@@ -1,3 +1,4 @@
+import { usesSharedOAuth } from "@copilot-api/runtime/auth/shared-oauth"
 import { createHash } from "node:crypto"
 
 import type {
@@ -164,6 +165,11 @@ const applyOpencodeCodexHeaders = (headers: Headers): void => {
 }
 
 export const requireCodexAuthContext = (): CodexAuthContext => {
+  if (usesSharedOAuth()) {
+    throw new Error(
+      "Shared Codex requests require an explicit OAuth credential",
+    )
+  }
   const { codexAccessToken: accessToken, codexAccountId: accountId } = state
 
   if (!accessToken) {

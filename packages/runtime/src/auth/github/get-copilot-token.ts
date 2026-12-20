@@ -10,6 +10,7 @@ export interface GetCopilotTokenOptions {
   githubToken?: string
   signal?: AbortSignal
   timeoutMs?: number
+  omitErrorBodyLog?: boolean
 }
 
 export const getCopilotToken = async (options: GetCopilotTokenOptions = {}) => {
@@ -32,8 +33,10 @@ export const getCopilotToken = async (options: GetCopilotTokenOptions = {}) => {
   )
 
   if (!response.ok) {
-    const errorText = await response.clone().text()
-    consola.error("Failed to get Copilot token response body", errorText)
+    if (!options.omitErrorBodyLog) {
+      const errorText = await response.clone().text()
+      consola.error("Failed to get Copilot token response body", errorText)
+    }
 
     throw new HTTPError("Failed to get Copilot token", response)
   }

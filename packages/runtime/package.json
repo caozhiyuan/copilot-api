@@ -18,6 +18,7 @@
     "./auth/oauth/codex": "./src/auth/oauth/codex.ts",
     "./auth/oauth/xai": "./src/auth/oauth/xai.ts",
     "./auth/provider-oauth-revision": "./src/auth/provider-oauth-revision.ts",
+    "./auth/shared-oauth": "./src/auth/shared-oauth.ts",
     "./auth/token": "./src/auth/token.ts",
     "./auth/xai-token": "./src/auth/xai-token.ts",
     "./catalog/builtin-provider-models": "./src/catalog/builtin-provider-models.ts",

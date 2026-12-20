@@ -1,3 +1,5 @@
+import { sharedOAuth, usesSharedOAuth } from "./shared-oauth"
+import { assertLocalOAuthManagement } from "./shared-rotating-auth"
 import { readEditableConfigFromDisk } from "../config"
 import { withConfigMutation } from "../config/config-mutation"
 import {
@@ -10,7 +12,7 @@ import type {
 } from "@copilot-api/core/types/oauth"
 
 export function createOAuthAccountManager(options: {
-  provider: string
+  provider: "codex" | "xai"
   label: string
   credentialPath: () => string
   selectAccount: (accountId: string) => void
@@ -19,8 +21,13 @@ export function createOAuthAccountManager(options: {
     options.label,
     options.credentialPath,
   )
-  const withMutationLock = <T>(operation: () => Promise<T>) =>
-    withCredentialFileLock(`${options.credentialPath()}.accounts`, operation)
+  const withMutationLock = async <T>(operation: () => Promise<T>) => {
+    assertLocalOAuthManagement()
+    return await withCredentialFileLock(
+      `${options.credentialPath()}.accounts`,
+      operation,
+    )
+  }
   const activeId = (accounts: Array<Pick<OAuthCredentials, "accountId">>) =>
     readEditableConfigFromDisk().providers?.[
       options.provider
@@ -56,14 +63,29 @@ export function createOAuthAccountManager(options: {
   return {
     store,
     withMutationLock,
-    list: () =>
-      withMutationLock(async () => {
+    list: async () => {
+      if (usesSharedOAuth()) {
+        const ids = await sharedOAuth().list(options.provider)
+        const active = activeId(ids.map((accountId) => ({ accountId })))
+        const entries = await Promise.all(
+          ids.map(async (accountId) => {
+            const account = await sharedOAuth().read(
+              options.provider,
+              accountId,
+            )
+            return account && summarize(account, accountId === active)
+          }),
+        )
+        return entries.filter((account) => account !== null)
+      }
+      return await withMutationLock(async () => {
         const accounts = (await store.readStore())?.accounts ?? []
         const active = activeId(accounts)
         return accounts.map((account) =>
           summarize(account, account.accountId === active),
         )
-      }),
+      })
+    },
     select: (selector: string) =>
       withConfigMutation(() =>
         withMutationLock(async () => {

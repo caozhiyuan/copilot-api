@@ -38,9 +38,11 @@ export function reconfigurePaths(options?: PathsOptions): void {
 }
 
 export async function ensurePaths(): Promise<void> {
-  await fs.mkdir(path.dirname(PATHS.GITHUB_TOKEN_PATH), { recursive: true })
   await fs.mkdir(PATHS.APP_DIR, { recursive: true })
-  await ensureFile(PATHS.GITHUB_TOKEN_PATH)
+  if (process.env.COPILOT_API_SHARED_OAUTH !== "1") {
+    await fs.mkdir(path.dirname(PATHS.GITHUB_TOKEN_PATH), { recursive: true })
+    await ensureFile(PATHS.GITHUB_TOKEN_PATH)
+  }
   if (process.env.COPILOT_API_CONFIG_POSTGRES_URL === undefined)
     await ensureFile(PATHS.CONFIG_PATH)
 }
