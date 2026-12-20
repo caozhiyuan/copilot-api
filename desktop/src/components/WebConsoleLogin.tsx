@@ -165,9 +165,11 @@ export default function WebConsoleLogin({
             </button>
           </form>
 
-          <p className="mt-4 text-xs leading-relaxed text-ink-faint">
-            {t('webConsole.setupHint')}
-          </p>
+          {!adminKeyRotated && (
+            <p className="mt-4 text-xs leading-relaxed text-ink-faint">
+              {t('webConsole.setupHint')}
+            </p>
+          )}
         </div>
       </div>
     </div>

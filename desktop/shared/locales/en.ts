@@ -1166,7 +1166,7 @@ const en = {
     insecureOrigin:
       'This HTTP connection sends the Admin API Key in plaintext. Use HTTPS for remote access when possible.',
     adminKeyLabel: 'Admin API Key',
-    adminKeyPlaceholder: 'Enter auth.adminApiKey from config.json',
+    adminKeyPlaceholder: 'Enter your current Admin API Key',
     showKey: 'Show',
     hideKey: 'Hide',
     rememberKey: 'Remember on this device',
@@ -1187,7 +1187,7 @@ const en = {
     rotationMismatch: 'The new keys do not match.',
     rotationIncorrectCurrent: 'The current Admin API Key is incorrect.',
     rotationKeyHint:
-      'Use a random key of 32–256 characters: letters, numbers, hyphens, or underscores.',
+      'Use a random key of 32–256 characters with at least 12 distinct characters. Only A–Z, a–z, 0–9, hyphens and underscores are allowed.',
     rotationKeyNotUnique:
       'Use a different key from the current Admin API Key and your Client API Keys.',
     rotationConflict:
@@ -1198,7 +1198,7 @@ const en = {
       'Open the Web Console through HTTPS or a loopback address to rotate the key.',
     rotationFailed: 'Could not rotate the Admin API Key.',
     setupHint:
-      'Find or set auth.adminApiKey in your gateway config.json (for Docker, inside the mounted /data volume).',
+      'For shared PostgreSQL, use the current key for your cluster. In file mode, check auth.adminApiKey in config.json (/data/config.json in Docker).',
     reloadConfig: 'Reload config',
     reloadingConfig: 'Reloading...',
     reloadedConfig: 'Reloaded',

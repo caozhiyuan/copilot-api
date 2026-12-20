@@ -1090,7 +1090,7 @@ const zh: Locale = {
     insecureOrigin:
       '当前 HTTP 连接会明文传输 Admin API Key。远程访问建议使用 HTTPS。',
     adminKeyLabel: 'Admin API Key',
-    adminKeyPlaceholder: '请输入 config.json 中的 auth.adminApiKey',
+    adminKeyPlaceholder: '请输入当前的管理员密钥',
     showKey: '显示',
     hideKey: '隐藏',
     rememberKey: '在此设备上记住登录',
@@ -1110,7 +1110,7 @@ const zh: Locale = {
     rotationMismatch: '两次输入的新密钥不一致。',
     rotationIncorrectCurrent: '当前管理员密钥不正确。',
     rotationKeyHint:
-      '请使用 32 至 256 位随机密钥，可包含英文字母、数字、连字符和下划线。',
+      '请使用长度为 32 至 256 个字符的随机密钥，至少包含 12 种不同的字符。仅限英文字母、数字、连字符和下划线。',
     rotationKeyNotUnique: '新密钥不能与当前管理员密钥或客户端 API Key 相同。',
     rotationConflict: '更换期间配置已更新。请确认当前密钥后重试。',
     rotationUnconfirmed:
@@ -1119,7 +1119,7 @@ const zh: Locale = {
       '请通过 HTTPS 或本机回环地址打开 Web 控制台来更换密钥。',
     rotationFailed: '无法更换管理员密钥。',
     setupHint:
-      '可在网关 config.json 的 auth.adminApiKey 中查看或配置（Docker 部署在挂载的 /data 目录内）。',
+      '使用共享 PostgreSQL 时，请输入集群当前的管理员密钥。文件模式下可查看 config.json 中的 auth.adminApiKey（Docker 路径为 /data/config.json）。',
     reloadConfig: '重载配置',
     reloadingConfig: '重载中...',
     reloadedConfig: '已重载',

@@ -192,6 +192,7 @@ describe('WebConsoleLogin and Web Console shell', () => {
       )
         await flush()
       const dialog = container.querySelector('[role="dialog"]')!
+      expect(dialog.textContent).toContain('at least 12 distinct characters')
       const inputs = [...dialog.querySelectorAll<HTMLInputElement>('input')]
       expect(inputs.map((input) => [input.type, input.value])).toEqual([
         ['password', ''],
@@ -249,12 +250,14 @@ describe('WebConsoleLogin and Web Console shell', () => {
         window.localStorage.getItem('copilot-api.console.admin-key'),
       ).toBeNull()
       expect(container.textContent).toContain('Sign in with your new key')
+      expect(container.textContent).not.toContain('config.json')
       expect(container.textContent).not.toContain(newKey)
 
       const login = container.querySelector<HTMLInputElement>(
         '#web-console-admin-key',
       )!
       expect(login.value).toBe('')
+      expect(login.placeholder).not.toContain('config.json')
       await act(async () => {
         setInputValue(login, newKey)
         login.form?.dispatchEvent(
@@ -297,6 +300,9 @@ describe('WebConsoleLogin and Web Console shell', () => {
     })
     await flush()
 
+    expect(container.textContent).toContain('PostgreSQL')
+    expect(container.textContent).toContain('/data/config.json')
+
     // Toggle theme and switch language via dropdown on login page.
     const topButtons = Array.from(container.querySelectorAll('button'))
     const themeBtn = topButtons.find((btn) =>
@@ -313,6 +319,8 @@ describe('WebConsoleLogin and Web Console shell', () => {
       themeBtn?.click()
       setSelectValue(langSelect!, 'zh')
     })
+    expect(container.textContent).toContain('集群当前的管理员密钥')
+    expect(container.textContent).toContain('/data/config.json')
 
     const form = container.querySelector('form')!
     const input = container.querySelector<HTMLInputElement>(
