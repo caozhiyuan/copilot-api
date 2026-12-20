@@ -87,6 +87,11 @@ export const handleOutputItemAdded = (
       },
     })
     state.blockHasDelta.add(blockIndex)
+    const functionCallState =
+      state.functionCallStateByOutputIndex.get(outputIndex)
+    if (functionCallState) {
+      functionCallState.hasEmittedArguments = true
+    }
   }
 
   return events
@@ -255,6 +260,7 @@ export const handleFunctionCallArgumentsDelta = (
     },
   })
   state.blockHasDelta.add(blockIndex)
+  functionCallState.hasEmittedArguments = true
 
   return events
 }
@@ -265,6 +271,14 @@ export const handleFunctionCallArgumentsDone = (
 ): Array<AnthropicStreamEventData> => {
   const events = new Array<AnthropicStreamEventData>()
   const outputIndex = rawEvent.output_index
+
+  const functionCallState =
+    state.functionCallStateByOutputIndex.get(outputIndex)
+  if (functionCallState?.hasEmittedArguments) {
+    state.functionCallStateByOutputIndex.delete(outputIndex)
+    return events
+  }
+
   const blockIndex = openFunctionCallBlock(state, {
     outputIndex,
     events,
@@ -331,6 +345,7 @@ export const openFunctionCallBlock = (
       toolCallId: resolvedToolCallId,
       name: resolvedName,
       consecutiveWhitespaceCount: 0,
+      hasEmittedArguments: false,
     }
 
     state.functionCallStateByOutputIndex.set(outputIndex, functionCallState)

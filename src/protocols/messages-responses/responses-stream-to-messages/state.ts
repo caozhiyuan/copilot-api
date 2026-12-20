@@ -24,6 +24,7 @@ export type FunctionCallStreamState = {
   toolCallId: string
   name: string
   consecutiveWhitespaceCount: number
+  hasEmittedArguments: boolean
 }
 
 export const createResponsesStreamState = (options?: {

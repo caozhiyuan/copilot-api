@@ -20,6 +20,7 @@ import {
 import { REASONING_SUMMARY_SEPARATOR } from "~/protocols/messages-responses/responses-adapter"
 
 const createFunctionCallAddedEvent = (options?: {
+  arguments?: string
   callId?: string
   itemId?: string
   name?: string
@@ -34,7 +35,7 @@ const createFunctionCallAddedEvent = (options?: {
     type: "function_call",
     call_id: options?.callId ?? "call-1",
     name: options?.name ?? "TodoWrite",
-    arguments: "",
+    arguments: options?.arguments ?? "",
     status: "in_progress",
   },
 })
@@ -229,6 +230,292 @@ describe("translateResponsesStreamEvent tool calls", () => {
     ])
     expect(state.openBlocks.size).toBe(0)
     expect(state.functionCallStateByOutputIndex.size).toBe(0)
+  })
+
+  test("ignores delayed done events after parallel tool arguments stream", () => {
+    const state = createResponsesStreamState()
+
+    const events = [
+      translateResponsesStreamEvent(
+        createFunctionCallAddedEvent({
+          callId: "call-1",
+          itemId: "item-1",
+          name: "FirstTool",
+          outputIndex: 0,
+          sequenceNumber: 1,
+        }),
+        state,
+      ),
+      translateResponsesStreamEvent(
+        {
+          type: "response.function_call_arguments.delta",
+          item_id: "item-1",
+          output_index: 0,
+          sequence_number: 2,
+          delta: '{"value":',
+        } satisfies ResponseFunctionCallArgumentsDeltaEvent,
+        state,
+      ),
+      translateResponsesStreamEvent(
+        {
+          type: "response.function_call_arguments.delta",
+          item_id: "item-1",
+          output_index: 0,
+          sequence_number: 3,
+          delta: "1}",
+        } satisfies ResponseFunctionCallArgumentsDeltaEvent,
+        state,
+      ),
+      translateResponsesStreamEvent(
+        createFunctionCallAddedEvent({
+          callId: "call-2",
+          itemId: "item-2",
+          name: "SecondTool",
+          outputIndex: 1,
+          sequenceNumber: 4,
+        }),
+        state,
+      ),
+      translateResponsesStreamEvent(
+        {
+          type: "response.function_call_arguments.delta",
+          item_id: "item-2",
+          output_index: 1,
+          sequence_number: 5,
+          delta: '{"value":2}',
+        } satisfies ResponseFunctionCallArgumentsDeltaEvent,
+        state,
+      ),
+      translateResponsesStreamEvent(
+        {
+          type: "response.function_call_arguments.done",
+          item_id: "item-1",
+          name: "FirstTool",
+          output_index: 0,
+          sequence_number: 6,
+          arguments: '{"value":1}',
+        } satisfies ResponseFunctionCallArgumentsDoneEvent,
+        state,
+      ),
+      translateResponsesStreamEvent(
+        {
+          type: "response.output_item.done",
+          output_index: 0,
+          sequence_number: 7,
+          item: {
+            id: "item-1",
+            type: "function_call",
+            call_id: "call-1",
+            name: "FirstTool",
+            arguments: '{"value":1}',
+            status: "completed",
+          },
+        } satisfies ResponseOutputItemDoneEvent,
+        state,
+      ),
+      translateResponsesStreamEvent(
+        {
+          type: "response.function_call_arguments.done",
+          item_id: "item-2",
+          name: "SecondTool",
+          output_index: 1,
+          sequence_number: 8,
+          arguments: '{"value":2}',
+        } satisfies ResponseFunctionCallArgumentsDoneEvent,
+        state,
+      ),
+      translateResponsesStreamEvent(
+        {
+          type: "response.output_item.done",
+          output_index: 1,
+          sequence_number: 9,
+          item: {
+            id: "item-2",
+            type: "function_call",
+            call_id: "call-2",
+            name: "SecondTool",
+            arguments: '{"value":2}',
+            status: "completed",
+          },
+        } satisfies ResponseOutputItemDoneEvent,
+        state,
+      ),
+      translateResponsesStreamEvent(
+        {
+          type: "response.completed",
+          sequence_number: 10,
+          response: {
+            id: "resp-parallel-delayed-done",
+            object: "response",
+            created_at: 0,
+            model: "muse-ember-1.1",
+            output: [],
+            output_text: "",
+            status: "completed",
+            usage: null,
+            error: null,
+            incomplete_details: null,
+            instructions: null,
+            metadata: null,
+            parallel_tool_calls: true,
+            temperature: null,
+            tool_choice: null,
+            tools: [],
+            top_p: null,
+          },
+        },
+        state,
+      ),
+    ].flat()
+
+    expect(
+      events.filter((event) => event.type === "content_block_start"),
+    ).toEqual([
+      {
+        type: "content_block_start",
+        index: 0,
+        content_block: {
+          type: "tool_use",
+          id: "call-1",
+          name: "FirstTool",
+          input: {},
+        },
+      },
+      {
+        type: "content_block_start",
+        index: 1,
+        content_block: {
+          type: "tool_use",
+          id: "call-2",
+          name: "SecondTool",
+          input: {},
+        },
+      },
+    ])
+    expect(
+      events.filter(
+        (event) =>
+          event.type === "content_block_delta"
+          && event.delta.type === "input_json_delta",
+      ),
+    ).toEqual([
+      {
+        type: "content_block_delta",
+        index: 0,
+        delta: { type: "input_json_delta", partial_json: '{"value":' },
+      },
+      {
+        type: "content_block_delta",
+        index: 0,
+        delta: { type: "input_json_delta", partial_json: "1}" },
+      },
+      {
+        type: "content_block_delta",
+        index: 1,
+        delta: { type: "input_json_delta", partial_json: '{"value":2}' },
+      },
+    ])
+    expect(
+      events.filter((event) => event.type === "content_block_stop"),
+    ).toEqual([
+      { type: "content_block_stop", index: 0 },
+      { type: "content_block_stop", index: 1 },
+    ])
+    expect(state.openBlocks.size).toBe(0)
+    expect(state.functionCallStateByOutputIndex.size).toBe(0)
+  })
+
+  test("ignores delayed done after initial tool arguments were emitted", () => {
+    const state = createResponsesStreamState()
+
+    const events = [
+      translateResponsesStreamEvent(
+        createFunctionCallAddedEvent({
+          arguments: '{"value":1}',
+          callId: "call-1",
+          itemId: "item-1",
+          name: "FirstTool",
+          outputIndex: 0,
+          sequenceNumber: 1,
+        }),
+        state,
+      ),
+      translateResponsesStreamEvent(
+        createFunctionCallAddedEvent({
+          callId: "call-2",
+          itemId: "item-2",
+          name: "SecondTool",
+          outputIndex: 1,
+          sequenceNumber: 2,
+        }),
+        state,
+      ),
+      translateResponsesStreamEvent(
+        {
+          type: "response.function_call_arguments.delta",
+          item_id: "item-2",
+          output_index: 1,
+          sequence_number: 3,
+          delta: '{"value":2}',
+        } satisfies ResponseFunctionCallArgumentsDeltaEvent,
+        state,
+      ),
+      translateResponsesStreamEvent(
+        {
+          type: "response.function_call_arguments.done",
+          item_id: "item-1",
+          name: "FirstTool",
+          output_index: 0,
+          sequence_number: 4,
+          arguments: '{"value":1}',
+        } satisfies ResponseFunctionCallArgumentsDoneEvent,
+        state,
+      ),
+    ].flat()
+
+    expect(
+      events.filter((event) => event.type === "content_block_start"),
+    ).toEqual([
+      {
+        type: "content_block_start",
+        index: 0,
+        content_block: {
+          type: "tool_use",
+          id: "call-1",
+          name: "FirstTool",
+          input: {},
+        },
+      },
+      {
+        type: "content_block_start",
+        index: 1,
+        content_block: {
+          type: "tool_use",
+          id: "call-2",
+          name: "SecondTool",
+          input: {},
+        },
+      },
+    ])
+    expect(
+      events.filter(
+        (event) =>
+          event.type === "content_block_delta"
+          && event.delta.type === "input_json_delta",
+      ),
+    ).toEqual([
+      {
+        type: "content_block_delta",
+        index: 0,
+        delta: { type: "input_json_delta", partial_json: '{"value":1}' },
+      },
+      {
+        type: "content_block_delta",
+        index: 1,
+        delta: { type: "input_json_delta", partial_json: '{"value":2}' },
+      },
+    ])
+    expect(state.functionCallStateByOutputIndex.has(0)).toBe(false)
   })
 
   test("ignores output_text.done after a tool call", () => {
