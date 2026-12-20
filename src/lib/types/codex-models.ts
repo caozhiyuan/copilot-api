@@ -132,6 +132,8 @@ export interface CodexModelMessages {
   approvals: unknown
   auto_review: unknown
   permissions: unknown
+  persistent_instructions?: string | null
+  persistent_turn_budget?: unknown
 }
 
 export interface CodexInstructionsVariables {

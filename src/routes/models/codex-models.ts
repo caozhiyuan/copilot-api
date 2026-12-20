@@ -184,9 +184,8 @@ export async function handleMergedCodexModels(
   ])
   const upstreamCatalog = upstreamCatalogResult?.catalog
   const codexConfig = getRawProviderConfig("codex")
-  const upstreamModels = (
-    upstreamCatalog?.models ?? FALLBACK_CODEX_MODELS
-  ).filter(
+  const catalogModels = upstreamCatalog?.models ?? FALLBACK_CODEX_MODELS
+  const upstreamModels = catalogModels.filter(
     (model) =>
       // A bundled Codex entry is not evidence of Copilot availability.
       (upstreamCatalog !== undefined
@@ -282,7 +281,11 @@ export async function handleMergedCodexModels(
       if (candidate.catalogMatchRequired) return []
 
       return [
-        createSyntheticCodexModel(candidate, template, priorityBase + index),
+        addCopilotPersistentMode(
+          createSyntheticCodexModel(candidate, template, priorityBase + index),
+          candidate,
+          catalogModels,
+        ),
       ]
     })
 
@@ -402,6 +405,42 @@ function createCatalogAlias(
     ...(shouldSuffix && {
       display_name: `${model.display_name} (${provider})`,
     }),
+  }
+}
+
+// Codex sends its Persistent level as the "disabled" reasoning effort. GitHub
+// Copilot accepts that effort without advertising it, so a Copilot model keeps
+// Persistent when the model's own Codex catalog entry offers it, even if that
+// entry is not listed.
+function addCopilotPersistentMode(
+  model: CodexModel,
+  candidate: SyntheticCodexModelCandidate,
+  catalogModels: Array<CodexModel>,
+): CodexModel {
+  if (candidate.providerName || candidate.reasoningEfforts.length === 0) {
+    return model
+  }
+  const catalogModel = catalogModels.find(
+    (entry) => entry.slug === candidate.catalogSlug,
+  )
+  const persistentLevel = catalogModel?.supported_reasoning_levels.find(
+    (level) => level.effort === "persistent",
+  )
+  if (!catalogModel || !persistentLevel) return model
+
+  return {
+    ...model,
+    supported_reasoning_levels: [
+      ...model.supported_reasoning_levels,
+      persistentLevel,
+    ],
+    model_messages: {
+      ...model.model_messages,
+      persistent_instructions:
+        catalogModel.model_messages?.persistent_instructions,
+      persistent_turn_budget:
+        catalogModel.model_messages?.persistent_turn_budget,
+    },
   }
 }
 
