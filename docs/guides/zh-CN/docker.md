@@ -66,6 +66,8 @@ Token 和代理变量也可以在同一文件中覆盖。代理地址必须能�
 
 ### 多个网关共用一个 HTTPS 入口
 
+两个网关的初始化、SQLite 迁移和验收顺序见[部署两个网关节点](multi-instance.md)。
+
 可选的 [NGINX 开源版配置示例](../../examples/nginx-client-affinity.conf)按 Client API Key 分流：节点列表稳定时，同一个 Key 会落到同一台网关。把示例放在 NGINX 的 `http` 配置块下，替换两个内网后端地址和 TLS 证书路径，执行 `nginx -t` 通过后再重载。只对外开放代理，不要把网关端口、PostgreSQL 或 Redis 暴露到公网。示例的后端 HTTP 仅适用于可信私网；跨不可信网络时要启用并验证后端 TLS。
 
 - 每台网关配置相同的有效 Client API Key（见[共享配置](postgres-config.md)）。NGINX 拒绝未带 Key 的请求，**Key 是否有效仍由网关逐次校验**。示例只接受请求头中的单个无空白 Key，优先级为 `x-api-key`、`x-goog-api-key`、`Authorization: Bearer`。不要把密钥放在 URL 里，也不要记录认证头或参与哈希的原始 Key。
