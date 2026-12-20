@@ -72,6 +72,7 @@ export function createRedisConfigRevisionNotifier(
   let publishing = false
   let pendingRefresh: number | undefined
   let refreshing = false
+  let refreshRetryMs = 0
   let timer: ReturnType<typeof setTimeout> | undefined
   const commandTimers = new Set<ReturnType<typeof setTimeout>>()
 
@@ -103,12 +104,25 @@ export function createRedisConfigRevisionNotifier(
         .then(() => {
           return closed ? undefined : onRevision(revision)
         })
-        .catch(warn)
+        .then(
+          () => {
+            refreshRetryMs = 0
+          },
+          () => {
+            if (closed) return
+            if (!refreshRetryMs)
+              consola.warn("Shared configuration refresh failed; will retry")
+            refreshRetryMs = Math.min(refreshRetryMs * 2 || 250, 5_000)
+            // Retain an unread hint alongside any newer events. A reconnect
+            // hint (0) still takes precedence and forces a primary read.
+            queueRefresh(revision)
+          },
+        )
         .finally(() => {
           refreshing = false
           scheduleRefresh()
         })
-    }, 25)
+    }, refreshRetryMs || 25)
     timer.unref()
   }
 

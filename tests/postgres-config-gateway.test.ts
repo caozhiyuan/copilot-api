@@ -51,6 +51,14 @@ test.skipIf(!testUrl)(
             apiKeyConfigs: [{ id: "original", key: oldKey, enabled: true }],
           },
           modelMappings: { alias: "gpt-5-mini" },
+          providers: {
+            xai: {
+              authType: "authorization",
+              apiKey: "fixture-xai-key",
+              enabled: false,
+            },
+            codex: { authType: "oauth2", enabled: false },
+          },
         })
       } finally {
         await seed.close()
@@ -122,6 +130,27 @@ test.skipIf(!testUrl)(
         "POST",
       )
       await status(409, nodeB.base, "/admin/auth/copilot/token", admin, "POST")
+
+      const oauthDelete = await request(
+        nodeA.base,
+        "/admin/providers/codex",
+        admin,
+        "DELETE",
+      )
+      expect(oauthDelete.status).toBe(400)
+      expect(await oauthDelete.json()).toMatchObject({
+        error: {
+          message:
+            "Deleting a provider with node-local credentials is not supported in shared config mode.",
+        },
+      })
+      await status(200, nodeA.base, "/admin/providers/xai", admin, "DELETE")
+      const providers = await request(nodeB.base, "/admin/providers", admin)
+      expect(providers.status).toBe(200)
+      expect(await providers.json()).toMatchObject({
+        providers: [expect.objectContaining({ name: "codex" })],
+      })
+      expect(await Bun.file(pathA + ".xai.oauth-revision").exists()).toBe(false)
       await status(200, nodeA.base, "/admin/api-keys/original", admin, "DELETE")
       for (const { base } of clients) {
         await status(401, base, protectedPath, oldKey)

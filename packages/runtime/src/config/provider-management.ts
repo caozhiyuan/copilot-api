@@ -595,12 +595,12 @@ export async function deleteProviderManagementConfig(
       settings,
     )
     const provider = name.trim()
-    if (usesSharedConfig() && isOAuthConfigProvider(provider))
+    if (usesSharedConfig() && deletion.removedOAuthProvider)
       throw new ConfigEditorError(
         "validation",
         "Deleting a provider with node-local credentials is not supported in shared config mode.",
       )
-    if (isOAuthConfigProvider(provider))
+    if (!usesSharedConfig() && isOAuthConfigProvider(provider))
       invalidateProviderOAuthRevision(provider)
     if (deletion.removedOAuthProvider) {
       await clearRemovedProviderCredentials(deletion.removedOAuthProvider)
