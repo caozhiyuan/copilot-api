@@ -375,7 +375,7 @@ describe('Desktop config editor', () => {
     await click('Save configuration')
     expect(field('useMessagesApi').checked).toBe(false)
     expect(container.querySelector('[role="alert"]')?.textContent).toContain(
-      'changed on disk',
+      'The saved configuration changed',
     )
     documentFixture = {
       ...documentFixture,
@@ -438,7 +438,7 @@ describe('Desktop config editor', () => {
     await click('Save and apply')
     apply.mockResolvedValueOnce({ error: { code: 'conflict' } })
     await click('Retry apply')
-    expect(container.textContent).toContain('Configuration changed on disk')
+    expect(container.textContent).toContain('The saved configuration changed')
     expect(field('useMessagesApi').checked).toBe(false)
   })
 
@@ -1263,7 +1263,9 @@ describe('Desktop config editor', () => {
       }),
     }
     await click('Reload and keep changes')
-    expect(container.textContent).toContain('Merged with the latest file')
+    expect(container.textContent).toContain(
+      'Merged with the latest configuration',
+    )
     expect(field('useMessagesApi').checked).toBe(false)
     await click('Save configuration')
     expect(save.mock.calls[1][0].revision).toBe('external-revision')
@@ -1279,7 +1281,7 @@ describe('Desktop config editor', () => {
 
   test.each([
     ['Use my values for conflicts', 'mine'],
-    ['Use file values for conflicts', 'disk'],
+    ['Use saved values for conflicts', 'disk'],
   ])(
     'resolves overlapping changes explicitly with %s',
     async (choice, expected) => {
@@ -1432,7 +1434,7 @@ describe('Desktop config editor', () => {
     )
     await click('Save configuration')
     expect(container.querySelector('[role="alert"]')?.textContent).toContain(
-      'Could not save the configuration',
+      'Could not confirm the save',
     )
     expect(container.textContent).not.toContain('test-internal-detail')
   })

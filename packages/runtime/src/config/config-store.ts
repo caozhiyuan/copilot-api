@@ -429,7 +429,7 @@ interface LegacyUpstreamTransportConfig extends UpstreamTransportConfig {
   headersTimeoutMsV2?: number
 }
 
-const migrateUpstreamTransportConfig = (
+export const migrateUpstreamTransportConfig = (
   config: AppConfig,
 ): { changed: boolean; migrated: UpstreamTransportConfig } => {
   const legacyBlock = (config as LegacyAppConfig).responsesTransport
@@ -684,6 +684,16 @@ export function getExchangeRates(
   config: AppConfig = getConfig(),
 ): ExchangeRatesConfig {
   return normalizeExchangeRates(config.exchangeRates)
+}
+
+export function getQuotaCurrencyError(keys: unknown, rates: unknown) {
+  const effective = normalizeExchangeRates(rates)
+  for (const { quota } of normalizeApiKeyRecords(keys)) {
+    const currency = quota?.currency
+    if (currency && getExchangeRatePerUsd(currency, effective) === undefined)
+      return `Cannot remove currency '${currency}' while it is used by an API key spending limit`
+  }
+  return null
 }
 
 // Retain the old field for reference. Presence of the new field, including an

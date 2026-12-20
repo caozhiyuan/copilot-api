@@ -12,7 +12,11 @@ import {
   createConfigRevision,
   getEditorDefaults,
 } from "@copilot-api/runtime/config/config-document"
-import { getConfigSourceName } from "@copilot-api/runtime/config/config-store"
+import {
+  getConfigSourceName,
+  getQuotaCurrencyError,
+  migrateUpstreamTransportConfig,
+} from "@copilot-api/runtime/config/config-store"
 import {
   currentSharedSnapshot,
   stageSharedConfig,
@@ -55,10 +59,18 @@ const formPaths = [
   "upstreamTransport.zstdMaxOutputBytes",
 ] as const
 
+function withCurrentTransport(source: ConfigObject): ConfigObject {
+  const { changed, migrated } = migrateUpstreamTransportConfig(source)
+  if (!changed) return source
+  const { responsesTransport: _legacy, ...rest } = source
+  return { ...rest, upstreamTransport: migrated }
+}
+
 export function projectSharedForm(source: ConfigObject) {
+  const current = withCurrentTransport(source)
   let projected: ConfigObject = {}
   for (const path of formPaths) {
-    const value = getConfigValue(source, path)
+    const value = getConfigValue(current, path)
     if (value !== undefined) projected = setConfigValue(projected, path, value)
   }
   return projected
@@ -109,8 +121,22 @@ export function mergeSharedForm(
       "Unsupported shared configuration field.",
     )
   validateConfigContent(content, baseline)
-  let config = original
+  if (!equalConfigValue(original.exchangeRates, requested.exchangeRates)) {
+    const error = getQuotaCurrencyError(
+      getConfigValue(original, "auth.apiKeyConfigs"),
+      requested.exchangeRates,
+    )
+    if (error) throw new ConfigEditorError("validation", error)
+  }
+
+  // Only persist legacy transport migration when editing this group.
+  const transportChanged = !equalConfigValue(
+    parseConfigContent(baseline).upstreamTransport,
+    requested.upstreamTransport,
+  )
+  let config = transportChanged ? withCurrentTransport(original) : original
   for (const path of formPaths) {
+    if (!transportChanged && path.startsWith("upstreamTransport.")) continue
     const value = getConfigValue(requested, path)
     if (equalConfigValue(getConfigValue(config, path), value)) continue
     config = setConfigValue(config, path, value)

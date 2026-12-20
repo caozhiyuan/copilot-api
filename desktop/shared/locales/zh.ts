@@ -887,20 +887,19 @@ const zh: Locale = {
     reloadDiscard: '重新加载并放弃更改',
     mergeLatest: '加载最新并保留草稿',
     mergeConflicts:
-      '以下字段在草稿和文件中都被修改：{{fields}}。请选择这些字段使用哪一份值；其他修改会保留。',
+      '草稿和已保存的配置都修改了以下字段：{{fields}}。请选择要保留的值。其他更改会保留。',
     keepMine: '冲突字段使用我的值',
-    keepDisk: '冲突字段使用磁盘值',
+    keepDisk: '冲突字段使用已保存的值',
     merged: '已合并到最新配置，请检查草稿后保存。',
     legacyWarning:
       '保留了未修改的旧配置值：{{fields}}。服务将按现有规则归一化处理。',
     errors: {
       sharedConsoleRequired:
         '使用共享 PostgreSQL 配置时，请在运行中的网关 Web Console 内打开“高级配置”。',
-      conflict:
-        '配置文件已被其他操作修改。可加载最新文件并保留草稿，或放弃更改。',
+      conflict: '配置已被其他操作修改。可加载最新配置并保留草稿，或放弃更改。',
       validation: '请检查配置内容后重试。',
-      readFailed: '读取配置失败，请检查文件访问权限后重试。',
-      saveFailed: '保存配置失败，请检查文件访问权限后重试。',
+      readFailed: '读取配置失败，请重试。',
+      saveFailed: '无法确认配置是否已保存，请重新加载并核对配置后再重试。',
       applyFailed: '应用配置失败，请重试。',
     },
     discard: '撤销更改',
