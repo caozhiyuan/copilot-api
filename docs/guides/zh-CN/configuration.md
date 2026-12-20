@@ -84,8 +84,8 @@
   - `accountId`：用于内置 `codex` 和 `xai` provider，记录当前选中的账号。CLI 或桌面端切换账号时自动更新。
   - `accountStrategy`：用于 `providers.github-copilot`、`providers.codex` 和 `providers.xai` 下保存的 OAuth 账号。默认值 `"default"` 使用手动选中的账号。登录后，可在相应 provider 配置中加入 `"accountStrategy": "session-balanced"`。网关优先按根会话 ID 分配账号，其次使用会话亲和 ID。两者都没有时，继续使用手动选中的账号。GitHub Copilot 的启动参数和环境变量令牌仍优先。
   - `accountStrategy` 和 `apiKeyStrategy` 都支持 `"client-key-balanced"`。使用同一个网关 API Key 的不同会话优先走同一个上游 OAuth 账号或 API Key。没有网关 Key 时按会话分配。
-  - 上游明确返回额度耗尽时，网关按重置时间或下一次重试时间冷却对应凭据。能确定限额作用于某个模型或档位时，冷却只在该范围内生效。新 OAuth 会话的选号和 API Key 池的选路会跳过冷却中的凭据，已有 OAuth 会话保留绑定。所有候选都在额度冷却时，网关返回带 `Retry-After` 的 `429`。额度冷却与会话绑定保存在同一个 SQLite 文件中。
-  - 会话均衡按 provider、网关 Key ID 和会话 ID 将账号绑定存入 SQLite。重启网关或添加账号后，已有会话继续使用原账号。原账号不可用时，可重新登录该账号或开启新会话。客户端提供根会话 ID 时，用量事件会在 `root_session_id` 中记录它。
+  - 上游明确返回额度耗尽时，网关按重置时间或下一次重试时间冷却对应凭据。能确定限额作用于某个模型或档位时，冷却只在该范围内生效。新 OAuth 会话的选号和 API Key 池的选路会跳过冷却中的凭据，已有 OAuth 会话保留绑定。所有候选都在额度冷却时，网关返回带 `Retry-After` 的 `429`。额度冷却默认保存在本地 SQLite。每台网关设置 `COPILOT_API_COOLDOWN_REDIS_URL` 后，可通过 Redis 共享冷却状态。
+  - 会话均衡按 provider、网关 Key ID 和会话 ID 保存账号绑定。默认存入 SQLite，启用 [PostgreSQL 用量存储](postgres-usage.md)后存入 PostgreSQL。重启网关或添加账号后，已有会话继续使用原账号。原账号不可用时，可重新登录该账号或开启新会话。客户端提供根会话 ID 时，用量事件会在 `root_session_id` 中记录它。
   - `pricingCurrency`：可选，显式配置 token 单价的币种，例如 `USD` 或 `CNY`。快捷 provider 默认 DashScope、DeepSeek 为 `CNY`，Codex、xAI、Kimi、OpenCode Go、OpenRouter 为 `USD`。models.dev 目录价格始终按 USD 使用。费用按币种分别汇总，不做汇率换算。
   - `models`：可选，按模型 ID 配置的映射。每个键为请求中的模型名，值支持：
     - `temperature`：可选，当请求未指定时使用的默认温度。
@@ -185,7 +185,7 @@
 
 - **`useCopilotChatImageUploads`** 默认为 `false`。在桌面端 **高级配置 → 请求设置** 中打开 **Copilot 图片附件上传** 后，不论请求大小，GitHub Copilot Chat Completions 都会尝试将最后一条用户消息中受支持的 Base64 图片（单图解码后不超过 15 MiB）上传到 GitHub，成功后以附件链接发送。支持 GitHub.com Copilot 节点（含 OpenCode OAuth 模式）及专用 `.ghe.com` 租户（`uploads.<tenant>.ghe.com`），需使用 GitHub OAuth token（`gho_*`）；旧版 GitHub App token（`ghu_*`）在重新登录前会自动回退内联图片，自定义上游和非 `.ghe.com` 自建企业域名仍使用内联图片。
 
-- **`useCopilotResponsesImageUploads`** 默认为 `false`。在桌面端 **高级配置 → 请求设置** 中打开 **Copilot Responses 图片附件上传** 后，GitHub Copilot Responses 只会上传最近一轮用户消息及其后续工具结果中受支持的 Base64 图片（单图解码后不超过 15 MiB）。已上传的工具图片作为 `user` 消息发送，工具结果保留。更早的图片在后续轮次或 WebSocket 重连时复用缓存链接，未命中缓存则保持内联。与 `useCopilotChatImageUploads` 共用相同的 GitHub OAuth token（`gho_*`）、节点支持、SQLite 附件缓存与内联回退规则。
+- **`useCopilotResponsesImageUploads`** 默认为 `false`。在桌面端 **高级配置 → 请求设置** 中打开 **Copilot Responses 图片附件上传** 后，GitHub Copilot Responses 只会上传最近一轮用户消息及其后续工具结果中受支持的 Base64 图片（单图解码后不超过 15 MiB）。已上传的工具图片作为 `user` 消息发送，工具结果保留。更早的图片在后续轮次或 WebSocket 重连时复用缓存链接，未命中缓存则保持内联。与 `useCopilotChatImageUploads` 共用相同的 GitHub OAuth token（`gho_*`）、节点支持、附件缓存与内联回退规则。附件缓存默认存入 SQLite，启用 [PostgreSQL 用量存储](postgres-usage.md)后通过 PostgreSQL 共享。
 
 - **`responsesImageSoftLimit`** 正整数，默认为 `45`。GitHub Copilot Responses 普通请求的输入图片总数达到该值时，网关会在本地拦截，计入历史消息和工具输出中的图片。设为 `52` 时本地最多放行 51 张。以 `compaction_trigger` 结尾的请求除外，上游限制仍然生效。
 

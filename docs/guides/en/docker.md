@@ -64,6 +64,8 @@ Token and proxy variables can be overridden in the same file. Proxy addresses mu
 
 ### One HTTPS endpoint for multiple gateways
 
+For the order of provisioning, SQLite migration, and validation on two replicas, see [Deploy two gateway replicas](multi-instance.md).
+
 The optional [NGINX OSS example](../../examples/nginx-client-affinity.conf) is a standalone `nginx.conf` for two same-host gateway processes. It listens on loopback port 4141, targets loopback ports 4142 and 4143, and keeps the same Client API Key on the same replica while the pool is stable. Mount it at `/etc/nginx/nginx.conf` with Docker host networking on Linux/WSL and run `nginx -t` before starting or reloading. For separate hosts, set the upstreams to their private addresses and ports. This listener also serves the Console and admin API; keep it private. Use a separate HTTPS ingress restricted to inference routes for public access. Never publish the backend gateway, PostgreSQL or Redis ports.
 
 - Configure the same active Client API Keys on every replica (see [shared configuration](postgres-config.md)). NGINX rejects a missing key; **the gateway still authenticates every request**. Use one nonempty, single-token key in a header: `x-api-key` takes priority over `x-goog-api-key`, then `Authorization: Bearer`. Don't send credentials in a URL or log authorization headers or the hash input.
