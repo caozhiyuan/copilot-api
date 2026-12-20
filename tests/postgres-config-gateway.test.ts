@@ -261,13 +261,150 @@ test.skipIf(!testUrl)(
         })
       }
 
+      const legacyKeys = "/admin/api-keys/server-keys"
+      const masked = await request(nodeA.base, legacyKeys, admin)
+      expect(masked.status).toBe(200)
+      expect(await masked.json()).toEqual({
+        adminApiKey: "",
+        apiKeys: [newKey],
+      })
+      await status(409, nodeA.base, legacyKeys, admin, "PUT", {
+        adminApiKey: "should-not-change",
+      })
+      const exchangeUpdate = await request(
+        nodeB.base,
+        legacyKeys,
+        admin,
+        "PUT",
+        {
+          exchangeRates: { CNY: 7.25 },
+        },
+      )
+      expect(exchangeUpdate.status).toBe(200)
+      expect(await exchangeUpdate.json()).toMatchObject({
+        adminApiKey: "",
+        exchangeRates: { CNY: 7.25 },
+      })
+
+      const rotation = "/admin/api-keys/admin-key-rotation"
+      const candidateA = randomBytes(32).toString("base64url")
+      const candidateB = randomBytes(32).toString("base64url")
+      await status(204, nodeA.base, rotation, admin)
+      await status(401, nodeA.base, rotation, newKey)
+      await status(401, nodeB.base, rotation)
+      const rotate = (
+        base: string,
+        body: { currentKey: string; newKey: string },
+        origin = base,
+        key = admin,
+      ) =>
+        fetch(base + rotation, {
+          method: "POST",
+          headers: {
+            "content-type": "application/json",
+            "x-api-key": key,
+            Origin: origin,
+          },
+          body: JSON.stringify(body),
+          signal: AbortSignal.timeout(8000),
+        })
+      const attempted = { currentKey: admin, newKey: candidateA }
+      const disallowedCases = [
+        { body: attempted, origin: "https://example.test", status: 403 },
+        { body: { ...attempted, currentKey: "incorrect" }, status: 403 },
+        { body: { ...attempted, newKey: "short-value" }, status: 400 },
+        { body: attempted, key: newKey, status: 401 },
+      ]
+      for (const invalid of disallowedCases) {
+        const response = await rotate(
+          nodeA.base,
+          invalid.body,
+          invalid.origin,
+          invalid.key,
+        )
+        expect(response.status).toBe(invalid.status)
+        const text = await response.text()
+        expect(text).not.toContain(admin)
+        expect(text).not.toContain(candidateA)
+      }
+
+      const inspection = createPostgresConfigStore(
+        destination.href,
+        encryptionKey,
+      )
+      let activeAdmin: string
+      try {
+        const before = await inspection.read()
+        const blocker = new SQL({ url: destination.href, max: 1 })
+        let attempts: Array<Promise<Response>> = []
+        try {
+          // Hold only the row lock, not the MVCC reads that authorize each
+          // request. Both rotations reach CAS against the same snapshot.
+          await blocker.begin(async (tx) => {
+            await tx`SELECT 1 FROM copilot_config.document WHERE singleton FOR UPDATE`
+            attempts = [
+              rotate(nodeA.base, attempted),
+              rotate(nodeB.base, { currentKey: admin, newKey: candidateB }),
+            ]
+            const until = Date.now() + 1500
+            while (Date.now() < until) {
+              const [row] = await sql<Array<{ waiting: number }>>`
+                SELECT count(*)::int AS waiting FROM pg_stat_activity
+                WHERE datname = ${database} AND application_name = 'copilot-api-config'
+                  AND wait_event_type = 'Lock' AND query LIKE '%FOR UPDATE%'
+              `
+              if (row?.waiting === 2) return
+              await Bun.sleep(25)
+            }
+            throw new Error("Expected both key rotations to reach CAS")
+          })
+        } finally {
+          await blocker.close()
+        }
+        const outcomes = await Promise.all(attempts)
+        expect(outcomes.map((response) => response.status).sort()).toEqual([
+          204, 409,
+        ])
+        activeAdmin = outcomes[0]?.status === 204 ? candidateA : candidateB
+        for (const response of outcomes) {
+          const body = await response.text()
+          expect(response.headers.get("cache-control")).toBe("no-store")
+          expect(body).not.toContain(admin)
+          expect(body).not.toContain(candidateA)
+          expect(body).not.toContain(candidateB)
+        }
+        const after = await inspection.read()
+        expect(after.revision).toBe(before.revision + 1)
+        expect(after.config).toEqual({
+          ...before.config,
+          auth: {
+            ...(before.config.auth as object),
+            adminApiKey: activeAdmin,
+          },
+        })
+      } finally {
+        await inspection.close()
+      }
+      for (const { base } of clients) {
+        await status(401, base, rotation, admin)
+        await status(401, base, mappings, admin)
+        await status(204, base, rotation, activeAdmin)
+        await status(200, base, mappings, activeAdmin)
+        await status(200, base, protectedPath, newKey)
+      }
+      // The mutation and the read-only confirmation both traverse the real
+      // gateway; repeating the original write never replaces the winning key.
+      const stale = await rotate(nodeA.base, attempted)
+      expect(stale.status).toBe(401)
+      await stale.body?.cancel()
+
       // Sever established sockets as well as new connections: a warm process
       // must not authorize with its last loaded snapshot or local config.
       relay.stop()
       await Promise.all(
         clients.map(async ({ base }) => {
           await status(503, base, protectedPath, newKey)
-          await status(503, base, mappings, admin)
+          await status(503, base, mappings, activeAdmin)
           await status(503, base, protectedPath, localOnlyKey)
         }),
       )

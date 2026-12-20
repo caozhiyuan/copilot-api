@@ -218,6 +218,15 @@ describe("admin console APIs", () => {
       "content-type": "application/json",
     }
 
+    const rotation = "/admin/api-keys/admin-key-rotation"
+    expect((await app.request(rotation, { headers })).status).toBe(404)
+    const sharedOnly = await app.request(rotation, {
+      method: "POST",
+      headers: { ...headers, Origin: "http://localhost" },
+      body: JSON.stringify({ currentKey: "admin-secret", newKey: "unused" }),
+    })
+    expect(sharedOnly.status).toBe(404)
+
     const listEmpty = await app.request("/admin/api-keys", { headers })
     expect(listEmpty.status).toBe(200)
     expect(await listEmpty.json()).toEqual([])

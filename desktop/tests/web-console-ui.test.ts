@@ -92,6 +92,184 @@ afterEach(async () => {
 })
 
 describe('WebConsoleLogin and Web Console shell', () => {
+  for (const lostAcknowledgment of [false, true]) {
+    test(`rotates the shared admin key and signs out (lost acknowledgment: ${lostAcknowledgment})`, async () => {
+      const path = '/admin/api-keys/admin-key-rotation'
+      const oldKey = 'fixture-old-admin-key'
+      const newKey = 'fixture-new-admin-YfK71Z0xmX3AaJ25QbW9'
+      let activeKey = oldKey
+      let conflict = true
+      const writes: Array<{ currentKey: string; newKey: string }> = []
+      const probes: string[] = []
+      setStoredAdminKey(oldKey, true)
+      globalThis.fetch = mock(
+        (input: string | URL | Request, init?: RequestInit) => {
+          const url = requestUrl(input)
+          const key = new Headers(init?.headers).get('x-api-key')
+          if (url === path && init?.method !== 'POST') probes.push(key ?? '')
+          if (key !== activeKey)
+            return Promise.resolve(new Response(null, { status: 401 }))
+          if (url === path) {
+            expect(init?.cache).toBe('no-store')
+            expect(init?.redirect).toBe('error')
+            if (init?.method !== 'POST') {
+              return Promise.resolve(new Response(null, { status: 204 }))
+            }
+            const body = JSON.parse(
+              typeof init.body === 'string' ? init.body : '',
+            ) as {
+              currentKey: string
+              newKey: string
+            }
+            writes.push(body)
+            if (body.currentKey !== oldKey)
+              return Promise.resolve(
+                jsonResponse({ error: { type: 'incorrect_current_key' } }, 403),
+              )
+            if (conflict) {
+              conflict = false
+              return Promise.resolve(
+                jsonResponse({ error: { type: 'config_conflict' } }, 409),
+              )
+            }
+            activeKey = body.newKey
+            return lostAcknowledgment ?
+                Promise.reject(
+                  new Error('simulated connection loss after commit'),
+                )
+              : Promise.resolve(new Response(null, { status: 204 }))
+          }
+          if (url === '/admin/status') {
+            return Promise.resolve(
+              jsonResponse({
+                ok: true,
+                running: true,
+                port: 4141,
+                networkExposed: false,
+                auth: { enabled: false },
+              }),
+            )
+          }
+          if (url === '/admin/auth/status')
+            return Promise.resolve(
+              jsonResponse({
+                success: true,
+                mode: 'provider',
+                providers: ['deepseek'],
+              }),
+            )
+          if (url === '/admin/models')
+            return Promise.resolve(jsonResponse({ data: [] }))
+          if (url === '/admin/providers')
+            return Promise.resolve(
+              jsonResponse({ configPath: 'config.json', providers: [] }),
+            )
+          if (url === '/admin/api-keys')
+            return Promise.resolve(jsonResponse([]))
+          return Promise.resolve(jsonResponse({}, 404))
+        },
+      ) as unknown as typeof fetch
+
+      await act(async () => {
+        root.render(
+          createElement(ThemeProvider, {
+            children: createElement(LanguageProvider, {
+              children: createElement(App),
+            }),
+          }),
+        )
+      })
+      await flush()
+      const settings = container.querySelector<HTMLButtonElement>(
+        'button[title="Settings"]',
+      )
+      expect(settings).not.toBeNull()
+      await act(async () => settings!.click())
+      for (
+        let i = 0;
+        !container.querySelector('[role="dialog"]') && i < 20;
+        i++
+      )
+        await flush()
+      const dialog = container.querySelector('[role="dialog"]')!
+      expect(dialog.textContent).toContain('at least 12 distinct characters')
+      const inputs = [...dialog.querySelectorAll<HTMLInputElement>('input')]
+      expect(inputs.map((input) => [input.type, input.value])).toEqual([
+        ['password', ''],
+        ['password', ''],
+        ['password', ''],
+      ])
+      const [current, replacement, confirmation] = inputs
+      const form = dialog.querySelector('form')!
+      const submit = async () => {
+        await act(async () => {
+          form.dispatchEvent(
+            new Event('submit', { bubbles: true, cancelable: true }),
+          )
+        })
+        await flush()
+      }
+
+      await act(async () => {
+        setInputValue(current, 'incorrect')
+        setInputValue(replacement, newKey)
+        setInputValue(confirmation, 'mismatch')
+      })
+      await submit()
+      expect(writes).toEqual([])
+      expect(dialog.querySelector('[role="alert"]')?.textContent).toContain(
+        'do not match',
+      )
+
+      await act(async () => setInputValue(confirmation, newKey))
+      await submit()
+      expect(dialog.querySelector('[role="alert"]')?.textContent).toContain(
+        'incorrect',
+      )
+      expect(getStoredAdminKey()).toBe(oldKey)
+
+      await act(async () => setInputValue(current, oldKey))
+      await submit()
+      expect(dialog.querySelector('[role="alert"]')?.textContent).toContain(
+        'Configuration changed',
+      )
+      expect(activeKey).toBe(oldKey)
+      expect(getStoredAdminKey()).toBe(oldKey)
+
+      await submit()
+      expect(writes).toEqual([
+        { currentKey: 'incorrect', newKey },
+        { currentKey: oldKey, newKey },
+        { currentKey: oldKey, newKey },
+      ])
+      expect(probes).toEqual(lostAcknowledgment ? [oldKey, newKey] : [oldKey])
+      expect(
+        window.sessionStorage.getItem('copilot-api.console.admin-key'),
+      ).toBeNull()
+      expect(
+        window.localStorage.getItem('copilot-api.console.admin-key'),
+      ).toBeNull()
+      expect(container.textContent).toContain('Sign in with your new key')
+      expect(container.textContent).not.toContain('config.json')
+      expect(container.textContent).not.toContain(newKey)
+
+      const login = container.querySelector<HTMLInputElement>(
+        '#web-console-admin-key',
+      )!
+      expect(login.value).toBe('')
+      expect(login.placeholder).not.toContain('config.json')
+      await act(async () => {
+        setInputValue(login, newKey)
+        login.form?.dispatchEvent(
+          new Event('submit', { bubbles: true, cancelable: true }),
+        )
+      })
+      await flush()
+      expect(getStoredAdminKey()).toBe(newKey)
+      expect(container.querySelector('[role="tablist"]')).not.toBeNull()
+    })
+  }
+
   test('validates empty key, handles 401, toggles theme/language, and signs in with valid Admin Key', async () => {
     const onAuthenticated = mock(() => {})
     globalThis.fetch = mock(
@@ -122,6 +300,9 @@ describe('WebConsoleLogin and Web Console shell', () => {
     })
     await flush()
 
+    expect(container.textContent).toContain('PostgreSQL')
+    expect(container.textContent).toContain('/data/config.json')
+
     // Toggle theme and switch language via dropdown on login page.
     const topButtons = Array.from(container.querySelectorAll('button'))
     const themeBtn = topButtons.find((btn) =>
@@ -138,6 +319,8 @@ describe('WebConsoleLogin and Web Console shell', () => {
       themeBtn?.click()
       setSelectValue(langSelect!, 'zh')
     })
+    expect(container.textContent).toContain('集群当前的管理员密钥')
+    expect(container.textContent).toContain('/data/config.json')
 
     const form = container.querySelector('form')!
     const input = container.querySelector<HTMLInputElement>(

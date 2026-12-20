@@ -53,6 +53,7 @@ export default function App() {
   const [host, setHost] = useState<string>('')
   const [initialServerStatus, setInitialServerStatus] = useState<ServerStatus>()
   const [webAuthError, setWebAuthError] = useState('')
+  const [adminKeyRotated, setAdminKeyRotated] = useState(false)
   const [languageReady, setLanguageReady] = useState(hasCachedLangPref)
   const mountedRef = useRef(true)
   const { setLangPref, t } = useLanguage()
@@ -66,8 +67,11 @@ export default function App() {
 
   useEffect(() => {
     if (!isWebConsoleMode()) return
-    return onWebUnauthorized(() => {
-      setWebAuthError(t('webConsole.sessionExpired'))
+    return onWebUnauthorized((reason) => {
+      const rotated = reason === 'adminKeyRotated'
+      if (rotated) void window.electronAPI.logout()
+      setAdminKeyRotated(rotated)
+      setWebAuthError(rotated ? '' : t('webConsole.sessionExpired'))
       setPage('webLogin')
     })
   }, [t])
@@ -232,6 +236,7 @@ export default function App() {
 
   const handleWebSignOut = () => {
     void window.electronAPI.logout()
+    setAdminKeyRotated(false)
     setWebAuthError('')
     setPage('webLogin')
   }
@@ -244,6 +249,7 @@ export default function App() {
     return (
       <WebConsoleLogin
         initialError={webAuthError}
+        adminKeyRotated={adminKeyRotated}
         onAuthenticated={(status) => void handleWebAuthenticated(status)}
       />
     )
