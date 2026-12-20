@@ -14,6 +14,8 @@ By default each gateway uses its existing local `config.json`; no database is re
 
 Structured Web Console/admin endpoints manage client keys, provider settings and model mappings in shared configuration. Reads go to the primary **before authentication on every new HTTP request**. Each request uses one snapshot for authentication and routing; writers compare revisions and reject conflicting updates rather than overwriting another node. Reload after a conflict. An unavailable database causes 503; neither old keys nor the file are used. Existing streams are not cancelled by revocation. Each request adds a database round trip.
 
+In the authenticated Web Console, **Advanced configuration → Visual** edits non-secret form fields (including image uploads and image limits). Save checks the PostgreSQL revision. Reload and reconcile on conflict. Raw JSON and credential fields are not exposed in shared mode.
+
 The raw Console editor is disabled in this mode; it would reveal the entire decrypted document. For full-document operations use **a complete current desired document**, not a stale local backup. See the current revision with `bun scripts/config-postgres/apply.ts --show-revision`; apply via `bun scripts/config-postgres/apply.ts /secure/desired.json --revision N`. Reconcile any intervening edits before applying. After a lost acknowledgement check the revision before retrying. There is no plaintext export or automated key rotation. To roll back, quiesce all nodes and explicitly switch back to an operator-verified file; it will not contain changes made after seeding.
 
 ## Optional immediate updates with Redis

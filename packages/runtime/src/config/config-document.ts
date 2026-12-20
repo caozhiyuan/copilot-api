@@ -35,10 +35,19 @@ const updateSchema = z
   })
   .strict()
 
+export function getEditorDefaults() {
+  return {
+    ...defaultConfig,
+    claudeTokenMultiplier: 1.15,
+    exchangeRates: { ...DEFAULT_EXCHANGE_RATES },
+  }
+}
+
 function readSource(): { raw: string; exists: boolean } {
   if (usesSharedConfig())
-    throw new Error(
-      "Raw config editor is unavailable with PostgreSQL. Use the offline config tool.",
+    throw new ConfigEditorError(
+      "sharedConsoleRequired",
+      "Raw config editor is unavailable with PostgreSQL. Use the gateway Web Console for visual settings.",
     )
   try {
     return { raw: fs.readFileSync(PATHS.CONFIG_PATH, "utf8"), exists: true }
@@ -69,11 +78,7 @@ export function readAppConfigDocument(): AppConfigDocument {
     content: raw.trim() ? raw : "{}\n",
     revision: createConfigRevision(raw, exists),
     // This getter fallback is not part of defaultConfig's persisted defaults.
-    defaultContent: JSON.stringify({
-      ...defaultConfig,
-      claudeTokenMultiplier: 1.15,
-      exchangeRates: { ...DEFAULT_EXCHANGE_RATES },
-    }),
+    defaultContent: JSON.stringify(getEditorDefaults()),
   }
 }
 

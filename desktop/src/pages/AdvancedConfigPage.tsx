@@ -171,7 +171,8 @@ export default function AdvancedConfigPage({
     setConflict(false)
     setPendingMerge(null)
     setMerged(false)
-    if (!config) setMode('json')
+    if (next.formOnly) setMode('form')
+    else if (!config) setMode('json')
   }
   const requestSeqRef = useRef(0)
   const busyCountRef = useRef(0)
@@ -332,7 +333,9 @@ export default function AdvancedConfigPage({
     if (!result.ok) {
       setMappingError(
         result.reason === 'duplicate' ?
-          t('advancedConfig.validationDuplicate', { model: result.model ?? '' })
+          t('advancedConfig.validationDuplicate', {
+            model: result.model ?? '',
+          })
         : t('advancedConfig.validationIncomplete'),
       )
       return
@@ -495,7 +498,8 @@ export default function AdvancedConfigPage({
                 disabled={
                   busy
                   || (item === 'form' && !draft.config)
-                  || (item === 'json' && !!mappingError)
+                  || (item === 'json'
+                    && (!!mappingError || !!document?.formOnly))
                 }
                 onClick={() => {
                   if (mode === item) return
@@ -548,6 +552,11 @@ export default function AdvancedConfigPage({
           </button>
         </div>
       </div>
+      {document?.formOnly && (
+        <p className="mb-3 rounded-md bg-sunken px-3 py-2 text-[12px] text-ink-soft">
+          {t('configEditor.sharedFormOnly')}
+        </p>
+      )}
       {!serverRunning && (
         <p className="mb-3 rounded-md bg-sunken px-3 py-2 text-[12px] text-ink-soft">
           {t('configEditor.offline')}
@@ -705,7 +714,11 @@ export default function AdvancedConfigPage({
               disabled={busy || !document}
             />
           : configFields
-              .filter((field) => field.section === section)
+              .filter(
+                (field) =>
+                  field.section === section
+                  && (!document?.formOnly || field.type !== 'secret'),
+              )
               .map((field) => (
                 <ConfigFieldEditor
                   key={field.id}

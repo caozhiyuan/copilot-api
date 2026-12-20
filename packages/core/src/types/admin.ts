@@ -142,6 +142,8 @@ export interface ModelMappingsConfig {
 }
 
 export interface AppConfigDocument {
+  /** Only the explicitly supported non-secret form fields are present. */
+  formOnly?: true
   configPath: string
   content: string
   revision: string

@@ -1,5 +1,10 @@
 export type ConfigEditorErrorCode =
-  "conflict" | "validation" | "readFailed" | "saveFailed" | "applyFailed"
+  | "conflict"
+  | "validation"
+  | "readFailed"
+  | "saveFailed"
+  | "applyFailed"
+  | "sharedConsoleRequired"
 
 export class ConfigEditorError extends Error {
   readonly code: ConfigEditorErrorCode

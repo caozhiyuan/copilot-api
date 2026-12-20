@@ -314,7 +314,7 @@ describe('runtime-mode and web-api bridge', () => {
         if (url === '/admin/config/model-mappings') {
           return jsonResponse({ configPath: 'config.json', modelMappings: {} })
         }
-        if (url === '/admin/config/document') {
+        if (url === '/admin/config/editor') {
           return jsonResponse({
             configPath: 'config.json',
             content: '{}\n',

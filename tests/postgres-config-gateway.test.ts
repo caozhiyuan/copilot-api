@@ -142,6 +142,71 @@ test.skipIf(!testUrl)(
       )
       await status(409, nodeB.base, "/admin/auth/copilot/token", admin, "POST")
 
+      // The visual form can be used by an admin on either node, but is not
+      // another way to fetch or replace the full document.
+      const editor = "/admin/config/editor"
+      await status(401, nodeA.base, editor, oldKey)
+      const readForm = async (base: string) => {
+        const res = await request(base, editor, admin)
+        expect(res.status).toBe(200)
+        return (await res.json()) as {
+          content: string
+          defaultContent: string
+          revision: string
+          formOnly: true
+        }
+      }
+      const original = await readForm(nodeB.base)
+      expect(original.formOnly).toBe(true)
+      expect(JSON.parse(original.content)).toEqual({
+        modelMappings: { alias: "gpt-5-mini" },
+      })
+      for (const disallowed of ["auth", "providers", "anthropicApiKey"])
+        expect(JSON.parse(original.defaultContent)).not.toHaveProperty(
+          disallowed,
+        )
+      const saveForm = async (
+        revision: string,
+        changes: Record<string, unknown>,
+      ) =>
+        (
+          await request(nodeA.base, editor, admin, "POST", {
+            content: JSON.stringify({
+              ...JSON.parse(original.content),
+              ...changes,
+            }),
+            revision,
+          })
+        ).json()
+      for (const invalid of [
+        { auth: {} },
+        { anthropicApiKey: "not-allowed" },
+        { upstreamTransport: { additionalSetting: 1 } },
+        { responsesImageSoftLimit: -1 },
+      ]) {
+        expect(await saveForm(original.revision, invalid)).toMatchObject({
+          error: { code: "validation" },
+        })
+      }
+      const changes = {
+        useCopilotResponsesImageUploads: true,
+        responsesImageSoftLimit: 60,
+      }
+      expect(await saveForm(original.revision, changes)).toMatchObject({
+        saved: true,
+        applied: true,
+        formOnly: true,
+      })
+      const latest = await readForm(nodeB.base)
+      expect(latest.revision).not.toBe(original.revision)
+      expect(JSON.parse(latest.content)).toMatchObject(changes)
+      expect(
+        await saveForm(original.revision, { responsesImageSoftLimit: 50 }),
+      ).toMatchObject({ error: { code: "conflict" } })
+      expect((await readForm(nodeB.base)).revision).toBe(latest.revision)
+      // Existing provider and client key management assertions below also
+      // verify the form save preserved fields that the form never received.
+
       const oauthDelete = await request(
         nodeA.base,
         "/admin/providers/codex",
