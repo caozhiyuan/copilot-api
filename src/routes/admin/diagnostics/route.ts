@@ -22,7 +22,10 @@ import {
   type ActiveCooldownRecord,
 } from "@copilot-api/runtime/providers/upstream-cooldown"
 import { state } from "@copilot-api/runtime/state"
-import { getUsageStoreHealthStatus } from "~/lib/token-usage/runtime"
+import {
+  getUsageStoreReadiness,
+  type getUsageStoreHealthStatus,
+} from "~/lib/token-usage/runtime"
 import { getResponsesWebSocketPoolDiagnostics } from "~/services/responses-websocket"
 
 export interface DiagnosticsDependencies {
@@ -143,11 +146,11 @@ export function createHealthRoute(
   const now = dependencies.now ?? (() => Date.now())
   const startedAtMs = dependencies.startedAtMs ?? now()
   const getUsageHealth =
-    dependencies.getUsageStoreHealth ?? getUsageStoreHealthStatus
+    dependencies.getUsageStoreHealth ?? getUsageStoreReadiness
 
-  routes.get("/", (c) => {
+  routes.get("/", async (c) => {
     const nowMs = now()
-    const usageStore = getUsageHealth()
+    const usageStore = await getUsageHealth()
     const status = resolveGatewayStatus(usageStore.status)
     const payload: GatewayHealthResponse = {
       status,
@@ -169,7 +172,7 @@ export function createAdminDiagnosticsRoutes(
   const now = dependencies.now ?? (() => Date.now())
   const startedAtMs = dependencies.startedAtMs ?? now()
   const getUsageHealth =
-    dependencies.getUsageStoreHealth ?? getUsageStoreHealthStatus
+    dependencies.getUsageStoreHealth ?? getUsageStoreReadiness
   const getWsPool =
     dependencies.getWebSocketPoolDiagnostics
     ?? getResponsesWebSocketPoolDiagnostics
@@ -191,7 +194,7 @@ export function createAdminDiagnosticsRoutes(
 
   routes.get("/", async (c) => {
     const nowMs = now()
-    const usageStore = getUsageHealth()
+    const usageStore = await getUsageHealth()
     const status = resolveGatewayStatus(usageStore.status)
     const rawConfig = readConfig()
     const providerMgmt = readProviderMgmt()

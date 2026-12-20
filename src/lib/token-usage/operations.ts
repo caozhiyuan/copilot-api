@@ -7,12 +7,13 @@ import {
 } from "./quota-cooldowns-db"
 import type { UsageDatabaseOperations } from "./worker-client"
 
-// The worker serializes these database operations. Callers use store/runtime exports.
+// The worker serializes local SQLite operations. Callers use store/runtime exports.
 export function createUsageDatabaseOperations(
   store: UsageStore,
 ): UsageDatabaseOperations {
   return {
     ...store,
+    checkUsageDatabase: () => Promise.resolve(),
     readCopilotChatAttachments: async (accountKey, hashes) => {
       const db = await getUsageDb()
       return db

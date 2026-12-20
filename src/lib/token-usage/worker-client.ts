@@ -10,6 +10,7 @@ export interface CopilotChatAttachment {
 }
 
 export interface UsageDatabaseOperations extends UsageStore {
+  checkUsageDatabase: () => Promise<void>
   readCopilotChatAttachments: (
     accountKey: string,
     hashes: Array<string>,
@@ -86,8 +87,109 @@ export interface UsageWorkerClient {
   terminate(): Promise<void>
 }
 
+type UsageTask = {
+  [Key in UsageOperation]: { operation: Key; args: OperationArgs[Key] }
+}[UsageOperation]
+
+// Both transports report errors to the caller inside run(), so a failed
+// operation releases its dependents without poisoning the next operation.
+function createUsageScheduler(postgres: boolean) {
+  let serial = Promise.resolve()
+  const pending = new Map<string, Set<Promise<void>>>()
+
+  // Snapshot only earlier writes. Never make later writes wait for a report.
+  function submit(
+    run: () => Promise<void>,
+    after: string,
+    ...groups: Array<string>
+  ) {
+    const prior = pending.get(after)
+    const task =
+      prior ? Promise.all(prior).then(run) : Promise.resolve().then(run)
+    for (const group of groups) {
+      if (!group) continue
+      const writes = pending.get(group) ?? new Set<Promise<void>>()
+      writes.add(task)
+      pending.set(group, writes)
+    }
+    if (groups.length) {
+      void task.then(() => {
+        for (const group of groups) {
+          const writes = pending.get(group)
+          writes?.delete(task)
+          if (writes?.size === 0) pending.delete(group)
+        }
+      })
+    }
+  }
+
+  function video(provider: string, id: string) {
+    return JSON.stringify([provider, id])
+  }
+
+  return (task: UsageTask, run: () => Promise<void>) => {
+    if (postgres) {
+      switch (task.operation) {
+        case "checkUsageDatabase":
+          return submit(run, "")
+        case "writeTokenUsageEvent": {
+          const [event] = task.args
+          const job =
+            (
+              event.endpoint === "videos_generations"
+              && event.provider_name
+              && event.upstream_request_id
+            ) ?
+              video(event.provider_name, event.upstream_request_id)
+            : ""
+          return submit(
+            run,
+            job,
+            "events",
+            "charges",
+            event.request_id ? "request:" + event.request_id : "",
+            event.api_key_id ? "key:" + event.api_key_id : "",
+            job,
+            job ? "videos" : "",
+          )
+        }
+        case "writeTokenUsageTiming":
+          return submit(run, "request:" + task.args[0].id, "events")
+        case "readQuotaBuckets":
+          return submit(
+            run,
+            task.args[2] === undefined ? "charges" : "key:" + task.args[2],
+          )
+        case "flushApiKeyQuotas":
+          return submit(run, "charges")
+        case "getTokenUsageSummary":
+        case "getTokenUsageDailySummary":
+        case "getTokenUsageEventsPage":
+        case "getTokenUsageSessionsPage":
+          return submit(run, "events")
+        case "pruneTokenUsageEvents":
+          return submit(run, "events", "events")
+        case "getVideoUsageJob":
+          return submit(run, video(...task.args))
+        case "getDueVideoUsageJobs":
+          return submit(run, "videos")
+        case "saveVideoUsageJob":
+        case "deferVideoUsageJob":
+        case "stopPollingVideoUsageJob": {
+          const [job] = task.args
+          const id = video(job.provider_name, job.request_id)
+          return submit(run, id, id, "videos")
+        }
+      }
+    }
+    // SQLite (including local affinity and attachment data) stays FIFO.
+    // closeUsageStore drains both transports before submitting close.
+    serial = serial.then(run)
+  }
+}
+
 export class InlineUsageWorker implements UsageWorkerClient {
-  private queue = Promise.resolve()
+  private readonly schedule: ReturnType<typeof createUsageScheduler>
   private pendingCount = 0
   private idle: PromiseWithResolvers<void> | undefined
   private failure: Error | undefined
@@ -96,8 +198,10 @@ export class InlineUsageWorker implements UsageWorkerClient {
 
   constructor(options: {
     handlers: UsageDatabaseHandlers
+    postgres?: boolean
     onTerminate?: () => void
   }) {
+    this.schedule = createUsageScheduler(options.postgres ?? false)
     this.handlers = options.handlers
     this.onTerminate = options.onTerminate
   }
@@ -110,7 +214,7 @@ export class InlineUsageWorker implements UsageWorkerClient {
 
     this.pendingCount += 1
     return new Promise<OperationResult[Name]>((resolve, reject) => {
-      this.queue = this.queue.then(async () => {
+      this.schedule({ operation, args } as UsageTask, async () => {
         try {
           const handler = this.handlers[operation] as (
             ...operationArgs: OperationArgs[Name]

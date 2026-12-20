@@ -35,15 +35,16 @@ export const sqliteUsageStore: UsageStore = {
   flushApiKeyQuotas: async () => {
     persistApiKeyQuotaLedger(await getUsageDb())
   },
-  readQuotaBuckets: async (dayStartMs, monthStartMs) => {
+  readQuotaBuckets: async (dayStartMs, monthStartMs, apiKeyId) => {
     const ledger = readApiKeyQuotaLedger(await getUsageDb())
     return ledger
       .snapshot()
       .filter(
         (bucket) =>
-          bucket.period === "lifetime"
-          || bucket.period_start_ms
-            >= (bucket.period === "day" ? dayStartMs : monthStartMs),
+          (apiKeyId === undefined || bucket.api_key_id === apiKeyId)
+          && (bucket.period === "lifetime"
+            || bucket.period_start_ms
+              >= (bucket.period === "day" ? dayStartMs : monthStartMs)),
       )
   },
   getVideoUsageJob: async (provider, requestId) =>

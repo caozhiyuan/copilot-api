@@ -26,6 +26,8 @@ import {
 } from "~/lib/logs/server-log-buffer"
 import { state } from "@copilot-api/runtime/state"
 import { PATHS } from "@copilot-api/runtime/storage/paths"
+import { getUsageWorker } from "~/lib/token-usage/runtime"
+import { getApiKeyQuotaAdmission } from "~/lib/auth/api-key-quota-runtime"
 import { closeUsageStore } from "~/lib/token-usage/store"
 import { createServer } from "~/server"
 
@@ -81,6 +83,66 @@ afterEach(async () => {
 })
 
 describe("admin console APIs", () => {
+  test("reads PG quotas once per admin request and scopes single-key admission", async () => {
+    const first = {
+      id: "one",
+      key: "first",
+      quota: { period: "lifetime", amount: 5 },
+    } as const
+    writeConfig({
+      auth: {
+        adminApiKey: "admin-key",
+        apiKeyConfigs: [first, { id: "two", key: "second" }],
+      },
+    })
+    const previous = process.env.COPILOT_API_USAGE_POSTGRES_URL
+    process.env.COPILOT_API_USAGE_POSTGRES_URL = "postgres://localhost/unused"
+    const read = spyOn(getUsageWorker(), "execute")
+    try {
+      const buckets = [
+        {
+          api_key_id: "one",
+          period: "lifetime",
+          period_start_ms: 0,
+          used_cost_nanos: 2_000_000_000,
+        },
+        {
+          api_key_id: "two",
+          period: "lifetime",
+          period_start_ms: 0,
+          used_cost_nanos: 1_000_000_000,
+        },
+      ] as const
+      read
+        .mockResolvedValueOnce([...buckets])
+        .mockResolvedValueOnce([])
+        .mockResolvedValueOnce([])
+      const app = createServer()
+      const request = () =>
+        app.request("/admin/api-keys/usage", {
+          headers: { "x-api-key": "admin-key" },
+        })
+      expect(await (await request()).json()).toMatchObject([
+        { id: "one", usedAmount: 2, remainingAmount: 3 },
+        { id: "two", usedAmount: 1, remainingAmount: null },
+      ])
+      expect(read).toHaveBeenCalledTimes(1)
+      expect(read.mock.calls[0][3]).toBeUndefined()
+      expect(await (await request()).json()).toMatchObject([
+        { id: "one", usedAmount: 0, remainingAmount: 5 },
+        { id: "two", usedAmount: 0 },
+      ])
+      await getApiKeyQuotaAdmission(first)
+      expect(read).toHaveBeenCalledTimes(3)
+      expect(read.mock.calls[2][3]).toBe("one")
+    } finally {
+      read.mockRestore()
+      if (previous === undefined)
+        Reflect.deleteProperty(process.env, "COPILOT_API_USAGE_POSTGRES_URL")
+      else process.env.COPILOT_API_USAGE_POSTGRES_URL = previous
+    }
+  })
+
   test("fails closed on /admin/status without admin key and succeeds with valid key", async () => {
     writeConfig({
       auth: {
