@@ -924,6 +924,8 @@ const en = {
     saving: 'Saving…',
   },
   configEditor: {
+    sharedFormOnly:
+      'Shared PostgreSQL configuration: use the visual form for non-secret settings. Raw JSON and credential fields are not available here.',
     title: 'Advanced configuration',
     editMode: 'Configuration editor mode',
     form: 'Visual',
@@ -946,6 +948,8 @@ const en = {
     legacyWarning:
       'Unchanged legacy values are preserved: {{fields}}. The service will use its existing normalization rules.',
     errors: {
+      sharedConsoleRequired:
+        'For shared PostgreSQL configuration, open Advanced configuration in the running gateway’s Web Console.',
       conflict:
         'Configuration changed on disk. Reload and keep your changes, or discard them.',
       validation: 'Check the configuration values and try again.',

@@ -870,6 +870,8 @@ const zh: Locale = {
     saving: '保存中…',
   },
   configEditor: {
+    sharedFormOnly:
+      '共享 PostgreSQL 配置：可在表单中修改非敏感设置。此处不提供原始 JSON 或凭据字段。',
     title: '高级配置',
     editMode: '配置编辑方式',
     form: '可视化',
@@ -892,6 +894,8 @@ const zh: Locale = {
     legacyWarning:
       '保留了未修改的旧配置值：{{fields}}。服务将按现有规则归一化处理。',
     errors: {
+      sharedConsoleRequired:
+        '使用共享 PostgreSQL 配置时，请在运行中的网关 Web Console 内打开“高级配置”。',
       conflict:
         '配置文件已被其他操作修改。可加载最新文件并保留草稿，或放弃更改。',
       validation: '请检查配置内容后重试。',

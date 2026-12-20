@@ -37,10 +37,10 @@ export function createWebConfigAndProvidersAPI() {
     },
 
     getAppConfig: () =>
-      adminJson<ConfigEditorReply<AppConfigDocument>>('/admin/config/document'),
+      adminJson<ConfigEditorReply<AppConfigDocument>>('/admin/config/editor'),
     saveAppConfig: (input: AppConfigUpdate) =>
       adminJson<ConfigEditorReply<AppConfigSaveResult>>(
-        '/admin/config/document',
+        '/admin/config/editor',
         {
           method: 'POST',
           headers: { 'content-type': 'application/json' },

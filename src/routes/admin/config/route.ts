@@ -19,6 +19,8 @@ import { withConfigMutation } from "@copilot-api/runtime/config/config-mutation"
 import { reloadServerConfig } from "~/services/config-reload"
 import { forwardError } from "~/lib/http/error"
 
+import { readSharedForm, writeSharedForm } from "./shared-form"
+
 export const configRoutes = new Hono()
 
 const modelMappingsRequestSchema = z.object({
@@ -133,16 +135,35 @@ configRoutes.post("/model-mappings", async (c) => {
   }
 })
 
+// The original raw-document endpoints remain unavailable in shared mode.
+configRoutes.get("/editor", async (c) => {
+  return c.json(
+    await configEditorReply(
+      usesSharedConfig() ? readSharedForm : readAppConfigDocument,
+      "readFailed",
+    ),
+  )
+})
+
 configRoutes.get("/document", async (c) => {
   return c.json(await configEditorReply(readAppConfigDocument, "readFailed"))
 })
 
-configRoutes.post("/document", async (c) => {
+configRoutes.on("POST", ["/document", "/editor"], async (c) => {
   let body: unknown
   try {
     body = await c.req.json()
   } catch {
     body = null
+  }
+  if (usesSharedConfig() && c.req.path.endsWith("/editor")) {
+    return c.json(
+      await configEditorReply(async () => {
+        await withConfigMutation(() => writeSharedForm(body))
+        // Shared reads use the committed PG snapshot; no file or local reload.
+        return { ...readSharedForm(), saved: true, applied: true }
+      }, "saveFailed"),
+    )
   }
   return c.json(
     await configEditorReply(

@@ -389,7 +389,7 @@ describe('WebConsoleLogin and Web Console shell', () => {
           reloadCalled()
           return jsonResponse({ reloaded: true })
         }
-        if (url === '/admin/config/document') {
+        if (url === '/admin/config/editor') {
           if (init?.method !== 'POST') return jsonResponse(configDocument)
           if (typeof init.body !== 'string') return jsonResponse({}, 400)
           const input = JSON.parse(init.body) as AppConfigUpdate
