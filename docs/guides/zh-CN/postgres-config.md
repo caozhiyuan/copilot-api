@@ -14,7 +14,7 @@
 
 ## 用 SQL 查询共享配置
 
-初始化脚本在 `copilot_config.document` 中创建一行记录。`settings` 列使用 JSONB，只保存[白名单](../../../packages/cluster/src/config/postgres-config-settings.ts)中的普通配置，包括模型映射、图片数量上限和传输超时。数据库读者可以看到模型名称和别名。未显式设置的字段查出来是 SQL NULL，即使网关运行时有默认值。
+初始化脚本在 `copilot_config.document` 中创建一行记录。`settings` 列使用 JSONB，只保存[白名单](../../../packages/cluster/src/config/postgres-config-settings.ts)中的普通配置，包括模型映射、图片数量上限和传输超时。数据库读者可以看到模型名称、别名以及完整的 `upstreamTransport` 和 `contextManagement` 对象。两个对象今后新增的子字段也会明文保存，请勿在其中放置凭据。未显式设置的字段查出来是 SQL NULL，即使网关运行时有默认值。
 
 ```sql
 SELECT revision, created_at, updated_at,
@@ -24,7 +24,7 @@ SELECT revision, created_at, updated_at,
 FROM copilot_config.document;
 ```
 
-其余字段使用 AES-256-GCM 加密后写入 `encrypted_secrets`，包括 Admin Key、Provider 配置、认证信息、自定义提示词和未知字段。`upstreamTransport` 和 `contextManagement` 下新增的未知字段也默认加密。Client API Keys 和共享 OAuth 凭据仍独立存储。
+其余字段使用 AES-256-GCM 加密后写入 `encrypted_secrets`，包括 Admin Key、Provider 配置、认证信息、自定义提示词和未知顶层字段。Client API Keys 和共享 OAuth 凭据仍独立存储。
 
 **SQL 仅用于查询。** `settings` 和 `revision` 都参与完整性校验，直接修改任一项都会导致校验失败。请通过控制台或 `apply.ts` 保存，网关会同时更新版本号和 `updated_at`，保留 `created_at`。
 

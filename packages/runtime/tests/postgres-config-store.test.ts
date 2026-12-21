@@ -39,14 +39,11 @@ test.skipIf(!testUrl)(
     const settings = {
       modelMappings: { longAlias: ["p/first", "p/second"], x: "third" },
       responsesImageSoftLimit: 45,
-      upstreamTransport: { headersTimeoutMs: 60_000 },
+      upstreamTransport: { headersTimeoutMs: 60_000, future: { retryMs: 250 } },
+      contextManagement: { messages: true, future: false },
     }
     const config = {
       ...settings,
-      upstreamTransport: {
-        ...settings.upstreamTransport,
-        futureToken: "fixture-token",
-      },
       providers: {
         p: { apiKey: "fixture-provider", apiKeys: ["fixture-secondary"] },
       },

@@ -8,11 +8,7 @@ import {
   type KeyRow,
   type NormalizeClientKeyRecords,
 } from "./postgres-client-api-keys"
-import {
-  configBinding,
-  mergeSettings,
-  splitSettings,
-} from "./postgres-config-settings"
+import { configBinding, splitSettings } from "./postgres-config-settings"
 
 export interface PostgresConfigSnapshot {
   revision: number
@@ -146,7 +142,7 @@ export function createPostgresConfigStore(
       configBinding(revisionOf(row), row.settings),
     ) as SplitDocument
     return assembleClientKeys(
-      { config: mergeSettings(row.settings, config), keyIds },
+      { config: { ...row.settings, ...config }, keyIds },
       keyRows,
       unseal,
     )

@@ -22,12 +22,15 @@ function dictionary(check: Check): Check {
 }
 
 // Only move fields with a known public shape. Keep auth, providers (including
-// URLs and arbitrary extraBody), prompts and future extensions encrypted.
+// URLs and arbitrary extraBody), prompts and unknown top-level fields encrypted.
 const fields = {
   modelMappings: dictionary((target) => text(target) || texts(target)),
   listedModelMappings: texts,
   modelMappingStrategies: dictionary(text),
   smallModels: dictionary(text),
+  // Both groups are public in full, including any new subfields.
+  contextManagement: isObject,
+  upstreamTransport: isObject,
   opencodeModelContextWindow: numeric,
   modelResponsesApiCompactThresholds: dictionary(numeric),
   modelReasoningEfforts: dictionary(text),
@@ -49,58 +52,16 @@ const fields = {
   tokenUsageRetentionDays: numeric,
 } satisfies Allowlist<AppConfig>
 
-const groups = {
-  contextManagement: { messages: flag, responses: flag },
-  upstreamTransport: {
-    codexCatalogTimeoutMs: numeric,
-    headersTimeoutMs: numeric,
-    streamInactivityTimeoutMs: numeric,
-    websocketMaxBufferedBytes: numeric,
-    websocketMaxBufferedMessages: numeric,
-    websocketOpenTimeoutMs: numeric,
-    websocketPoolIdleTimeoutMs: numeric,
-    zstdMaxOutputBytes: numeric,
-  },
-} satisfies {
-  [K in keyof AppConfig]?: Allowlist<NonNullable<AppConfig[K]>>
-}
-
-function takeSettings(secrets: Document, allowed: Record<string, Check>) {
+export function splitSettings(config: Document) {
+  const secrets = { ...config }
   const settings: Document = {}
-  for (const [name, check] of Object.entries(allowed)) {
-    if (Object.hasOwn(secrets, name) && check(secrets[name])) {
-      settings[name] = secrets[name]
+  for (const [name, check] of Object.entries(fields)) {
+    if (Object.hasOwn(config, name) && check(config[name])) {
+      settings[name] = config[name]
       delete secrets[name]
     }
   }
-  return settings
-}
-
-export function splitSettings(config: Document) {
-  const secrets = { ...config }
-  const settings = takeSettings(secrets, fields)
-  for (const [name, allowed] of Object.entries(groups)) {
-    const value = secrets[name]
-    if (!isObject(value)) continue
-    const rest = { ...value }
-    const visible = takeSettings(rest, allowed)
-    if (!Object.keys(visible).length) continue
-    settings[name] = visible
-    if (Object.keys(rest).length) secrets[name] = rest
-    else delete secrets[name]
-  }
   return { settings, secrets }
-}
-
-export function mergeSettings(settings: Document, secrets: Document) {
-  const config = { ...settings, ...secrets }
-  for (const name of Object.keys(groups)) {
-    const visible = settings[name]
-    const rest = secrets[name]
-    if (isObject(visible) && isObject(rest))
-      config[name] = { ...visible, ...rest }
-  }
-  return config
 }
 
 // JSONB reorders object keys. Authenticate the same values in a stable order

@@ -14,7 +14,7 @@ By default each gateway uses its existing local `config.json`; no database is re
 
 ## Inspect shared settings
 
-The seed command creates one row in `copilot_config.document`. The JSONB column `settings` contains only [allowlisted fields](../../../packages/cluster/src/config/postgres-config-settings.ts), including model mappings, image limits and transport timeouts. Treat model names and aliases as visible to database readers. Missing settings return SQL NULL even if the gateway has a runtime default.
+The seed command creates one row in `copilot_config.document`. The JSONB column `settings` contains only [allowlisted fields](../../../packages/cluster/src/config/postgres-config-settings.ts), including model mappings, image limits and transport timeouts. Database readers can see model names, aliases and the full `upstreamTransport` and `contextManagement` objects, including future subfields. Keep credentials out of these settings. Missing settings return SQL NULL even if the gateway has a runtime default.
 
 ```sql
 SELECT revision, created_at, updated_at,
@@ -24,7 +24,7 @@ SELECT revision, created_at, updated_at,
 FROM copilot_config.document;
 ```
 
-The gateway encrypts all remaining fields in `encrypted_secrets` with AES-256-GCM. These include the Admin Key, provider configurations, authentication settings, custom prompts and unknown fields, including extensions under `upstreamTransport` and `contextManagement`. Client keys and shared OAuth credentials keep their separate stores.
+The gateway encrypts all remaining fields in `encrypted_secrets` with AES-256-GCM. These include the Admin Key, provider configurations, authentication settings, custom prompts and unknown top-level fields. Client keys and shared OAuth credentials keep their separate stores.
 
 **Use SQL for inspection only.** The authentication tag covers both `settings` and `revision`. Direct edits to either invalidate the row. Save through the Console or `apply.ts` to advance the revision and `updated_at` together while preserving `created_at`.
 

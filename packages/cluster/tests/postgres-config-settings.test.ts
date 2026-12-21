@@ -2,7 +2,6 @@ import { expect, test } from "bun:test"
 
 import {
   configBinding,
-  mergeSettings,
   splitSettings,
 } from "../src/config/postgres-config-settings"
 
@@ -11,8 +10,8 @@ test("only known public settings move out of the encrypted document", () => {
     modelMappings: { longAlias: ["first", "second"], x: "single" },
     useCopilotChatImageUploads: false,
     responsesImageSoftLimit: 45,
-    upstreamTransport: { headersTimeoutMs: 60_000 },
-    contextManagement: { messages: true },
+    upstreamTransport: { headersTimeoutMs: 60_000, future: { retryMs: 200 } },
+    contextManagement: { messages: true, future: false },
   }
   const hidden = {
     auth: { adminApiKey: "fixture-admin", future: "fixture-auth" },
@@ -27,31 +26,17 @@ test("only known public settings move out of the encrypted document", () => {
     },
     extraPrompts: { model: "private instructions" },
     future: { secret: true },
-    upstreamTransport: { future: { password: "fixture-password" } },
-    contextManagement: { token: "fixture-context" },
   }
-  const config = {
-    ...visible,
-    ...hidden,
-    upstreamTransport: {
-      ...visible.upstreamTransport,
-      ...hidden.upstreamTransport,
-    },
-    contextManagement: {
-      ...visible.contextManagement,
-      ...hidden.contextManagement,
-    },
-  }
+  const config = { ...visible, ...hidden }
   const { settings, secrets } = splitSettings(config)
   expect(settings).toEqual(visible)
   expect(secrets).toEqual(hidden)
-  expect(mergeSettings(settings, secrets)).toEqual(config)
 })
 
 test("preserves empty groups and defaults unexpected shapes to encrypted", () => {
   const config = {
-    upstreamTransport: {},
-    contextManagement: { future: true },
+    upstreamTransport: "invalid",
+    contextManagement: null,
     modelMappings: { future: { apiKey: "fixture" } },
     responsesImageSoftLimit: { secret: true },
     listedModelMappings: ["first", { secret: true }],
@@ -61,9 +46,8 @@ test("preserves empty groups and defaults unexpected shapes to encrypted", () =>
     unknown: null,
   }
   expect(splitSettings(config)).toEqual({ settings: {}, secrets: config })
-  const settings = { upstreamTransport: { headersTimeoutMs: 1000 } }
+  const settings = { upstreamTransport: {}, contextManagement: {} }
   expect(splitSettings(settings)).toEqual({ settings, secrets: {} })
-  expect(mergeSettings(settings, {})).toEqual(settings)
 })
 
 test("JSONB object order is immaterial but mapping priority and revision are authenticated", () => {
