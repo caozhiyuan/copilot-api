@@ -12,6 +12,24 @@ By default each gateway uses its existing local `config.json`; no database is re
 4. [Migrate the usage schema and grant its runtime permissions](postgres-usage.md#migrate-and-import) in that same database. Grant the gateway role CONNECT on the database, USAGE on schema `copilot_config`, and SELECT/UPDATE on `copilot_config.document`, plus SELECT/INSERT/UPDATE/DELETE on `copilot_config.client_api_keys`. Start each gateway with the same key and the same primary database; do not point to a read replica. Keep the source file only as a protected backup. Both a wrong key and a missing database/seed prevent a successful startup.
 5. Verify on **two** nodes: modify a mapping in the Console, check it on both; revoke a test client key, then check that the next protected request on each node returns 401. Production migration should not be inferred from a passing smoke test.
 
+## Inspect shared settings
+
+The seed command creates one row in `copilot_config.document`. The JSONB column `settings` contains only [allowlisted fields](../../../packages/cluster/src/config/postgres-config-settings.ts), including model mappings, image limits and transport timeouts. Treat model names and aliases as visible to database readers. Missing settings return SQL NULL even if the gateway has a runtime default.
+
+```sql
+SELECT revision, created_at, updated_at,
+       settings -> 'modelMappings' AS mappings,
+       settings ->> 'responsesImageSoftLimit' AS image_limit,
+       settings #>> '{upstreamTransport,headersTimeoutMs}' AS headers_timeout_ms
+FROM copilot_config.document;
+```
+
+The gateway encrypts all remaining fields in `encrypted_secrets` with AES-256-GCM. These include the Admin Key, provider configurations, authentication settings, custom prompts and unknown fields, including extensions under `upstreamTransport` and `contextManagement`. Client keys and shared OAuth credentials keep their separate stores.
+
+**Use SQL for inspection only.** The authentication tag covers both `settings` and `revision`. Direct edits to either invalidate the row. Save through the Console or `apply.ts` to advance the revision and `updated_at` together while preserving `created_at`.
+
+The experimental `encrypted_document` layout is incompatible. Seeding never migrates or drops existing data. Back up the old database and key, then seed a fresh database from a verified, current configuration file.
+
 ## What can change online?
 
 Structured Web Console/admin endpoints manage client keys, provider settings and model mappings in shared configuration. Reads go to the primary **before authentication on every new HTTP request**. Each request uses one snapshot for authentication and routing; writers compare revisions and reject conflicting updates rather than overwriting another node. Reload after a conflict. An unavailable database causes 503; neither old keys nor the file are used. Existing streams are not cancelled by revocation. Each request adds a database round trip.
