@@ -31,6 +31,8 @@ jobs:
             suffix: ""
           - target: native
             suffix: "-native"
+          - target: native-cluster
+            suffix: "-native-cluster"
     permissions:
       contents: read
       packages: write

@@ -1,5 +1,7 @@
 # PostgreSQL 用量存储
 
+网关需要使用[原生集群版](docker.md#集群版本)，即使只有一个节点也是如此。
+
 默认仍使用 SQLite。设置网关的 `COPILOT_API_USAGE_POSTGRES_URL` 后，Token 用量事件、Client API Key 已累计费用及视频结算任务写入 PostgreSQL。Copilot 图片附件链接（按账号和图片哈希隔离）及 OAuth 会话账号绑定也写入 PG；账号绑定不含 OAuth 凭据。配置和凭据另行管理。不需要 Redis，也不需要第二台网关。
 
 ## 单机试点

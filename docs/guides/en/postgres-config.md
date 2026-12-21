@@ -1,5 +1,7 @@
 # Shared gateway configuration (PostgreSQL)
 
+The gateway requires the [native cluster edition](docker.md#cluster-edition), even for one instance.
+
 By default each gateway uses its existing local `config.json`; no database is required. With the config PostgreSQL URL set, PostgreSQL **replaces the entire configuration document**. The gateway never seeds from, reads, updates or deletes local `config.json` in this mode. Its old contents are not merged back on restart.
 
 ## Migrate deliberately

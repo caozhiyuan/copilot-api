@@ -1,6 +1,6 @@
 # 部署两个网关节点
 
-用 NGINX 提供一个入口，后面运行两个 copilot-api 进程。PostgreSQL 和 Redis 是独立的私网服务，可以用托管服务，也可以用单独的容器，不需要和网关放进同一个 Compose。普通 Bun 部署即可，Native AOT 是可选项；两台网关使用同一应用版本。
+用 NGINX 提供一个入口，后面运行两个 copilot-api 进程。PostgreSQL 和 Redis 是独立的私网服务，可以用托管服务，也可以用单独的容器，不需要和网关放进同一个 Compose。两台网关都使用同一版本的[原生集群版](docker.md#集群版本)。
 
 ## 共享服务
 
@@ -9,7 +9,7 @@
 | 用量、额度账本、Copilot 附件链接和 OAuth 会话绑定 | `COPILOT_API_USAGE_POSTGRES_URL` | 见 [PostgreSQL 用量存储](postgres-usage.md)。会话绑定不包含 OAuth 凭据。 |
 | 配置和 Client API Key | `COPILOT_API_CONFIG_POSTGRES_URL`、`COPILOT_API_CONFIG_ENCRYPTION_KEY` | [初始化共享配置](postgres-config.md)只做一次。两台使用同一个主库和加密密钥，密钥与数据库备份分开保存。 |
 | 配置刷新和共享 OAuth | `COPILOT_API_CONFIG_REDIS_URL`；启用共享 OAuth 时设置 `COPILOT_API_SHARED_OAUTH=1` | Redis 发送版本通知并协调 OAuth 刷新。GitHub Copilot、Codex、xAI 账号按[共享 OAuth 指南](../shared-oauth.md)导入。仅使用 API Key 的部署不需要共享 OAuth。 |
-| Client API Key 的 RPM、TPM 和并发数 | `COPILOT_API_RATE_LIMIT_REDIS_URL` | 两台 Bun 网关使用同一个专用私有 Redis 数据库，且 Client API Key ID 和策略一致。 |
+| Client API Key 的 RPM、TPM 和并发数 | `COPILOT_API_RATE_LIMIT_REDIS_URL` | 两台网关使用同一个专用私有 Redis 数据库，且 Client API Key ID 和策略一致。 |
 | 上游额度冷却 | `COPILOT_API_COOLDOWN_REDIS_URL` | 独立开关，两台都要配置。不设时，上游冷却仍在各节点的 SQLite 中。 |
 
 使用私网和认证，跨不可信网络时启用并验证 TLS。Redis 逻辑数据库不隔离 Pub/Sub 频道，不要用它分隔无关部署。每台网关有独立的本地数据目录，不要共用可写的 Provider 凭据文件。

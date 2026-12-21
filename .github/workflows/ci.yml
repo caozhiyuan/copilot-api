@@ -47,6 +47,14 @@ jobs:
       - name: Build
         run: bun run build
 
+      - name: Check the published CLI rejects cluster configuration
+        run: |
+          if output=$(COPILOT_API_HOME="$RUNNER_TEMP/edition-guard" COPILOT_API_USAGE_POSTGRES_URL=invalid timeout 15s node dist/main.js start 2>&1); then
+            exit 1
+          fi
+          grep -Fq 'COPILOT_API_USAGE_POSTGRES_URL requires the -native-cluster' <<< "$output"
+          test ! -e "$RUNNER_TEMP/edition-guard"
+
   test:
     runs-on: ubuntu-latest
     steps:

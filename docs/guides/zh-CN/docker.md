@@ -10,6 +10,12 @@
 
 如果发行版本已发布原生镜像，可在 `.env` 中设置 `COPILOT_API_IMAGE=ghcr.io/caozhiyuan/copilot-api:latest-native`。如需固定版本，请使用该版本实际发布的 `v<版本号>-native` 标签。
 
+## 集群版本
+
+只有 `-native-cluster` Docker 镜像支持 PostgreSQL 和 Redis 共享后端。设置 `COPILOT_API_IMAGE=ghcr.io/caozhiyuan/copilot-api:v<版本号>-native-cluster`（也可用 `latest-native-cluster`）。发布工作流为 Linux amd64 和 arm64 构建此版本。要本地构建，运行 `docker build --target native-cluster -t copilot-api:native-cluster .`，并设置 `COPILOT_API_IMAGE=copilot-api:native-cluster`。按需设置后端变量；数据库初始化和迁移见[多实例部署](multi-instance.md)。
+
+也可以在对应版本的源码目录运行 `bun run build:native:cluster`，生成宿主机可直接运行的 `dist-native/copilot-api-native-cluster`（Windows 带 `.exe`）。如果实验集群之前用的是普通镜像或二进制，**重启前先换成集群版**，保留现有环境变量、密钥和数据。npm、Desktop、普通 Docker 镜像及 `bun run build:native` 检测到集群设置会拒绝启动，不会回退到本地数据。迁移工具仍在对应版本的源码目录运行。
+
 ### 使用本地构建的原生镜像
 
 在 `.env` 中设置 `COPILOT_API_IMAGE=copilot-api:native`，然后在仓库根目录执行以下命令，不用再走下面的远端镜像快速启动流程。将 `YOUR_GATEWAY_API_KEY` 替换为强密钥。如果已配置 GitHub token，可跳过登录命令。
