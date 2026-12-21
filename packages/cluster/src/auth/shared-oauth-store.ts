@@ -38,8 +38,8 @@ export interface OAuthBackendOptions {
 }
 export const openOAuthBackend = () =>
   createOAuthBackend({
-    postgresUrl: process.env.COPILOT_API_CONFIG_POSTGRES_URL ?? "",
-    redisUrl: process.env.COPILOT_API_CONFIG_REDIS_URL ?? "",
+    postgresUrl: process.env.COPILOT_API_POSTGRES_URL ?? "",
+    redisUrl: process.env.COPILOT_API_REDIS_URL ?? "",
     encryptionKey: process.env.COPILOT_API_CONFIG_ENCRYPTION_KEY ?? "",
   })
 

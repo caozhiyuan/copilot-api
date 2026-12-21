@@ -4,13 +4,14 @@ Run two copilot-api processes behind one NGINX endpoint. PostgreSQL and Redis ar
 
 ## Shared services
 
-| Purpose | Gateway settings | Notes |
-| --- | --- | --- |
-| Usage, quota accounting, Copilot attachment links, and OAuth session bindings | `COPILOT_API_USAGE_POSTGRES_URL` | [Migrate usage and runtime state](postgres-usage.md). Session bindings do not contain OAuth tokens. |
-| Configuration and Client API Keys | `COPILOT_API_CONFIG_POSTGRES_URL`, `COPILOT_API_CONFIG_ENCRYPTION_KEY` | [Seed shared configuration](postgres-config.md) once. Both replicas use the same primary and encryption key. Keep the key separate from the database backup. |
-| Configuration refresh and shared OAuth | `COPILOT_API_CONFIG_REDIS_URL`, `COPILOT_API_SHARED_OAUTH=1` for shared OAuth | Redis carries revision notifications and coordinates OAuth refresh. [Provision shared OAuth credentials](../shared-oauth.md) for GitHub Copilot, Codex, or xAI. API-key-only deployments do not need the OAuth store. |
-| Client RPM, TPM, and concurrency | `COPILOT_API_RATE_LIMIT_REDIS_URL` | Use the same dedicated private Redis database on both replicas and use the same key IDs and policies. |
-| Upstream quota cooldowns | `COPILOT_API_COOLDOWN_REDIS_URL` | Enable this separately on both replicas. Without it, upstream cooldowns remain in each replica's local SQLite store. |
+| Setting | Effect on every replica |
+| --- | --- |
+| `COPILOT_API_POSTGRES_URL` | One primary database for [usage, budgets, attachments and session bindings](postgres-usage.md) and [configuration and Client API Keys](postgres-config.md). Migrate the usage schema and seed configuration before startup. |
+| `COPILOT_API_CONFIG_ENCRYPTION_KEY` | Required with PostgreSQL. Use the same 32-byte Base64 key on every replica and back it up separately. |
+| `COPILOT_API_REDIS_URL` | One private Redis database for client RPM/TPM/concurrency, upstream cooldowns and config revision notifications. |
+| `COPILOT_API_SHARED_OAUTH=1` | Optional. [Provision shared provider credentials](../shared-oauth.md) in the same PostgreSQL database; refresh locks and notifications use the same Redis instance. |
+
+Both URLs are recommended for multi-replica deployments. PostgreSQL alone does not share cooldowns or rate limits. Redis alone leaves configuration in the local file and usage in SQLite.
 
 Use authenticated private connections and verified TLS across untrusted networks. Redis logical databases do not isolate Pub/Sub channels; do not use them to separate unrelated deployments. Give each gateway its own local data directory. Do not mount the same writable provider credential files into both gateways.
 

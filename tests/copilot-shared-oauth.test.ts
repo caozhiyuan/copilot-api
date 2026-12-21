@@ -1,3 +1,4 @@
+import { prepareUsageSchema } from "./fixtures/postgres-config-gateway"
 import { SQL } from "bun"
 import { expect, spyOn, test } from "bun:test"
 import { randomBytes } from "node:crypto"
@@ -95,8 +96,8 @@ async function checkCopilotGateway(
         XDG_CACHE_HOME: directory,
         COPILOT_API_HOME: directory,
         COPILOT_API_SHARED_OAUTH: "1",
-        COPILOT_API_CONFIG_POSTGRES_URL: postgres,
-        COPILOT_API_CONFIG_REDIS_URL: redis,
+        COPILOT_API_POSTGRES_URL: postgres,
+        COPILOT_API_REDIS_URL: redis,
         COPILOT_API_CONFIG_ENCRYPTION_KEY: key,
       },
       stdout: "ignore",
@@ -238,11 +239,12 @@ test.skipIf(!postgresUrl || !redisUrl)(
     )
     try {
       await admin`CREATE DATABASE ${admin(db)}`
+      await prepareUsageSchema(target.href)
       process.env.COPILOT_API_SHARED_OAUTH = "1"
       delete process.env.COPILOT_API_OAUTH_APP
       delete process.env.COPILOT_API_ENTERPRISE_URL
-      process.env.COPILOT_API_CONFIG_POSTGRES_URL = target.href
-      process.env.COPILOT_API_CONFIG_REDIS_URL = redisUrl!
+      process.env.COPILOT_API_POSTGRES_URL = target.href
+      process.env.COPILOT_API_REDIS_URL = redisUrl!
       process.env.COPILOT_API_CONFIG_ENCRYPTION_KEY = encryptionKey
       PATHS.APP_DIR = local
       PATHS.CONFIG_PATH = path.join(local, "config.json")

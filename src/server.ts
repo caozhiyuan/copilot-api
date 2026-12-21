@@ -210,7 +210,7 @@ export function createServer(options: CreateServerOptions = {}): Hono {
       )
     })
   }
-  if (process.env.COPILOT_API_USAGE_POSTGRES_URL !== undefined)
+  if (process.env.COPILOT_API_POSTGRES_URL !== undefined)
     server.use("*", postgresUsageAdmission)
   server.use("*", apiKeyPolicyMiddleware)
 

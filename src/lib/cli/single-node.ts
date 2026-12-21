@@ -1,9 +1,6 @@
 const backendUrls = [
-  "COPILOT_API_USAGE_POSTGRES_URL",
-  "COPILOT_API_CONFIG_POSTGRES_URL",
-  "COPILOT_API_CONFIG_REDIS_URL",
-  "COPILOT_API_RATE_LIMIT_REDIS_URL",
-  "COPILOT_API_COOLDOWN_REDIS_URL",
+  "COPILOT_API_POSTGRES_URL",
+  "COPILOT_API_REDIS_URL",
 ] as const
 
 export function assertSingleNodeEnvironment(env: NodeJS.ProcessEnv): void {

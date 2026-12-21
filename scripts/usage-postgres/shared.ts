@@ -7,10 +7,10 @@ export async function runUsagePostgresCli(
 ): Promise<void> {
   let sql: postgres.Sql | undefined
   try {
-    const url = process.env.COPILOT_API_USAGE_POSTGRES_URL
+    const url = process.env.COPILOT_API_POSTGRES_URL
     if (!url) {
       throw new UsagePostgresCliError(
-        "Set COPILOT_API_USAGE_POSTGRES_URL to the target usage database.",
+        "Set COPILOT_API_POSTGRES_URL to the target usage database.",
       )
     }
     sql = postgres(url, { max: 1, onnotice: () => {}, connect_timeout: 10 })

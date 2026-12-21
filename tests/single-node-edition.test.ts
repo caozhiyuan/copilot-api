@@ -22,11 +22,8 @@ describe("single-node distribution", () => {
   })
 
   test.each([
-    "COPILOT_API_USAGE_POSTGRES_URL",
-    "COPILOT_API_CONFIG_POSTGRES_URL",
-    "COPILOT_API_CONFIG_REDIS_URL",
-    "COPILOT_API_RATE_LIMIT_REDIS_URL",
-    "COPILOT_API_COOLDOWN_REDIS_URL",
+    "COPILOT_API_POSTGRES_URL",
+    "COPILOT_API_REDIS_URL",
     "COPILOT_API_SHARED_OAUTH",
   ])("rejects %s without logging its value", (name) => {
     const value = name === "COPILOT_API_SHARED_OAUTH" ? "1" : "secret-value"
@@ -45,7 +42,7 @@ describe("single-node distribution", () => {
 
   test("an explicitly empty database URL never falls back to SQLite", () => {
     expect(() =>
-      assertSingleNodeEnvironment({ COPILOT_API_USAGE_POSTGRES_URL: "" }),
+      assertSingleNodeEnvironment({ COPILOT_API_POSTGRES_URL: "" }),
     ).toThrow("-native-cluster")
   })
 })

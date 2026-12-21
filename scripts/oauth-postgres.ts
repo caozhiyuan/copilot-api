@@ -65,7 +65,7 @@ async function main(args: string[]) {
     }
     const next = await client.seed(provider, data, scope, revision)
     const announced = await publishConfigRevisionOnce(
-      process.env.COPILOT_API_CONFIG_REDIS_URL ?? "",
+      process.env.COPILOT_API_REDIS_URL ?? "",
       next,
       OAUTH_CHANNEL,
     )

@@ -106,7 +106,7 @@ test.skipIf(!url)(
             env: {
               ...process.env,
               COPILOT_API_HOME: dir,
-              COPILOT_API_RATE_LIMIT_REDIS_URL: url,
+              COPILOT_API_REDIS_URL: url,
             },
             stdout: "inherit",
             stderr: "inherit",

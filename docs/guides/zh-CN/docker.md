@@ -14,7 +14,7 @@
 
 只有 `-native-cluster` Docker 镜像支持 PostgreSQL 和 Redis 共享后端。设置 `COPILOT_API_IMAGE=ghcr.io/caozhiyuan/copilot-api:v<版本号>-native-cluster`（也可用 `latest-native-cluster`）。发布工作流为 Linux amd64 和 arm64 构建此版本。要本地构建，运行 `docker build --target native-cluster -t copilot-api:native-cluster .`，并设置 `COPILOT_API_IMAGE=copilot-api:native-cluster`。按需设置后端变量；数据库初始化和迁移见[多实例部署](multi-instance.md)。
 
-也可以在对应版本的源码目录运行 `bun run build:native:cluster`，生成宿主机可直接运行的 `dist-native/copilot-api-native-cluster`（Windows 带 `.exe`）。如果实验集群之前用的是普通镜像或二进制，**重启前先换成集群版**，保留现有环境变量、密钥和数据。npm、Desktop、普通 Docker 镜像及 `bun run build:native` 不打包集群适配器和 PostgreSQL/ioredis 驱动，检测到集群设置会拒绝启动，不会回退到本地数据。迁移工具仍在对应版本的源码目录运行。
+也可以在对应版本的源码目录运行 `bun run build:native:cluster`，生成宿主机可直接运行的 `dist-native/copilot-api-native-cluster`（Windows 带 `.exe`）。如果实验集群之前用的是普通镜像或二进制，**重启前先换成集群版**，保留原有密钥和数据，并使用[集群配置](multi-instance.md#共享服务)。npm、Desktop、普通 Docker 镜像及 `bun run build:native` 不打包集群适配器和 PostgreSQL/ioredis 驱动，检测到集群设置会拒绝启动，不会回退到本地数据。迁移工具仍在对应版本的源码目录运行。
 
 ### 使用本地构建的原生镜像
 
