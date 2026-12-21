@@ -18,7 +18,7 @@ test("rejects invalid shared configuration settings without connecting", () => {
 })
 
 test.skipIf(!testUrl)(
-  "PostgreSQL configuration is encrypted, shared, revisioned and provisioned once",
+  "PostgreSQL settings are queryable, authenticated, revisioned and provisioned once",
   async () => {
     // Requires a disposable PG database server and database-creation rights.
     const testAdmin = postgres(testUrl!, { max: 1 })
@@ -36,7 +36,19 @@ test.skipIf(!testUrl)(
       url,
       randomBytes(32).toString("base64"),
     )
+    const settings = {
+      modelMappings: { longAlias: ["p/first", "p/second"], x: "third" },
+      responsesImageSoftLimit: 45,
+      upstreamTransport: { headersTimeoutMs: 60_000, future: { retryMs: 250 } },
+      contextManagement: { messages: true, future: false },
+    }
     const config = {
+      ...settings,
+      providers: {
+        p: { apiKey: "fixture-provider", apiKeys: ["fixture-secondary"] },
+      },
+      anthropicApiKey: "fixture-anthropic",
+      unknown: { credential: "fixture-secret" },
       auth: {
         adminApiKey: "fixture-admin",
         apiKeyConfigs: [{ id: "a", key: "fixture-client" }],
@@ -51,18 +63,22 @@ test.skipIf(!testUrl)(
         PostgresConfigConflictError,
       )
       await expect(wrongKey.read()).rejects.toThrow("configuration unavailable")
-      const [row] =
-        await observer`SELECT encrypted_document FROM copilot_config.document`
-      expect(row.encrypted_document).not.toContain("fixture-admin")
+      const [row] = await observer`
+        SELECT settings, encrypted_secrets, created_at, updated_at FROM copilot_config.document`
+      expect(row.settings).toEqual(settings)
+      expect(row.encrypted_secrets).toBeString()
       expect(
-        Buffer.from(String(row.encrypted_document), "base64").includes(
-          "fixture-client",
+        Buffer.from(String(row.encrypted_secrets), "base64").includes(
+          "fixture-",
         ),
       ).toBe(false)
+      expect(row.created_at).toBeInstanceOf(Date)
+      expect(row.updated_at).toEqual(row.created_at)
 
+      const changed = { ...config, responsesImageSoftLimit: 32 }
       const writes = await Promise.allSettled([
-        nodeA.write(config, 1),
-        nodeB.write({ auth: { adminApiKey: "fixture-new" } }, 1),
+        nodeA.write(changed, 1),
+        nodeB.write({ ...changed, auth: { adminApiKey: "fixture-new" } }, 1),
       ])
       expect(
         writes.filter((write) => write.status === "fulfilled"),
@@ -71,6 +87,19 @@ test.skipIf(!testUrl)(
       expect(failed?.reason).toBeInstanceOf(PostgresConfigConflictError)
       const current = await nodeA.read()
       expect(current.revision).toBe(2)
+      expect(current.config).toEqual(
+        writes[0].status === "fulfilled" ?
+          changed
+        : { ...changed, auth: { adminApiKey: "fixture-new" } },
+      )
+      const [updated] = await observer`
+        SELECT settings, created_at, updated_at > created_at AS modified FROM copilot_config.document`
+      expect(updated.settings).toEqual({
+        ...settings,
+        responsesImageSoftLimit: 32,
+      })
+      expect(updated.created_at).toEqual(row.created_at)
+      expect(updated.modified).toBe(true)
       expect(await nodeB.read()).toEqual(current)
       await expect(nodeB.write({}, 1)).rejects.toBeInstanceOf(
         PostgresConfigConflictError,
@@ -82,6 +111,14 @@ test.skipIf(!testUrl)(
           PostgresConfigWriteOutcomeUnknownError,
         )
       })
+      expect(await nodeA.read()).toEqual(current)
+
+      await observer`UPDATE copilot_config.document SET settings = jsonb_set(settings, '{responsesImageSoftLimit}', '99')`
+      await expect(nodeA.read()).rejects.toThrow("configuration unavailable")
+      await expect(nodeB.write(config, 2)).rejects.toBeInstanceOf(
+        PostgresConfigWriteOutcomeUnknownError,
+      )
+      await observer`UPDATE copilot_config.document SET settings = jsonb_set(settings, '{responsesImageSoftLimit}', '32')`
       expect(await nodeA.read()).toEqual(current)
 
       // The authenticated revision prevents accepting a mismatched committed row.

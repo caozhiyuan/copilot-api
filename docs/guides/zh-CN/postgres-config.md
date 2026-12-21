@@ -8,9 +8,27 @@
 
 1. 停止编辑，安全备份一份确认正确的完整配置。保留非空的 `auth.adminApiKey`，并准备 Client API Key。共享模式下即使监听回环地址，没有 Client API Key 也不会放行受保护请求。
 2. 准备仅内网访问的 PostgreSQL 主库，初期可以用 Docker 挂载持久卷。跨主机连接启用 TLS。用 `openssl rand -base64 32` 等方式生成 32 字节随机密钥，通过密钥管理工具分别注入 `COPILOT_API_CONFIG_ENCRYPTION_KEY`（密钥）和 `COPILOT_API_POSTGRES_URL`（主库连接串），不要提交、打印或写进共享文档。数据库备份和密钥分开保管；丢失密钥将无法解密。
-3. 在同版本源码目录装好 Bun 依赖后，用建表账号执行一次 `bun scripts/config-postgres/seed.ts /secure/config.json`。工具先验证文件，把每个客户端 Key 独立存入 `copilot_config.client_api_keys`。只有 Key 原文加密，授权的控制台仍可复制；名称、启用状态、到期时间、允许的模型和策略字段对数据库角色可读。其余配置加密存入 `copilot_config.document`。重复导入会拒绝覆盖；不要把它写成容器的启动命令。
+3. 在同版本源码目录装好 Bun 依赖后，用建表账号执行一次 `bun scripts/config-postgres/seed.ts /secure/config.json`。工具先验证文件，把每个客户端 Key 独立存入 `copilot_config.client_api_keys`。只有 Key 原文加密，授权的控制台仍可复制；名称、启用状态、到期时间、允许的模型和策略字段对数据库角色可读。重复导入会拒绝覆盖；不要把它写成容器的启动命令。
 4. 先在同一主库[迁移用量 schema 并授予相应运行权限](postgres-usage.md)。给运行账号授予数据库 CONNECT、schema USAGE、`copilot_config.document` 的 SELECT/UPDATE，以及 `copilot_config.client_api_keys` 的 SELECT/INSERT/UPDATE/DELETE。所有网关注入同一主库连接和同一密钥，不要连只读副本。原文件只作受保护的备份；缺少初始数据、数据库不可用、密钥错误都不能正常启动。
 5. 上线验收：在 A 修改一个模型映射，到 B 查看；在 A 撤销一把测试 Key，在 A、B 各发一个新的受保护请求，应都返回 401。
+
+## 用 SQL 查询共享配置
+
+初始化脚本在 `copilot_config.document` 中创建一行记录。`settings` 列使用 JSONB，只保存[白名单](../../../packages/cluster/src/config/postgres-config-settings.ts)中的普通配置，包括模型映射、图片数量上限和传输超时。数据库读者可以看到模型名称、别名以及完整的 `upstreamTransport` 和 `contextManagement` 对象。两个对象今后新增的子字段也会明文保存，请勿在其中放置凭据。未显式设置的字段查出来是 SQL NULL，即使网关运行时有默认值。
+
+```sql
+SELECT revision, created_at, updated_at,
+       settings -> 'modelMappings' AS mappings,
+       settings ->> 'responsesImageSoftLimit' AS image_limit,
+       settings #>> '{upstreamTransport,headersTimeoutMs}' AS headers_timeout_ms
+FROM copilot_config.document;
+```
+
+其余字段使用 AES-256-GCM 加密后写入 `encrypted_secrets`，包括 Admin Key、Provider 配置、认证信息、自定义提示词和未知顶层字段。Client API Keys 和共享 OAuth 凭据仍独立存储。
+
+**SQL 仅用于查询。** `settings` 和 `revision` 都参与完整性校验，直接修改任一项都会导致校验失败。请通过控制台或 `apply.ts` 保存，网关会同时更新版本号和 `updated_at`，保留 `created_at`。
+
+旧实验表的 `encrypted_document` 结构与新版不兼容。初始化脚本不会自动迁移或删除已有数据。请先备份旧库和密钥，再用核对过的最新完整配置文件初始化新库。
 
 ## 日常管理和边界
 

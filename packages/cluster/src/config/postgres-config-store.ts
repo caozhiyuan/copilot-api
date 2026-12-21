@@ -8,6 +8,7 @@ import {
   type KeyRow,
   type NormalizeClientKeyRecords,
 } from "./postgres-client-api-keys"
+import { configBinding, splitSettings } from "./postgres-config-settings"
 
 export interface PostgresConfigSnapshot {
   revision: number
@@ -40,8 +41,11 @@ export class PostgresConfigWriteOutcomeUnknownError extends Error {
   }
 }
 
-type ConfigRow = { revision: string; encrypted_document: string }
-const DOMAIN = "copilot-api:postgres-config:split:"
+type ConfigRow = {
+  revision: string
+  settings: Record<string, unknown>
+  encrypted_secrets: string
+}
 const DEADLINE_MS = 5_000
 
 function parseKey(value: string): Buffer {
@@ -123,9 +127,25 @@ export function createPostgresConfigStore(
     return value as Record<string, unknown>
   }
 
+  function pack({ config, keyIds }: SplitDocument, revision: number) {
+    const { settings, secrets } = splitSettings(config)
+    const encrypted = seal(
+      { config: secrets, keyIds },
+      configBinding(revision, settings),
+    )
+    return { settings: JSON.stringify(settings), encrypted }
+  }
+
   function unpack(row: ConfigRow, keyRows: KeyRow[]) {
-    const document = unseal(row.encrypted_document, DOMAIN + revisionOf(row))
-    return assembleClientKeys(document as SplitDocument, keyRows, unseal)
+    const { config, keyIds } = unseal(
+      row.encrypted_secrets,
+      configBinding(revisionOf(row), row.settings),
+    ) as SplitDocument
+    return assembleClientKeys(
+      { config: { ...row.settings, ...config }, keyIds },
+      keyRows,
+      unseal,
+    )
   }
 
   async function run<T>(fn: () => Promise<T>, mutation = false): Promise<T> {
@@ -159,7 +179,7 @@ export function createPostgresConfigStore(
       run(async () => {
         // One statement gives auth and routing the same committed MVCC snapshot.
         const [row] = await sql<Array<ConfigRow & { keys: KeyRow[] }>>`
-          SELECT revision::text, encrypted_document, COALESCE(
+          SELECT revision::text, settings, encrypted_secrets, COALESCE(
             (SELECT json_agg(k) FROM copilot_config.client_api_keys k), '[]'::json
           ) AS keys FROM copilot_config.document WHERE singleton AND NOT pg_is_in_recovery()
         `
@@ -178,7 +198,7 @@ export function createPostgresConfigStore(
             if (!Number.isSafeInteger(revision) || expectedVersion < 1)
               throw new Error("Invalid PostgreSQL configuration revision")
             const [row] = await tx<ConfigRow[]>`
-          SELECT revision::text, encrypted_document FROM copilot_config.document
+          SELECT revision::text, settings, encrypted_secrets FROM copilot_config.document
           WHERE singleton AND revision = ${expectedVersion} FOR UPDATE`
             if (!row) throw new PostgresConfigConflictError()
             const keys = await tx<
@@ -191,8 +211,10 @@ export function createPostgresConfigStore(
               seal,
               normalizeApiKeyRecords,
             )
+            const { settings, encrypted } = pack(stored, revision)
             await tx`UPDATE copilot_config.document SET revision = ${revision},
-          encrypted_document = ${seal(stored, DOMAIN + revision)} WHERE singleton`
+              settings = ${settings}::text::jsonb, encrypted_secrets = ${encrypted},
+              updated_at = clock_timestamp() WHERE singleton`
             return revision
           }),
         true,
@@ -207,7 +229,10 @@ export function createPostgresConfigStore(
           CREATE TABLE IF NOT EXISTS copilot_config.document (
             singleton boolean PRIMARY KEY CHECK (singleton),
             revision bigint NOT NULL CHECK (revision > 0),
-            encrypted_document text NOT NULL
+            settings jsonb NOT NULL CHECK (jsonb_typeof(settings) = 'object'),
+            encrypted_secrets text NOT NULL,
+            created_at timestamptz NOT NULL DEFAULT now(),
+            updated_at timestamptz NOT NULL DEFAULT now()
           )
         `
           await createClientKeysTable(tx)
@@ -228,9 +253,10 @@ export function createPostgresConfigStore(
             seal,
             normalizeApiKeyRecords,
           )
+          const { settings, encrypted } = pack(stored, 1)
           const inserted = await tx`
-          INSERT INTO copilot_config.document (singleton, revision, encrypted_document)
-          VALUES (true, 1, ${seal(stored, DOMAIN + 1)})
+          INSERT INTO copilot_config.document (singleton, revision, settings, encrypted_secrets)
+          VALUES (true, 1, ${settings}::text::jsonb, ${encrypted})
           ON CONFLICT (singleton) DO NOTHING
           RETURNING revision
         `

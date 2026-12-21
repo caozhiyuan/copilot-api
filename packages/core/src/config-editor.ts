@@ -477,6 +477,20 @@ export function setConfigValue(
   return next
 }
 
+// JSONB can reorder nested keys. Both editor revisions and storage authentication
+// need stable object ordering while preserving arrays such as failover targets.
+export function canonicalConfigJson(config: ConfigObject): string {
+  return JSON.stringify(config, (_, value: unknown) =>
+    isConfigObject(value) ?
+      Object.fromEntries(
+        Object.keys(value)
+          .sort()
+          .map((key) => [key, value[key]]),
+      )
+    : value,
+  )
+}
+
 export function serializeConfig(config: ConfigObject): string {
   return `${JSON.stringify(config, null, 2)}\n`
 }

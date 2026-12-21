@@ -8,7 +8,11 @@ import { z } from "zod"
 
 import { DEFAULT_EXCHANGE_RATES } from "@copilot-api/core/currency"
 import { PATHS } from "../storage/paths"
-import { validateConfigContent } from "@copilot-api/core/config-editor"
+import {
+  canonicalConfigJson,
+  parseConfigContent,
+  validateConfigContent,
+} from "@copilot-api/core/config-editor"
 import {
   ConfigEditorError,
   type ConfigEditorErrorCode,
@@ -60,14 +64,15 @@ function readSource(): { raw: string; exists: boolean } {
 }
 
 export function createConfigRevision(content: string, exists = true): string {
+  const shared = usesSharedConfig()
   return createHash("sha256")
     .update(
-      usesSharedConfig() ?
+      shared ?
         `${getConfigSourceName()}:${currentSharedSnapshot().revision}`
       : PATHS.CONFIG_PATH,
     )
     .update(exists ? "\0file\0" : "\0missing\0")
-    .update(content)
+    .update(shared ? canonicalConfigJson(parseConfigContent(content)) : content)
     .digest("hex")
 }
 

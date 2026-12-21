@@ -20,7 +20,9 @@ async function main() {
   } finally {
     await store.close()
   }
-  console.log("PostgreSQL gateway configuration provisioned (revision 1)")
+  console.log(
+    "PostgreSQL gateway configuration provisioned (revision 1). Only allowlisted settings are readable in copilot_config.document.settings. Use the Console or apply.ts for changes.",
+  )
 }
 
 try {
