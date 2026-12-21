@@ -3,7 +3,7 @@ import { createHash, randomUUID } from "node:crypto"
 import { Hono } from "hono"
 import { createServer, type Socket } from "node:net"
 
-import { RedisRateLimitStore } from "~/lib/auth/redis-rate-limit-store"
+import { RedisRateLimitStore } from "@copilot-api/cluster/rate-limit/redis-rate-limit-store"
 import {
   ApiKeyRateLimiter,
   setSharedRateLimitStore,

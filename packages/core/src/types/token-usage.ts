@@ -1,3 +1,5 @@
+import type { ApiKeyQuotaBucket } from "./api-key"
+
 export type RequestOutcome = "completed" | "cancelled" | "error" | null
 
 export interface RequestTimingSnapshot {
@@ -235,4 +237,124 @@ export interface VideoUsageJob {
   session_id: string
   settled: number
   next_poll_at_ms: number | null
+}
+
+// Persistent usage accounting. Attachment caches and OAuth affinity are separate.
+export interface UsageStore {
+  writeTokenUsageEvent: (event: PersistedTokenUsageEvent) => Promise<boolean>
+  writeTokenUsageTiming: (timing: RequestTimingSnapshot) => Promise<void>
+  getTokenUsageSummary: (
+    period: TokenUsagePeriod,
+    nowMs: number,
+    query?: TokenUsageQuery,
+  ) => Promise<TokenUsageSummary>
+  getTokenUsageDailySummary: (
+    period: TokenUsagePeriod,
+    nowMs: number,
+    query?: TokenUsageQuery,
+  ) => Promise<TokenUsageDailySummary>
+  getTokenUsageEventsPage: (
+    input: TokenUsagePageInput,
+    nowMs: number,
+  ) => Promise<TokenUsageEventsPage>
+  getTokenUsageSessionsPage: (
+    input: TokenUsagePageInput,
+    nowMs: number,
+  ) => Promise<TokenUsageSessionsPage>
+  pruneTokenUsageEvents: (cutoffMs: number) => Promise<number>
+  flushApiKeyQuotas: () => Promise<void>
+  readQuotaBuckets: (
+    dayStartMs: number,
+    monthStartMs: number,
+    apiKeyId?: string,
+  ) => Promise<Array<ApiKeyQuotaBucket>>
+  getVideoUsageJob: (
+    provider: string,
+    requestId: string,
+  ) => Promise<VideoUsageJob | undefined>
+  saveVideoUsageJob: (
+    job: Omit<VideoUsageJob, "settled" | "next_poll_at_ms">,
+  ) => Promise<void>
+  getDueVideoUsageJobs: (
+    provider: string,
+    now: number,
+    limit: number,
+  ) => Promise<Array<VideoUsageJob>>
+  deferVideoUsageJob: (
+    job: VideoUsageJob,
+    nextPollAt: number,
+  ) => Promise<boolean>
+  stopPollingVideoUsageJob: (job: VideoUsageJob) => Promise<void>
+}
+
+export interface UpstreamQuotaTarget {
+  model?: string
+  serviceTier?: string
+}
+
+export interface UpstreamQuotaCooldown {
+  credentialId: string
+  retryAt: number
+}
+
+export interface CopilotChatAttachment {
+  hash: string
+  url: string
+}
+
+export interface UsageDatabaseOperations extends UsageStore {
+  checkUsageDatabase: (mode?: "readiness") => Promise<void>
+  readCopilotChatAttachments: (
+    accountKey: string,
+    hashes: Array<string>,
+  ) => Promise<Array<CopilotChatAttachment>>
+  saveCopilotChatAttachments: (
+    accountKey: string,
+    attachments: Array<CopilotChatAttachment>,
+  ) => Promise<void>
+  deleteCopilotChatAttachments: (
+    accountKey: string,
+    attachments: Array<CopilotChatAttachment>,
+  ) => Promise<void>
+  resolveOAuthSessionAccount: (
+    provider: string,
+    apiKeyId: string,
+    sessionId: string | undefined,
+    preferredAccountIds: Array<string>,
+    target: UpstreamQuotaTarget,
+    now: number,
+    persist?: boolean,
+  ) => Promise<{ accountId?: string; retryAt?: number }>
+  readUpstreamQuotaCooldowns: (
+    provider: string,
+    target: UpstreamQuotaTarget,
+    now: number,
+  ) => Promise<Array<UpstreamQuotaCooldown>>
+  writeUpstreamQuotaCooldown: (
+    provider: string,
+    credentialId: string,
+    target: UpstreamQuotaTarget,
+    retryAt: number,
+    now: number,
+  ) => Promise<void>
+  closeUsageDatabase: () => Promise<void>
+}
+
+export type UsageQueryParameter = string | number | null
+export type UsageQueryRow = Record<
+  string,
+  string | number | null | bigint | Uint8Array
+>
+
+export interface ScopedUsageQueryReader {
+  table: (alias?: string) => string
+  all: (
+    statement: string,
+    ...parameters: Array<UsageQueryParameter>
+  ) => Array<UsageQueryRow> | Promise<Array<UsageQueryRow>>
+}
+
+export interface UsageQueryReader {
+  dayTuple: string
+  scope: (filter: TokenUsageFilter) => ScopedUsageQueryReader
 }

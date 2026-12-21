@@ -1,0 +1,27 @@
+{
+  "name": "@copilot-api/cluster",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "typecheck": "bun check --noEmit -p tsconfig.json"
+  },
+  "exports": {
+    "./auth/shared-oauth-document": "./src/auth/shared-oauth-document.ts",
+    "./auth/shared-oauth-store": "./src/auth/shared-oauth-store.ts",
+    "./config/config-revision-notifier": "./src/config/config-revision-notifier.ts",
+    "./config/postgres-config-store": "./src/config/postgres-config-store.ts",
+    "./quota/redis-quota-cooldowns": "./src/quota/redis-quota-cooldowns.ts",
+    "./rate-limit/redis-rate-limit-store": "./src/rate-limit/redis-rate-limit-store.ts",
+    "./usage/postgres-queries": "./src/usage/postgres-queries.ts",
+    "./usage/postgres-sessions": "./src/usage/postgres-sessions.ts",
+    "./usage/postgres-usage-store": "./src/usage/postgres-usage-store.ts"
+  },
+  "dependencies": {
+    "@copilot-api/core": "workspace:*",
+    "consola": "^3.4.2",
+    "ioredis": "5.8.2",
+    "postgres": "3.4.7",
+    "zod": "^4.6.7"
+  }
+}

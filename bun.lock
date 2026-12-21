@@ -14,8 +14,6 @@
         "fetch-event-stream": "^0.1.6",
         "gpt-tokenizer": "^3.4.0",
         "hono": "^4.13.27",
-        "ioredis": "5.8.2",
-        "postgres": "3.4.7",
         "proxy-from-env": "^1.1.0",
         "srvx": "^0.11.22",
         "stream-chain": "^4.4.2",
@@ -25,6 +23,7 @@
         "zod": "^4.6.7",
       },
       "devDependencies": {
+        "@copilot-api/cluster": "workspace:*",
         "@copilot-api/core": "workspace:*",
         "@copilot-api/runtime": "workspace:*",
         "@eslint/js": "^9.39.5",
@@ -40,7 +39,9 @@
         "eslint-plugin-unused-imports": "^4.4.1",
         "globals": "^16.5.0",
         "happy-dom": "21.0.4",
+        "ioredis": "5.8.2",
         "lint-staged": "^16.4.0",
+        "postgres": "3.4.7",
         "prettier": "3.10.3",
         "prettier-plugin-packagejson": "^2.5.22",
         "simple-git-hooks": "^2.14.0",
@@ -89,6 +90,17 @@
         "zod": "^4.6.7",
       },
     },
+    "packages/cluster": {
+      "name": "@copilot-api/cluster",
+      "version": "0.0.0",
+      "dependencies": {
+        "@copilot-api/core": "workspace:*",
+        "consola": "^3.4.2",
+        "ioredis": "5.8.2",
+        "postgres": "3.4.7",
+        "zod": "^4.6.7",
+      },
+    },
     "packages/core": {
       "name": "@copilot-api/core",
       "version": "0.0.0",
@@ -100,14 +112,15 @@
       "name": "@copilot-api/runtime",
       "version": "0.0.0",
       "dependencies": {
+        "@copilot-api/cluster": "workspace:*",
         "@copilot-api/core": "workspace:*",
         "consola": "^3.4.2",
-        "ioredis": "5.8.2",
-        "postgres": "3.4.7",
         "zod": "^4.6.7",
       },
       "devDependencies": {
         "@opencode-ai/models": "0.0.85",
+        "ioredis": "5.8.2",
+        "postgres": "3.4.7",
       },
     },
   },
@@ -187,6 +200,8 @@
     "@clack/core": ["@clack/core@1.6.0", "", { "dependencies": { "fast-string-width": "^3.0.2", "fast-wrap-ansi": "^0.2.0", "sisteransi": "^2.0.0" } }, "sha512-4GZynIB2IIe431odxesswvWTCP6orvqd6e2b07b3VFWBQRqUqIHc/EPIZwFoKS692QBp+ooPuXKaJV8g4kXuYA=="],
 
     "@clack/prompts": ["@clack/prompts@1.9.0", "", { "dependencies": { "@clack/core": "1.6.0", "fast-string-width": "^3.0.2", "fast-wrap-ansi": "^0.2.0", "sisteransi": "^2.0.0" } }, "sha512-tEj8X2No2A1c9NDnZECxiiJ8TP3vmFlN9tLlLeSaMqVW4tUmVG2R4qpv/eP4zymWxnymYLkLcIYVV0VcWj3RCQ=="],
+
+    "@copilot-api/cluster": ["@copilot-api/cluster@workspace:packages/cluster"],
 
     "@copilot-api/core": ["@copilot-api/core@workspace:packages/core"],
 

@@ -2,7 +2,7 @@
   "$schema": "https://json.schemastore.org/package.json",
   "name": "@jeffreycao/copilot-api",
   "version": "2.10.30",
-  "description": "Universal local AI gateway & desktop app for Claude Code, Codex, OpenCode, and Antigravity (AGY) — unify GitHub Copilot, Codex, xAI, Gemini & third-party providers via OpenAI, Anthropic, and Gemini APIs.",
+  "description": "Universal local AI gateway & desktop app for Claude Code, Codex, OpenCode, and Antigravity (AGY) \u2014 unify GitHub Copilot, Codex, xAI, Gemini & third-party providers via OpenAI, Anthropic, and Gemini APIs.",
   "keywords": [
     "ai-gateway",
     "desktop-app",
@@ -55,7 +55,7 @@
     "test:packages": "bun run --cwd packages/core test && bun run --cwd packages/runtime test",
     "typecheck": "bun check",
     "typecheck:all": "bun run typecheck && bun run typecheck:packages && bun run --cwd desktop typecheck",
-    "typecheck:packages": "bun run --cwd packages/core typecheck && bun run --cwd packages/runtime typecheck",
+    "typecheck:packages": "bun run --cwd packages/core typecheck && bun run --cwd packages/cluster typecheck && bun run --cwd packages/runtime typecheck",
     "typecheck:desktop": "bun run --cwd desktop typecheck"
   },
   "simple-git-hooks": {
@@ -80,8 +80,6 @@
     "fetch-event-stream": "^0.1.6",
     "gpt-tokenizer": "^3.4.0",
     "hono": "^4.13.27",
-    "ioredis": "5.8.2",
-    "postgres": "3.4.7",
     "proxy-from-env": "^1.1.0",
     "srvx": "^0.11.22",
     "stream-chain": "^4.4.2",
@@ -91,6 +89,7 @@
     "zod": "^4.6.7"
   },
   "devDependencies": {
+    "@copilot-api/cluster": "workspace:*",
     "@copilot-api/core": "workspace:*",
     "@copilot-api/runtime": "workspace:*",
     "@eslint/js": "^9.39.5",
@@ -106,7 +105,9 @@
     "eslint-plugin-unused-imports": "^4.4.1",
     "globals": "^16.5.0",
     "happy-dom": "21.0.4",
+    "ioredis": "5.8.2",
     "lint-staged": "^16.4.0",
+    "postgres": "3.4.7",
     "prettier": "3.10.3",
     "prettier-plugin-packagejson": "^2.5.22",
     "simple-git-hooks": "^2.14.0",

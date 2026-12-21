@@ -56,13 +56,14 @@
     "./testing/models-dev-catalog": "./src/testing/models-dev-catalog.ts"
   },
   "dependencies": {
+    "@copilot-api/cluster": "workspace:*",
     "@copilot-api/core": "workspace:*",
     "consola": "^3.4.2",
-    "ioredis": "5.8.2",
-    "postgres": "3.4.7",
     "zod": "^4.6.7"
   },
   "devDependencies": {
-    "@opencode-ai/models": "0.0.85"
+    "@opencode-ai/models": "0.0.85",
+    "ioredis": "5.8.2",
+    "postgres": "3.4.7"
   }
 }

@@ -1,7 +1,7 @@
 import type postgres from "postgres"
 import { isDeepStrictEqual } from "node:util"
 
-import { normalizeApiKeyRecords } from "./api-key-config"
+import type { GatewayApiKeyConfig } from "@copilot-api/core/types/api-key"
 
 type Tx = postgres.TransactionSql
 type Document = Record<string, unknown>
@@ -97,7 +97,14 @@ export function assembleClientKeys(
   return { config, keys }
 }
 
-function clientRecords(input: unknown) {
+export type NormalizeClientKeyRecords = (
+  value: unknown,
+) => GatewayApiKeyConfig[]
+
+function clientRecords(
+  input: unknown,
+  normalizeApiKeyRecords: NormalizeClientKeyRecords,
+) {
   const validated = normalizeApiKeyRecords(input)
   // Retain future top-level and nested policies verbatim, without copying
   // the credential or known fields into the extension column.
@@ -122,6 +129,7 @@ export async function separateClientKeys(
   config: Document,
   previous: Map<string, StoredKey>,
   seal: (document: object, domain: string) => string,
+  normalizeApiKeyRecords: NormalizeClientKeyRecords,
 ): Promise<SplitDocument> {
   const auth = config.auth as Document | undefined
   let rest = config
@@ -139,7 +147,10 @@ export async function separateClientKeys(
         || apiKeys.some((key) => typeof key !== "string"))
     )
       throw new Error("Invalid legacy client key configuration")
-    const records = clientRecords(modern ? apiKeyConfigs : apiKeys)
+    const records = clientRecords(
+      modern ? apiKeyConfigs : apiKeys,
+      normalizeApiKeyRecords,
+    )
     rest = { ...config, auth: otherAuth }
     keyIds = records.map((r) => r.id)
     for (const record of records) {

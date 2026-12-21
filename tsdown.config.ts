@@ -15,6 +15,11 @@ export default defineConfig({
   fixedExtension: false,
   nodeProtocol: false,
 
+  // Ship the private adapter and its drivers in the public CLI and usage worker.
+  deps: {
+    alwaysBundle: [/^@copilot-api\/cluster(?:\/|$)/, "ioredis", "postgres"],
+  },
+
   env: {
     NODE_ENV: "production",
   },

@@ -1,10 +1,9 @@
 import type { UpstreamQuotaTarget } from "@copilot-api/runtime/http/request-context-store"
 import type { SqliteDatabase } from "~/lib/storage/sqlite"
 
-export interface UpstreamQuotaCooldown {
-  credentialId: string
-  retryAt: number
-}
+import type { UpstreamQuotaCooldown } from "@copilot-api/core/types/token-usage"
+
+export type { UpstreamQuotaCooldown } from "@copilot-api/core/types/token-usage"
 
 export function readUpstreamQuotaCooldowns(
   db: SqliteDatabase,

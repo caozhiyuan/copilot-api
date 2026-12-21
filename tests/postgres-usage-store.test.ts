@@ -11,7 +11,7 @@ import { apiKeyPolicyMiddleware } from "~/lib/auth/api-key-policy"
 import { requestContext } from "~/lib/http/request-context"
 import { providerResponsesHandlerDependencies } from "~/routes/provider/responses/handler"
 import { createServer } from "~/server"
-import { makePostgresSessionResolver } from "~/lib/token-usage/postgres-sessions"
+import { makePostgresSessionResolver } from "@copilot-api/cluster/usage/postgres-sessions"
 import { createPostgresUsageStore } from "~/lib/token-usage/postgres-usage-store"
 import { closeUsageStore, getUsageWorker } from "~/lib/token-usage/runtime"
 import type {

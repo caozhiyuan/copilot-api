@@ -1,14 +1,23 @@
-import type {
-  ApiKeyRateLimitConfig,
-  ApiKeyRateLimitLease as MemoryLease,
-  ApiKeyRateLimitUsage,
-  GatewayApiKeyConfig,
+import {
+  hasApiKeyRateLimit,
+  type ApiKeyRateLimitConfig,
+  type ApiKeyRateLimitDecision,
+  type ApiKeyRateLimitHeaders,
+  type ApiKeyRateLimitLease as MemoryLease,
+  type ApiKeyRateLimitUsage,
+  type GatewayApiKeyConfig,
+  type RateLimitStore,
 } from "@copilot-api/core/types/api-key"
 
-export interface ApiKeyRateLimitLease extends Omit<MemoryLease, "release"> {
-  readonly lost?: AbortSignal
-  release: (options?: { refundRequest?: boolean }) => void | Promise<void>
-}
+export {
+  hasApiKeyRateLimit,
+  type ApiKeyRateLimitDecision,
+  type ApiKeyRateLimitErrorCode,
+  type ApiKeyRateLimitHeaders,
+  type ApiKeyRateLimitReason,
+  type RateLimitStore,
+  type SharedApiKeyRateLimitLease as ApiKeyRateLimitLease,
+} from "@copilot-api/core/types/api-key"
 
 export const RATE_LIMIT_WINDOW_SECONDS = 60
 const RATE_LIMIT_WINDOW_MS = RATE_LIMIT_WINDOW_SECONDS * 1000
@@ -16,48 +25,6 @@ const IDLE_STATE_TTL_MS = RATE_LIMIT_WINDOW_MS * 2
 
 const RATE_LIMITED_PATH =
   /^(?:(?:\/[^/]+)?(?:\/v1)?\/(?:chat\/completions|responses|messages|embeddings|decisions|alpha\/search|images\/(?:generations|edits)|videos\/generations)|\/v1beta\/models\/[\s\S]+:(?:streamGenerateContent|generateContent))\/?$/u
-
-export type ApiKeyRateLimitReason = "concurrency" | "rpm" | "tpm"
-
-export type ApiKeyRateLimitErrorCode =
-  | "api_key_concurrency_exceeded"
-  | "api_key_rpm_exceeded"
-  | "api_key_tpm_exceeded"
-
-export interface ApiKeyRateLimitHeaders {
-  limitRequests?: number
-  remainingRequests?: number
-  resetRequestsSec?: number
-  limitTokens?: number
-  remainingTokens?: number
-  resetTokensSec?: number
-}
-
-export type ApiKeyRateLimitDecision<Lease = ApiKeyRateLimitLease> =
-  | {
-      allowed: true
-      lease: Lease
-      headers: ApiKeyRateLimitHeaders
-    }
-  | {
-      allowed: false
-      reason: ApiKeyRateLimitReason
-      code: ApiKeyRateLimitErrorCode
-      message: string
-      retryAfterSec: number
-      headers: ApiKeyRateLimitHeaders
-    }
-
-export function hasApiKeyRateLimit(
-  rateLimit: ApiKeyRateLimitConfig | undefined,
-): rateLimit is ApiKeyRateLimitConfig {
-  return Boolean(
-    rateLimit
-    && (rateLimit.rpm !== undefined
-      || rateLimit.tpm !== undefined
-      || rateLimit.maxConcurrency !== undefined),
-  )
-}
 
 export function isRateLimitedRequest(method: string, path: string): boolean {
   return method.toUpperCase() === "POST" && RATE_LIMITED_PATH.test(path)
@@ -194,16 +161,6 @@ function buildHeaders(
     headers.resetTokensSec = toResetSeconds(nowMs, options.tokensResetAtMs)
   }
   return headers
-}
-
-/** Shared admission boundary; file-backed deployments retain the in-process implementation. */
-export interface RateLimitStore {
-  acquire(
-    key: GatewayApiKeyConfig,
-  ): ApiKeyRateLimitDecision | null | Promise<ApiKeyRateLimitDecision | null>
-  inspect(
-    key: GatewayApiKeyConfig,
-  ): ApiKeyRateLimitUsage | Promise<ApiKeyRateLimitUsage>
 }
 
 export class ApiKeyRateLimiter implements RateLimitStore {

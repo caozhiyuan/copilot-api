@@ -252,7 +252,7 @@ export async function runServer(options: RunServerOptions): Promise<void> {
   const redisUrl = process.env.COPILOT_API_RATE_LIMIT_REDIS_URL
   if (redisUrl !== undefined) {
     const { RedisRateLimitStore } =
-      await import("./lib/auth/redis-rate-limit-store")
+      await import("@copilot-api/cluster/rate-limit/redis-rate-limit-store")
     const { setSharedRateLimitStore } =
       await import("./lib/auth/api-key-rate-limit")
     const store = new RedisRateLimitStore(redisUrl)
