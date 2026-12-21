@@ -1,12 +1,12 @@
+import {
+  canonicalConfigJson,
+  isConfigObject,
+} from "@copilot-api/core/config-editor"
 import type { AppConfig } from "@copilot-api/core/types/config"
 
 type Document = Record<string, unknown>
 type Check = (value: unknown) => boolean
 type Allowlist<T> = Partial<Record<keyof T, Check>>
-
-function isObject(value: unknown): value is Document {
-  return !!value && typeof value === "object" && !Array.isArray(value)
-}
 
 // PostgreSQL JSONB cannot represent NUL or unpaired UTF-16 surrogates.
 const text: Check = (value) =>
@@ -17,7 +17,7 @@ const numeric: Check = (value) => Number.isFinite(value)
 
 function dictionary(check: Check): Check {
   return (value) =>
-    isObject(value)
+    isConfigObject(value)
     && Object.entries(value).every(([key, item]) => text(key) && check(item))
 }
 
@@ -29,8 +29,8 @@ const fields = {
   modelMappingStrategies: dictionary(text),
   smallModels: dictionary(text),
   // Both groups are public in full, including any new subfields.
-  contextManagement: isObject,
-  upstreamTransport: isObject,
+  contextManagement: isConfigObject,
+  upstreamTransport: isConfigObject,
   opencodeModelContextWindow: numeric,
   modelResponsesApiCompactThresholds: dictionary(numeric),
   modelReasoningEfforts: dictionary(text),
@@ -64,17 +64,6 @@ export function splitSettings(config: Document) {
   return { settings, secrets }
 }
 
-// JSONB reorders object keys. Authenticate the same values in a stable order
-// on write and read, preserving array order (e.g. model failover priority).
 export function configBinding(revision: number, settings: Document): string {
-  const canonical = JSON.stringify(settings, (_, value: unknown) =>
-    isObject(value) ?
-      Object.fromEntries(
-        Object.keys(value)
-          .sort()
-          .map((key) => [key, value[key]]),
-      )
-    : value,
-  )
-  return `copilot-api:postgres-config:settings:v1:${revision}:${canonical}`
+  return `copilot-api:postgres-config:settings:v1:${revision}:${canonicalConfigJson(settings)}`
 }

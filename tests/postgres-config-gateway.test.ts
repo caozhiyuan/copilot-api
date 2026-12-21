@@ -188,20 +188,33 @@ test.skipIf(!testUrl)(
           error: { code: "validation" },
         })
       }
+      // JSONB can return the shorter alias first. Reuse the save response
+      // directly, as the editor does when saving again without a reload.
+      const modelMappings = { longAlias: ["first", "second"], x: "third" }
+      const first = (await saveForm(original.revision, { modelMappings })) as {
+        revision: string
+      }
+      expect(first).toMatchObject({ saved: true })
+      expect(first.revision).toBeString()
       const changes = {
+        modelMappings,
         useCopilotResponsesImageUploads: true,
         responsesImageSoftLimit: 60,
       }
-      expect(await saveForm(original.revision, changes)).toMatchObject({
+      const second = (await saveForm(first.revision, changes)) as {
+        revision: string
+      }
+      expect(second).toMatchObject({
         saved: true,
         applied: true,
         formOnly: true,
       })
       const latest = await readForm(nodeB.base)
-      expect(latest.revision).not.toBe(original.revision)
+      expect(latest.revision).toBe(second.revision)
+      expect(latest.revision).not.toBe(first.revision)
       expect(JSON.parse(latest.content)).toMatchObject(changes)
       expect(
-        await saveForm(original.revision, { responsesImageSoftLimit: 50 }),
+        await saveForm(first.revision, { responsesImageSoftLimit: 50 }),
       ).toMatchObject({ error: { code: "conflict" } })
       expect((await readForm(nodeB.base)).revision).toBe(latest.revision)
       // Existing provider and client key management assertions below also
