@@ -49,6 +49,7 @@ import {
   getResponsesStreamTerminalDisposition,
 } from "~/services/responses-websocket-helpers"
 import { createResponsesHttpEventStream } from "~/services/responses-http"
+import { collectResponsesStreamResult } from "~/routes/messages/responses-stream-collection"
 import { fetchUpstreamWithLifecycle } from "~/services/upstream-http"
 import {
   requestContext,
@@ -347,10 +348,15 @@ async function forwardCodexResponsesOverHttp(
   baseUrl: string,
   options: CodexForwardOptions,
 ): Promise<CreateResponsesReturn> {
+  const clientRequestedStream = normalizedPayload.stream === true
+  const upstreamPayload: ResponsesPayload =
+    clientRequestedStream ? normalizedPayload : (
+      { ...normalizedPayload, stream: true }
+    )
   const headers = buildCodexResponsesHeaders(requestHeaders, {
     auth: options.auth,
-    payload: normalizedPayload,
-    stream: normalizedPayload.stream,
+    payload: upstreamPayload,
+    stream: true,
   })
 
   const transportConfig = getUpstreamTransportConfig()
@@ -359,7 +365,7 @@ async function forwardCodexResponsesOverHttp(
     {
       method: "POST",
       headers,
-      body: JSON.stringify(normalizedPayload),
+      body: JSON.stringify(upstreamPayload),
     },
     {
       clientSignal: options.clientSignal,
@@ -374,18 +380,32 @@ async function forwardCodexResponsesOverHttp(
     throw new HTTPError("Failed to create codex responses", response)
   }
 
-  if (normalizedPayload.stream) {
+  const isEventStream =
+    response.headers
+      .get("content-type")
+      ?.toLowerCase()
+      .includes("text/event-stream") ?? false
+
+  if (clientRequestedStream || isEventStream) {
     const stream = bufferCodexHttpResponseHeaders(
       createResponsesHttpEventStream(response),
       response.headers,
       options.onResponseHeaders,
     )
-    return createResponsesSafeStream(
+    const safeStream = createResponsesSafeStream(
       options.quotaCredential ?
         observeResponsesQuota(stream, options.quotaCredential)
       : stream,
       { signal: options.clientSignal },
     )
+    if (clientRequestedStream) {
+      return safeStream
+    }
+    return await collectResponsesStreamResult({
+      errorMessagePrefix: "Codex responses stream",
+      logger: consola,
+      upstreamResponse: safeStream,
+    })
   }
 
   const result = (await response.json()) as ResponsesResult
@@ -472,6 +492,15 @@ const normalizeCodexResponsesPayload = (
   delete normalizedPayload.top_p
   delete normalizedPayload.max_output_tokens
   delete normalizedPayload.metadata
+
+  if (typeof normalizedPayload.input === "string") {
+    normalizedPayload.input = [
+      {
+        role: "user",
+        content: normalizedPayload.input,
+      },
+    ]
+  }
 
   if (
     (typeof normalizedPayload.instructions === "string"

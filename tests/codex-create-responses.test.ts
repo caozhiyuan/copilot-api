@@ -55,7 +55,7 @@ describe("codex api helpers", () => {
     })
 
     expect(payload).toEqual({
-      input: "hello",
+      input: [{ role: "user", content: "hello" }],
       model: "gpt-5.4",
       store: false,
       type: "response.create",
@@ -219,7 +219,7 @@ describe("codex api helpers", () => {
 
     expect(request.url).toBe("wss://chatgpt.com/backend-api/codex/responses")
     expect(request.payload).toMatchObject({
-      input: "hello",
+      input: [{ role: "user", content: "hello" }],
       model: "gpt-5.4",
       type: "response.create",
     })

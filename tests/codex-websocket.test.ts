@@ -376,16 +376,21 @@ test("forwardCodexResponses falls back to HTTP for non-streaming responses", asy
   expect(requestInit?.signal?.aborted).toBe(false)
 
   const payload = JSON.parse(requestInit.body) as {
+    input?: unknown
     model?: string
     store?: boolean
     stream?: boolean
     type?: string
   }
   expect(payload).toMatchObject({
+    input: [{ role: "user", content: "hello" }],
     model: "gpt-5.4",
     store: false,
+    stream: true,
   })
-  expect(payload.stream).toBeUndefined()
+  expect(new Headers(requestInit.headers).get("accept")).toBe(
+    "text/event-stream",
+  )
   expect(payload.type).toBeUndefined()
 
   expect(response).toMatchObject({
@@ -395,6 +400,68 @@ test("forwardCodexResponses falls back to HTTP for non-streaming responses", asy
   })
   downstream.abort()
   expect(requestInit?.signal?.aborted).toBe(false)
+})
+
+test("forwardCodexResponses collects SSE events for non-streaming requests", async () => {
+  const completedResult = createResponsesResult("gpt-5.4", "resp-http-sse")
+  const encoder = new TextEncoder()
+  const sseBody = new ReadableStream<Uint8Array>({
+    start(controller) {
+      controller.enqueue(
+        encoder.encode(
+          `event: response.completed\ndata: ${JSON.stringify({
+            response: completedResult,
+            type: "response.completed",
+          })}\n\n`,
+        ),
+      )
+      controller.close()
+    },
+  })
+  fetchMock.mockResolvedValueOnce(
+    new Response(sseBody, {
+      headers: {
+        "content-type": "text/event-stream",
+        "x-codex-turn-state": "turn-non-stream",
+      },
+      status: 200,
+    }),
+  )
+
+  let capturedHeaders: Headers | undefined
+  const response = await forwardCodexResponses(
+    {
+      input: "hello",
+      model: "gpt-5.4",
+      stream: false,
+    },
+    new Headers({ "content-type": "application/json" }),
+    undefined,
+    {
+      onResponseHeaders: (headers) => {
+        capturedHeaders = headers
+      },
+      transport: "http",
+    },
+  )
+
+  expect(fetchMock).toHaveBeenCalledTimes(1)
+  const requestInit = fetchMock.mock.calls[0]?.[1]
+  if (typeof requestInit?.body !== "string") {
+    throw new Error("Expected codex HTTP request body to be a string")
+  }
+  expect(JSON.parse(requestInit.body)).toMatchObject({
+    input: [{ role: "user", content: "hello" }],
+    model: "gpt-5.4",
+    store: false,
+    stream: true,
+  })
+  expect(response).toMatchObject({
+    id: "resp-http-sse",
+    model: "gpt-5.4",
+    status: "completed",
+  })
+  expect(capturedHeaders?.get("x-codex-turn-state")).toBe("turn-non-stream")
 })
 
 test("Codex HTTP routes using the requested model and service tier", async () => {
