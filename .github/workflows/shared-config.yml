@@ -6,6 +6,9 @@ on:
     paths:
       - ".github/workflows/shared-config.yml"
       - "bun.lock"
+      - "packages/cluster/**"
+      - "packages/core/src/types/oauth.ts"
+      - "packages/core/src/types/api-key.ts"
       - "packages/core/src/config-editor*"
       - "packages/runtime/src/config/**"
       - "packages/runtime/src/storage/paths.ts"
@@ -31,6 +34,9 @@ on:
     paths:
       - ".github/workflows/shared-config.yml"
       - "bun.lock"
+      - "packages/cluster/**"
+      - "packages/core/src/types/oauth.ts"
+      - "packages/core/src/types/api-key.ts"
       - "packages/core/src/config-editor*"
       - "packages/runtime/src/config/**"
       - "packages/runtime/src/storage/paths.ts"

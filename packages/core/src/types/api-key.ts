@@ -25,6 +25,66 @@ export interface ApiKeyRateLimitLease {
   release: (options?: { refundRequest?: boolean }) => void
 }
 
+export interface SharedApiKeyRateLimitLease extends Omit<
+  ApiKeyRateLimitLease,
+  "release"
+> {
+  readonly lost?: AbortSignal
+  release: (options?: { refundRequest?: boolean }) => void | Promise<void>
+}
+
+export type ApiKeyRateLimitReason = "concurrency" | "rpm" | "tpm"
+
+export type ApiKeyRateLimitErrorCode =
+  | "api_key_concurrency_exceeded"
+  | "api_key_rpm_exceeded"
+  | "api_key_tpm_exceeded"
+
+export interface ApiKeyRateLimitHeaders {
+  limitRequests?: number
+  remainingRequests?: number
+  resetRequestsSec?: number
+  limitTokens?: number
+  remainingTokens?: number
+  resetTokensSec?: number
+}
+
+export type ApiKeyRateLimitDecision<Lease = SharedApiKeyRateLimitLease> =
+  | {
+      allowed: true
+      lease: Lease
+      headers: ApiKeyRateLimitHeaders
+    }
+  | {
+      allowed: false
+      reason: ApiKeyRateLimitReason
+      code: ApiKeyRateLimitErrorCode
+      message: string
+      retryAfterSec: number
+      headers: ApiKeyRateLimitHeaders
+    }
+
+export function hasApiKeyRateLimit(
+  rateLimit: ApiKeyRateLimitConfig | undefined,
+): rateLimit is ApiKeyRateLimitConfig {
+  return Boolean(
+    rateLimit
+    && (rateLimit.rpm !== undefined
+      || rateLimit.tpm !== undefined
+      || rateLimit.maxConcurrency !== undefined),
+  )
+}
+
+/** Shared admission boundary; file-backed deployments retain the in-process implementation. */
+export interface RateLimitStore {
+  acquire(
+    key: GatewayApiKeyConfig,
+  ): ApiKeyRateLimitDecision | null | Promise<ApiKeyRateLimitDecision | null>
+  inspect(
+    key: GatewayApiKeyConfig,
+  ): ApiKeyRateLimitUsage | Promise<ApiKeyRateLimitUsage>
+}
+
 export interface GatewayApiKeyConfig {
   id: string
   key: string

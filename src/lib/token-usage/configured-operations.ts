@@ -3,7 +3,7 @@ import {
   usageDatabaseOperations,
 } from "./operations"
 import { sqliteUsageStore } from "./sqlite-usage-store"
-import { createRedisQuotaCooldowns } from "./redis-quota-cooldowns"
+import { createRedisQuotaCooldowns } from "@copilot-api/cluster/quota/redis-quota-cooldowns"
 import { createPostgresUsageStore } from "./postgres-usage-store"
 import { InlineUsageWorker } from "./worker-client"
 

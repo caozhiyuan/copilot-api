@@ -18,3 +18,18 @@ export interface XaiAuthInfo {
   userCode: string
   expiresAt: number
 }
+
+// Trimmed for the sake of simplicity
+export interface GetCopilotTokenResponse {
+  expires_at: number
+  refresh_in: number
+  token: string
+  // Per-SKU isolated endpoints returned by the token exchange. This is the
+  // authoritative routing source for the issued token; `/copilot_internal/user`
+  // may advertise a different segmented host (e.g. business vs enterprise).
+  endpoints?: {
+    api?: string
+    proxy?: string
+    telemetry?: string
+  }
+}

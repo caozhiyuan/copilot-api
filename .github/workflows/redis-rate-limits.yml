@@ -9,6 +9,8 @@ on:
       - ".github/workflows/redis-rate-limits.yml"
       - ".github/actions/setup-workspace/**"
       - "bun.lock"
+      - "packages/cluster/**"
+      - "packages/core/src/types/api-key.ts"
       - "package.json"
       - "src/lib/auth/**"
       - "src/lib/token-usage/**"

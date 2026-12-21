@@ -4,6 +4,7 @@ WORKDIR /app
 ENV NODE_ENV=production
 
 COPY bunfig.toml package.json bun.lock ./
+COPY packages/cluster/package.json ./packages/cluster/
 COPY packages/core/package.json ./packages/core/
 COPY packages/runtime/package.json ./packages/runtime/
 COPY desktop/package.json ./desktop/
@@ -51,6 +52,7 @@ ENV NODE_ENV=production \
     COPILOT_API_HOME=/data
 
 COPY bunfig.toml package.json bun.lock ./
+COPY packages/cluster/package.json ./packages/cluster/
 COPY packages/core/package.json ./packages/core/
 COPY packages/runtime/package.json ./packages/runtime/
 COPY desktop/package.json ./desktop/

@@ -1,51 +1,11 @@
 import { Worker } from "node:worker_threads"
 
-import type { UpstreamQuotaTarget } from "@copilot-api/runtime/http/request-context-store"
-import type { UsageStore } from "./usage-store"
-import type { UpstreamQuotaCooldown } from "./quota-cooldowns-db"
+import type { UsageDatabaseOperations } from "@copilot-api/core/types/token-usage"
 
-export interface CopilotChatAttachment {
-  hash: string
-  url: string
-}
-
-export interface UsageDatabaseOperations extends UsageStore {
-  checkUsageDatabase: (mode?: "readiness") => Promise<void>
-  readCopilotChatAttachments: (
-    accountKey: string,
-    hashes: Array<string>,
-  ) => Promise<Array<CopilotChatAttachment>>
-  saveCopilotChatAttachments: (
-    accountKey: string,
-    attachments: Array<CopilotChatAttachment>,
-  ) => Promise<void>
-  deleteCopilotChatAttachments: (
-    accountKey: string,
-    attachments: Array<CopilotChatAttachment>,
-  ) => Promise<void>
-  resolveOAuthSessionAccount: (
-    provider: string,
-    apiKeyId: string,
-    sessionId: string | undefined,
-    preferredAccountIds: Array<string>,
-    target: UpstreamQuotaTarget,
-    now: number,
-    persist?: boolean,
-  ) => Promise<{ accountId?: string; retryAt?: number }>
-  readUpstreamQuotaCooldowns: (
-    provider: string,
-    target: UpstreamQuotaTarget,
-    now: number,
-  ) => Promise<Array<UpstreamQuotaCooldown>>
-  writeUpstreamQuotaCooldown: (
-    provider: string,
-    credentialId: string,
-    target: UpstreamQuotaTarget,
-    retryAt: number,
-    now: number,
-  ) => Promise<void>
-  closeUsageDatabase: () => Promise<void>
-}
+export type {
+  CopilotChatAttachment,
+  UsageDatabaseOperations,
+} from "@copilot-api/core/types/token-usage"
 
 export type UsageOperation = keyof UsageDatabaseOperations
 type OperationArgs = {

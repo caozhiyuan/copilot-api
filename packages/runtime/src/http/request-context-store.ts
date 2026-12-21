@@ -6,13 +6,13 @@ import type {
   GatewayApiKeyConfig,
 } from "@copilot-api/core/types/api-key"
 import type { RequestEventObserver } from "@copilot-api/core/types/gateway-plugins"
-import type { RequestTiming } from "@copilot-api/core/types/token-usage"
+import type {
+  RequestTiming,
+  UpstreamQuotaTarget,
+} from "@copilot-api/core/types/token-usage"
 import type { State } from "../state"
 
-export interface UpstreamQuotaTarget {
-  model?: string
-  serviceTier?: string
-}
+export type { UpstreamQuotaTarget } from "@copilot-api/core/types/token-usage"
 
 export interface RequestContext {
   apiKey?: GatewayApiKeyConfig

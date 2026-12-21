@@ -1,6 +1,6 @@
 import { Redis } from "ioredis"
 
-import type { UsageDatabaseOperations } from "./worker-client"
+import type { UsageDatabaseOperations } from "@copilot-api/core/types/token-usage"
 
 type RedisQuotaCooldowns = Pick<
   UsageDatabaseOperations,

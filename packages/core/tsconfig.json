@@ -2,6 +2,7 @@
   "extends": "../../tsconfig.json",
   "compilerOptions": {
     "paths": {},
+    "lib": ["ESNext", "DOM"],
     "types": []
   },
   "include": ["src/**/*"],

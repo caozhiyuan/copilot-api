@@ -1,6 +1,6 @@
 import type postgres from "postgres"
 
-import type { UsageDatabaseOperations } from "./worker-client"
+import type { UsageDatabaseOperations } from "@copilot-api/core/types/token-usage"
 
 export function makePostgresSessionResolver(
   sql: postgres.Sql,

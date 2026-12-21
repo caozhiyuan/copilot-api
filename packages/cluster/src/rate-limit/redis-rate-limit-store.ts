@@ -1,18 +1,16 @@
 import { createHash, randomUUID } from "node:crypto"
 import consola from "consola"
 
-import type {
-  ApiKeyRateLimitConfig,
-  ApiKeyRateLimitUsage,
-  GatewayApiKeyConfig,
-} from "@copilot-api/core/types/api-key"
 import {
   hasApiKeyRateLimit,
+  type ApiKeyRateLimitConfig,
   type ApiKeyRateLimitDecision,
-  type ApiKeyRateLimitLease,
   type ApiKeyRateLimitReason,
+  type ApiKeyRateLimitUsage,
+  type GatewayApiKeyConfig,
   type RateLimitStore,
-} from "./api-key-rate-limit"
+  type SharedApiKeyRateLimitLease,
+} from "@copilot-api/core/types/api-key"
 import { rateLimitScript } from "./redis-rate-limit-script"
 
 const MESSAGES = {
@@ -214,7 +212,7 @@ export class RedisRateLimitStore implements RateLimitStore {
     id: string,
     owner: string,
     second: number,
-  ): ApiKeyRateLimitLease {
+  ): SharedApiKeyRateLimitLease {
     const stop = () => {
       clearInterval(timer)
       this.timers.delete(timer)
