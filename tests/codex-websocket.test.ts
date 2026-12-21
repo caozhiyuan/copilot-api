@@ -435,7 +435,10 @@ test("forwardCodexResponses collects SSE events for non-streaming requests", asy
       model: "gpt-5.4",
       stream: false,
     },
-    new Headers({ "content-type": "application/json" }),
+    new Headers({
+      accept: "application/json",
+      "content-type": "application/json",
+    }),
     undefined,
     {
       onResponseHeaders: (headers) => {
@@ -456,6 +459,9 @@ test("forwardCodexResponses collects SSE events for non-streaming requests", asy
     store: false,
     stream: true,
   })
+  expect(new Headers(requestInit.headers).get("accept")).toBe(
+    "text/event-stream",
+  )
   expect(response).toMatchObject({
     id: "resp-http-sse",
     model: "gpt-5.4",

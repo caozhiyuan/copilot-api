@@ -358,6 +358,9 @@ async function forwardCodexResponsesOverHttp(
     payload: upstreamPayload,
     stream: true,
   })
+  if (!clientRequestedStream) {
+    headers.set("accept", "text/event-stream")
+  }
 
   const transportConfig = getUpstreamTransportConfig()
   const response = await fetchUpstreamWithLifecycle(
