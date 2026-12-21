@@ -2,6 +2,7 @@ import type { Context, MiddlewareHandler } from "hono"
 
 import { forwardError } from "../http/error"
 import { requestContext } from "../http/request-context"
+import { getUsageWorker } from "~/lib/token-usage/runtime"
 import { getIsolatedApiKeyId } from "./request-auth"
 import { getApiKeyQuotaAdmission } from "./api-key-quota-runtime"
 import {
@@ -162,6 +163,31 @@ function unavailableRateLimitResponse(c: Context): Response {
     },
     503,
   )
+}
+
+// Keys with a spending limit read their authoritative PG balance in the
+// existing quota middleware. Other metered requests still require a live ledger.
+export const postgresUsageAdmission: MiddlewareHandler = async (c, next) => {
+  if (
+    !requestContext.getStore()?.apiKey?.quota
+    && isRateLimitedRequest(c.req.method, c.req.path)
+  ) {
+    try {
+      await getUsageWorker().execute("checkUsageDatabase")
+    } catch {
+      c.header("Retry-After", "1")
+      return c.json(
+        {
+          error: {
+            type: "service_unavailable",
+            message: "PostgreSQL usage accounting unavailable",
+          },
+        },
+        503,
+      )
+    }
+  }
+  await next()
 }
 
 export const apiKeyPolicyMiddleware: MiddlewareHandler = async (c, next) => {

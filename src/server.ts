@@ -3,8 +3,10 @@ import {
   usesSharedConfig,
   ConfigUnavailableError,
 } from "@copilot-api/runtime/config/shared-config-context"
-import { postgresUsageAdmission } from "./lib/token-usage/postgres-admission"
-import { apiKeyPolicyMiddleware } from "./lib/auth/api-key-policy"
+import {
+  apiKeyPolicyMiddleware,
+  postgresUsageAdmission,
+} from "./lib/auth/api-key-policy"
 import {
   appendGatewayLog,
   GATEWAY_INSTANCE_HEADER,
