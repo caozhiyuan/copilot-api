@@ -6,6 +6,7 @@ export default defineConfig({
     "usage-worker": "src/lib/token-usage/worker.ts",
   },
 
+  inputOptions: { resolve: { conditionNames: ["copilot-api-single-node"] } },
   format: ["esm"],
   target: "es2022",
   platform: "node",

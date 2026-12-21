@@ -7,15 +7,56 @@
     "typecheck": "bun check --noEmit -p tsconfig.json"
   },
   "exports": {
-    "./auth/shared-oauth-document": "./src/auth/shared-oauth-document.ts",
-    "./auth/shared-oauth-store": "./src/auth/shared-oauth-store.ts",
-    "./config/config-revision-notifier": "./src/config/config-revision-notifier.ts",
-    "./config/postgres-config-store": "./src/config/postgres-config-store.ts",
-    "./quota/redis-quota-cooldowns": "./src/quota/redis-quota-cooldowns.ts",
-    "./rate-limit/redis-rate-limit-store": "./src/rate-limit/redis-rate-limit-store.ts",
-    "./usage/postgres-queries": "./src/usage/postgres-queries.ts",
-    "./usage/postgres-sessions": "./src/usage/postgres-sessions.ts",
-    "./usage/postgres-usage-store": "./src/usage/postgres-usage-store.ts"
+    "./edition": {
+      "types": "./src/edition.ts",
+      "copilot-api-single-node": "./src/single-node.ts",
+      "default": "./src/edition.ts"
+    },
+    "./auth/shared-oauth-document": {
+      "types": "./src/auth/shared-oauth-document.ts",
+      "copilot-api-single-node": "./src/single-node.ts",
+      "default": "./src/auth/shared-oauth-document.ts"
+    },
+    "./auth/shared-oauth-store": {
+      "types": "./src/auth/shared-oauth-store.ts",
+      "copilot-api-single-node": "./src/single-node.ts",
+      "default": "./src/auth/shared-oauth-store.ts"
+    },
+    "./config/config-revision-notifier": {
+      "types": "./src/config/config-revision-notifier.ts",
+      "copilot-api-single-node": "./src/single-node.ts",
+      "default": "./src/config/config-revision-notifier.ts"
+    },
+    "./config/postgres-config-store": {
+      "types": "./src/config/postgres-config-store.ts",
+      "copilot-api-single-node": "./src/single-node.ts",
+      "default": "./src/config/postgres-config-store.ts"
+    },
+    "./quota/redis-quota-cooldowns": {
+      "types": "./src/quota/redis-quota-cooldowns.ts",
+      "copilot-api-single-node": "./src/single-node.ts",
+      "default": "./src/quota/redis-quota-cooldowns.ts"
+    },
+    "./rate-limit/redis-rate-limit-store": {
+      "types": "./src/rate-limit/redis-rate-limit-store.ts",
+      "copilot-api-single-node": "./src/single-node.ts",
+      "default": "./src/rate-limit/redis-rate-limit-store.ts"
+    },
+    "./usage/postgres-queries": {
+      "types": "./src/usage/postgres-queries.ts",
+      "copilot-api-single-node": "./src/single-node.ts",
+      "default": "./src/usage/postgres-queries.ts"
+    },
+    "./usage/postgres-sessions": {
+      "types": "./src/usage/postgres-sessions.ts",
+      "copilot-api-single-node": "./src/single-node.ts",
+      "default": "./src/usage/postgres-sessions.ts"
+    },
+    "./usage/postgres-usage-store": {
+      "types": "./src/usage/postgres-usage-store.ts",
+      "copilot-api-single-node": "./src/single-node.ts",
+      "default": "./src/usage/postgres-usage-store.ts"
+    }
   },
   "dependencies": {
     "@copilot-api/core": "workspace:*",

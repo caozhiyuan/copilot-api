@@ -5,6 +5,7 @@ import { resolve } from 'path'
 
 export default defineConfig({
   main: {
+    resolve: { conditions: ['copilot-api-single-node', 'node'] },
     plugins: [externalizeDepsPlugin()],
     build: {
       rollupOptions: {

@@ -1,6 +1,6 @@
 # Deploy two gateway replicas
 
-Run two copilot-api processes behind one NGINX endpoint. PostgreSQL and Redis are separate private services. They may be managed services or independent containers; they do not need to share a Compose file with the gateways. A normal Bun deployment is sufficient. A native AOT build is optional; use the same application version on both replicas.
+Run two copilot-api processes behind one NGINX endpoint. PostgreSQL and Redis are separate private services. They may be managed services or independent containers; they do not need to share a Compose file with the gateways. Use the same [native cluster edition](docker.md#cluster-edition) on both replicas.
 
 ## Shared services
 
@@ -9,7 +9,7 @@ Run two copilot-api processes behind one NGINX endpoint. PostgreSQL and Redis ar
 | Usage, quota accounting, Copilot attachment links, and OAuth session bindings | `COPILOT_API_USAGE_POSTGRES_URL` | [Migrate usage and runtime state](postgres-usage.md). Session bindings do not contain OAuth tokens. |
 | Configuration and Client API Keys | `COPILOT_API_CONFIG_POSTGRES_URL`, `COPILOT_API_CONFIG_ENCRYPTION_KEY` | [Seed shared configuration](postgres-config.md) once. Both replicas use the same primary and encryption key. Keep the key separate from the database backup. |
 | Configuration refresh and shared OAuth | `COPILOT_API_CONFIG_REDIS_URL`, `COPILOT_API_SHARED_OAUTH=1` for shared OAuth | Redis carries revision notifications and coordinates OAuth refresh. [Provision shared OAuth credentials](../shared-oauth.md) for GitHub Copilot, Codex, or xAI. API-key-only deployments do not need the OAuth store. |
-| Client RPM, TPM, and concurrency | `COPILOT_API_RATE_LIMIT_REDIS_URL` | Use the same dedicated private Redis database on both Bun replicas and use the same key IDs and policies. |
+| Client RPM, TPM, and concurrency | `COPILOT_API_RATE_LIMIT_REDIS_URL` | Use the same dedicated private Redis database on both replicas and use the same key IDs and policies. |
 | Upstream quota cooldowns | `COPILOT_API_COOLDOWN_REDIS_URL` | Enable this separately on both replicas. Without it, upstream cooldowns remain in each replica's local SQLite store. |
 
 Use authenticated private connections and verified TLS across untrusted networks. Redis logical databases do not isolate Pub/Sub channels; do not use them to separate unrelated deployments. Give each gateway its own local data directory. Do not mount the same writable provider credential files into both gateways.

@@ -1,5 +1,7 @@
 # Shared provider credentials (opt-in)
 
+Use the [native cluster edition](en/docker.md#cluster-edition) on every gateway that enables shared OAuth.
+
 For multiple gateway replicas you control, keep OAuth credentials in one PostgreSQL primary, **not** in a writable shared data directory. This option covers GitHub Copilot, Codex and xAI. Existing file-backed installations are unchanged unless explicitly enabled. This is not permission to share subscriptions outside their provider terms.
 
 1. Provision the encrypted PostgreSQL configuration first (see the [PostgreSQL config guide](en/postgres-config.md)). Every replica must use the same `COPILOT_API_CONFIG_POSTGRES_URL`, `COPILOT_API_CONFIG_ENCRYPTION_KEY` (32 random bytes in Base64), and `COPILOT_API_CONFIG_REDIS_URL`. Inject secrets privately; don't put them in Compose examples, Git, support logs or shell arguments. Use private authenticated services and verified TLS on untrusted networks. Protect the encryption key separately from database backups.

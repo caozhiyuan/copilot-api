@@ -2,6 +2,8 @@
 
 [Home](../../../README.md) · [Documentation](README.md) · [简体中文](../zh-CN/cli.md)
 
+Use `bun run build:native` for a local single-node binary. To build a binary with PostgreSQL/Redis support, run `bun run build:native:cluster` and start `dist-native/copilot-api-native-cluster start`. See [cluster packaging](docker.md#cluster-edition).
+
 ## Command Structure
 
 Use these subcommands after `copilot-api`:

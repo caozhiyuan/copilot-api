@@ -2,6 +2,8 @@
 
 [项目首页](../../../README.zh-CN.md) · [文档目录](README.md) · [English](../en/cli.md)
 
+本机单节点二进制使用 `bun run build:native` 构建。需要 PostgreSQL/Redis 时运行 `bun run build:native:cluster`，再用 `dist-native/copilot-api-native-cluster start` 启动。详见[集群版打包](docker.md#集群版本)。
+
 <a id="command-structure"></a>
 
 ## 命令结构

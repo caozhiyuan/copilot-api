@@ -1,5 +1,7 @@
 # PostgreSQL usage storage
 
+The gateway requires the [native cluster edition](docker.md#cluster-edition), even for one instance.
+
 SQLite remains the default. To put token usage events, accumulated Client API Key costs, and video settlement jobs in PostgreSQL, set `COPILOT_API_USAGE_POSTGRES_URL` on the gateway. PostgreSQL also shares Copilot attachment links (per account and image hash) and OAuth session-to-account bindings (not OAuth tokens). Config and credentials are managed separately. No Redis or second gateway instance is needed.
 
 ## Single-host pilot
