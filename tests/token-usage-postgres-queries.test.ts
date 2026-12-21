@@ -4,11 +4,15 @@ import { readFile } from "node:fs/promises"
 import postgres from "postgres"
 
 import { openSqliteDatabase } from "~/lib/storage/sqlite"
-import { initializeTokenUsageDb } from "~/lib/token-usage/db"
+import {
+  initializeTokenUsageDb,
+  tokenUsageProviderColumn,
+} from "~/lib/token-usage/db"
 import {
   createPostgresUsageQueryReader,
   makePostgresUsageQueries,
-} from "~/lib/token-usage/postgres-queries"
+} from "@copilot-api/cluster/usage/postgres-queries"
+import { postgresUsageQueryOptions } from "~/lib/token-usage/configured-operations"
 import {
   queryTokenUsageDailySummary,
   queryTokenUsageEventsPage,
@@ -30,9 +34,12 @@ test("binds repeated PostgreSQL scopes and preserves string IDs", async () => {
       }),
     )
   }
-  const reader = createPostgresUsageQueryReader({
-    unsafe: unsafe as unknown as postgres.Sql["unsafe"],
-  })
+  const reader = createPostgresUsageQueryReader(
+    {
+      unsafe: unsafe as unknown as postgres.Sql["unsafe"],
+    },
+    tokenUsageProviderColumn,
+  )
   const apiKeyId = "key'?''"
   const { table, all } = reader.scope({
     apiKeyId,
@@ -144,7 +151,7 @@ test.skipIf(!testUrl)("PostgreSQL gateway queries match SQLite", async () => {
     )
     for (const event of events) insert.run(...Object.values(event))
 
-    const pg = makePostgresUsageQueries(sql)
+    const pg = makePostgresUsageQueries(sql, postgresUsageQueryOptions)
     for (const filter of [
       {},
       { apiKeyId: null },
