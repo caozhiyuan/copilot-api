@@ -38,8 +38,8 @@
   "scripts": {
     "build": "tsdown && bun run build:web",
     "build:desktop": "tsdown --config tsdown.desktop.config.ts",
-    "build:native": "bun run build:web && bun run compile:native --define=__COPILOT_API_SINGLE_NODE__:true --outfile ./dist-native/copilot-api-native ./src/main.ts ./src/lib/token-usage/worker.ts",
-    "build:native:cluster": "bun run build:web && bun run compile:native --define=__COPILOT_API_SINGLE_NODE__:false --outfile ./dist-native/copilot-api-native-cluster ./src/main.ts ./src/lib/token-usage/worker.ts",
+    "build:native": "bun run build:web && bun run compile:native --conditions=copilot-api-single-node --outfile ./dist-native/copilot-api-native ./src/main.ts ./src/lib/token-usage/worker.ts",
+    "build:native:cluster": "bun run build:web && bun run compile:native --outfile ./dist-native/copilot-api-native-cluster ./src/main.ts ./src/lib/token-usage/worker.ts",
     "compile:native": "bun compile --trim --root . --asset pages --asset dist/web --aot-allow-code-from-disk --compile-exec-argv=--use-system-ca",
     "build:native:windows:medium": "bun -e \"if (process.platform !== 'win32') throw new Error('Windows only')\" && bun run build:native && icacls.exe ./dist-native/copilot-api-native.exe /setintegritylevel M /L",
     "build:web": "bun run --cwd desktop build:web",

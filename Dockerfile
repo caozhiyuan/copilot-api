@@ -14,11 +14,11 @@ COPY . .
 RUN bun run build
 
 FROM builder AS native-builder
-RUN bun run compile:native --define=__COPILOT_API_SINGLE_NODE__:true \
+RUN bun run compile:native --conditions=copilot-api-single-node \
     --outfile /app/copilot-api-native ./src/main.ts ./src/lib/token-usage/worker.ts
 
 FROM builder AS native-cluster-builder
-RUN bun run compile:native --define=__COPILOT_API_SINGLE_NODE__:false \
+RUN bun run compile:native \
     --outfile /app/copilot-api-native ./src/main.ts ./src/lib/token-usage/worker.ts
 
 FROM alpine:3.24 AS native-base

@@ -55,6 +55,16 @@ jobs:
           grep -Fq 'COPILOT_API_USAGE_POSTGRES_URL requires the -native-cluster' <<< "$output"
           test ! -e "$RUNNER_TEMP/edition-guard"
 
+      - name: Verify shipped cluster dependency graphs
+        run: |
+          bun scripts/check-cluster-bundle.ts single dist
+          bun run build:desktop
+          bun scripts/check-cluster-bundle.ts single dist
+          bun run build:native --metafile="$RUNNER_TEMP/single-native.json"
+          bun scripts/check-cluster-bundle.ts single "$RUNNER_TEMP/single-native.json"
+          bun run build:native:cluster --metafile="$RUNNER_TEMP/cluster-native.json"
+          bun scripts/check-cluster-bundle.ts cluster "$RUNNER_TEMP/cluster-native.json"
+
   test:
     runs-on: ubuntu-latest
     steps:

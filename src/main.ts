@@ -1,10 +1,8 @@
 #!/usr/bin/env node
 
+import { singleNodeBuild } from "@copilot-api/cluster/edition"
 import { assertSingleNodeEnvironment } from "./lib/cli/single-node"
 import { isMcpFastPath } from "./lib/cli/fast-path"
-
-// Substituted by the release builds; a source checkout also runs cluster tests.
-declare const __COPILOT_API_SINGLE_NODE__: boolean
 
 // Fast path: `copilot-api mcp` starts the MCP bridge without loading citty
 // or the gateway modules, keeping MCP client startup fast.
@@ -12,10 +10,7 @@ if (isMcpFastPath(process.argv)) {
   const { runMcpServer } = await import("./lib/cli/mcp-server")
   await runMcpServer()
 } else {
-  if (
-    typeof __COPILOT_API_SINGLE_NODE__ !== "undefined"
-    && __COPILOT_API_SINGLE_NODE__
-  ) {
+  if (singleNodeBuild) {
     assertSingleNodeEnvironment(process.env)
   }
   const { defineCommand, runMain, parseArgs } = await import("citty")
