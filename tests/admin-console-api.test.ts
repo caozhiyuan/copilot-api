@@ -1,3 +1,8 @@
+import * as pgConfig from "@copilot-api/runtime/config/postgres-config-store"
+import {
+  startSharedConfig,
+  stopSharedConfig,
+} from "@copilot-api/runtime/config/shared-config-context"
 import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test"
 import consola from "consola"
 import fs from "node:fs"
@@ -89,16 +94,23 @@ describe("admin console APIs", () => {
       key: "first",
       quota: { period: "lifetime", amount: 5 },
     } as const
-    writeConfig({
+    const config = {
       auth: {
         adminApiKey: "admin-key",
         apiKeyConfigs: [first, { id: "two", key: "second" }],
       },
+    }
+    const store = spyOn(pgConfig, "createPostgresConfigStore").mockReturnValue({
+      read: () => Promise.resolve({ config, revision: 1 }),
+      provision: () => Promise.reject(new Error("unexpected provision")),
+      write: () => Promise.reject(new Error("unexpected write")),
+      close: () => Promise.resolve(),
     })
-    const previous = process.env.COPILOT_API_USAGE_POSTGRES_URL
-    process.env.COPILOT_API_USAGE_POSTGRES_URL = "postgres://localhost/unused"
+    const previous = process.env.COPILOT_API_POSTGRES_URL
+    process.env.COPILOT_API_POSTGRES_URL = "postgres://localhost/unused"
     const read = spyOn(getUsageWorker(), "execute")
     try {
+      await startSharedConfig()
       const buckets = [
         {
           api_key_id: "one",
@@ -137,9 +149,11 @@ describe("admin console APIs", () => {
       expect(read.mock.calls[2][3]).toBe("one")
     } finally {
       read.mockRestore()
+      await stopSharedConfig()
+      store.mockRestore()
       if (previous === undefined)
-        Reflect.deleteProperty(process.env, "COPILOT_API_USAGE_POSTGRES_URL")
-      else process.env.COPILOT_API_USAGE_POSTGRES_URL = previous
+        Reflect.deleteProperty(process.env, "COPILOT_API_POSTGRES_URL")
+      else process.env.COPILOT_API_POSTGRES_URL = previous
     }
   })
 

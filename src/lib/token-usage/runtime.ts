@@ -86,8 +86,8 @@ export async function getUsageStoreReadiness(): Promise<
   const health = getUsageStoreHealthStatus()
   if (
     health.status !== "ok"
-    || (process.env.COPILOT_API_USAGE_POSTGRES_URL === undefined
-      && process.env.COPILOT_API_COOLDOWN_REDIS_URL === undefined)
+    || (process.env.COPILOT_API_POSTGRES_URL === undefined
+      && process.env.COPILOT_API_REDIS_URL === undefined)
   )
     return health
   try {

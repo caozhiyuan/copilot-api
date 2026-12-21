@@ -84,7 +84,7 @@
   - `accountId`：用于内置 `codex` 和 `xai` provider，记录当前选中的账号。CLI 或桌面端切换账号时自动更新。
   - `accountStrategy`：用于 `providers.github-copilot`、`providers.codex` 和 `providers.xai` 下保存的 OAuth 账号。默认值 `"default"` 使用手动选中的账号。登录后，可在相应 provider 配置中加入 `"accountStrategy": "session-balanced"`。网关优先按根会话 ID 分配账号，其次使用会话亲和 ID。两者都没有时，继续使用手动选中的账号。GitHub Copilot 的启动参数和环境变量令牌仍优先。
   - `accountStrategy` 和 `apiKeyStrategy` 都支持 `"client-key-balanced"`。使用同一个网关 API Key 的不同会话优先走同一个上游 OAuth 账号或 API Key。没有网关 Key 时按会话分配。
-  - 上游明确返回额度耗尽时，网关按重置时间或下一次重试时间冷却对应凭据。能确定限额作用于某个模型或档位时，冷却只在该范围内生效。新 OAuth 会话的选号和 API Key 池的选路会跳过冷却中的凭据，已有 OAuth 会话保留绑定。所有候选都在额度冷却时，网关返回带 `Retry-After` 的 `429`。额度冷却默认保存在本地 SQLite。每台网关设置 `COPILOT_API_COOLDOWN_REDIS_URL` 后，可通过 Redis 共享冷却状态。
+  - 上游明确返回额度耗尽时，网关按重置时间或下一次重试时间冷却对应凭据。能确定限额作用于某个模型或档位时，冷却只在该范围内生效。新 OAuth 会话的选号和 API Key 池的选路会跳过冷却中的凭据，已有 OAuth 会话保留绑定。所有候选都在额度冷却时，网关返回带 `Retry-After` 的 `429`。额度冷却默认保存在本地 SQLite。每台网关设置 `COPILOT_API_REDIS_URL` 后，可通过 Redis 共享冷却状态。
   - 会话均衡按 provider、网关 Key ID 和会话 ID 保存账号绑定。默认存入 SQLite，启用 [PostgreSQL 用量存储](postgres-usage.md)后存入 PostgreSQL。重启网关或添加账号后，已有会话继续使用原账号。原账号不可用时，可重新登录该账号或开启新会话。客户端提供根会话 ID 时，用量事件会在 `root_session_id` 中记录它。
   - `pricingCurrency`：可选，显式配置 token 单价的币种，例如 `USD` 或 `CNY`。快捷 provider 默认 DashScope、DeepSeek 为 `CNY`，Codex、xAI、Kimi、OpenCode Go、OpenRouter 为 `USD`。models.dev 目录价格始终按 USD 使用。费用按币种分别汇总，不做汇率换算。
   - `models`：可选，按模型 ID 配置的映射。每个键为请求中的模型名，值支持：
@@ -329,8 +329,8 @@ Anthropic 预算换算是网关策略：不超过 2,048 token 的预算映射到
 - `id` 用于关联历史用量与额度，改名和轮换 `key` 时保持不变。CLI 和 Desktop 自动创建 ID。过期时间使用 ISO 日期字符串。
 - 额度周期支持 `day`、`month` 和 `lifetime`；日/月周期按网关本地时区计算，界面显示下次重置时间。额度币种 `currency` 默认为 `USD`，同时内置支持 `CNY`、`EUR`、`JPY` 以及顶层 `exchangeRates` 中配置的任意自定义 3 位 ISO 币种（单位为每 1 USD 折合数，允许范围 `0.01`–`100000`；内置默认 `CNY: 6.7`、`EUR: 0.92`、`JPY: 150`），涵盖文本、原生 Alpha Search、图片和视频完成结果。`exchangeRates` 同步作用于 API Key 限额、Provider 定价和 OpenCode 模型目录；修改汇率仅影响后续请求与当前额度换算，不会回写历史 SQLite 记录。文本请求中，仅 OpenRouter 和 xAI 优先采用上游费用（含零费用），缺失时按本地价格估算。GitHub Copilot 按 AIU 换算。OpenCode Go 等其他服务商忽略上游 `cost`，按配置或模型目录估算。金额受限的 Key 不能调用既无价格、也无已支持费用回报方式的模型。视频结果需使用创建任务的 Key 查询，重复查询不重复扣款。
 - 可选 `rateLimit` 为单个 API Key 提供速率限制（默认使用内存，作用于推理类 `POST` 接口，排除 `count_tokens` 与只读 `GET` 接口，不依赖 SQLite）：支持 `rpm`（60 秒滑动窗口请求数）、`tpm`（60 秒滑动窗口总 Token 数，按实际用量结算）和 `maxConcurrency`（最大并发在途请求数，SSE 流式请求在流结束或断连后释放）。超限时返回 `429`，并附带 `Retry-After`、`X-RateLimit-Source: gateway` 及 `X-RateLimit-*` 响应头。
-- 使用[原生集群版](docker.md#集群版本)时，各节点可设置相同的 `COPILOT_API_RATE_LIMIT_REDIS_URL`（`redis://` 或 `rediss://`），使用同一个私有 Redis 数据库，并保持各实例的 Client API Key ID 和限流规则一致。请使用本部署独享的数据库、`noeviction` 淘汰策略，并预留足够内存。不设置时继续使用进程内存，Node/Electron 默认方式不变。更换后端需要重启，已有计数不会迁移。
-- 仅共享 60 秒 RPM/TPM 窗口和并发租约，不共享消费预算、SQLite 历史、认证或 WebSocket 连接。Redis 不可用时，配置了限流的请求返回 503，不会降级放行；续约失败会取消进行中的请求，进程崩溃后的租约在 60 秒内过期。限流不是精确计费：Redis 中断期间上报的用量可能无法记入限流窗口。通过 Docker 部署 Redis 时，将宿主机数据目录挂载到 `/data`，使用 `redis-server --appendonly yes --appendfsync everysec --save ""` 启用 AOF 持久化，限制为私网连接并启用认证；未持久化的数据在 Redis 重启后会丢失。
+- 使用[原生集群版](docker.md#集群版本)时，各节点可设置相同的 `COPILOT_API_REDIS_URL`（`redis://` 或 `rediss://`），使用同一个私有 Redis 数据库，并保持各实例的 Client API Key ID 和限流规则一致。请使用本部署独享的数据库、`noeviction` 淘汰策略，并预留足够内存。不设置时继续使用进程内存，Node/Electron 默认方式不变。更换后端需要重启，已有计数不会迁移。
+- 就限流而言，仅共享 60 秒 RPM/TPM 窗口和并发租约，不共享消费预算、SQLite 历史、认证或 WebSocket 连接。Redis 不可用时，配置了限流的请求返回 503，不会降级放行；续约失败会取消进行中的请求，进程崩溃后的租约在 60 秒内过期。限流不是精确计费：Redis 中断期间上报的用量可能无法记入限流窗口。通过 Docker 部署 Redis 时，将宿主机数据目录挂载到 `/data`，使用 `redis-server --appendonly yes --appendfsync everysec --save ""` 启用 AOF 持久化，限制为私网连接并启用认证；未持久化的数据在 Redis 重启后会丢失。
 - 请求结束后按实际用量立即累计，后续请求读取最新额度；额度耗尽返回 `429`。已放行的并发或长请求仍会结算，因此属于软额度。
 - 用量明细沿用 SQLite，额度累计每 5 秒保存，正常退出时再保存一次。重启补算已落库但尚未汇总的明细；清理历史明细不恢复额度。
 - 普通 Key 的 `/token-usage` 默认返回全部用量，包含未归属历史。开启 `auth.isolateApiKeyUsage: true` 后仅返回自己的记录，且不能查询订阅额度。Admin Key 可通过 `/admin/token-usage` 查询全部，或用 `api_key_id` 筛选；`__unattributed__` 对应旧历史和未认证请求。旧历史不会被强行分摊给某个 Key。

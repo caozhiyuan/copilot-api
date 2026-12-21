@@ -21,7 +21,9 @@ Connections are written to `~/.local/share/copilot-api-services/connection.env` 
 
 ```bash
 source "$HOME/.local/share/copilot-api-services/connection.env"
-export COPILOT_API_USAGE_POSTGRES_URL="$COPILOT_LOCAL_POSTGRES_URL"
+export COPILOT_API_POSTGRES_URL="$COPILOT_LOCAL_POSTGRES_URL"
+export COPILOT_API_REDIS_URL="$COPILOT_LOCAL_REDIS_URL"
+# Also supply COPILOT_API_CONFIG_ENCRYPTION_KEY from your secret store before starting the gateway.
 ```
 
 To change defaults **before creating** the containers, set `COPILOT_SERVICES_PG_PORT`, `COPILOT_SERVICES_REDIS_PORT`, or `COPILOT_SERVICES_PG_MAX_CONNECTIONS` (default 300; size as needed). For a separate local instance, use a unique `COPILOT_SERVICES_NAME_PREFIX`, a separate `COPILOT_SERVICES_STATE_DIR`, and unused ports; reuse that prefix and state directory for later commands.

@@ -16,7 +16,7 @@ let notifier:
 
 // Even an empty setting is an explicit (invalid) opt-in, never a fallback.
 export const usesSharedConfig = (): boolean =>
-  process.env.COPILOT_API_CONFIG_POSTGRES_URL !== undefined
+  process.env.COPILOT_API_POSTGRES_URL !== undefined
 
 export function assertFileConfigMode(): void {
   if (usesSharedConfig())
@@ -62,7 +62,7 @@ async function readPrimary(): Promise<Snapshot> {
 export async function startSharedConfig(): Promise<void> {
   const { createPostgresConfigStore } = await import("./postgres-config-store")
   store = createPostgresConfigStore(
-    process.env.COPILOT_API_CONFIG_POSTGRES_URL ?? "",
+    process.env.COPILOT_API_POSTGRES_URL ?? "",
     process.env.COPILOT_API_CONFIG_ENCRYPTION_KEY ?? "",
   )
   try {
@@ -71,7 +71,7 @@ export async function startSharedConfig(): Promise<void> {
     await stopSharedConfig()
     throw error
   }
-  const redisUrl = process.env.COPILOT_API_CONFIG_REDIS_URL
+  const redisUrl = process.env.COPILOT_API_REDIS_URL
   if (redisUrl) {
     try {
       const { createRedisConfigRevisionNotifier } =

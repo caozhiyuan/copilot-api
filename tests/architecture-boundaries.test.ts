@@ -14,6 +14,7 @@ const REPO_ROOT = resolve(import.meta.dir, "..")
 const SRC_ROOT = join(REPO_ROOT, "src")
 const TESTS_ROOT = join(REPO_ROOT, "tests")
 const CLUSTER_ROOT = join(REPO_ROOT, "packages/cluster/src")
+const CLUSTER_TESTS_ROOT = join(REPO_ROOT, "packages/cluster/tests")
 const CORE_ROOT = join(REPO_ROOT, "packages/core/src")
 const CORE_TESTS_ROOT = join(REPO_ROOT, "packages/core/tests")
 const RUNTIME_ROOT = join(REPO_ROOT, "packages/runtime/src")
@@ -524,6 +525,7 @@ describe("architecture boundaries", () => {
       SRC_ROOT,
       TESTS_ROOT,
       CLUSTER_ROOT,
+      CLUSTER_TESTS_ROOT,
       CORE_ROOT,
       CORE_TESTS_ROOT,
       RUNTIME_ROOT,

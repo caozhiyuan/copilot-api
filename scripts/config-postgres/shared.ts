@@ -11,11 +11,11 @@ import {
 } from "../../packages/runtime/src/config/postgres-config-store"
 
 export function openConfigStoreForCommand() {
-  const url = process.env.COPILOT_API_CONFIG_POSTGRES_URL
+  const url = process.env.COPILOT_API_POSTGRES_URL
   const key = process.env.COPILOT_API_CONFIG_ENCRYPTION_KEY
   if (!url || !key) {
     throw new Error(
-      "Set COPILOT_API_CONFIG_POSTGRES_URL and COPILOT_API_CONFIG_ENCRYPTION_KEY",
+      "Set COPILOT_API_POSTGRES_URL and COPILOT_API_CONFIG_ENCRYPTION_KEY",
     )
   }
   return createPostgresConfigStore(url, key)
@@ -63,7 +63,7 @@ export function reportConfigCommandError(error: unknown) {
 
 // A missing Redis acknowledgement cannot undo an already committed PG update.
 export async function announceConfigRevision(revision: number): Promise<void> {
-  const url = process.env.COPILOT_API_CONFIG_REDIS_URL
+  const url = process.env.COPILOT_API_REDIS_URL
   if (!url) return
   try {
     const { publishConfigRevisionOnce } =

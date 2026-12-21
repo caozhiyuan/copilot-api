@@ -4,6 +4,7 @@
   "private": true,
   "type": "module",
   "scripts": {
+    "test": "bun test --isolate tests",
     "typecheck": "bun check --noEmit -p tsconfig.json"
   },
   "exports": {

@@ -39,4 +39,4 @@ jobs:
       - name: Test shared rate limits against Redis
         env:
           COPILOT_API_TEST_REDIS_URL: redis://127.0.0.1:${{ job.services.redis.ports['6379'] }}/0
-        run: bun test --isolate tests/api-key-rate-limit.test.ts tests/redis-rate-limit.test.ts tests/redis-rate-limit-cli.test.ts
+        run: bun test --isolate tests/api-key-rate-limit.test.ts packages/cluster/tests/redis-rate-limit-store.test.ts tests/redis-rate-limit.test.ts tests/redis-rate-limit-cli.test.ts

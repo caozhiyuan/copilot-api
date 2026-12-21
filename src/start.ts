@@ -249,7 +249,7 @@ export async function runServer(options: RunServerOptions): Promise<void> {
   })
   registerProcessCleanup(() => defaultOAuthLoginSessionManager.cancelAll())
   if (plugins) registerProcessCleanup(() => plugins.close())
-  const redisUrl = process.env.COPILOT_API_RATE_LIMIT_REDIS_URL
+  const redisUrl = process.env.COPILOT_API_REDIS_URL
   if (redisUrl !== undefined) {
     const { RedisRateLimitStore } =
       await import("@copilot-api/cluster/rate-limit/redis-rate-limit-store")
@@ -272,7 +272,7 @@ export async function runServer(options: RunServerOptions): Promise<void> {
   const { startVideoUsageSettlement } = await import("./lib/video-settlement")
   const { settlePendingVideoUsage } =
     await import("./services/xai/video-usage-settlement")
-  if (process.env.COPILOT_API_USAGE_POSTGRES_URL !== undefined) {
+  if (process.env.COPILOT_API_POSTGRES_URL !== undefined) {
     const { getUsageWorker, isTokenUsageStorageEnabled } =
       await import("./lib/token-usage/runtime")
     if (!isTokenUsageStorageEnabled())

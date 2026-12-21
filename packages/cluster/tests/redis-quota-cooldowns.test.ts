@@ -3,7 +3,7 @@ import { randomUUID } from "node:crypto"
 
 import { Redis } from "ioredis"
 
-import { createRedisQuotaCooldowns } from "@copilot-api/cluster/quota/redis-quota-cooldowns"
+import { createRedisQuotaCooldowns } from "../src/quota/redis-quota-cooldowns"
 
 const url = process.env.COPILOT_API_TEST_REDIS_URL
 

@@ -2,11 +2,11 @@
 
 网关需要使用[原生集群版](docker.md#集群版本)，即使只有一个节点也是如此。
 
-默认仍使用 SQLite。设置网关的 `COPILOT_API_USAGE_POSTGRES_URL` 后，Token 用量事件、Client API Key 已累计费用及视频结算任务写入 PostgreSQL。Copilot 图片附件链接（按账号和图片哈希隔离）及 OAuth 会话账号绑定也写入 PG；账号绑定不含 OAuth 凭据。配置和凭据另行管理。不需要 Redis，也不需要第二台网关。
+默认仍使用 SQLite。设置网关的 `COPILOT_API_POSTGRES_URL` 后，Token 用量事件、Client API Key 已累计费用及视频结算任务写入 PostgreSQL。Copilot 图片附件链接（按账号和图片哈希隔离）及 OAuth 会话账号绑定也写入 PG；账号绑定不含 OAuth 凭据。同一连接也启用共享配置，启动前须[初始化配置并设置加密密钥](postgres-config.md)。共享 OAuth 凭据仍须显式启用。不需要 Redis，也不需要第二台网关。
 
 ## 单机试点
 
-用独立数据库，并通过服务的密钥配置注入 PostgreSQL 连接串，不要写入 Git、Compose 示例、命令历史或日志。为网关创建单独的运行账号，授予数据库连接权限、`copilot_usage` schema 的 USAGE 权限、用量表的数据读写权限、`schema_migrations` 读取权限，以及自增序列的 USAGE 权限。迁移、导入用 schema 所有者或具备相应权限的部署账号。每个网关实例的连接池上限为 64。网关连接默认设置 30 秒的 SQL 语句超时和 5 秒的锁等待超时。离线迁移和导入命令不受这两个默认值影响。
+用独立数据库，并通过服务的密钥配置注入 PostgreSQL 连接串，不要写入 Git、Compose 示例、命令历史或日志。为网关创建单独的运行账号，授予数据库连接权限、`copilot_usage` schema 的 USAGE 权限、用量表的数据读写权限、`schema_migrations` 读取权限，以及自增序列的 USAGE 权限。迁移、导入用 schema 所有者或具备相应权限的部署账号。每个网关实例的用量连接池上限为 64。网关连接默认设置 30 秒的 SQL 语句超时和 5 秒的锁等待超时。离线迁移和导入命令不受这两个默认值影响。
 
 网关直接跑在宿主机时，可用以下独立 Compose 文件在本机启动 PostgreSQL。先创建 `./pgdata`，再把强密码放到受权限保护、不提交到 Git 的 `./secrets/pg_password`，用 `docker compose up -d` 启动。启动网关前另建运行账号，不要用镜像初始化时的超级用户跑网关。[PostgreSQL 镜像文档](https://github.com/docker-library/docs/blob/master/postgres/README.md#docker-secrets)有密码文件和挂载目录的说明。
 
@@ -36,7 +36,7 @@ secrets:
 
 ## 迁移与导入
 
-使用和准备运行的网关**同一个 tag 或 commit** 的源码，按该版本要求使用 Bun，并按 lockfile 安装依赖。临时将 `COPILOT_API_USAGE_POSTGRES_URL` 设为部署账号的连接串。每次部署显式执行一次迁移，不让各网关实例启动时自动迁移：
+使用和准备运行的网关**同一个 tag 或 commit** 的源码，按该版本要求使用 Bun，并按 lockfile 安装依赖。临时将 `COPILOT_API_POSTGRES_URL` 设为部署账号的连接串。每次部署显式执行一次迁移，不让各网关实例启动时自动迁移：
 
 ```sh
 bun install --frozen-lockfile
@@ -67,7 +67,7 @@ bun scripts/usage-postgres/import-state.ts /path/to/stopped-gateway.sqlite
 
 应使用一致且唯一的权威 SQLite 快照。无需清空原有 PG 用量，但两张目标状态表必须是空的。导入会在同一事务内校验行数，相同数据可安全重跑，不输出附件链接或凭据。若之前已在多台上产生了不同的绑定或链接，先离线对账，不要连续导入不同快照。只有明确接受空状态才跳过：老会话可能重新选择账号，历史图片可能因找不到链接而保留内联数据。
 
-多实例需在**每个实例**设置 `COPILOT_API_COOLDOWN_REDIS_URL` 指向同一专用私有 Redis 库，共享上游额度冷却。未设置时即便启用 PG，冷却仍在本地 SQLite，只适合单机。只设置 Redis 不会迁移用量、绑定或附件。两项配置互相独立，切换须重启。Redis 不开放公网，使用持久化、禁用淘汰；只保存临时冷却，不存凭据或附件 URL。显式配置的 Redis 故障时健康检查会降级；需要读取冷却才能选择账号的请求会失败，不退回本地或把故障当成无冷却，已有绑定不会因此改绑。
+多实例需在**每个实例**设置 `COPILOT_API_REDIS_URL` 指向同一专用私有 Redis 库，共享上游额度冷却。未设置时即便启用 PG，冷却仍在本地 SQLite，只适合单机。只设置 Redis 不会迁移用量、绑定或附件。两项配置互相独立，切换须重启。Redis 不开放公网，使用持久化、禁用淘汰；只保存临时冷却，不存凭据或附件 URL。显式配置的 Redis 故障时健康检查会降级；需要读取冷却才能选择账号的请求会失败，不退回本地或把故障当成无冷却，已有绑定不会因此改绑。
 
 切换存储不会自动搬运旧冷却。先排空请求并停止旧网关，对**每个**旧 SQLite 库执行 `SELECT MAX(retry_at_ms) FROM upstream_quota_cooldowns`；确认已过所有到期时间（Unix 毫秒）或没有记录后，再启用 Redis 恢复流量。从 Redis 切回也要先等正在生效的冷却结束，避免绕过上游重置时间。
 

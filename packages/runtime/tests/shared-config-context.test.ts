@@ -16,7 +16,7 @@ import {
   withFreshSharedConfig,
 } from "../src/config/shared-config-context"
 
-const urlVar = "COPILOT_API_CONFIG_POSTGRES_URL"
+const urlVar = "COPILOT_API_POSTGRES_URL"
 const keyVar = "COPILOT_API_CONFIG_ENCRYPTION_KEY"
 const testUrl = process.env.COPILOT_API_TEST_CONFIG_POSTGRES_URL
 

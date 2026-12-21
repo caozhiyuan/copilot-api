@@ -148,7 +148,7 @@ function loadQuotaState(): QuotaState {
 
 export async function initializeApiKeyQuotas(): Promise<void> {
   // PostgreSQL persists charges in the event transaction and reads them on demand.
-  if (process.env.COPILOT_API_USAGE_POSTGRES_URL !== undefined) return
+  if (process.env.COPILOT_API_POSTGRES_URL !== undefined) return
   await loadQuotaState().ready
 }
 
@@ -223,7 +223,7 @@ async function readPostgresQuotaLedger(apiKeyId?: string) {
 async function readSettledQuotaBalance(
   key: GatewayApiKeyConfig,
 ): Promise<ReturnType<typeof readQuotaBalance>> {
-  if (process.env.COPILOT_API_USAGE_POSTGRES_URL !== undefined) {
+  if (process.env.COPILOT_API_POSTGRES_URL !== undefined) {
     const snapshot = await readPostgresQuotaLedger(key.id)
     return readQuotaBalance(snapshot, key, snapshot.now)
   }
@@ -249,7 +249,7 @@ export async function getApiKeyQuotaUsage(
 // Create one reader per admin request. Share the same snapshot across all
 // keys, without caching balances between requests or changing admission.
 export function createApiKeyQuotaUsageReader() {
-  if (process.env.COPILOT_API_USAGE_POSTGRES_URL === undefined)
+  if (process.env.COPILOT_API_POSTGRES_URL === undefined)
     return getApiKeyQuotaUsage
   let pending: ReturnType<typeof readPostgresQuotaLedger> | undefined
   return async (key: GatewayApiKeyConfig) => {
@@ -295,7 +295,7 @@ function formatQuotaUsage(
 export async function getApiKeyQuotaAdmission(
   key: GatewayApiKeyConfig,
 ): Promise<ReturnType<typeof readQuotaBalance>> {
-  if (process.env.COPILOT_API_USAGE_POSTGRES_URL !== undefined)
+  if (process.env.COPILOT_API_POSTGRES_URL !== undefined)
     return readSettledQuotaBalance(key)
   const state = loadQuotaState()
   await state.ready

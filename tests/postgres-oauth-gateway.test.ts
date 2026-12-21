@@ -21,8 +21,8 @@ test.skipIf(!primary || !redis)(
     const folder = await mkdtemp(path.join(tmpdir(), "oauth-gateway-"))
     const file = path.join(folder, "synthetic.json")
     const env = {
-      COPILOT_API_CONFIG_POSTGRES_URL: dest.href,
-      COPILOT_API_CONFIG_REDIS_URL: redis!,
+      COPILOT_API_POSTGRES_URL: dest.href,
+      COPILOT_API_REDIS_URL: redis!,
       COPILOT_API_CONFIG_ENCRYPTION_KEY: key,
     }
     const gateways: Array<Awaited<ReturnType<typeof startGateway>>> = []

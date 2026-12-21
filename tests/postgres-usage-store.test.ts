@@ -1,3 +1,9 @@
+import { randomBytes } from "node:crypto"
+import { createPostgresConfigStore } from "@copilot-api/runtime/config/postgres-config-store"
+import {
+  startSharedConfig,
+  stopSharedConfig,
+} from "@copilot-api/runtime/config/shared-config-context"
 import { existsSync } from "node:fs"
 import { afterAll, beforeAll, expect, test } from "bun:test"
 import { mkdtemp, rm } from "node:fs/promises"
@@ -23,7 +29,7 @@ import { migrateUsageDatabase } from "../scripts/usage-postgres/migrate"
 
 const maintenanceUrl = process.env.COPILOT_API_TEST_POSTGRES_URL
 const database = `usage_runtime_${process.pid}_${crypto.randomUUID().slice(0, 8)}`
-const postgresUrlEnv = "COPILOT_API_USAGE_POSTGRES_URL"
+const postgresUrlEnv = "COPILOT_API_POSTGRES_URL"
 const dbPathEnv = "COPILOT_API_SQLITE_DB_PATH"
 const inlineEnv = "COPILOT_API_SQLITE_INLINE"
 const now = Date.parse("2026-06-15T12:00:00.000Z")
@@ -44,9 +50,32 @@ beforeAll(async () => {
   } finally {
     await migration.end()
   }
+  const encryptionKey = randomBytes(32).toString("base64")
+  const config = createPostgresConfigStore(targetUrl.href, encryptionKey)
+  const previousPg = process.env.COPILOT_API_POSTGRES_URL
+  const previousKey = process.env.COPILOT_API_CONFIG_ENCRYPTION_KEY
+  try {
+    await config.provision({
+      auth: {
+        adminApiKey: "fixture-admin",
+        apiKeyConfigs: [{ id: "gateway", key: "fixture-gateway-key" }],
+      },
+    })
+    process.env.COPILOT_API_POSTGRES_URL = targetUrl.href
+    process.env.COPILOT_API_CONFIG_ENCRYPTION_KEY = encryptionKey
+    await startSharedConfig()
+  } finally {
+    await config.close()
+    if (previousPg === undefined) delete process.env.COPILOT_API_POSTGRES_URL
+    else process.env.COPILOT_API_POSTGRES_URL = previousPg
+    if (previousKey === undefined)
+      delete process.env.COPILOT_API_CONFIG_ENCRYPTION_KEY
+    else process.env.COPILOT_API_CONFIG_ENCRYPTION_KEY = previousKey
+  }
 })
 
 afterAll(async () => {
+  await stopSharedConfig()
   try {
     if (created && maintenance) {
       await maintenance`DROP DATABASE ${maintenance(database)}`
@@ -216,9 +245,9 @@ test.skipIf(!maintenanceUrl || !process.env.COPILOT_API_TEST_REDIS_URL)(
         env: {
           ...process.env,
           COPILOT_API_SQLITE_DB_PATH: localPath,
-          COPILOT_API_USAGE_POSTGRES_URL: targetUrl.href,
+          COPILOT_API_POSTGRES_URL: targetUrl.href,
           COPILOT_API_SQLITE_INLINE: "0",
-          COPILOT_API_COOLDOWN_REDIS_URL: url,
+          COPILOT_API_REDIS_URL: url,
           FIXTURE_PROVIDER: provider,
           FIXTURE_MODE: mode,
         },
@@ -269,7 +298,7 @@ test.skipIf(!maintenanceUrl)(
     })
     const previousResolver =
       providerResponsesHandlerDependencies.resolveProviderConfig
-    const redisUrlEnv = "COPILOT_API_COOLDOWN_REDIS_URL"
+    const redisUrlEnv = "COPILOT_API_REDIS_URL"
     const prior = [postgresUrlEnv, redisUrlEnv, inlineEnv].map(
       (key) => [key, process.env[key]] as const,
     )
@@ -517,6 +546,7 @@ test.skipIf(!maintenanceUrl)(
 
       // Attachment/usage calls do not create or read a SQLite file in PG mode.
       expect(existsSync(localDbPath)).toBe(false)
+      // Simulate a failed ledger connection; the already-open config pool stays healthy.
       const unavailable = new URL(targetUrl)
       unavailable.pathname += "_missing"
       process.env[postgresUrlEnv] = unavailable.href

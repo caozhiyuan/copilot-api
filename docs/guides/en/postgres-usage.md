@@ -2,11 +2,11 @@
 
 The gateway requires the [native cluster edition](docker.md#cluster-edition), even for one instance.
 
-SQLite remains the default. To put token usage events, accumulated Client API Key costs, and video settlement jobs in PostgreSQL, set `COPILOT_API_USAGE_POSTGRES_URL` on the gateway. PostgreSQL also shares Copilot attachment links (per account and image hash) and OAuth session-to-account bindings (not OAuth tokens). Config and credentials are managed separately. No Redis or second gateway instance is needed.
+SQLite remains the default. To put token usage events, accumulated Client API Key costs, and video settlement jobs in PostgreSQL, set `COPILOT_API_POSTGRES_URL` on the gateway. PostgreSQL also shares Copilot attachment links (per account and image hash) and OAuth session-to-account bindings (not OAuth tokens). The same URL also enables shared configuration: [seed the config and set its encryption key](postgres-config.md) before startup. Shared OAuth credentials remain opt-in. No Redis or second gateway instance is needed.
 
 ## Single-host pilot
 
-Use a dedicated database. Inject its PostgreSQL connection URL via your service's secret configuration; do not store the URL in Git, Compose examples, shell history, or logs. Use a separate gateway role with CONNECT on the database, USAGE on the `copilot_usage` schema, data access to its usage tables, read access to `schema_migrations`, and USAGE on its identity sequence. Use the schema owner (or an appropriately privileged deployment role) for migration and import. The gateway pool is capped at 64 connections per instance. Runtime connections default to a 30-second statement timeout and a 5-second lock timeout. These limits do not apply to the offline migration and import commands.
+Use a dedicated database. Inject its PostgreSQL connection URL via your service's secret configuration; do not store the URL in Git, Compose examples, shell history, or logs. Use a separate gateway role with CONNECT on the database, USAGE on the `copilot_usage` schema, data access to its usage tables, read access to `schema_migrations`, and USAGE on its identity sequence. Use the schema owner (or an appropriately privileged deployment role) for migration and import. The usage pool is capped at 64 connections per instance. Runtime connections default to a 30-second statement timeout and a 5-second lock timeout. These limits do not apply to the offline migration and import commands.
 
 For a host-run gateway, this separate Compose file is one way to run PostgreSQL privately. Create `./pgdata` and store a strong password in `./secrets/pg_password` outside version control with restricted access. Start with `docker compose up -d`. Create the dedicated gateway role before running the gateway; do not use the image's initial superuser account for the gateway. See the [PostgreSQL image documentation](https://github.com/docker-library/docs/blob/master/postgres/README.md#docker-secrets) for the password file and data mount.
 
@@ -36,7 +36,7 @@ Use localhost port 55432 in the locally run gateway's connection URL. If both se
 
 ## Migrate and import
 
-From a checkout at the **same tag or commit** as the gateway you plan to run, use the Bun version required by that checkout and install the dependencies from its lockfile. Set `COPILOT_API_USAGE_POSTGRES_URL` temporarily to the deployment role's URL. Run the migration once per deployment, not automatically on every gateway startup:
+From a checkout at the **same tag or commit** as the gateway you plan to run, use the Bun version required by that checkout and install the dependencies from its lockfile. Set `COPILOT_API_POSTGRES_URL` temporarily to the deployment role's URL. Run the migration once per deployment, not automatically on every gateway startup:
 
 ```sh
 bun install --frozen-lockfile
@@ -67,7 +67,7 @@ bun scripts/usage-postgres/import-state.ts /path/to/stopped-gateway.sqlite
 
 Use one consistent authoritative SQLite snapshot. The state import does not require empty usage history, but does require empty target **state** tables. It is atomic, verifies counts, and can be repeated only with identical runtime state. It does not expose attachment URLs or OAuth tokens. If multiple local databases already diverged, reconcile bindings/links offline first; do not successively import different snapshots. Skip the state import **only** if deliberately starting fresh: an existing conversation can lose its account binding or attachment link, and old images may remain inline.
 
-Set `COPILOT_API_COOLDOWN_REDIS_URL` on **every replica** to the same dedicated private Redis database to share upstream quota cooldowns. Unset means local SQLite cooldowns even when PG is configured (suitable only for a single node); Redis alone does not move usage, bindings or attachments out of SQLite. The two backend selections are independent and require restart. Do not publish Redis. Use persistent storage and no eviction. Redis stores temporary cooldowns, not credentials or URLs. An explicitly configured but unavailable Redis is reported by readiness and prevents routing when a cooldown lookup is required; it never consults a local fallback. An already bound OAuth session stays bound.
+Set `COPILOT_API_REDIS_URL` on **every replica** to the same dedicated private Redis database to share upstream quota cooldowns. Unset means local SQLite cooldowns even when PG is configured (suitable only for a single node); Redis alone does not move usage, bindings or attachments out of SQLite. The two backend selections are independent and require restart. Do not publish Redis. Use persistent storage and no eviction. Redis stores temporary cooldowns, not credentials or URLs. An explicitly configured but unavailable Redis is reported by readiness and prevents routing when a cooldown lookup is required; it never consults a local fallback. An already bound OAuth session stays bound.
 
 Existing SQLite cooldowns are not automatically copied to Redis. Before switching, drain requests and stop the old writers. In **each** old SQLite database check `SELECT MAX(retry_at_ms) FROM upstream_quota_cooldowns`; wait until that Unix time in milliseconds has passed (or the table is empty) before admitting traffic on Redis. Reverse switches also require draining active cooldowns; do not bypass an outstanding upstream quota reset.
 
