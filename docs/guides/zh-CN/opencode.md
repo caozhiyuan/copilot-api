@@ -68,28 +68,28 @@ npx @jeffreycao/copilot-api@latest start
         "apiKey": "dummy"
       },
       "models": {
-        "gpt-5.4": {
-          "name": "gpt-5.4",
+        "gpt-6.1-sol": {
+          "name": "gpt-6.1-sol",
           "modalities": {
             "input": ["text", "image"],
             "output": ["text"]
           },
           "limit": {
             "context": 400000,
-            "input": 272000,
+            "input": 400000,
             "output": 128000
           }
         },
-        "claude-sonnet-4.6": {
-          "id": "claude-sonnet-4.6",
-          "name": "claude-sonnet-4.6",
+        "claude-sonnet-5.6": {
+          "id": "claude-sonnet-5.6",
+          "name": "claude-sonnet-5.6",
           "modalities": {
             "input": ["text", "image"],
             "output": ["text"]
           },
           "limit": {
-            "context": 200000,
-            "output": 32000
+            "context": 400000,
+            "output": 128000
           },
           "options": {
             "thinking": {
