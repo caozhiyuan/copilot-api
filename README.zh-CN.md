@@ -73,8 +73,6 @@ curl http://localhost:4141/v1/models
 
 接下来可选择 [Claude Code](docs/guides/zh-CN/claude-code.md#using-with-claude-code)、[OpenCode](docs/guides/zh-CN/opencode.md#using-with-opencode)、[Codex](docs/guides/zh-CN/codex.md#using-with-codex)、[Antigravity CLI](docs/guides/zh-CN/agy-cli.md#接入-copilot-api) 或 [DeepSeek Harness](docs/guides/zh-CN/dsh.md#using-with-deepseek-harness) 的接入指南，也可通过 [Docker](docs/guides/zh-CN/docker.md#using-with-docker) 运行。
 
-**需要部署多个网关实例？** 参照[多实例部署指南](docs/guides/zh-CN/multi-instance.md)，使用 `latest-native-cluster` Docker 镜像共享 PostgreSQL 和 Redis。单机部署无需这两个服务。
-
 ## 桌面应用与内置 Web 管理台
 
 两种界面都能配置模型服务、选择可用模型、查看订阅额度和 Token 用量、为每个 API Key 设置美元消费上限，还能在线编辑配置并实时查看日志。
@@ -142,12 +140,12 @@ https://github.com/user-attachments/assets/f8698a67-6a53-4446-934d-cd5748daf0b6
 | [AGY CLI](docs/guides/zh-CN/agy-cli.md) | Gemini 网关接入、跨平台配置与 [AGY CLI Statusline](docs/guides/zh-CN/agy-cli.md#agy-cli-statusline) |
 | [DeepSeek Harness](docs/guides/zh-CN/dsh.md) | 安装 `dsh-copilot-api`、保存网关 API 密钥，并选择 Responses 或 Messages |
 | [Docker](docs/guides/zh-CN/docker.md) | Docker Compose 快速启动、`/data` 持久化挂载与属主修复、支持的环境变量，以及监听所有网卡地址 |
+| [多实例部署](docs/guides/zh-CN/multi-instance.md) | 使用 `-native-cluster` Docker 镜像运行多个网关，共享 PostgreSQL 和 Redis，并通过 NGINX 保持会话亲和性 |
 | [桌面应用](docs/guides/zh-CN/desktop.md) | Copilot 登录、Codex OAuth 账号切换、API Key provider、一键启停、共享模型映射、高级设置与各平台安装包 |
 | [插件与工具搜索](docs/guides/zh-CN/integrations.md) | Responses `tool_search` MCP 桥接（opencode v2 已通过 Code Mode 延迟加载工具，不需要）、Claude Code 的 `agent-inject` 与 `tool-search` 市场插件，以及 OpenCode 会话追踪插件 |
 | [Agent Skills](docs/guides/zh-CN/integrations.md#install-agent-skills) | 将搜索、图片和视频技能安装到用户目录 |
 | [网关事件插件](docs/guides/zh-CN/gateway-plugins.md) | 编写服务端监控插件，获取请求状态、耗时和用量 |
 | [用量监控](docs/guides/zh-CN/usage.md) | 用量面板地址与查询参数、时间范围选择、Copilot 配额进度、Token 与成本指标卡、趋势图，以及分页的请求事件列表 |
-| [可选 PostgreSQL 用量存储](docs/guides/zh-CN/postgres-usage.md) | 将用量、配额账本迁入 PostgreSQL；从 SQLite 快照导入并核对 |
 | [命令行参考](docs/guides/zh-CN/cli.md) | 命令结构、全局选项，以及 `start`、`auth`、`debug` 子命令的完整参数与使用示例 |
 | [配置参考](docs/guides/zh-CN/configuration.md) | `config.json` 全部配置项：网关与管理 API Key、provider 定义、模型映射、WebSocket 与 HTTP 传输、超时与上下文管理 |
 | [API 与认证](docs/guides/zh-CN/api.md) | 支持的认证请求头与 CORS 规则、OpenAI / Codex 后端 / Anthropic 端点、用量监控接口与管理配置接口 |

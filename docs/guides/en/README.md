@@ -13,6 +13,7 @@ To run the gateway, follow the [quick start](../../../README.md#quick-start).
 | [AGY CLI](agy-cli.md) | Gemini gateway setup, cross-platform settings, and [AGY CLI Statusline](agy-cli.md#agy-cli-statusline) |
 | [DeepSeek Harness](dsh.md) | Install `dsh-copilot-api` and connect it to the local gateway |
 | [Docker](docker.md) | Docker Compose, persistent storage, and networking |
+| [Multi-instance deployment](multi-instance.md) | Run multiple gateways with the `-native-cluster` Docker image, shared PostgreSQL and Redis, and NGINX affinity |
 | [Desktop App](desktop.md) | Installation, accounts, and advanced settings |
 | [Plugins and Tool Search](integrations.md) | Claude Code / OpenCode plugins and the MCP tool search bridge |
 | [Agent Skills](integrations.md#install-agent-skills) | User-level web search, image, and video skills |
@@ -22,4 +23,3 @@ To run the gateway, follow the [quick start](../../../README.md#quick-start).
 | [Configuration Reference](configuration.md) | config.json options, model routing, and transport settings |
 | [API and Authentication](api.md) | Endpoints, API keys, and admin authentication |
 | [Troubleshooting](troubleshooting.md) | Fixes for Claude models missing from the Copilot model list |
-| [Shared gateway configuration (PostgreSQL)](postgres-config.md) | Migration from config.json, consistency and deployment limits |

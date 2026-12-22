@@ -69,8 +69,6 @@ curl http://localhost:4141/v1/models
 
 Continue with [Claude Code](docs/guides/en/claude-code.md#using-with-claude-code), [OpenCode](docs/guides/en/opencode.md#using-with-opencode), [Codex](docs/guides/en/codex.md#using-with-codex), [Antigravity CLI](docs/guides/en/agy-cli.md#connect-to-copilot-api), [DeepSeek Harness](docs/guides/en/dsh.md#using-with-deepseek-harness), or [Docker](docs/guides/en/docker.md#using-with-docker).
 
-**Running multiple gateways?** Follow the [multi-instance deployment guide](docs/guides/en/multi-instance.md) to share PostgreSQL and Redis with the `latest-native-cluster` Docker image. Single-node installations need neither service.
-
 ## Desktop App and Built-in Web Console
 
 Both interfaces let you configure providers, choose which models clients can see, check subscription quotas and token usage, set USD spending limits per API key, edit settings, and stream logs.
@@ -132,12 +130,12 @@ Every client talks to the same local endpoint. The gateway routes each request t
 | [AGY CLI](docs/guides/en/agy-cli.md) | Gemini gateway setup, cross-platform settings, and [AGY CLI Statusline](docs/guides/en/agy-cli.md#agy-cli-statusline) |
 | [DeepSeek Harness](docs/guides/en/dsh.md) | Install `dsh-copilot-api`, save the gateway API key, and choose Responses or Messages |
 | [Docker](docs/guides/en/docker.md) | Docker Compose quick start, the `/data` persistent mount and its ownership repair, supported environment variables, and host interface binding |
+| [Multi-instance deployment](docs/guides/en/multi-instance.md) | Run multiple gateways with the `-native-cluster` Docker image, shared PostgreSQL and Redis, and NGINX affinity |
 | [Desktop App](docs/guides/en/desktop.md) | Copilot sign-in, Codex OAuth account switching, API-key providers, one-click start / stop, shared model mappings, advanced settings, and per-platform installers |
 | [Plugins and Tool Search](docs/guides/en/integrations.md) | The Responses `tool_search` MCP bridge (not needed on opencode v2, which already defers tools through Code Mode), Claude Code `agent-inject` and `tool-search` marketplace plugins, and the OpenCode session context plugin |
 | [Agent Skills](docs/guides/en/integrations.md#install-agent-skills) | Install web search, image, and video skills in your user directory |
 | [Gateway event plugins](docs/guides/en/gateway-plugins.md) | Observe request state, timing, and usage with server-side plugins |
 | [Usage Monitoring](docs/guides/en/usage.md) | The usage viewer URL and query parameters, period selectors, Copilot quota progress, token and cost metric cards, trend charts, and paginated request events |
-| [Optional PostgreSQL usage storage](docs/guides/en/postgres-usage.md) | Store usage and quota accounting in PostgreSQL; migrate or import a SQLite snapshot |
 | [CLI Reference](docs/guides/en/cli.md) | Command structure, global options, and the full option sets for the `start`, `auth`, and `debug` subcommands with example usage |
 | [Configuration Reference](docs/guides/en/configuration.md) | Every `config.json` field: gateway and admin API keys, provider definitions, model mappings, WebSocket and HTTP transport, timeouts, and context management |
 | [API and Authentication](docs/guides/en/api.md) | Allowed auth headers and CORS rules, OpenAI, Codex backend, and Anthropic endpoints, usage monitoring routes, and admin configuration endpoints |

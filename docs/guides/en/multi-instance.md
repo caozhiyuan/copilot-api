@@ -9,7 +9,7 @@ Run two copilot-api processes behind one NGINX endpoint. PostgreSQL and Redis ar
 | `COPILOT_API_POSTGRES_URL` | One primary database for [usage, budgets, attachments and session bindings](postgres-usage.md) and [configuration and Client API Keys](postgres-config.md). Migrate the usage schema and seed configuration before startup. |
 | `COPILOT_API_CONFIG_ENCRYPTION_KEY` | Required with PostgreSQL. Use the same 32-byte Base64 key on every replica and back it up separately. |
 | `COPILOT_API_REDIS_URL` | One private Redis database for client RPM/TPM/concurrency, upstream cooldowns and config revision notifications. |
-| `COPILOT_API_SHARED_OAUTH=1` | Optional. [Provision shared provider credentials](../shared-oauth.md) in the same PostgreSQL database; refresh locks and notifications use the same Redis instance. |
+| `COPILOT_API_SHARED_OAUTH=1` | Optional. [Provision shared provider credentials](shared-oauth.md) in the same PostgreSQL database; refresh locks and notifications use the same Redis instance. |
 
 Both URLs are recommended for multi-replica deployments. PostgreSQL alone does not share cooldowns or rate limits. Redis alone leaves configuration in the local file and usage in SQLite.
 

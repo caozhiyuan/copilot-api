@@ -44,4 +44,4 @@ Client API Key、Provider 设置、模型映射等可通过 Web Console 的结�
 
 ## 范围
 
-此配置后端不是完整高可用方案。Desktop、本地 CLI 的 auth/provider 命令和 Console 的节点本地账号登录、切换、删除不支持 PG 模式。同一主库还存储用量与额度账本，WebSocket 连接仍是进程本地状态；不要给运行中的多个副本共挂同一套凭据文件。API Key Provider 不需要 OAuth 凭据存储。需要在多个节点使用同一套 GitHub Copilot、Codex 或 xAI 凭据时，另行启用[共享 OAuth 凭据存储](../shared-oauth.md)。启动设置、后台定时器、Provider 运行状态和连接池不会自动在所有机器重建，必要时协调逐台重载或重启。
+此配置后端不是完整高可用方案。Desktop、本地 CLI 的 auth/provider 命令和 Console 的节点本地账号登录、切换、删除不支持 PG 模式。同一主库还存储用量与额度账本，WebSocket 连接仍是进程本地状态；不要给运行中的多个副本共挂同一套凭据文件。API Key Provider 不需要 OAuth 凭据存储。需要在多个节点使用同一套 GitHub Copilot、Codex 或 xAI 凭据时，另行启用[共享 OAuth 凭据存储](shared-oauth.md)。启动设置、后台定时器、Provider 运行状态和连接池不会自动在所有机器重建，必要时协调逐台重载或重启。

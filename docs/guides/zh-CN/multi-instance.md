@@ -9,7 +9,7 @@
 | `COPILOT_API_POSTGRES_URL` | 同一主库承载[用量、预算、附件及会话绑定](postgres-usage.md)和[配置及客户端密钥](postgres-config.md)。启动前迁移用量 schema 并初始化配置。 |
 | `COPILOT_API_CONFIG_ENCRYPTION_KEY` | 使用 PG 时必填。各节点使用相同的 32 字节 Base64 密钥，与数据库备份分开保管。 |
 | `COPILOT_API_REDIS_URL` | 同一私有 Redis 数据库承载客户端 RPM/TPM/并发、上游冷却及配置版本通知。 |
-| `COPILOT_API_SHARED_OAUTH=1` | 可选。按[共享 OAuth 指南](../shared-oauth.md)在同一 PG 库导入凭据，刷新锁和通知使用同一 Redis 实例。 |
+| `COPILOT_API_SHARED_OAUTH=1` | 可选。按[共享 OAuth 指南](shared-oauth.md)在同一 PG 库导入凭据，刷新锁和通知使用同一 Redis 实例。 |
 
 多节点建议两个 URL 都配。只配 PG 不共享冷却和限流；只配 Redis 时配置仍在本地文件，用量仍在 SQLite。
 
