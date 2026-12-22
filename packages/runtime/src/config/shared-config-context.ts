@@ -61,7 +61,12 @@ async function readPrimary(): Promise<Snapshot> {
     if (store !== client) throw new Error()
     publish(snapshot)
     return snapshot
-  } catch {
+  } catch (error) {
+    if (
+      error instanceof Error
+      && error.name === "PostgresConfigValidationError"
+    )
+      throw new ConfigUnavailableError(error.message)
     throw new ConfigUnavailableError()
   }
 }

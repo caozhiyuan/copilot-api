@@ -10,7 +10,7 @@ Single-node installations keep local configuration and SQLite and do not need ei
 
 ## 1. Choose the image and set the environment
 
-Use the same shared settings on both replicas. The Docker example below needs addresses reachable from inside the containers. Host processes skip `COPILOT_API_IMAGE` and use the local example’s loopback URLs. Supply secrets through private environment files or a secret manager. Replace `<matching-release-tag>` with the version matching your migration checkout (not the old v2.11.0 tag after upgrading). Finish provisioning before starting the gateways.
+Use the same shared settings on both replicas. The Docker example below needs addresses reachable from inside the containers. Host processes skip `COPILOT_API_IMAGE` and use the local example’s loopback URLs. Supply secrets through private environment files or a secret manager. Replace `<matching-release-tag>` with the version matching your provisioning tools. Finish provisioning before starting the gateways.
 
 ```dotenv
 COPILOT_API_IMAGE=ghcr.io/caozhiyuan/copilot-api:<matching-release-tag>-native-cluster
@@ -90,24 +90,7 @@ bun scripts/config-postgres/seed.ts /secure/config.json
 
 Run once with the provisioning role. The seed validates the file, creates `copilot_config.document` and `copilot_config.client_api_keys`, and refuses to overwrite existing data. Only the client bearer secret is encrypted in the separate key row; a database reader can see the keyed fingerprint, name, status, expiry, model allowlist and policies. Grant the gateway role CONNECT on the database, USAGE on `copilot_config`, SELECT/UPDATE on `document`, and SELECT/INSERT/UPDATE/DELETE on `client_api_keys`. All gateways must read the primary, not a read replica. A missing seed, wrong encryption key or unavailable database prevents startup. Retain the source file only as a protected backup.
 
-### Upgrade an existing v2.11.0 cluster
-
-This upgrade changes the Client API Key schema. Do not run old and new gateways against the same database. Skip this migration for a newly seeded database.
-
-1. Block new ingress traffic and Console/config edits. Drain active requests and usage writes, then stop **every** old gateway and background credential refresher. Disable automatic restarts until the cutover is complete.
-2. Take a consistent backup of the PostgreSQL database (including all gateway schemas), verify that it can be restored, and securely retain the existing configuration encryption key separately. Persist the database and Redis data on durable mounts; mounts alone are not backups. Do not generate a new encryption key for this migration.
-3. From the matching new checkout after installing locked dependencies, use the database schema owner or an appropriately privileged deployment role and the original encryption key:
-
-   ```sh
-   bun scripts/config-postgres/migrate.ts
-   ```
-
-   The migration atomically adds indexed client key fingerprints and separates the keys from the document revision, preserving key IDs, encrypted bearer secrets, policies and existing usage records. Re-running after a successful migration is a no-op. If the command fails, keep all replicas stopped and verify the database state before retrying.
-4. Switch back to the runtime role. Start only the upgraded gateway version; privately verify readiness, key authentication, model restrictions, rate limits and usage reconciliation before restoring ingress.
-
-For rollback to v2.11.0, stop all upgraded writers and restore the verified pre-upgrade backup and original key into a compatible database. This is safe only before post-cutover writes; otherwise reconcile usage, settings, changed keys and rotated OAuth credentials before rollback. Do not connect the old binary directly to the migrated schema.
-
-The experimental `encrypted_document` layout is incompatible. Seeding never migrates or drops existing data. Back up the old database and key, then seed a fresh database from a verified, current configuration file.
+**Existing PostgreSQL installations.** The v2.11.0 configuration schema and the experimental `encrypted_document` layout are incompatible. There is no in-place upgrade. Stop all gateways and back up the database and encryption key. Run `seed.ts` against a fresh `copilot_config` schema using a verified current configuration. Preserve client key IDs to keep links to existing usage. Seeding does not copy usage or OAuth data. Check both before restoring traffic.
 
 <a id="oauth"></a>
 

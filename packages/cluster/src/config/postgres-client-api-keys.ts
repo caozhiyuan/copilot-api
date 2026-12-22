@@ -8,7 +8,7 @@ type Document = Record<string, unknown>
 export type KeyRow = {
   id: string
   encrypted_key: string
-  key_fingerprint?: string
+  key_fingerprint: string
   name: string | null
   enabled: boolean | null
   expires_at: string | Date | null
@@ -39,7 +39,6 @@ export async function createClientKeysTable(tx: Tx) {
   )`
 }
 
-const legacyKeyDomain = (id: string) => "copilot-api:postgres-client-key:" + id
 const keyDomain = (id: string, fingerprint: string) =>
   "copilot-api:postgres-client-key:v2:" + id + ":" + fingerprint
 
@@ -47,19 +46,10 @@ export function decodeClientKey(
   row: KeyRow,
   unseal: Unseal,
   fingerprint: Fingerprint,
-  legacy = false,
 ): KeyRecord {
-  const { key } = unseal(
-    row.encrypted_key,
-    legacy ?
-      legacyKeyDomain(row.id)
-    : keyDomain(row.id, row.key_fingerprint ?? ""),
-  )
-  if (
-    typeof key !== "string"
-    || !key
-    || (!legacy && fingerprint(key) !== row.key_fingerprint)
-  )
+  const fp = row.key_fingerprint
+  const { key } = unseal(row.encrypted_key, keyDomain(row.id, fp))
+  if (typeof key !== "string" || !key || fingerprint(key) !== fp)
     throw new Error("Invalid client key")
   const { quota, rateLimit, ...extra } = row.extra ?? {}
   const rate = {
@@ -185,32 +175,6 @@ function encodeClientKey(
   }
 }
 
-export async function rebindLegacyClientRows(
-  tx: Tx,
-  records: KeyRecord[],
-  seal: Seal,
-  fingerprint: Fingerprint,
-) {
-  if (!records.length) return
-  const updates = records.map(({ id, key }) => {
-    const fp = fingerprint(key)
-    return {
-      id,
-      encrypted_key: seal({ key }, keyDomain(id, fp)),
-      key_fingerprint: fp,
-    }
-  })
-  // Only rewrite the credential columns: policies, unknown extensions and
-  // stable IDs (the usage ledger's identity) are retained byte-for-byte.
-  const rows = await tx`UPDATE copilot_config.client_api_keys k
-    SET key_fingerprint = updates.key_fingerprint, encrypted_key = updates.encrypted_key
-    FROM jsonb_to_recordset(${JSON.stringify(updates)}::text::jsonb)
-      AS updates(id text, key_fingerprint varchar(64), encrypted_key text)
-    WHERE k.id = updates.id RETURNING k.id`
-  if (rows.length !== records.length)
-    throw new Error("Incomplete legacy client key migration")
-}
-
 export async function writeClientRows(
   tx: Tx,
   records: KeyRecord[],
@@ -252,7 +216,7 @@ export async function replaceClientRows(
     )
       continue
     if (row) {
-      invalidations.add(row.key_fingerprint!)
+      invalidations.add(row.key_fingerprint)
       deleteIds.add(row.id)
     }
     changed.push(record)
@@ -260,7 +224,7 @@ export async function replaceClientRows(
   }
   for (const row of previous.values()) {
     deleteIds.add(row.id)
-    invalidations.add(row.key_fingerprint!)
+    invalidations.add(row.key_fingerprint)
   }
   // Delete changed rows before inserting so an explicit administrative bulk
   // replacement can move a credential between IDs without uniqueness races.

@@ -88,26 +88,9 @@ bun scripts/usage-postgres/import-state.ts /path/to/stopped-gateway.sqlite
 bun scripts/config-postgres/seed.ts /secure/config.json
 ```
 
-将示例中的 `<matching-release-tag>` 替换为迁移工具对应的版本（升级后不要继续使用旧的 v2.11.0 标签）。用建表账号执行一次。脚本验证文件，创建 `copilot_config.document` 和 `copilot_config.client_api_keys`，不会覆盖已有数据。每个客户端密钥单独一行，只有 bearer 密钥原文加密，数据库读者可以看到带密钥保护的指纹、名称、状态、到期时间、模型白名单和策略。运行账号需要数据库 CONNECT、`copilot_config` 的 USAGE、`document` 的 SELECT/UPDATE，以及 `client_api_keys` 的 SELECT/INSERT/UPDATE/DELETE。所有网关必须连接主库，不能使用只读副本。未初始化、密钥错误或数据库不可用都会阻止正常启动。源配置仅作为受保护的备份保留。
+将示例中的 `<matching-release-tag>` 替换为初始化工具对应的版本。用建表账号执行一次。脚本验证文件，创建 `copilot_config.document` 和 `copilot_config.client_api_keys`，不会覆盖已有数据。每个客户端密钥单独一行，只有 bearer 密钥原文加密，数据库读者可以看到带密钥保护的指纹、名称、状态、到期时间、模型白名单和策略。运行账号需要数据库 CONNECT、`copilot_config` 的 USAGE、`document` 的 SELECT/UPDATE，以及 `client_api_keys` 的 SELECT/INSERT/UPDATE/DELETE。所有网关必须连接主库，不能使用只读副本。未初始化、密钥错误或数据库不可用都会阻止正常启动。源配置仅作为受保护的备份保留。
 
-### 升级已有 v2.11.0 集群
-
-本次升级改变 Client API Key 表结构。**不要让新旧版本网关同时连接同一数据库。** 全新初始化的库无需执行这次迁移。
-
-1. 暂停入口流量及控制台配置修改，等待正在处理的请求和用量写入完成，停止**全部**旧网关和后台凭据刷新进程；升级期间禁用自动重启。
-2. 一致性备份 PostgreSQL 全库（包括全部网关 schema），验证备份可以恢复，并单独安全保留原配置加密密钥。数据库与 Redis 数据应持久化挂载，但挂载不等于备份。本次迁移不要重新生成加密密钥。
-3. 在匹配新版代码的 checkout 中安装锁定的依赖，通过 schema 所有者或有适当权限的部署账号及原有加密密钥执行：
-
-   ```sh
-   bun scripts/config-postgres/migrate.ts
-   ```
-
-   迁移在一个事务中添加带索引的客户端密钥指纹，将密钥与配置版本分离，保留原有密钥 ID、加密 bearer 原文、权限策略及用量记录。成功后重复执行不会再次迁移；若失败，保持所有网关停止并核对数据库实际状态后再重试。
-4. 换回运行账号，只启动新版本；在内网核对就绪状态、密钥鉴权、模型限制、限流及用量后恢复入口流量。
-
-若要回滚 v2.11.0，停止全部新版写入方，向兼容数据库恢复已验证的升级前备份和原加密密钥。仅在切换后尚无新增写入的情况下可以直接回滚；否则先核对和补齐用量、配置、密钥变更及轮换过的 OAuth 凭据。旧版程序不得直接连接已迁移的新结构。
-
-旧实验表的 `encrypted_document` 结构与新版不兼容。初始化脚本不会自动迁移或删除已有数据。请先备份旧库和密钥，再用核对过的最新完整配置文件初始化新库。
+**已有 PostgreSQL 部署请注意，v2.11.0 的配置表和实验版 `encrypted_document` 表均不支持原地升级。** 请先停止全部网关，备份数据库和原加密密钥。核对最新配置后，用 `seed.ts` 在全新的 `copilot_config` 下初始化。保留原客户端密钥 ID，确保能关联已有用量。初始化脚本不会复制用量或 OAuth 数据，恢复流量前请分别核对。
 
 <a id="oauth"></a>
 

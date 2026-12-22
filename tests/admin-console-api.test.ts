@@ -120,7 +120,6 @@ describe("admin console APIs", () => {
       upsertClientKey: unexpected,
       deleteClientKey: unexpected,
       writeWithClientKeys: unexpected,
-      migrateClientKeys: unexpected,
       provision: unexpected,
       write: unexpected,
       close: () => Promise.resolve(),

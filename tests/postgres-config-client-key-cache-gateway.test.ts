@@ -1,17 +1,12 @@
 import { RedisClient, SQL } from "bun"
 import { expect, test } from "bun:test"
-import { createCipheriv, randomBytes } from "node:crypto"
+import { randomBytes } from "node:crypto"
 import { mkdtemp, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import path from "node:path"
 
-import { configBinding } from "../packages/cluster/src/config/postgres-config-settings"
 import { createPostgresConfigStore } from "@copilot-api/runtime/config/postgres-config-store"
-import {
-  prepareUsageSchema,
-  startGateway,
-  startTcpRelay,
-} from "./fixtures/postgres-config-gateway"
+import { startGateway, startTcpRelay } from "./fixtures/postgres-config-gateway"
 
 const pgUrl = process.env.COPILOT_API_TEST_CONFIG_POSTGRES_URL
 const redisUrl = process.env.COPILOT_API_TEST_CONFIG_REDIS_URL
@@ -308,103 +303,4 @@ test.skipIf(!pgUrl || !redisUrl)(
     }
   },
   60_000,
-)
-
-test.skipIf(!pgUrl)(
-  "migrates the v2.11.0 encrypted ordered-ID configuration and preserves usage IDs",
-  async () => {
-    const name = "copilot_client_legacy_" + randomBytes(8).toString("hex")
-    const root = new SQL({ url: pgUrl!, max: 1, connectionTimeout: 3 })
-    const url = new URL(pgUrl!)
-    url.pathname = "/" + name
-    const encryption = randomBytes(32)
-    const db = new SQL({ url: url.href, max: 1, connectionTimeout: 3 })
-    const store = createPostgresConfigStore(
-      url.href,
-      encryption.toString("base64"),
-    )
-    const key = randomBytes(24).toString("hex")
-    const admin = randomBytes(24).toString("hex")
-    const id = "legacy-stable-id"
-    let created = false
-    function seal(value: object, domain: string) {
-      const nonce = randomBytes(12)
-      const cipher = createCipheriv("aes-256-gcm", encryption, nonce)
-      cipher.setAAD(Buffer.from(domain))
-      const ciphertext = Buffer.concat([
-        cipher.update(JSON.stringify(value)),
-        cipher.final(),
-      ])
-      return Buffer.concat([nonce, cipher.getAuthTag(), ciphertext]).toString(
-        "base64",
-      )
-    }
-    try {
-      await root`CREATE DATABASE ${root(name)}`
-      created = true
-      await prepareUsageSchema(url.href)
-      // Exact pre-fingerprint v2.11.0 table and AES-GCM binding domains.
-      await db`CREATE SCHEMA copilot_config`
-      await db`CREATE TABLE copilot_config.document (
-        singleton boolean PRIMARY KEY CHECK (singleton), revision bigint NOT NULL CHECK (revision > 0),
-        settings jsonb NOT NULL CHECK (jsonb_typeof(settings) = 'object'), encrypted_secrets text NOT NULL,
-        created_at timestamptz NOT NULL DEFAULT now(), updated_at timestamptz NOT NULL DEFAULT now()
-      )`
-      await db`CREATE TABLE copilot_config.client_api_keys (
-        id text COLLATE "C" PRIMARY KEY, encrypted_key text NOT NULL,
-        name text, enabled boolean, expires_at timestamptz, allowed_models text[],
-        quota_period text, quota_amount numeric, quota_currency text,
-        rpm bigint, tpm bigint, max_concurrency bigint, extra jsonb
-      )`
-      const settings = { modelMappings: { alias: "fixture" } }
-      const document = seal(
-        { config: { auth: { adminApiKey: admin } }, keyIds: [id] },
-        configBinding(4, settings),
-      )
-      await db`INSERT INTO copilot_config.document (singleton, revision, settings, encrypted_secrets)
-        VALUES (true, 4, ${JSON.stringify(settings)}::text::jsonb, ${document})`
-      await db`INSERT INTO copilot_config.client_api_keys (id, encrypted_key, name, enabled, rpm)
-        VALUES (${id}, ${seal({ key }, "copilot-api:postgres-client-key:" + id)}, 'Legacy', true, 90)`
-      await db`INSERT INTO copilot_usage.api_key_quota_usage
-        (api_key_id, period, period_start_ms, used_cost_nanos) VALUES (${id}, 'lifetime', 0, 123)`
-      await store.migrateClientKeys()
-      await store.migrateClientKeys()
-      expect((await store.read()).config).toEqual({
-        ...settings,
-        auth: { adminApiKey: admin },
-      })
-      const [saved] = await store.listClientKeys()
-      expect(saved).toMatchObject({
-        id,
-        key,
-        name: "Legacy",
-        enabled: true,
-        rateLimit: { rpm: 90 },
-      })
-      const [row] = await db<
-        Array<{ key_fingerprint: string; encrypted_key: string }>
-      >`
-        SELECT key_fingerprint, encrypted_key FROM copilot_config.client_api_keys WHERE id = ${id}`
-      expect(row.key_fingerprint).toMatch(/^[a-f0-9]{64}$/)
-      expect(row.encrypted_key).not.toContain(key)
-      expect(await store.lookupClientKey(row.key_fingerprint)).toMatchObject({
-        id,
-        rateLimit: { rpm: 90 },
-      })
-      const [quota] = await db<
-        Array<{ api_key_id: string; used_cost_nanos: number }>
-      >`SELECT api_key_id, used_cost_nanos FROM copilot_usage.api_key_quota_usage WHERE api_key_id = ${id}`
-      expect(quota?.api_key_id).toBe(id)
-      expect(Number(quota?.used_cost_nanos)).toBe(123)
-    } finally {
-      await store.close()
-      await db.close({ timeout: 2 })
-      try {
-        if (created) await root`DROP DATABASE ${root(name)} WITH (FORCE)`
-      } finally {
-        await root.close({ timeout: 2 })
-      }
-    }
-  },
-  30_000,
 )

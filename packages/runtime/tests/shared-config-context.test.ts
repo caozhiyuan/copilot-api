@@ -93,6 +93,12 @@ test.skipIf(!testUrl)(
       )
       expect(currentSharedSnapshot).toThrow("No shared configuration snapshot")
       await external.provision(config("fixture-one"))
+      await driver`ALTER TABLE copilot_config.document RENAME COLUMN client_key_version TO old_version`
+      await expect(startSharedConfig()).rejects.toThrow(
+        "Incompatible PostgreSQL configuration schema",
+      )
+      expect(currentSharedSnapshot).toThrow("No shared configuration snapshot")
+      await driver`ALTER TABLE copilot_config.document RENAME COLUMN old_version TO client_key_version`
       await startSharedConfig()
 
       await withFreshSharedConfig(async () => {
@@ -246,7 +252,6 @@ function fakeSharedServices() {
     writeWithClientKeys: unused,
     write: mock(() => Promise.resolve(3)),
     provision: unused,
-    migrateClientKeys: unused,
     close: mock(() => Promise.resolve()),
   } satisfies PostgresConfigStore
   const cache = {
