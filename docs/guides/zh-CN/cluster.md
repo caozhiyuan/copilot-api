@@ -2,7 +2,7 @@
 
 [项目首页](../../../README.zh-CN.md) · [文档目录](README.md) · [English](../en/cluster.md)
 
-用 NGINX 提供一个入口，后面运行两个 copilot-api 进程。PostgreSQL 和 Redis 是独立的私网服务，可以用托管服务，也可以用单独的容器，不需要和网关放进同一个 Compose。两台网关都使用同一版本的[原生集群版](docker.md#集群版本)。
+用 NGINX 提供一个入口，后面运行两个相同版本的 copilot-api 进程。[本地双节点示例](../../examples/local-data-services/README.md)在 Linux/WSL 宿主机直接运行两个网关，Docker 只运行 PostgreSQL、Redis 和 NGINX。也可以用[原生集群版镜像](docker.md#集群版本)部署网关。
 
 普通单机部署继续使用本地配置和 SQLite，无需这两个服务。下例让副本共享上游凭据；如果只使用 API Key 上游，或有意让各节点独立管理各自的 OAuth 账号，请不设置 `COPILOT_API_SHARED_OAUTH`。不要让两个节点各自刷新同一轮换令牌。
 
@@ -10,7 +10,7 @@
 
 ## 1. 选择镜像并准备环境变量
 
-在不纳入版本控制的私有环境文件或部署系统的密钥管理服务中设置以下变量。两台 Docker 网关使用相同的共享配置；占位符请替换为**容器内部可访问**的服务地址和实际密钥。完成下文的初始化和导入后再启动网关。
+两台网关使用相同的共享配置。下面是 Docker 部署的环境文件示例，服务地址应从容器内可访问。本地进程跳过 `COPILOT_API_IMAGE`，按本地示例加载回环地址。通过私有环境文件或密钥管理服务注入实际密钥，完成初始化和导入后再启动网关。
 
 ```dotenv
 COPILOT_API_IMAGE=ghcr.io/caozhiyuan/copilot-api:v2.11.0-native-cluster
@@ -29,7 +29,7 @@ PostgreSQL 保存网关配置、客户端密钥、用量和额度、视频结算
 
 ## 2. 准备 PostgreSQL 和 Redis
 
-同机 Linux/WSL 部署可参考[本地数据服务示例](../../examples/local-data-services/README.md)，启动独立的 PostgreSQL 和 Redis 容器并挂载持久化目录。示例不会初始化网关表结构。网关容器中的 `localhost` 不是数据库宿主机，请用同一私网的服务名，或安全的宿主机地址；不要把后端暴露到公网。
+本地示例用 `manage.sh up` 启动 PostgreSQL 和 Redis，并挂载持久化目录。脚本不初始化网关表结构。宿主机上的迁移命令和两个网关都使用 `connection.env` 中的地址，默认分别为 `127.0.0.1:55432` 和 `127.0.0.1:56379`。不要把后端暴露到公网。
 
 用独立数据库，并通过服务的密钥配置注入 PostgreSQL 连接串，不要写入 Git、Compose 示例、命令历史或日志。为网关创建单独的运行账号，授予数据库连接权限、`copilot_usage` schema 的 USAGE 权限、用量表的数据读写权限、`schema_migrations` 读取权限，以及自增序列的 USAGE 权限。迁移、导入用 schema 所有者或具备相应权限的部署账号。每个网关实例的用量连接池上限为 64。网关连接默认设置 30 秒的 SQL 语句超时和 5 秒的锁等待超时。离线迁移和导入命令不受这两个默认值影响。
 
@@ -41,7 +41,7 @@ PostgreSQL 保存网关配置、客户端密钥、用量和额度、视频结算
 
 **全新部署：** 建表并初始化配置，准备非空的管理员密钥和至少一个客户端密钥。没有旧数据时，跳过 SQLite 历史用量、账号绑定、附件和冷却迁移。**已有部署：** 暂停配置编辑，排空请求，停止所有旧写入进程和凭据刷新进程，安全备份后再导入。
 
-**时区。** 新部署可使用示例中的 `TZ=Etc/UTC`。迁移时，导入进程和所有副本都要沿用旧网关的实际时区。例如，旧网关按北京时间结算，就在运行导入命令前执行 `export TZ=Asia/Shanghai`，并在两份网关环境文件中都写入 `TZ=Asia/Shanghai`。如果使用旧版 Compose 文件，检查 `services.copilot-api.environment` 下是否有 `TZ:`，缺少时补上。日、月额度按本地零点计算，切换时区可能导致网关读不到当期已用额度。
+**时区。** 新部署可使用示例中的 `TZ=Etc/UTC`。迁移时，导入进程和所有副本都要沿用旧网关的实际时区。例如，旧网关按北京时间结算，就在运行导入命令前执行 `export TZ=Asia/Shanghai`，并给两个网关进程都设置 `TZ=Asia/Shanghai`。如果使用旧版 Compose 文件，检查 `services.copilot-api.environment` 下是否有 `TZ:`，缺少时补上。日、月额度按本地零点计算，切换时区可能导致网关读不到当期已用额度。
 
 ### 用量表和可选的 SQLite 导入
 
@@ -124,11 +124,17 @@ COPILOT_API_SHARED_OAUTH=1
 
 ## 5. 启动节点并验证 NGINX 粘性路由
 
-两个节点均使用数据库运行账号。网关容器内部端口保持 4141。同一宿主机运行两套 Compose 时，先分别创建数据目录，各用不同的项目名、宿主机端口（`COPILOT_API_PORT=4142` / `4143`）和 `COPILOT_API_DATA_DIR`，宿主机仍绑定回环地址。先在内网启动第一台，核对每日 Token 数、费用和各密钥预算；用专用测试 Key 发一次请求，确认用量、耗时和费用在重启后仍可查询。对每个已配置的 OAuth 上游使用获授权的账号验证。再启动并检查第二台，最后才切入流量。
+两个节点均使用数据库运行账号和独立的数据目录。先在内网启动第一台，核对每日 Token 数、费用和各密钥预算；用专用测试 Key 发一次请求，确认用量、耗时和费用在重启后仍可查询。对每个已配置的 OAuth 上游使用获授权的账号验证。再启动并检查第二台，最后才切入流量。
 
-若使用仓库的 Compose 文件，请准备两份私有环境文件，都包含前面的共享变量和 `COPILOT_API_BIND=127.0.0.1`，分别指定不同的宿主机端口和已创建的数据目录，并确认网关容器能够访问共享服务。
+### 本地运行两个网关
 
-使用本地脚本启动数据库时，先按[共享网络示例](../../examples/local-data-services/README.md#connect-compose-gateways)连接两个后端，并在下方两条 `docker compose` 命令中都加上示例的 `-f` 参数。Shell 变量优先于 `--env-file`。完成迁移后，在干净的终端使用两份环境文件启动，避免把宿主机回环地址、部署账号或旧时区传给网关。每台通过健康检查后再继续。
+按[宿主机启动示例](../../examples/local-data-services/README.md#start-two-gateways-on-the-host)在两个终端分别启动网关，监听 `127.0.0.1:4142` 和 `127.0.0.1:4143`，用 `--api-home` 指定不同目录。确认两台就绪后再启动 NGINX。可跳过下面的 Compose 步骤。
+
+### 用 Compose 运行网关
+
+使用容器内可访问的数据库和 Redis 地址。容器内的 `127.0.0.1` 指向网关自身。准备两份私有环境文件，均包含前面的共享变量和 `COPILOT_API_BIND=127.0.0.1`。分别设置 `COPILOT_API_PORT=4142` 和 `4143`，并将 `COPILOT_API_DATA_DIR` 指向已创建的不同目录。容器内部端口保持 4141。
+
+Shell 变量优先于 `--env-file`。完成迁移后，在干净的终端启动，避免宿主机地址、部署账号或旧时区覆盖环境文件。
 
 ```sh
 docker compose --env-file /secure/gateway-a.env -p gateway-a up -d --wait &&
@@ -136,6 +142,8 @@ docker compose --env-file /secure/gateway-a.env -p gateway-a up -d --wait &&
   docker compose --env-file /secure/gateway-b.env -p gateway-b up -d --wait &&
   curl --noproxy '*' --fail http://127.0.0.1:4143/health
 ```
+
+### 验证 NGINX 路由
 
 [NGINX 示例](../../examples/nginx-client-affinity.conf)监听 `127.0.0.1:4141`，把**全部路径**（含 `/console` 和管理 API）转发至 `127.0.0.1:4142` 和 `:4143`。[本地双节点示例](../../examples/local-data-services/README.md#put-nginx-in-front-of-two-gateways)演示在 Linux/WSL 的 host 网络下，将其挂载到 `/etc/nginx/nginx.conf`（不是 `conf.d`）。跨主机时改为各节点的内网地址；启动或重载前运行 `nginx -t`。
 
