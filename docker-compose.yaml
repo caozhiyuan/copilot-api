@@ -117,6 +117,8 @@ services:
       - "${COPILOT_API_BIND:-127.0.0.1}:${COPILOT_API_PORT:-4141}:4141"
     environment:
       COPILOT_API_HOME: /data
+      # Keep quota day/month boundaries consistent with the original gateway.
+      TZ:
       # Optional cluster backend settings. Unset keys stay absent (never empty URLs).
       COPILOT_API_POSTGRES_URL:
       COPILOT_API_CONFIG_ENCRYPTION_KEY:
