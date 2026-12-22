@@ -73,6 +73,8 @@ curl http://localhost:4141/v1/models
 
 接下来可选择 [Claude Code](docs/guides/zh-CN/claude-code.md#using-with-claude-code)、[OpenCode](docs/guides/zh-CN/opencode.md#using-with-opencode)、[Codex](docs/guides/zh-CN/codex.md#using-with-codex)、[Antigravity CLI](docs/guides/zh-CN/agy-cli.md#接入-copilot-api) 或 [DeepSeek Harness](docs/guides/zh-CN/dsh.md#using-with-deepseek-harness) 的接入指南，也可通过 [Docker](docs/guides/zh-CN/docker.md#using-with-docker) 运行。
 
+**需要部署多个网关实例？** 参照[多实例部署指南](docs/guides/zh-CN/multi-instance.md)，使用 `latest-native-cluster` Docker 镜像共享 PostgreSQL 和 Redis。单机部署无需这两个服务。
+
 ## 桌面应用与内置 Web 管理台
 
 两种界面都能配置模型服务、选择可用模型、查看订阅额度和 Token 用量、为每个 API Key 设置美元消费上限，还能在线编辑配置并实时查看日志。
