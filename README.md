@@ -130,7 +130,7 @@ Every client talks to the same local endpoint. The gateway routes each request t
 | [AGY CLI](docs/guides/en/agy-cli.md) | Gemini gateway setup, cross-platform settings, and [AGY CLI Statusline](docs/guides/en/agy-cli.md#agy-cli-statusline) |
 | [DeepSeek Harness](docs/guides/en/dsh.md) | Install `dsh-copilot-api`, save the gateway API key, and choose Responses or Messages |
 | [Docker](docs/guides/en/docker.md) | Docker Compose quick start, the `/data` persistent mount and its ownership repair, supported environment variables, and host interface binding |
-| [Multi-instance deployment](docs/guides/en/multi-instance.md) | Run multiple gateways with the `-native-cluster` Docker image, shared PostgreSQL and Redis, and NGINX affinity |
+| [Multi-instance deployment](docs/guides/en/cluster.md) | Run multiple gateways with the `-native-cluster` Docker image, shared PostgreSQL and Redis, and NGINX affinity |
 | [Desktop App](docs/guides/en/desktop.md) | Copilot sign-in, Codex OAuth account switching, API-key providers, one-click start / stop, shared model mappings, advanced settings, and per-platform installers |
 | [Plugins and Tool Search](docs/guides/en/integrations.md) | The Responses `tool_search` MCP bridge (not needed on opencode v2, which already defers tools through Code Mode), Claude Code `agent-inject` and `tool-search` marketplace plugins, and the OpenCode session context plugin |
 | [Agent Skills](docs/guides/en/integrations.md#install-agent-skills) | Install web search, image, and video skills in your user directory |

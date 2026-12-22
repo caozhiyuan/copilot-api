@@ -23,14 +23,17 @@ Connections are written to `~/.local/share/copilot-api-services/connection.env` 
 source "$HOME/.local/share/copilot-api-services/connection.env"
 export COPILOT_API_POSTGRES_URL="$COPILOT_LOCAL_POSTGRES_URL"
 export COPILOT_API_REDIS_URL="$COPILOT_LOCAL_REDIS_URL"
-# Also supply COPILOT_API_CONFIG_ENCRYPTION_KEY from your secret store before starting the gateway.
+# Also supply COPILOT_API_CONFIG_ENCRYPTION_KEY from your secret store.
+# After initializing and seeding the shared OAuth store, set this on each replica.
+# Omit it for API-key-only deployments or independently managed accounts.
+export COPILOT_API_SHARED_OAUTH=1
 ```
 
 To change defaults **before creating** the containers, set `COPILOT_SERVICES_PG_PORT`, `COPILOT_SERVICES_REDIS_PORT`, or `COPILOT_SERVICES_PG_MAX_CONNECTIONS` (default 300; size as needed). For a separate local instance, use a unique `COPILOT_SERVICES_NAME_PREFIX`, a separate `COPILOT_SERVICES_STATE_DIR`, and unused ports; reuse that prefix and state directory for later commands.
 
 ## Put NGINX in front of two gateways
 
-Follow the [two-replica deployment guide](../../guides/en/multi-instance.md) to migrate data and start two gateways with separate local data directories on `127.0.0.1:4142` and `127.0.0.1:4143`. Open the Console at `http://127.0.0.1:4141/console` after starting the proxy. This example uses Linux/WSL Docker host networking, and the proxy must run in the same host network as the gateways.
+Follow the [two-replica deployment guide](../../guides/en/cluster.md) to migrate data and start two gateways with separate local data directories on `127.0.0.1:4142` and `127.0.0.1:4143`. Open the Console at `http://127.0.0.1:4141/console` after starting the proxy. This example uses Linux/WSL Docker host networking, and the proxy must run in the same host network as the gateways.
 
 When both backend health checks pass, copy the [NGINX template](../nginx-client-affinity.conf) without overwriting an existing configuration. Validate it before starting the proxy. Add `sudo` to the Docker commands if needed.
 
