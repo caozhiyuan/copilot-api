@@ -18,6 +18,7 @@ COPILOT_API_POSTGRES_URL=<private-postgresql-primary-url>
 COPILOT_API_CONFIG_ENCRYPTION_KEY=<base64-encoded-32-byte-key>
 COPILOT_API_REDIS_URL=<private-redis-url>
 COPILOT_API_SHARED_OAUTH=1
+TZ=Etc/UTC
 ```
 
 PostgreSQL is the source of truth for gateway configuration, Client API Keys, usage, budgets, video settlement jobs, attachment links (per account and image hash), and session-to-account bindings. Bindings are not credentials. Redis shares RPM, TPM, concurrency limits, upstream cooldowns and config revision notifications. With shared OAuth enabled, PostgreSQL also holds encrypted credentials and Redis coordinates refreshes. Neither backend alone supplies all of this state.
@@ -38,7 +39,9 @@ Budget up to `64 + 4 + 4` connections per gateway for usage, configuration and O
 
 ## 3. Initialize the schemas and migrate existing data
 
-**New installation:** create the schemas and seed a current configuration with a nonempty Admin API Key and at least one Client API Key. Skip the old SQLite history, binding, attachment and cooldown steps if you have no previous data. **Existing installation:** freeze config edits, drain requests, stop all old writers and credential refreshers, and secure backups before importing. Keep the same time zone across replicas.
+**New installation:** create the schemas and seed a current configuration with a nonempty Admin API Key and at least one Client API Key. Skip the old SQLite history, binding, attachment and cooldown steps if you have no previous data. **Existing installation:** freeze config edits, drain requests, stop all old writers and credential refreshers, and secure backups before importing.
+
+**Time zone.** New deployments can use `TZ=Etc/UTC` as shown above. For migrations, keep the original gateway’s time zone for the import process and every replica. For example, if the old gateway used Shanghai time, run `export TZ=Asia/Shanghai` before importing and set `TZ=Asia/Shanghai` in both gateway environment files. If using an older Compose file, check that `services.copilot-api.environment` includes `TZ:` and add it if missing. Daily and monthly budgets use local midnight. Changing time zones can hide existing charges for the current period.
 
 ### Usage schema and optional SQLite import
 
@@ -123,13 +126,15 @@ COPILOT_API_SHARED_OAUTH=1
 
 Use the runtime database role on both replicas. Keep the gateway container port at 4141. For two same-host Compose projects, create separate data directories first and give each project a unique name, host port (`COPILOT_API_PORT=4142` / `4143`) and `COPILOT_API_DATA_DIR`. Keep the host bind on loopback. Start the first replica privately; reconcile daily token and cost totals and key budgets with the snapshot, send an isolated test request, and verify its usage, timing and cost survive a restart. Test every configured OAuth provider with an authorized account. Start and verify the second replica before routing clients.
 
-For the supplied Compose file, prepare two private environment files with the shared variables above. Set `COPILOT_API_BIND=127.0.0.1` on both, use separate host ports and existing data directories, and make sure the shared services are reachable from the gateway containers. Start one Compose project at a time:
+For the supplied Compose file, prepare two private environment files with the shared variables above. Set `COPILOT_API_BIND=127.0.0.1` on both, use separate host ports and existing data directories, and make sure the shared services are reachable from the gateway containers.
+
+For local backends started by the helper script, [connect them to a shared network](../../examples/local-data-services/README.md#connect-compose-gateways) first and include the example’s `-f` options in both Compose commands below. Shell variables take precedence over `--env-file`. After migration, start the gateways from a clean shell so host loopback URLs, deployment credentials or a stale `TZ` cannot override the replica files. Wait for each replica to pass its health check before proceeding.
 
 ```sh
-docker compose --env-file /secure/gateway-a.env -p gateway-a up -d
-curl --fail http://127.0.0.1:4142/health
-docker compose --env-file /secure/gateway-b.env -p gateway-b up -d
-curl --fail http://127.0.0.1:4143/health
+docker compose --env-file /secure/gateway-a.env -p gateway-a up -d --wait &&
+  curl --noproxy '*' --fail http://127.0.0.1:4142/health &&
+  docker compose --env-file /secure/gateway-b.env -p gateway-b up -d --wait &&
+  curl --noproxy '*' --fail http://127.0.0.1:4143/health
 ```
 
 The [NGINX example](../../examples/nginx-client-affinity.conf) listens on `127.0.0.1:4141` and proxies **all paths**, including `/console` and the admin API, to `127.0.0.1:4142` and `:4143`. The [two-node local example](../../examples/local-data-services/README.md#put-nginx-in-front-of-two-gateways) shows mounting it at `/etc/nginx/nginx.conf` (not `conf.d`) with Linux/WSL host networking. For separate hosts use the replicas' private addresses; run `nginx -t` before starting or reloading.

@@ -12,24 +12,53 @@ From the repository root, as your normal Linux user:
 ```bash
 bash docs/examples/local-data-services/manage.sh up
 bash docs/examples/local-data-services/manage.sh status
-bash docs/examples/local-data-services/manage.sh stop
+# When finished, stop the services with:
+# bash docs/examples/local-data-services/manage.sh stop
 ```
 
 If access to the local Docker socket requires sudo, add `COPILOT_SERVICES_DOCKER_SUDO=1` before each command. Do not run the whole script with sudo. The script starts existing managed containers or creates them if absent; it never replaces existing containers, changes their port mappings, or deletes data. The containers use `unless-stopped`, but that does not start WSL when Windows boots.
 
 Connections are written to `~/.local/share/copilot-api-services/connection.env` with mode 0600. Generated passwords stay outside the repository, and PostgreSQL uses a separate application user. Redis uses AOF with an every-second fsync. Bind mounts persist across container replacement, but are not backups.
 
+Use the loopback URLs below only for tools running on the host, such as the migration scripts.
+
 ```bash
 source "$HOME/.local/share/copilot-api-services/connection.env"
 export COPILOT_API_POSTGRES_URL="$COPILOT_LOCAL_POSTGRES_URL"
 export COPILOT_API_REDIS_URL="$COPILOT_LOCAL_REDIS_URL"
 # Also supply COPILOT_API_CONFIG_ENCRYPTION_KEY from your secret store.
-# After initializing and seeding the shared OAuth store, set this on each replica.
-# Omit it for API-key-only deployments or independently managed accounts.
-export COPILOT_API_SHARED_OAUTH=1
 ```
 
 To change defaults **before creating** the containers, set `COPILOT_SERVICES_PG_PORT`, `COPILOT_SERVICES_REDIS_PORT`, or `COPILOT_SERVICES_PG_MAX_CONNECTIONS` (default 300; size as needed). For a separate local instance, use a unique `COPILOT_SERVICES_NAME_PREFIX`, a separate `COPILOT_SERVICES_STATE_DIR`, and unused ports; reuse that prefix and state directory for later commands.
+
+## Connect Compose gateways
+
+With the default container names, run these commands once on the same Docker Engine after `manage.sh up`. Adjust the names if you changed the prefix. Keep the published host ports on loopback.
+
+```bash
+docker network create copilot-api-backends
+docker network connect copilot-api-backends copilot-api-postgres
+docker network connect copilot-api-backends copilot-api-redis
+```
+
+In both private gateway environment files, use `copilot-api-postgres:5432` and `copilot-api-redis:6379` in the respective URLs. Keep the runtime credentials, database name and Redis database index. After provisioning shared OAuth, set `COPILOT_API_SHARED_OAUTH=1` in both files if using it.
+
+Shell exports override `--env-file`. After the host-side migration, use a fresh shell or clear the exported settings before starting the replicas from their files.
+
+```bash
+unset COPILOT_API_POSTGRES_URL COPILOT_API_REDIS_URL COPILOT_API_CONFIG_ENCRYPTION_KEY COPILOT_API_SHARED_OAUTH TZ
+```
+
+Run the [gateway startup commands](../../guides/en/cluster.md#ingress) from the repository root with the [network override](compose.network.yaml) for **both** projects.
+
+```bash
+docker compose -f docker-compose.yaml -f docs/examples/local-data-services/compose.network.yaml \
+    --env-file /secure/gateway-a.env -p gateway-a up -d --wait &&
+  curl --noproxy '*' --fail http://127.0.0.1:4142/health &&
+  docker compose -f docker-compose.yaml -f docs/examples/local-data-services/compose.network.yaml \
+    --env-file /secure/gateway-b.env -p gateway-b up -d --wait &&
+  curl --noproxy '*' --fail http://127.0.0.1:4143/health
+```
 
 ## Put NGINX in front of two gateways
 

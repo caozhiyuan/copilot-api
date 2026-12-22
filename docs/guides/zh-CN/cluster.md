@@ -18,6 +18,7 @@ COPILOT_API_POSTGRES_URL=<private-postgresql-primary-url>
 COPILOT_API_CONFIG_ENCRYPTION_KEY=<base64-encoded-32-byte-key>
 COPILOT_API_REDIS_URL=<private-redis-url>
 COPILOT_API_SHARED_OAUTH=1
+TZ=Etc/UTC
 ```
 
 PostgreSQL 保存网关配置、客户端密钥、用量和额度、视频结算任务、按账号和图片哈希隔离的附件链接，以及会话与账号的绑定。绑定记录不含凭据。Redis 共享 RPM、TPM、并发限制、上游冷却及配置版本通知。显式启用共享 OAuth 后，凭据也存入 PostgreSQL，刷新由 Redis 协调。单独配置其中一个后端不能共享全部状态。
@@ -38,7 +39,9 @@ PostgreSQL 保存网关配置、客户端密钥、用量和额度、视频结算
 
 ## 3. 初始化表结构并迁移已有数据
 
-**全新部署：** 建表并初始化配置，准备非空的管理员密钥和至少一个客户端密钥。没有旧数据时，跳过 SQLite 历史用量、账号绑定、附件和冷却迁移。**已有部署：** 暂停配置编辑，排空请求，停止所有旧写入进程和凭据刷新进程，安全备份后再导入。所有节点保持相同时区。
+**全新部署：** 建表并初始化配置，准备非空的管理员密钥和至少一个客户端密钥。没有旧数据时，跳过 SQLite 历史用量、账号绑定、附件和冷却迁移。**已有部署：** 暂停配置编辑，排空请求，停止所有旧写入进程和凭据刷新进程，安全备份后再导入。
+
+**时区。** 新部署可使用示例中的 `TZ=Etc/UTC`。迁移时，导入进程和所有副本都要沿用旧网关的实际时区。例如，旧网关按北京时间结算，就在运行导入命令前执行 `export TZ=Asia/Shanghai`，并在两份网关环境文件中都写入 `TZ=Asia/Shanghai`。如果使用旧版 Compose 文件，检查 `services.copilot-api.environment` 下是否有 `TZ:`，缺少时补上。日、月额度按本地零点计算，切换时区可能导致网关读不到当期已用额度。
 
 ### 用量表和可选的 SQLite 导入
 
@@ -123,13 +126,15 @@ COPILOT_API_SHARED_OAUTH=1
 
 两个节点均使用数据库运行账号。网关容器内部端口保持 4141。同一宿主机运行两套 Compose 时，先分别创建数据目录，各用不同的项目名、宿主机端口（`COPILOT_API_PORT=4142` / `4143`）和 `COPILOT_API_DATA_DIR`，宿主机仍绑定回环地址。先在内网启动第一台，核对每日 Token 数、费用和各密钥预算；用专用测试 Key 发一次请求，确认用量、耗时和费用在重启后仍可查询。对每个已配置的 OAuth 上游使用获授权的账号验证。再启动并检查第二台，最后才切入流量。
 
-若使用仓库的 Compose 文件，请准备两份私有环境文件，都包含前面的共享变量和 `COPILOT_API_BIND=127.0.0.1`，分别指定不同的宿主机端口和已创建的数据目录，并确认网关容器能够访问共享服务。依次启动两个项目：
+若使用仓库的 Compose 文件，请准备两份私有环境文件，都包含前面的共享变量和 `COPILOT_API_BIND=127.0.0.1`，分别指定不同的宿主机端口和已创建的数据目录，并确认网关容器能够访问共享服务。
+
+使用本地脚本启动数据库时，先按[共享网络示例](../../examples/local-data-services/README.md#connect-compose-gateways)连接两个后端，并在下方两条 `docker compose` 命令中都加上示例的 `-f` 参数。Shell 变量优先于 `--env-file`。完成迁移后，在干净的终端使用两份环境文件启动，避免把宿主机回环地址、部署账号或旧时区传给网关。每台通过健康检查后再继续。
 
 ```sh
-docker compose --env-file /secure/gateway-a.env -p gateway-a up -d
-curl --fail http://127.0.0.1:4142/health
-docker compose --env-file /secure/gateway-b.env -p gateway-b up -d
-curl --fail http://127.0.0.1:4143/health
+docker compose --env-file /secure/gateway-a.env -p gateway-a up -d --wait &&
+  curl --noproxy '*' --fail http://127.0.0.1:4142/health &&
+  docker compose --env-file /secure/gateway-b.env -p gateway-b up -d --wait &&
+  curl --noproxy '*' --fail http://127.0.0.1:4143/health
 ```
 
 [NGINX 示例](../../examples/nginx-client-affinity.conf)监听 `127.0.0.1:4141`，把**全部路径**（含 `/console` 和管理 API）转发至 `127.0.0.1:4142` 和 `:4143`。[本地双节点示例](../../examples/local-data-services/README.md#put-nginx-in-front-of-two-gateways)演示在 Linux/WSL 的 host 网络下，将其挂载到 `/etc/nginx/nginx.conf`（不是 `conf.d`）。跨主机时改为各节点的内网地址；启动或重载前运行 `nginx -t`。
