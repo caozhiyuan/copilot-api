@@ -1,4 +1,5 @@
-import { Hono } from "hono"
+import { Hono, type Context } from "hono"
+import { ConfigEditorError } from "@copilot-api/core/config-editor-errors"
 import { z } from "zod"
 
 import {
@@ -8,7 +9,10 @@ import {
   type ExchangeRatesConfig,
 } from "@copilot-api/core/currency"
 import { createApiKeyQuotaUsageReader } from "~/lib/auth/api-key-quota-runtime"
-import { getApiKeyRateLimitUsage } from "~/lib/auth/api-key-rate-limit"
+import {
+  getApiKeyRateLimitUsage,
+  syncApiKeyRateLimitKeys,
+} from "~/lib/auth/api-key-rate-limit"
 import {
   getConfig,
   getExchangeRates,
@@ -19,7 +23,12 @@ import {
   writeConfigToDisk,
 } from "@copilot-api/runtime/config"
 import { withConfigMutation } from "@copilot-api/runtime/config/config-mutation"
-import { usesSharedConfig } from "@copilot-api/runtime/config/shared-config-context"
+import {
+  deleteSharedClientKey,
+  listSharedClientKeys,
+  upsertSharedClientKey,
+  usesSharedConfig,
+} from "@copilot-api/runtime/config/shared-config-context"
 import { adminKeyRotationRoutes } from "./admin-key-rotation"
 import {
   isApiKeyActive,
@@ -48,18 +57,32 @@ const serverKeysUpdateSchema: z.ZodType<ServerKeysConfigUpdate> = z
   })
   .strict()
 
+function forwardKeyError(c: Context, error: unknown) {
+  if (error instanceof ConfigEditorError && error.code === "validation") {
+    return c.json(
+      { error: { message: error.message, type: "invalid_request_error" } },
+      400,
+    )
+  }
+  return forwardError(c, error)
+}
+
 function buildServerKeysConfig(): ServerKeysConfig {
   const config = readEditableConfigFromDisk()
   const auth = config.auth
+  const shared = usesSharedConfig()
   const adminApiKey =
-    !usesSharedConfig() && typeof auth?.adminApiKey === "string" ?
+    !shared && typeof auth?.adminApiKey === "string" ?
       auth.adminApiKey.trim()
     : ""
   const exchangeRates = sanitizeConfiguredExchangeRates(config.exchangeRates)
   return {
-    apiKeys: normalizeApiKeyRecords(auth?.apiKeyConfigs)
-      .filter((key) => isApiKeyActive(key))
-      .map((key) => key.key),
+    apiKeys:
+      shared ?
+        []
+      : normalizeApiKeyRecords(auth?.apiKeyConfigs)
+          .filter((key) => isApiKeyActive(key))
+          .map((key) => key.key),
     adminApiKey,
     ...(auth?.isolateApiKeyUsage === undefined ?
       {}
@@ -68,40 +91,48 @@ function buildServerKeysConfig(): ServerKeysConfig {
   }
 }
 
-function readManagedKeys(): Array<GatewayApiKeyConfig> {
-  return normalizeApiKeyRecords(
-    readEditableConfigFromDisk().auth?.apiKeyConfigs,
+function readManagedKeys(): Promise<Array<GatewayApiKeyConfig>> {
+  if (usesSharedConfig()) return listSharedClientKeys()
+  return Promise.resolve(
+    normalizeApiKeyRecords(readEditableConfigFromDisk().auth?.apiKeyConfigs),
   )
 }
 
 export const apiKeyUsageRoutes = new Hono()
 apiKeyUsageRoutes.get("/", async (c) => {
-  const keys = normalizeApiKeyRecords(getConfig().auth?.apiKeyConfigs)
-  const readUsage = createApiKeyQuotaUsageReader()
-  const usage: Array<ApiKeyQuotaUsage> = await Promise.all(
-    keys.map(async (key) => {
-      let quotaUsage: Omit<ApiKeyQuotaUsage, "id">
-      try {
-        quotaUsage = await readUsage(key)
-      } catch (error) {
-        if (key.quota) throw error
-        quotaUsage = {
-          currency: "USD",
-          usedAmount: 0,
-          remainingAmount: null,
-          resetsAt: null,
+  try {
+    const keys =
+      usesSharedConfig() ?
+        await listSharedClientKeys()
+      : normalizeApiKeyRecords(getConfig().auth?.apiKeyConfigs)
+    const readUsage = createApiKeyQuotaUsageReader()
+    const usage: Array<ApiKeyQuotaUsage> = await Promise.all(
+      keys.map(async (key) => {
+        let quotaUsage: Omit<ApiKeyQuotaUsage, "id">
+        try {
+          quotaUsage = await readUsage(key)
+        } catch (error) {
+          if (key.quota) throw error
+          quotaUsage = {
+            currency: "USD",
+            usedAmount: 0,
+            remainingAmount: null,
+            resetsAt: null,
+          }
         }
-      }
-      return {
-        id: key.id,
-        ...quotaUsage,
-        ...(key.rateLimit ?
-          { rateLimit: await getApiKeyRateLimitUsage(key) }
-        : {}),
-      }
-    }),
-  )
-  return c.json(usage)
+        return {
+          id: key.id,
+          ...quotaUsage,
+          ...(key.rateLimit ?
+            { rateLimit: await getApiKeyRateLimitUsage(key) }
+          : {}),
+        }
+      }),
+    )
+    return c.json(usage)
+  } catch (error) {
+    return forwardError(c, error)
+  }
 })
 
 export const apiKeyAdminRoutes = new Hono()
@@ -109,9 +140,9 @@ export const apiKeyAdminRoutes = new Hono()
 apiKeyAdminRoutes.route("/usage", apiKeyUsageRoutes)
 apiKeyAdminRoutes.route("/admin-key-rotation", adminKeyRotationRoutes)
 
-apiKeyAdminRoutes.get("/", (c) => {
+apiKeyAdminRoutes.get("/", async (c) => {
   try {
-    return c.json(readManagedKeys())
+    return c.json(await readManagedKeys())
   } catch (error) {
     return forwardError(c, error)
   }
@@ -149,11 +180,15 @@ apiKeyAdminRoutes.put("/", async (c) => {
   }
 
   try {
+    if (usesSharedConfig()) {
+      await upsertSharedClientKey(record)
+      return c.json(await readManagedKeys())
+    }
     const mutationError = await withConfigMutation(() => {
       if (
-        readManagedKeys().some(
-          (entry) => entry.id !== record.id && entry.key === record.key,
-        )
+        normalizeApiKeyRecords(
+          readEditableConfigFromDisk().auth?.apiKeyConfigs,
+        ).some((entry) => entry.id !== record.id && entry.key === record.key)
       ) {
         return "API key is already configured"
       }
@@ -181,9 +216,9 @@ apiKeyAdminRoutes.put("/", async (c) => {
       )
     }
     await reloadServerConfig()
-    return c.json(readManagedKeys())
+    return c.json(await readManagedKeys())
   } catch (error) {
-    return forwardError(c, error)
+    return forwardKeyError(c, error)
   }
 })
 
@@ -202,9 +237,16 @@ apiKeyAdminRoutes.delete("/:id", async (c) => {
   }
 
   try {
+    if (usesSharedConfig()) {
+      await deleteSharedClientKey(id)
+      const keys = await listSharedClientKeys()
+      if (process.env.COPILOT_API_REDIS_URL === undefined)
+        syncApiKeyRateLimitKeys(keys.map((key) => key.id))
+      return c.json(keys)
+    }
     await withConfigMutation(() => removeConfiguredApiKey(id))
     await reloadServerConfig()
-    return c.json(readManagedKeys())
+    return c.json(await readManagedKeys())
   } catch (error) {
     return forwardError(c, error)
   }
@@ -248,8 +290,11 @@ apiKeyAdminRoutes.put("/server-keys", async (c) => {
     )
   }
 
-  if (usesSharedConfig() && parsed.data.adminApiKey !== undefined)
+  const shared = usesSharedConfig()
+  if (shared && parsed.data.adminApiKey !== undefined)
     return c.json({ error: { type: "use_admin_key_rotation" } }, 409)
+  if (shared && parsed.data.apiKeys !== undefined)
+    return c.json({ error: { type: "use_managed_api_keys" } }, 409)
 
   let parsedExchangeRates: ExchangeRatesConfig | null | undefined
   if (parsed.data.exchangeRates === null) {
@@ -306,11 +351,13 @@ apiKeyAdminRoutes.put("/server-keys", async (c) => {
 
       const nextConfig: AppConfig = { ...editableConfig, auth }
       if (parsedExchangeRates !== undefined) {
-        const error = getQuotaCurrencyError(
-          auth.apiKeyConfigs,
-          parsedExchangeRates,
-        )
-        if (error) return error
+        if (!shared) {
+          const error = getQuotaCurrencyError(
+            auth.apiKeyConfigs,
+            parsedExchangeRates,
+          )
+          if (error) return error
+        }
         if (
           parsedExchangeRates === null
           || Object.keys(parsedExchangeRates).length === 0
@@ -335,9 +382,9 @@ apiKeyAdminRoutes.put("/server-keys", async (c) => {
         400,
       )
     }
-    await reloadServerConfig()
+    if (!shared) await reloadServerConfig()
     return c.json(buildServerKeysConfig())
   } catch (error) {
-    return forwardError(c, error)
+    return forwardKeyError(c, error)
   }
 })

@@ -28,6 +28,11 @@
       "copilot-api-single-node": "./src/single-node.ts",
       "default": "./src/config/config-revision-notifier.ts"
     },
+    "./config/redis-client-key-cache": {
+      "types": "./src/config/redis-client-key-cache.ts",
+      "copilot-api-single-node": "./src/single-node.ts",
+      "default": "./src/config/redis-client-key-cache.ts"
+    },
     "./config/postgres-config-store": {
       "types": "./src/config/postgres-config-store.ts",
       "copilot-api-single-node": "./src/single-node.ts",

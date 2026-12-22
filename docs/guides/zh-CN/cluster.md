@@ -13,7 +13,7 @@
 两台网关使用相同的共享配置。下面是 Docker 部署的环境文件示例，服务地址应从容器内可访问。本地进程跳过 `COPILOT_API_IMAGE`，按本地示例加载回环地址。通过私有环境文件或密钥管理服务注入实际密钥，完成初始化和导入后再启动网关。
 
 ```dotenv
-COPILOT_API_IMAGE=ghcr.io/caozhiyuan/copilot-api:v2.11.0-native-cluster
+COPILOT_API_IMAGE=ghcr.io/caozhiyuan/copilot-api:<matching-release-tag>-native-cluster
 COPILOT_API_POSTGRES_URL=<private-postgresql-primary-url>
 COPILOT_API_CONFIG_ENCRYPTION_KEY=<base64-encoded-32-byte-key>
 COPILOT_API_REDIS_URL=<private-redis-url>
@@ -21,7 +21,7 @@ COPILOT_API_SHARED_OAUTH=1
 TZ=Etc/UTC
 ```
 
-PostgreSQL 保存网关配置、客户端密钥、用量和额度、视频结算任务、按账号和图片哈希隔离的附件链接，以及会话与账号的绑定。绑定记录不含凭据。Redis 共享 RPM、TPM、并发限制、上游冷却及配置版本通知。显式启用共享 OAuth 后，凭据也存入 PostgreSQL，刷新由 Redis 协调。单独配置其中一个后端不能共享全部状态。
+PostgreSQL 保存网关配置、客户端密钥、用量和额度、视频结算任务、按账号和图片哈希隔离的附件链接，以及会话与账号的绑定。绑定记录不含凭据。Redis 共享 RPM、TPM、并发限制、上游冷却、配置版本通知及按客户端密钥缓存的鉴权权限。显式启用共享 OAuth 后，凭据也存入 PostgreSQL，刷新由 Redis 协调。单独配置其中一个后端不能共享全部状态。
 
 使用私网和认证，跨不可信网络时启用并验证 TLS。Redis 逻辑数据库不隔离 Pub/Sub 频道，不要用它分隔无关部署。每台网关有独立的本地数据目录，不要共用可写的 Provider 凭据文件。
 
@@ -88,9 +88,9 @@ bun scripts/usage-postgres/import-state.ts /path/to/stopped-gateway.sqlite
 bun scripts/config-postgres/seed.ts /secure/config.json
 ```
 
-用建表账号执行一次。脚本验证文件，创建 `copilot_config.document` 和 `copilot_config.client_api_keys`，不会覆盖已有数据。每个客户端密钥单独一行，只有 bearer 密钥原文加密，数据库读者可以看到名称、状态、到期时间、模型白名单和策略。运行账号需要数据库 CONNECT、`copilot_config` 的 USAGE、`document` 的 SELECT/UPDATE，以及 `client_api_keys` 的 SELECT/INSERT/UPDATE/DELETE。所有网关必须连接主库，不能使用只读副本。未初始化、密钥错误或数据库不可用都会阻止正常启动。源配置仅作为受保护的备份保留。
+将示例中的 `<matching-release-tag>` 替换为初始化工具对应的版本。用建表账号执行一次。脚本验证文件，创建 `copilot_config.document` 和 `copilot_config.client_api_keys`，不会覆盖已有数据。每个客户端密钥单独一行，只有 bearer 密钥原文加密，数据库读者可以看到带密钥保护的指纹、名称、状态、到期时间、模型白名单和策略。运行账号需要数据库 CONNECT、`copilot_config` 的 USAGE、`document` 的 SELECT/UPDATE，以及 `client_api_keys` 的 SELECT/INSERT/UPDATE/DELETE。所有网关必须连接主库，不能使用只读副本。未初始化、密钥错误或数据库不可用都会阻止正常启动。源配置仅作为受保护的备份保留。
 
-旧实验表的 `encrypted_document` 结构与新版不兼容。初始化脚本不会自动迁移或删除已有数据。请先备份旧库和密钥，再用核对过的最新完整配置文件初始化新库。
+**已有 PostgreSQL 部署请注意，v2.11.0 的配置表和实验版 `encrypted_document` 表均不支持原地升级。** 请先停止全部网关，备份数据库和原加密密钥。核对最新配置后，用 `seed.ts` 在全新的 `copilot_config` 下初始化。保留原客户端密钥 ID，确保能关联已有用量。初始化脚本不会复制用量或 OAuth 数据，恢复流量前请分别核对。
 
 <a id="oauth"></a>
 
@@ -149,7 +149,7 @@ docker compose --env-file /secure/gateway-a.env -p gateway-a up -d --wait &&
 
 该监听入口应保持私有。公网推理请使用独立 HTTPS 入口，只放行计划开放的路径。模板不负责鉴权，客户端密钥由网关校验。粘性路由依次取 `x-api-key`、`x-goog-api-key`、`Authorization: Bearer`；每次只传一个密钥，不要放进 URL 或日志。选中的是**网关节点，不是 OAuth 账号**。后端列表稳定时，同一高流量 Key 会集中到一台节点。模板关闭 SSE 缓冲并转发 WebSocket Upgrade；其 64 MiB 请求体上限不会提高网关或上游的上限。
 
-- 从私网分别访问两台，用专用测试 Key 验证就绪、共享鉴权、限流和用量对账。吊销测试 Key 后，确认两台的下一次受保护请求都返回 401。
+- 从私网分别访问两台，用专用测试 Key 验证就绪、共享鉴权、限流和用量对账。吊销测试 Key 后，按下文缓存失效间隔验证两台均拒绝受保护请求。
 - 通过代理，验证同一个 Key 的重复请求落在同一台健康节点，不同测试 Key 能覆盖两台。不要记录原始 Key。用实际客户端分别测试普通流式请求和 WebSocket。
 - 主动停一台做对照。重连可能被分到另一台，必要时重新发送客户端保留的上下文。NGINX 不会迁移正在使用的 WebSocket，也不会自动重放失败的生成请求。两台网关加单套 PG、Redis 不等于完整的高可用部署。
 
@@ -175,17 +175,29 @@ FROM copilot_config.document;
 
 **SQL 仅用于查询。** `settings` 和 `revision` 都参与完整性校验，直接修改任一项都会导致校验失败。请通过控制台或 `apply.ts` 保存，网关会同时更新版本号和 `updated_at`，保留 `created_at`。
 
-Client API Key、Provider 设置、模型映射等可通过 Web Console 的结构化接口修改。每个新 HTTP 请求在认证**之前**读取一次主库，在同一份快照上做认证和路由。写入带版本检查，冲突就重新加载，不用旧文档覆盖别人的更新。主库不可用返回 503，不会退回旧缓存或本机配置；已建立的流不会因撤销 Key 而中途断开。每个请求多一次数据库往返。
+Client API Key、Provider 设置、模型映射等可通过 Web Console 的结构化接口修改。每个新 HTTP 请求仍在认证前读取 PostgreSQL 主库中的普通配置；普通配置写入带版本检查，不会覆盖另一节点的修改。普通读取不再加载或解密全部客户端密钥。客户端鉴权通过所传密钥的指纹查询 Redis，缓存未命中或不可用时查询 PostgreSQL 的索引记录。缓存只有权限与元数据，不包含 bearer 原文，TTL 为 3,600 秒。无法取得鉴权结果时拒绝请求；缓存命中不代表 PostgreSQL/Redis 故障时依赖普通配置、用量、额度或选路的请求仍能通过。
+
+客户端密钥修改或吊销提交后，网关立即删除受影响的缓存，并在 5 秒后再次删除，以处理并发请求写回旧缓存的情况。这是最终失效机制，并非严格即时吊销。并发请求可能短暂使用旧权限；删除失败或进程在二次删除前退出，旧缓存可能保留到 TTL 到期。不会中途取消已建立的流。若紧急吊销时无法确认缓存失效，暂停入口流量并停止所有网关，在所配置的 Redis 中仅清理 `copilot-api:client-key-auth:v1:` 命名空间，或等待现有缓存全部过期（1 小时）后再恢复流量。不要清空整个共享 Redis 数据库。
 
 在 HTTPS 或回环地址上登录 Web Console，打开**设置 → 安全**可轮换管理员密钥。重新输入当前密钥并输入两次随机生成的新密钥，先将新密钥保存到密码管理器，再提交。旧密钥不再能在任一节点认证新请求，控制台会登出。客户端密钥和 OAuth 凭据不变。若提交结果不明确，先用新密钥尝试登录，不要直接再次轮换。
 
 登录 Web Console 后可在**高级配置 → 可视化表单**中修改非敏感设置，包括图片上传开关和图片数量上限。保存时会校验 PostgreSQL 版本；如有冲突，请重新加载并核对改动。共享模式不开放原始 JSON 和凭据字段。
 
-共享模式关闭原始文档编辑器，避免通过它暴露完整解密内容。高级设置需准备好**完整且已核对的目标文档**，不要直接拿迁移前的备份覆盖线上改动。用 `bun scripts/config-postgres/apply.ts --show-revision` 看当前版本，然后用 `bun scripts/config-postgres/apply.ts /secure/desired.json --revision N` 提交。出现冲突或网络中断先核对版本及修改，切勿盲目重试。暂不提供明文导出或自动轮换加密密钥。回滚时先停各节点，再切换到人工核对过的文件；旧文件不会含有迁移后的改动。
+共享模式关闭原始文档编辑器，避免通过它暴露完整解密内容。高级普通配置操作需要准备完整且核对过的最新目标文档，不包含 `auth.apiKeyConfigs` 或 `auth.apiKeys`。用 `bun scripts/config-postgres/apply.ts --show-revision` 查看当前普通配置版本，再用 `bun scripts/config-postgres/apply.ts /secure/desired.json --revision N` 提交。普通提交保留客户端密钥，并拒绝含密钥数组的文档。出现冲突或网络中断先核对版本及修改，切勿盲目重试。
+
+共享模式下，`/admin/api-keys/server-keys` 的 GET 和 PUT 响应均返回 `apiKeys: []`，管理员密钥也留空。PUT 请求携带 `apiKeys` 数组会返回 HTTP 409，空数组也一样。请使用 `GET /admin/api-keys` 获取列表、`PUT /admin/api-keys` 保存单个密钥、`DELETE /admin/api-keys/:id` 吊销单个密钥。整体替换仅支持离线操作。
+
+如需离线整体替换客户端密钥，先暂停入口，等待请求完成并停止全部网关，准备核对过的完整最新文档，且仅包含一个明确的密钥数组（`auth.apiKeyConfigs` 或旧版 `auth.apiKeys`，空数组代表吊销所有客户端密钥）。密钥编辑不再增加普通配置版本，只检查普通版本无法防止覆盖另一方单独修改的密钥。严禁在网关运行时使用整体替换。使用缓存的集群须向工具传入与所有网关一致的 Redis URL，再执行：
+
+```sh
+bun scripts/config-postgres/apply.ts /secure/desired.json --revision N --replace-client-keys
+```
+
+工具等待两次缓存失效操作完成。如果提交或失效结果不明确，保持所有网关停止，核对数据库，并仅清理客户端鉴权缓存命名空间或等待缓存全部过期后再启动。重试已经成功的替换不一定能找到之前变化的指纹。暂不提供明文导出或自动轮换加密密钥。
 
 ### 配置版本通知
 
-给 PG 模式下的每个网关设置 `COPILOT_API_REDIS_URL`；导入和更新工具也可使用。建议同一集群用受控的 Redis 端点，跨机器使用 TLS。通知只发**已提交的版本号**，不发配置、密文或密钥。其他节点收到后立即从 PG 主库重新读取配置，更新内存快照，不必等待下一个请求。首次订阅和重连时也会重新读取，重复或乱序通知不会让配置回退。这只刷新配置数据，不会重新登录、取消正在生成的回复或关闭 WebSocket。Redis 故障不回滚 PG 写入，认证仍在每个新请求之前读 PG；不配置 Redis 时，空闲节点在下一次请求更新。Redis 的逻辑库编号不能隔离发布订阅频道。频道固定为 `copilot-api:config:revision:v1`；不同集群请用不同 Redis 实例，收到通知不会授权更改 PG。通知不是持久消息，也不依赖 Redis 的 AOF/RDB。
+给 PG 模式下的每个网关设置 `COPILOT_API_REDIS_URL`；网关使用 Redis 时，离线整体替换工具也必须设置该变量。建议同一集群用受控的 Redis 端点，跨机器使用 TLS。通知只发**已提交的版本号**，不发配置、密文或密钥。其他节点收到后立即从 PG 主库重新读取配置，更新内存快照，不必等待下一个请求。首次订阅和重连时也会重新读取，重复或乱序通知不会让配置回退。这只刷新配置数据，不会重新登录、取消正在生成的回复或关闭 WebSocket。Redis 通知故障不回滚 PG 写入，新请求仍读取 PG 普通配置；客户端鉴权缓存失效独立于配置版本通知。不配置 Redis 时，空闲节点在下一次请求更新。Redis 的逻辑库编号不能隔离发布订阅频道。频道固定为 `copilot-api:config:revision:v1`；不同集群请用不同 Redis 实例，收到通知不会授权更改 PG。通知不是持久消息，也不依赖 Redis 的 AOF/RDB。
 
 PG 模式不支持本地 CLI 的 auth/provider 命令、Desktop 管理，或在 Web Console 登录、切换、删除节点本地账号。启动设置、后台定时器、Provider 运行时和连接池可能需要协调重启，配置通知只刷新数据。
 

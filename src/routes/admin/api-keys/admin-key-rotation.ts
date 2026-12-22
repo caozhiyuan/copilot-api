@@ -12,7 +12,6 @@ import { z } from "zod"
 import {
   constantTimeEqual,
   getConfiguredAdminApiKeys,
-  getConfiguredApiKeys,
 } from "~/lib/auth/request-auth"
 
 const rotationInput = z.strictObject({
@@ -84,10 +83,6 @@ adminKeyRotationRoutes.post(
 
         if (constantTimeEqual(newKey, effectiveKey))
           return "unchanged_admin_key"
-        if (
-          getConfiguredApiKeys().some((key) => constantTimeEqual(newKey, key))
-        )
-          return "admin_key_matches_client_key"
 
         // Stage against the very same PG snapshot that authenticated this
         // request. A concurrent write/rotation makes the commit fail its CAS.
@@ -107,6 +102,8 @@ adminKeyRotationRoutes.post(
     } catch (error) {
       if (error instanceof ConfigEditorError && error.code === "conflict")
         return c.json({ error: { type: "config_conflict" } }, 409)
+      if (error instanceof ConfigEditorError && error.code === "validation")
+        return c.json({ error: { type: "admin_key_matches_client_key" } }, 400)
       // The commit may have succeeded before a connection failure. Neither
       // the attempted key nor database/validation details belong in the logs
       // or the response. A fresh, read-only auth check disambiguates this.

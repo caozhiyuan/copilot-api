@@ -1,6 +1,9 @@
 import consola from "consola"
+import { timingSafeEqual } from "node:crypto"
 import { AsyncLocalStorage } from "node:async_hooks"
 
+import type { GatewayApiKeyConfig } from "@copilot-api/core/types/api-key"
+import type { RedisClientKeyCache } from "@copilot-api/cluster/config/redis-client-key-cache"
 import { ConfigEditorError } from "@copilot-api/core/config-editor-errors"
 import type { AppConfig } from "@copilot-api/core/types/config"
 import type { PostgresConfigStore } from "./postgres-config-store"
@@ -10,6 +13,7 @@ type Scope = { snapshot: Snapshot; writable?: boolean; modified?: boolean }
 const contexts = new AsyncLocalStorage<Scope>()
 let store: PostgresConfigStore | undefined
 let latest: Snapshot | undefined
+let keyCache: RedisClientKeyCache | undefined
 let notifier:
   | { publish: (revision: number) => void; close: () => Promise<void> }
   | undefined
@@ -48,13 +52,21 @@ function publish(snapshot: Snapshot): void {
 async function readPrimary(): Promise<Snapshot> {
   try {
     const client = requireStore()
-    const snapshot = await client.read()
+    const previous = latest
+    const snapshot =
+      (await client.readIfChanged(previous?.revision)) ?? previous
+    if (!snapshot) throw new Error()
     const config: AppConfig = snapshot.config
     if (!config.auth?.adminApiKey?.trim()) throw new Error()
     if (store !== client) throw new Error()
     publish(snapshot)
     return snapshot
-  } catch {
+  } catch (error) {
+    if (
+      error instanceof Error
+      && error.name === "PostgresConfigValidationError"
+    )
+      throw new ConfigUnavailableError(error.message)
     throw new ConfigUnavailableError()
   }
 }
@@ -65,13 +77,18 @@ export async function startSharedConfig(): Promise<void> {
     process.env.COPILOT_API_POSTGRES_URL ?? "",
     process.env.COPILOT_API_CONFIG_ENCRYPTION_KEY ?? "",
   )
+  const redisUrl = process.env.COPILOT_API_REDIS_URL
   try {
+    if (redisUrl !== undefined) {
+      const { createRedisClientKeyCache } =
+        await import("@copilot-api/cluster/config/redis-client-key-cache")
+      keyCache = createRedisClientKeyCache(redisUrl)
+    }
     await readPrimary()
   } catch (error) {
     await stopSharedConfig()
     throw error
   }
-  const redisUrl = process.env.COPILOT_API_REDIS_URL
   if (redisUrl) {
     try {
       const { createRedisConfigRevisionNotifier } =
@@ -95,12 +112,17 @@ export async function startSharedConfig(): Promise<void> {
 
 export async function stopSharedConfig(): Promise<void> {
   const client = store
+  const cache = keyCache
+  keyCache = undefined
   const notifications = notifier
   notifier = undefined
   store = undefined
   latest = undefined
   try {
-    await notifications?.close().catch(() => {})
+    await Promise.all([
+      notifications?.close(),
+      cache?.close({ drain: true }),
+    ]).catch(() => {})
   } finally {
     await client?.close()
   }
@@ -134,6 +156,116 @@ export function stageSharedConfig(config: AppConfig): void {
   scope.modified = true
 }
 
+// A cache entry contains policy only. The bearer lives in this request exactly as
+// in file mode; never send it to Redis, diagnostics or a process-global cache.
+export async function lookupSharedClientKey(
+  bearer: string,
+): Promise<GatewayApiKeyConfig | null> {
+  const client = requireStore()
+  const fingerprint = client.fingerprintClientKey(bearer)
+  const cache = keyCache
+  let cacheAvailable = Boolean(cache)
+  if (cache) {
+    try {
+      const hit = await cache.read(fingerprint)
+      if (hit) return { ...hit, key: bearer }
+    } catch {
+      cacheAvailable = false
+    }
+  }
+  let record: GatewayApiKeyConfig | null
+  try {
+    record = await client.lookupClientKey(fingerprint)
+  } catch {
+    throw new ConfigUnavailableError("Client API key lookup is unavailable.")
+  }
+  // The database index selects the candidate; authorize only the actual bearer.
+  if (record) {
+    const current = Buffer.from(record.key)
+    const supplied = Buffer.from(bearer)
+    if (
+      current.length !== supplied.length
+      || !timingSafeEqual(current, supplied)
+    )
+      return null
+  }
+  if (record && cache && cacheAvailable) {
+    const { key: _secret, ...policy } = record
+    // Await the bounded write before returning. Delayed background fills after a
+    // completed request would needlessly widen the invalidation race.
+    await cache.write(fingerprint, policy).catch(() => {})
+  }
+  return record
+}
+
+export function findActiveSharedClientKey(id?: string) {
+  return requireStore()
+    .findActiveClientKey(id)
+    .catch(() => {
+      throw new ConfigUnavailableError("Could not read shared Client API key.")
+    })
+}
+
+export function listSharedClientKeys(): Promise<GatewayApiKeyConfig[]> {
+  return requireStore()
+    .listClientKeys()
+    .catch(() => {
+      throw new ConfigUnavailableError("Could not list shared Client API keys.")
+    })
+}
+
+export function hasSharedClientKeys(): Promise<boolean> {
+  return requireStore()
+    .hasClientKeys()
+    .catch(() => {
+      throw new ConfigUnavailableError(
+        "Could not check shared Client API keys.",
+      )
+    })
+}
+
+function throwMutationError(error: unknown): never {
+  if (error instanceof Error && error.name === "PostgresConfigConflictError")
+    throw new ConfigEditorError(
+      "conflict",
+      "Shared configuration changed. Reload and retry.",
+    )
+  if (error instanceof Error && error.name === "PostgresConfigValidationError")
+    throw new ConfigEditorError("validation", error.message)
+  throw new ConfigUnavailableError(
+    "Could not confirm the shared configuration or Client API key update. Read the current state before retrying.",
+  )
+}
+
+async function invalidateCommittedKeys(fingerprints: string[]): Promise<void> {
+  if (!fingerprints.length || !keyCache) return
+  try {
+    await keyCache.invalidate(fingerprints)
+  } catch {
+    throw new ConfigUnavailableError(
+      "PostgreSQL committed the Client API key change, but Redis invalidation was not confirmed. The previous policy may remain cached for up to one hour.",
+    )
+  }
+}
+
+export async function upsertSharedClientKey(
+  record: GatewayApiKeyConfig,
+): Promise<void> {
+  const revision = currentSharedSnapshot().revision
+  const changed = await requireStore()
+    .upsertClientKey(record, revision)
+    .catch(throwMutationError)
+  await invalidateCommittedKeys(changed)
+}
+
+export async function deleteSharedClientKey(id: string): Promise<void> {
+  const revision = currentSharedSnapshot().revision
+  const changed = await requireStore()
+    .deleteClientKey(id, revision)
+    .catch(throwMutationError)
+  await invalidateCommittedKeys(changed)
+}
+
 // Stage updates in a private scope. CAS prevents a superseded request (even one
 // authenticated with a now-revoked admin key) from overwriting newer settings.
 export async function mutateSharedConfig<T>(
@@ -147,23 +279,18 @@ export async function mutateSharedConfig<T>(
   try {
     const value = await contexts.run(scope, operation)
     if (scope.modified) {
-      const config = scope.snapshot.config
-      let revision: number
-      try {
-        revision = await client.write({ ...config }, snapshot.revision)
-      } catch (error) {
-        if (
-          error instanceof Error
-          && error.name === "PostgresConfigConflictError"
-        )
-          throw new ConfigEditorError(
-            "conflict",
-            "Shared configuration changed. Reload and retry.",
-          )
-        throw new ConfigUnavailableError(
-          "Could not confirm shared configuration update. Reload the revision before retrying.",
-        )
-      }
+      // Config defaults may synthesize an empty array. Never interpret this as
+      // a bulk key deletion when an unrelated setting is edited.
+      const staged = scope.snapshot.config
+      const {
+        apiKeys: _legacy,
+        apiKeyConfigs: _keys,
+        ...auth
+      } = staged.auth ?? {}
+      const config = { ...staged, auth }
+      const revision = await client
+        .write(config, snapshot.revision)
+        .catch(throwMutationError)
       const committed = { config, revision }
       publish(committed)
       if (caller) caller.snapshot = committed

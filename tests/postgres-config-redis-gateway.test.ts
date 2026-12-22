@@ -128,7 +128,13 @@ test.skipIf(!pgUrl || !redisUrl)(
         alias: ["dash/qwen-plus", "gpt-5-mini"],
       })
 
-      await external.write({ auth, modelMappings: { alias: "gpt-5.4" } }, 2)
+      await external.write(
+        {
+          auth: { adminApiKey: adminKey },
+          modelMappings: { alias: "gpt-5.4" },
+        },
+        2,
+      )
       await publisher.publish(channel, "1")
       await publisher.publish(channel, "2")
       await eventually(
@@ -150,7 +156,13 @@ test.skipIf(!pgUrl || !redisUrl)(
       // publication or HTTP request to B to trigger a fresh read.
       const dbRelay = pgRelay
       dbRelay.pause()
-      await external.write({ auth, modelMappings: { alias: "gpt-5.5" } }, 3)
+      await external.write(
+        {
+          auth: { adminApiKey: adminKey },
+          modelMappings: { alias: "gpt-5.5" },
+        },
+        3,
+      )
       await publisher.publish(channel, "4")
       await eventually(
         () => dbRelay.rejectedConnections,
@@ -174,7 +186,9 @@ test.skipIf(!pgUrl || !redisUrl)(
         adminKey,
         "DELETE",
       )
-      expect(revoked.status).toBe(200)
+      // PostgreSQL committed, but the invalidation outcome could not be
+      // confirmed. The caller must inspect the authoritative key list.
+      expect(revoked.status).toBe(503)
       await revoked.body?.cancel()
       const replacement = await request(
         a.base,
@@ -187,14 +201,15 @@ test.skipIf(!pgUrl || !redisUrl)(
           enabled: true,
         },
       )
-      expect(replacement.status).toBe(200)
+      expect(replacement.status).toBe(503)
       await replacement.body?.cancel()
       expect(await external.read()).toMatchObject({
-        revision: 6,
-        config: {
-          auth: { apiKeyConfigs: [{ id: "replacement", key: nextKey }] },
-        },
+        revision: 4,
+        config: { auth: { adminApiKey: adminKey } },
       })
+      expect(await external.listClientKeys()).toEqual([
+        { id: "replacement", key: nextKey, enabled: true },
+      ])
 
       const denied = await request(b.base, "/token-usage", clientKey)
       expect(denied.status).toBe(401)

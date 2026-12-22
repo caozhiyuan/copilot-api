@@ -14,7 +14,6 @@ import {
 } from "@copilot-api/runtime/config/config-document"
 import {
   getConfigSourceName,
-  getQuotaCurrencyError,
   migrateUpstreamTransportConfig,
 } from "@copilot-api/runtime/config/config-store"
 import {
@@ -83,7 +82,6 @@ export function readSharedForm(): AppConfigDocument {
     formOnly: true,
     configPath: getConfigSourceName(),
     content,
-    // Includes the canonical PG revision, even for changes outside this form.
     revision: createConfigRevision(content),
     defaultContent: JSON.stringify(projectSharedForm(getEditorDefaults())),
   }
@@ -121,13 +119,6 @@ export function mergeSharedForm(
       "Unsupported shared configuration field.",
     )
   validateConfigContent(content, baseline)
-  if (!equalConfigValue(original.exchangeRates, requested.exchangeRates)) {
-    const error = getQuotaCurrencyError(
-      getConfigValue(original, "auth.apiKeyConfigs"),
-      requested.exchangeRates,
-    )
-    if (error) throw new ConfigEditorError("validation", error)
-  }
 
   // Only persist legacy transport migration when editing this group.
   const transportChanged = !equalConfigValue(

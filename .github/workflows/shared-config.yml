@@ -94,6 +94,7 @@ jobs:
           echo "COPILOT_API_TEST_REDIS_SERVER=$(command -v redis-server)" >> "$GITHUB_ENV"
       - name: Test shared config against PostgreSQL and Redis
         env:
+          COPILOT_API_TEST_REDIS_URL: redis://127.0.0.1:${{ job.services['config-redis'].ports['6379'] }}/1
           COPILOT_API_TEST_CONFIG_REDIS_URL: redis://127.0.0.1:${{ job.services['config-redis'].ports['6379'] }}/0
           COPILOT_API_TEST_CONFIG_POSTGRES_URL: postgres://postgres:ci-only@127.0.0.1:${{ job.services['config-postgres'].ports['5432'] }}/postgres
-        run: bun test --isolate packages/runtime/tests/postgres-config-store.test.ts packages/runtime/tests/shared-config-context.test.ts packages/cluster/tests/config-revision-notifier.test.ts tests/postgres-config*.test.ts packages/cluster/tests/shared-oauth-store.test.ts tests/postgres-oauth-gateway.test.ts tests/copilot-shared-oauth.test.ts tests/shared-rotating-oauth.test.ts
+        run: bun test --isolate packages/runtime/tests/postgres-config-store.test.ts packages/runtime/tests/shared-config-context.test.ts packages/cluster/tests/config-revision-notifier.test.ts packages/cluster/tests/redis-client-key-cache.test.ts tests/config-postgres-command.test.ts tests/postgres-config*.test.ts packages/cluster/tests/shared-oauth-store.test.ts tests/postgres-oauth-gateway.test.ts tests/copilot-shared-oauth.test.ts tests/shared-rotating-oauth.test.ts

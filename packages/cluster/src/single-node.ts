@@ -13,6 +13,7 @@ export {
   unavailable as openOAuthBackend,
   unavailable as createOAuthBackend,
   unavailable as createRedisConfigRevisionNotifier,
+  unavailable as createRedisClientKeyCache,
   unavailable as createRedisConnection,
   unavailable as publishConfigRevisionOnce,
   unavailable as createPostgresConfigStore,
@@ -29,5 +30,6 @@ export class RedisRateLimitStore {
   }
 }
 
+export class PostgresConfigValidationError extends Error {}
 export class PostgresConfigConflictError extends Error {}
 export class PostgresConfigWriteOutcomeUnknownError extends Error {}

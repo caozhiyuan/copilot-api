@@ -57,8 +57,11 @@ test.skipIf(!testUrl)(
     try {
       await expect(nodeA.read()).rejects.toThrow("configuration unavailable")
       await nodeA.provision(config)
-      expect(await nodeA.read()).toEqual({ config, revision: 1 })
-      expect(await nodeB.read()).toEqual({ config, revision: 1 })
+      const ordinary = { ...config, auth: { adminApiKey: "fixture-admin" } }
+      expect(await nodeA.read()).toEqual({ config: ordinary, revision: 1 })
+      expect(await nodeB.read()).toEqual({ config: ordinary, revision: 1 })
+      expect(await nodeB.readIfChanged(1)).toBeNull()
+      expect(await nodeB.listClientKeys()).toEqual(config.auth.apiKeyConfigs)
       await expect(nodeB.provision({})).rejects.toBeInstanceOf(
         PostgresConfigConflictError,
       )
@@ -75,7 +78,7 @@ test.skipIf(!testUrl)(
       expect(row.created_at).toBeInstanceOf(Date)
       expect(row.updated_at).toEqual(row.created_at)
 
-      const changed = { ...config, responsesImageSoftLimit: 32 }
+      const changed = { ...ordinary, responsesImageSoftLimit: 32 }
       const writes = await Promise.allSettled([
         nodeA.write(changed, 1),
         nodeB.write({ ...changed, auth: { adminApiKey: "fixture-new" } }, 1),
@@ -107,7 +110,7 @@ test.skipIf(!testUrl)(
 
       await observer.begin(async (tx) => {
         await tx`SELECT revision FROM copilot_config.document FOR UPDATE`
-        await expect(nodeB.write(config, 2)).rejects.toBeInstanceOf(
+        await expect(nodeB.write(ordinary, 2)).rejects.toBeInstanceOf(
           PostgresConfigWriteOutcomeUnknownError,
         )
       })
@@ -115,7 +118,7 @@ test.skipIf(!testUrl)(
 
       await observer`UPDATE copilot_config.document SET settings = jsonb_set(settings, '{responsesImageSoftLimit}', '99')`
       await expect(nodeA.read()).rejects.toThrow("configuration unavailable")
-      await expect(nodeB.write(config, 2)).rejects.toBeInstanceOf(
+      await expect(nodeB.write(ordinary, 2)).rejects.toBeInstanceOf(
         PostgresConfigWriteOutcomeUnknownError,
       )
       await observer`UPDATE copilot_config.document SET settings = jsonb_set(settings, '{responsesImageSoftLimit}', '32')`
@@ -166,7 +169,13 @@ test.skipIf(!testUrl)(
     const config = { auth: { apiKeyConfigs: [second, first] } }
     try {
       await store.provision(config)
-      expect(await store.read()).toEqual({ config, revision: 1 })
+      const plain = { auth: {} }
+      expect(await store.read()).toEqual({ config: plain, revision: 1 })
+      expect(await store.hasClientKeys()).toBe(true)
+      expect(await store.findActiveClientKey()).toEqual(second)
+      expect(await store.findActiveClientKey(first.id)).toBeNull()
+      expect(await store.findActiveClientKey(second.id)).toEqual(second)
+      expect(await store.findActiveClientKey("missing")).toBeNull()
       const rows = () =>
         observer<
           Array<{ encrypted_key: string }>
@@ -210,70 +219,66 @@ test.skipIf(!testUrl)(
       expect(before[0]).not.toHaveProperty("encrypted_record")
 
       // A non-key config edit and reordering must not rewrite unchanged rows.
-      const reordered = { other: 1, auth: { apiKeyConfigs: [first, second] } }
-      expect(await store.write(reordered, 1)).toBe(2)
-      expect(await store.read()).toEqual({ config: reordered, revision: 2 })
+      const ordinary = { other: 1, auth: {} }
+      expect(await store.write(ordinary, 1)).toBe(2)
+      expect(await store.read()).toEqual({ config: ordinary, revision: 2 })
       expect(await rows()).toEqual(before)
-      const changed = {
-        auth: { apiKeyConfigs: [{ ...first, name: "Renamed" }] },
-      }
+      const edited = { ...first, name: "Renamed" }
       await observer`ALTER TABLE copilot_config.document ADD CONSTRAINT fixture_block_write CHECK (revision < 3)`
-      await expect(store.write(changed, 2)).rejects.toBeInstanceOf(
-        PostgresConfigWriteOutcomeUnknownError,
-      )
+      await expect(
+        store.writeWithClientKeys(plain, 2, [edited]),
+      ).rejects.toBeInstanceOf(PostgresConfigWriteOutcomeUnknownError)
       expect(await rows()).toEqual(before)
-      expect(await store.read()).toEqual({ config: reordered, revision: 2 })
+      expect(await store.read()).toEqual({ config: ordinary, revision: 2 })
       await observer`ALTER TABLE copilot_config.document DROP CONSTRAINT fixture_block_write`
-      expect(await store.write(changed, 2)).toBe(3)
+      expect(
+        (await store.writeWithClientKeys(plain, 2, [edited])).revision,
+      ).toBe(3)
       const after = await rows()
       expect(after).toHaveLength(1)
-      expect(after[0]).toMatchObject({
-        name: "Renamed",
-        encrypted_key: before[0].encrypted_key,
-      })
-      expect(await store.read()).toEqual({ config: changed, revision: 3 })
-      const rotated = {
-        auth: { apiKeyConfigs: [{ ...first, key: "rotated-test-key" }] },
-      }
-      expect(await store.write(rotated, 3)).toBe(4)
+      expect(after[0]).toMatchObject({ name: "Renamed" })
+      expect(await store.readIfChanged(3)).toBeNull()
+      const rotated = { ...first, key: "rotated-test-key" }
+      expect(
+        (await store.writeWithClientKeys(plain, 3, [rotated])).revision,
+      ).toBe(4)
       expect((await rows())[0].encrypted_key).not.toEqual(
         before[0].encrypted_key,
       )
-      expect(await store.read()).toEqual({ config: rotated, revision: 4 })
-
       const legacyKey = "fixture-legacy-client-key"
       expect(
-        await store.write({ auth: { apiKeys: [legacyKey, legacyKey] } }, 4),
+        (await store.writeWithClientKeys(plain, 4, [legacyKey, legacyKey]))
+          .revision,
       ).toBe(5)
-      expect((await store.read()).config).toEqual({
-        auth: {
-          apiKeyConfigs: [{ id: legacyApiKeyId(legacyKey), key: legacyKey }],
-        },
-      })
-      expect(
-        await store.write(
-          { auth: { apiKeys: [legacyKey], apiKeyConfigs: [] } },
-          5,
-        ),
-      ).toBe(6)
-      expect(await store.read()).toEqual({
-        config: { auth: { apiKeyConfigs: [] } },
-        revision: 6,
-      })
+      expect(await store.listClientKeys()).toEqual([
+        { id: legacyApiKeyId(legacyKey), key: legacyKey },
+      ])
+      expect((await store.writeWithClientKeys(plain, 5, [])).revision).toBe(6)
       expect(await rows()).toHaveLength(0)
+      expect(await store.hasClientKeys()).toBe(false)
       const decimal = {
-        auth: {
-          apiKeyConfigs: [
-            {
-              ...second,
-              rateLimit: {},
-              quota: { period: "day", amount: 0.000000001 },
-            },
-          ],
-        },
+        ...second,
+        quota: { period: "day" as const, amount: 0.000000001 },
       }
-      expect(await store.write(decimal, 6)).toBe(7)
-      expect(await store.read()).toEqual({ config: decimal, revision: 7 })
+      await store.upsertClientKey(decimal, 6)
+      expect(
+        await store.lookupClientKey(store.fingerprintClientKey(second.key)),
+      ).toEqual(decimal)
+      expect(await store.readIfChanged(6)).toBeNull()
+      await expect(
+        store.upsertClientKey({ ...decimal, id: "other" }, 6),
+      ).rejects.toThrow("Client key already exists")
+      await store.upsertClientKey({ ...decimal, enabled: false }, 6)
+      expect(await store.findActiveClientKey()).toBeNull()
+      await store.upsertClientKey(
+        { ...decimal, expiresAt: "2020-01-01T00:00:00.000Z" },
+        6,
+      )
+      expect(await store.findActiveClientKey(second.id)).toBeNull()
+      await expect(
+        store.writeWithClientKeys(plain, 5, []),
+      ).rejects.toBeInstanceOf(PostgresConfigConflictError)
+      expect(await store.readIfChanged(6)).toBeNull()
     } finally {
       await Promise.allSettled([observer.end(), store.close()])
       await admin`DROP DATABASE ${admin(database)}`

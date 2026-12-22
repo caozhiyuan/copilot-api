@@ -7,6 +7,7 @@ import { normalizeApiKeyRecords } from "./api-key-config"
 
 export {
   PostgresConfigConflictError,
+  PostgresConfigValidationError,
   PostgresConfigWriteOutcomeUnknownError,
   type PostgresConfigSnapshot,
   type PostgresConfigStore,
