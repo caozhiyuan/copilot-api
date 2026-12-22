@@ -21,10 +21,10 @@ import {
   ConfigUnavailableError,
   currentSharedSnapshot,
   deleteSharedClientKey,
+  findActiveSharedClientKey,
   hasSharedClientKeys,
   listSharedClientKeys,
   lookupSharedClientKey,
-  mutateSharedConfigWithClientKeys,
   mutateSharedConfig,
   stageSharedConfig,
   startSharedConfig,
@@ -234,6 +234,7 @@ function fakeSharedServices() {
       (_fingerprint: string): Promise<GatewayApiKeyConfig | null> =>
         Promise.resolve(fixtureKey),
     ),
+    findActiveClientKey: mock(() => Promise.resolve(fixtureKey)),
     hasClientKeys: mock(() => Promise.resolve(true)),
     listClientKeys: mock(() => Promise.resolve([fixtureKey])),
     upsertClientKey: mock((_record: GatewayApiKeyConfig, _revision: number) =>
@@ -242,15 +243,8 @@ function fakeSharedServices() {
     deleteClientKey: mock((_id: string, _revision: number) =>
       Promise.resolve(["new"]),
     ),
-    writeWithClientKeys: mock(
-      (
-        _config: unknown,
-        _revision: number,
-        _records: unknown,
-        _baseline?: GatewayApiKeyConfig[],
-      ) => Promise.resolve({ revision: 3, fingerprints: ["old"] }),
-    ),
-    write: unused,
+    writeWithClientKeys: unused,
+    write: mock(() => Promise.resolve(3)),
     provision: unused,
     migrateClientKeys: unused,
     close: mock(() => Promise.resolve()),
@@ -377,8 +371,13 @@ test("key management fences mutations with the request revision and surfaces inv
   })
 })
 
-test("only explicit bulk management may materialize key lists; the committed shared snapshot stays key-free", async () => {
+test("shared config writes neither load nor replace client keys", async () => {
   await withFakeSharedServices(async ({ store, cache, notifier, snapshot }) => {
+    expect(await findActiveSharedClientKey("fixture")).toEqual(fixtureKey)
+    store.findActiveClientKey.mockRejectedValueOnce(new Error("PG down"))
+    await expect(findActiveSharedClientKey()).rejects.toBeInstanceOf(
+      ConfigUnavailableError,
+    )
     expect(await hasSharedClientKeys()).toBe(true)
     expect(await listSharedClientKeys()).toEqual([fixtureKey])
     store.hasClientKeys.mockRejectedValueOnce(new Error("PG down"))
@@ -391,22 +390,15 @@ test("only explicit bulk management may materialize key lists; the committed sha
     )
 
     await withFreshSharedConfig(async () => {
-      await mutateSharedConfigWithClientKeys(() => {
-        expect(currentSharedSnapshot().config.auth?.apiKeyConfigs).toEqual([
-          fixtureKey,
-        ])
+      await mutateSharedConfig(() => {
         stageSharedConfig({
           ...snapshot.config,
           auth: { ...snapshot.config.auth, apiKeyConfigs: [] },
         })
       })
-      expect(store.writeWithClientKeys).toHaveBeenCalledWith(
-        snapshot.config,
-        2,
-        [],
-        [fixtureKey],
-      )
-      expect(cache.invalidate).toHaveBeenCalledWith(["old"])
+      expect(store.write).toHaveBeenCalledWith(snapshot.config, 2)
+      expect(store.listClientKeys).toHaveBeenCalledTimes(2)
+      expect(cache.invalidate).not.toHaveBeenCalled()
       expect(notifier.publish).toHaveBeenCalledWith(3)
       expect(currentSharedSnapshot()).toEqual({
         config: snapshot.config,

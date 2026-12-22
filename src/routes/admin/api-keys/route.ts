@@ -1,4 +1,4 @@
-import { Hono } from "hono"
+import { Hono, type Context } from "hono"
 import { ConfigEditorError } from "@copilot-api/core/config-editor-errors"
 import { z } from "zod"
 
@@ -9,7 +9,10 @@ import {
   type ExchangeRatesConfig,
 } from "@copilot-api/core/currency"
 import { createApiKeyQuotaUsageReader } from "~/lib/auth/api-key-quota-runtime"
-import { getApiKeyRateLimitUsage } from "~/lib/auth/api-key-rate-limit"
+import {
+  getApiKeyRateLimitUsage,
+  syncApiKeyRateLimitKeys,
+} from "~/lib/auth/api-key-rate-limit"
 import {
   getConfig,
   getExchangeRates,
@@ -23,7 +26,6 @@ import { withConfigMutation } from "@copilot-api/runtime/config/config-mutation"
 import {
   deleteSharedClientKey,
   listSharedClientKeys,
-  mutateSharedConfigWithClientKeys,
   upsertSharedClientKey,
   usesSharedConfig,
 } from "@copilot-api/runtime/config/shared-config-context"
@@ -55,21 +57,31 @@ const serverKeysUpdateSchema: z.ZodType<ServerKeysConfigUpdate> = z
   })
   .strict()
 
-async function buildServerKeysConfig(): Promise<ServerKeysConfig> {
+function forwardKeyError(c: Context, error: unknown) {
+  if (error instanceof ConfigEditorError && error.code === "validation") {
+    return c.json(
+      { error: { message: error.message, type: "invalid_request_error" } },
+      400,
+    )
+  }
+  return forwardError(c, error)
+}
+
+function buildServerKeysConfig(): ServerKeysConfig {
   const config = readEditableConfigFromDisk()
   const auth = config.auth
+  const shared = usesSharedConfig()
   const adminApiKey =
-    !usesSharedConfig() && typeof auth?.adminApiKey === "string" ?
+    !shared && typeof auth?.adminApiKey === "string" ?
       auth.adminApiKey.trim()
     : ""
   const exchangeRates = sanitizeConfiguredExchangeRates(config.exchangeRates)
   return {
-    apiKeys: (usesSharedConfig() ?
-      await listSharedClientKeys()
-    : normalizeApiKeyRecords(auth?.apiKeyConfigs)
-    )
-      .filter((key) => isApiKeyActive(key))
-      .map((key) => key.key),
+    apiKeys:
+      shared ? []
+      : normalizeApiKeyRecords(auth?.apiKeyConfigs)
+          .filter((key) => isApiKeyActive(key))
+          .map((key) => key.key),
     adminApiKey,
     ...(auth?.isolateApiKeyUsage === undefined ?
       {}
@@ -169,7 +181,6 @@ apiKeyAdminRoutes.put("/", async (c) => {
   try {
     if (usesSharedConfig()) {
       await upsertSharedClientKey(record)
-      await reloadServerConfig()
       return c.json(await readManagedKeys())
     }
     const mutationError = await withConfigMutation(() => {
@@ -206,13 +217,7 @@ apiKeyAdminRoutes.put("/", async (c) => {
     await reloadServerConfig()
     return c.json(await readManagedKeys())
   } catch (error) {
-    if (error instanceof ConfigEditorError && error.code === "validation") {
-      return c.json(
-        { error: { message: error.message, type: "invalid_request_error" } },
-        400,
-      )
-    }
-    return forwardError(c, error)
+    return forwardKeyError(c, error)
   }
 })
 
@@ -231,8 +236,14 @@ apiKeyAdminRoutes.delete("/:id", async (c) => {
   }
 
   try {
-    if (usesSharedConfig()) await deleteSharedClientKey(id)
-    else await withConfigMutation(() => removeConfiguredApiKey(id))
+    if (usesSharedConfig()) {
+      await deleteSharedClientKey(id)
+      const keys = await listSharedClientKeys()
+      if (process.env.COPILOT_API_REDIS_URL === undefined)
+        syncApiKeyRateLimitKeys(keys.map((key) => key.id))
+      return c.json(keys)
+    }
+    await withConfigMutation(() => removeConfiguredApiKey(id))
     await reloadServerConfig()
     return c.json(await readManagedKeys())
   } catch (error) {
@@ -240,9 +251,9 @@ apiKeyAdminRoutes.delete("/:id", async (c) => {
   }
 })
 
-apiKeyAdminRoutes.get("/server-keys", async (c) => {
+apiKeyAdminRoutes.get("/server-keys", (c) => {
   try {
-    return c.json(await buildServerKeysConfig())
+    return c.json(buildServerKeysConfig())
   } catch (error) {
     return forwardError(c, error)
   }
@@ -278,8 +289,11 @@ apiKeyAdminRoutes.put("/server-keys", async (c) => {
     )
   }
 
-  if (usesSharedConfig() && parsed.data.adminApiKey !== undefined)
+  const shared = usesSharedConfig()
+  if (shared && parsed.data.adminApiKey !== undefined)
     return c.json({ error: { type: "use_admin_key_rotation" } }, 409)
+  if (shared && parsed.data.apiKeys !== undefined)
+    return c.json({ error: { type: "use_managed_api_keys" } }, 409)
 
   let parsedExchangeRates: ExchangeRatesConfig | null | undefined
   if (parsed.data.exchangeRates === null) {
@@ -306,11 +320,7 @@ apiKeyAdminRoutes.put("/server-keys", async (c) => {
   }
 
   try {
-    const mutate =
-      usesSharedConfig() && parsed.data.apiKeys !== undefined ?
-        mutateSharedConfigWithClientKeys
-      : withConfigMutation
-    const mutationError = await mutate(async () => {
+    const mutationError = await withConfigMutation(() => {
       const editableConfig = readEditableConfigFromDisk()
       const auth = { ...editableConfig.auth }
       const update = parsed.data
@@ -340,13 +350,13 @@ apiKeyAdminRoutes.put("/server-keys", async (c) => {
 
       const nextConfig: AppConfig = { ...editableConfig, auth }
       if (parsedExchangeRates !== undefined) {
-        const error = getQuotaCurrencyError(
-          usesSharedConfig() && update.apiKeys === undefined ?
-            await listSharedClientKeys()
-          : auth.apiKeyConfigs,
-          parsedExchangeRates,
-        )
-        if (error) return error
+        if (!shared) {
+          const error = getQuotaCurrencyError(
+            auth.apiKeyConfigs,
+            parsedExchangeRates,
+          )
+          if (error) return error
+        }
         if (
           parsedExchangeRates === null
           || Object.keys(parsedExchangeRates).length === 0
@@ -371,15 +381,9 @@ apiKeyAdminRoutes.put("/server-keys", async (c) => {
         400,
       )
     }
-    await reloadServerConfig()
-    return c.json(await buildServerKeysConfig())
+    if (!shared) await reloadServerConfig()
+    return c.json(buildServerKeysConfig())
   } catch (error) {
-    if (error instanceof ConfigEditorError && error.code === "validation") {
-      return c.json(
-        { error: { message: error.message, type: "invalid_request_error" } },
-        400,
-      )
-    }
-    return forwardError(c, error)
+    return forwardKeyError(c, error)
   }
 })

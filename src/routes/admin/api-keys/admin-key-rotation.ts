@@ -2,7 +2,6 @@ import { ConfigEditorError } from "@copilot-api/core/config-editor-errors"
 import { withConfigMutation } from "@copilot-api/runtime/config/config-mutation"
 import {
   currentSharedSnapshot,
-  listSharedClientKeys,
   stageSharedConfig,
   usesSharedConfig,
 } from "@copilot-api/runtime/config/shared-config-context"
@@ -77,19 +76,13 @@ adminKeyRotationRoutes.post(
       return c.json({ error: { type: "invalid_new_admin_key" } }, 400)
 
     try {
-      const outcome = await withConfigMutation(async () => {
+      const outcome = await withConfigMutation(() => {
         const [effectiveKey] = getConfiguredAdminApiKeys()
         if (!effectiveKey || !constantTimeEqual(currentKey, effectiveKey))
           return "incorrect_current_key"
 
         if (constantTimeEqual(newKey, effectiveKey))
           return "unchanged_admin_key"
-        if (
-          (await listSharedClientKeys()).some(({ key }) =>
-            constantTimeEqual(newKey, key),
-          )
-        )
-          return "admin_key_matches_client_key"
 
         // Stage against the very same PG snapshot that authenticated this
         // request. A concurrent write/rotation makes the commit fail its CAS.
@@ -109,6 +102,8 @@ adminKeyRotationRoutes.post(
     } catch (error) {
       if (error instanceof ConfigEditorError && error.code === "conflict")
         return c.json({ error: { type: "config_conflict" } }, 409)
+      if (error instanceof ConfigEditorError && error.code === "validation")
+        return c.json({ error: { type: "admin_key_matches_client_key" } }, 400)
       // The commit may have succeeded before a connection failure. Neither
       // the attempted key nor database/validation details belong in the logs
       // or the response. A fresh, read-only auth check disambiguates this.

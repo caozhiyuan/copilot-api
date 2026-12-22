@@ -202,6 +202,8 @@ Client API Key、Provider 设置、模型映射等可通过 Web Console 的结�
 
 共享模式关闭原始文档编辑器，避免通过它暴露完整解密内容。高级普通配置操作需要准备完整且核对过的最新目标文档，不包含 `auth.apiKeyConfigs` 或 `auth.apiKeys`。用 `bun scripts/config-postgres/apply.ts --show-revision` 查看当前普通配置版本，再用 `bun scripts/config-postgres/apply.ts /secure/desired.json --revision N` 提交。普通提交保留客户端密钥，并拒绝含密钥数组的文档。出现冲突或网络中断先核对版本及修改，切勿盲目重试。
 
+共享模式下，`/admin/api-keys/server-keys` 的 GET 和 PUT 响应均返回 `apiKeys: []`，管理员密钥也留空。PUT 请求携带 `apiKeys` 数组会返回 HTTP 409，空数组也一样。请使用 `GET /admin/api-keys` 获取列表、`PUT /admin/api-keys` 保存单个密钥、`DELETE /admin/api-keys/:id` 吊销单个密钥。整体替换仅支持离线操作。
+
 如需离线整体替换客户端密钥，先暂停入口，等待请求完成并停止全部网关，准备核对过的完整最新文档，且仅包含一个明确的密钥数组（`auth.apiKeyConfigs` 或旧版 `auth.apiKeys`，空数组代表吊销所有客户端密钥）。密钥编辑不再增加普通配置版本，只检查普通版本无法防止覆盖另一方单独修改的密钥。严禁在网关运行时使用整体替换。使用缓存的集群须向工具传入与所有网关一致的 Redis URL，再执行：
 
 ```sh

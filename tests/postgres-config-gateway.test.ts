@@ -27,7 +27,7 @@ test.skipIf(!testUrl)(
     const pathB = path.join(homeB, "config.json")
     const oldKey = "sk-test-original"
     const survivorKey = "sk-test-survivor"
-    const newKey = "sk-test-replacement"
+    const newKey = randomBytes(32).toString("base64url")
     const admin = "sk-test-admin"
     const localOnlyKey = "sk-test-local-shadow"
     const shadow = JSON.stringify({
@@ -279,24 +279,47 @@ test.skipIf(!testUrl)(
       expect(masked.status).toBe(200)
       expect(await masked.json()).toEqual({
         adminApiKey: "",
-        apiKeys: [newKey],
+        apiKeys: [],
       })
       await status(409, nodeA.base, legacyKeys, admin, "PUT", {
         adminApiKey: "should-not-change",
       })
+      for (const apiKeys of [[], ["another-key"]]) {
+        await status(409, nodeA.base, legacyKeys, admin, "PUT", { apiKeys })
+      }
+      await status(200, nodeB.base, protectedPath, newKey)
       const exchangeUpdate = await request(
         nodeB.base,
         legacyKeys,
         admin,
         "PUT",
         {
-          exchangeRates: { CNY: 7.25 },
+          exchangeRates: { CNY: 7.25, GBP: 0.8 },
         },
       )
       expect(exchangeUpdate.status).toBe(200)
       expect(await exchangeUpdate.json()).toMatchObject({
         adminApiKey: "",
-        exchangeRates: { CNY: 7.25 },
+        apiKeys: [],
+        exchangeRates: { CNY: 7.25, GBP: 0.8 },
+      })
+
+      await status(200, nodeA.base, "/admin/api-keys", admin, "PUT", {
+        id: "replacement",
+        key: newKey,
+        quota: { period: "month", amount: 50, currency: "GBP" },
+      })
+      const removal = await request(nodeB.base, legacyKeys, admin, "PUT", {
+        exchangeRates: null,
+      })
+      expect(removal.status).toBe(400)
+      expect(await removal.text()).toContain("Cannot remove currency 'GBP'")
+      const withRates = await readForm(nodeB.base)
+      expect(await saveForm(withRates.revision, {})).toMatchObject({
+        error: {
+          code: "validation",
+          message: expect.stringContaining("Cannot remove currency 'GBP'"),
+        },
       })
 
       const rotation = "/admin/api-keys/admin-key-rotation"
@@ -321,6 +344,11 @@ test.skipIf(!testUrl)(
           body: JSON.stringify(body),
           signal: AbortSignal.timeout(8000),
         })
+      const collision = await rotate(nodeA.base, { currentKey: admin, newKey })
+      expect(collision.status).toBe(400)
+      expect(await collision.json()).toEqual({
+        error: { type: "admin_key_matches_client_key" },
+      })
       const attempted = { currentKey: admin, newKey: candidateA }
       const disallowedCases = [
         { body: attempted, origin: "https://example.test", status: 403 },

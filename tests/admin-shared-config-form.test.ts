@@ -43,56 +43,12 @@ test("a shared visual form excludes private fields and preserves unknown nested 
     ).toThrow()
 })
 
-test("shared rate edits respect hidden key quotas and built-in rates", () => {
-  const auth = {
-    apiKeyConfigs: [
-      {
-        id: "team",
-        key: "fixture",
-        quota: { period: "month", amount: 50, currency: "GBP" },
-      },
-    ],
-  }
-  const original = { auth, exchangeRates: { GBP: 0.79, CNY: 7 } }
+test("shared rate edits preserve fields outside the form", () => {
+  const auth = { adminApiKey: "fixture" }
+  const original = { auth, exchangeRates: { GBP: 0.79 } }
   const baseline = JSON.stringify(projectSharedForm(original))
   expect(baseline).not.toContain("fixture")
-  for (const content of [{}, { exchangeRates: { CNY: 7 } }]) {
-    expect(() =>
-      mergeSharedForm(original, JSON.stringify(content), baseline),
-    ).toThrow("Cannot remove currency 'GBP'")
-  }
-  const updated = { exchangeRates: { GBP: 0.8 } }
-  expect(mergeSharedForm(original, JSON.stringify(updated), baseline)).toEqual({
-    auth,
-    ...updated,
-  })
-  auth.apiKeyConfigs[0].quota.currency = "CNY"
   expect(mergeSharedForm(original, "{}", baseline)).toEqual({ auth })
-})
-
-test("shared rate edits respect separately stored keys", () => {
-  const original = { exchangeRates: { GBP: 0.79 } }
-  const keys = [
-    {
-      id: "team",
-      key: "fixture",
-      quota: { period: "month", amount: 50, currency: "GBP" },
-    },
-  ]
-  const baseline = JSON.stringify(projectSharedForm(original))
-  expect(() => mergeSharedForm(original, "{}", baseline, keys)).toThrow(
-    "Cannot remove currency 'GBP'",
-  )
-  expect(
-    mergeSharedForm(
-      original,
-      JSON.stringify({ exchangeRates: { GBP: 0.8 } }),
-      baseline,
-      keys,
-    ),
-  ).toEqual({
-    exchangeRates: { GBP: 0.8 },
-  })
 })
 
 test("shared transport edits migrate only on change and preserve hidden siblings", () => {

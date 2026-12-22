@@ -2,7 +2,7 @@ import { Hono } from "hono"
 
 import type { AdminStatusResponse } from "@copilot-api/core/types/admin"
 import {
-  listSharedClientKeys,
+  findActiveSharedClientKey,
   usesSharedConfig,
 } from "@copilot-api/runtime/config/shared-config-context"
 import { forwardError } from "~/lib/http/error"
@@ -26,11 +26,12 @@ export function createAdminStatusRoutes(
 
   routes.get("/", async (c) => {
     try {
-      const keys =
+      const activeKey =
         usesSharedConfig() ?
-          await listSharedClientKeys()
-        : normalizeApiKeyRecords(getConfig().auth?.apiKeyConfigs)
-      const activeKey = keys.find((key) => isApiKeyActive(key))
+          await findActiveSharedClientKey()
+        : normalizeApiKeyRecords(getConfig().auth?.apiKeyConfigs).find((key) =>
+            isApiKeyActive(key),
+          )
 
       const payload: AdminStatusResponse = {
         ok: true,

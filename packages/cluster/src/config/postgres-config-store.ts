@@ -36,6 +36,7 @@ export interface PostgresConfigStore {
   readIfChanged(revision?: number): Promise<PostgresConfigSnapshot | null>
   fingerprintClientKey(bearer: string): string
   lookupClientKey(fingerprint: string): Promise<GatewayApiKeyConfig | null>
+  findActiveClientKey(id?: string): Promise<GatewayApiKeyConfig | null>
   hasClientKeys(): Promise<boolean>
   listClientKeys(): Promise<GatewayApiKeyConfig[]>
   upsertClientKey(
@@ -47,7 +48,6 @@ export interface PostgresConfigStore {
     config: Record<string, unknown>,
     expectedVersion: number,
     records: unknown,
-    expectedKeys?: GatewayApiKeyConfig[],
   ): Promise<{ revision: number; fingerprints: string[] }>
   migrateClientKeys(): Promise<number>
   write(
@@ -227,6 +227,7 @@ export function createPostgresConfigStore(
   function validateClientCurrency(
     currency: unknown,
     config: Record<string, unknown>,
+    removing = false,
   ) {
     if (currency == null) return
     const code = normalizeCurrencyCode(currency)
@@ -238,7 +239,9 @@ export function createPostgresConfigStore(
       ) === undefined
     )
       throw new PostgresConfigValidationError(
-        "API key spending limit uses an unconfigured currency",
+        removing && code ?
+          `Cannot remove currency '${code}' while it is used by an API key spending limit`
+        : "API key spending limit uses an unconfigured currency",
       )
   }
 
@@ -281,7 +284,7 @@ export function createPostgresConfigStore(
       const currencies = await tx<Array<{ quota_currency: string }>>`
         SELECT DISTINCT quota_currency FROM copilot_config.client_api_keys WHERE quota_currency IS NOT NULL`
       for (const row of currencies)
-        validateClientCurrency(row.quota_currency, config)
+        validateClientCurrency(row.quota_currency, config, true)
     }
   }
 
@@ -398,6 +401,20 @@ export function createPostgresConfigStore(
           throw new Error("Invalid indexed client key")
         return decodeKey(result.row)
       }),
+    findActiveClientKey: (id) =>
+      run(async () => {
+        const [result] = await sql<Array<{ row: KeyRow | null }>>`
+          SELECT (
+            SELECT row_to_json(k) FROM copilot_config.client_api_keys k
+            WHERE enabled IS NOT FALSE AND (expires_at IS NULL OR expires_at > now())
+              ${id === undefined ? sql`` : sql`AND id = ${id}`}
+            ORDER BY id LIMIT 1
+          ) AS row
+          FROM copilot_config.document
+          WHERE singleton AND client_key_version = 2 AND NOT pg_is_in_recovery()`
+        if (!result) throw new Error("No PostgreSQL primary configuration")
+        return result.row ? decodeKey(result.row) : null
+      }),
     hasClientKeys: () =>
       run(async () => {
         const [result] = await sql<Array<{ exists: boolean }>>`
@@ -421,32 +438,26 @@ export function createPostgresConfigStore(
         () =>
           sql.begin(async (tx) => {
             const config = await lockRevision(tx, expectedVersion)
-            const records = clientRecords([record], normalizeApiKeyRecords)
-            validateKeyRecords(config, normalizeApiKeyRecords(records))
-            const [normalized] = records
+            const { records, validated } = clientRecords(
+              [record],
+              normalizeApiKeyRecords,
+            )
+            validateKeyRecords(config, validated)
+            const [normalized] = validated
             if (!normalized)
               throw new PostgresConfigValidationError("Invalid client key")
             const fp = fingerprint(normalized.key)
-            const [existing] = await tx<
-              KeyRow[]
-            >`SELECT * FROM copilot_config.client_api_keys WHERE id = ${normalized.id}`
-            if (
-              (
-                await tx`SELECT 1 FROM copilot_config.client_api_keys WHERE key_fingerprint = ${fp} AND id <> ${normalized.id}`
-              ).length
-            )
+            const matches = await tx<
+              Array<{ id: string; key_fingerprint: string }>
+            >`SELECT id, key_fingerprint FROM copilot_config.client_api_keys
+              WHERE id = ${normalized.id} OR key_fingerprint = ${fp}`
+            if (matches.some((row) => row.id !== normalized.id))
               throw new PostgresConfigValidationError(
                 "Client key already exists",
               )
             await writeClientRows(tx, records, seal, fingerprint)
-            return [
-              ...new Set([
-                ...(existing?.key_fingerprint ?
-                  [existing.key_fingerprint]
-                : []),
-                fp,
-              ]),
-            ]
+            const old = matches[0]?.key_fingerprint
+            return old ? [old, fp] : [fp]
           }),
         true,
       ),
@@ -471,27 +482,20 @@ export function createPostgresConfigStore(
           }),
         true,
       ),
-    writeWithClientKeys: (config, expectedVersion, records, expectedKeys) =>
+    writeWithClientKeys: (config, expectedVersion, records) =>
       run(
         () =>
           sql.begin(async (tx) => {
             await lockRevision(tx, expectedVersion)
             const replacement = clientRecords(records, normalizeApiKeyRecords)
-            validateKeyRecords(config, normalizeApiKeyRecords(replacement))
+            validateKeyRecords(config, replacement.validated)
             const rows = await tx<
               KeyRow[]
             >`SELECT * FROM copilot_config.client_api_keys`
-            if (expectedKeys !== undefined) {
-              const byId = (a: GatewayApiKeyConfig, b: GatewayApiKeyConfig) =>
-                a.id.localeCompare(b.id)
-              const current = rows.map(decodeKey).sort(byId)
-              if (!isDeepStrictEqual(current, [...expectedKeys].sort(byId)))
-                throw new PostgresConfigConflictError()
-            }
             const fingerprints = await replaceClientRows(
               tx,
               rows,
-              replacement,
+              replacement.records,
               seal,
               unseal,
               fingerprint,
@@ -532,7 +536,7 @@ export function createPostgresConfigStore(
           const separated = splitClientKeys(config)
           await writeClientRows(
             tx,
-            clientRecords(separated.records, normalizeApiKeyRecords),
+            clientRecords(separated.records, normalizeApiKeyRecords).records,
             seal,
             fingerprint,
           )

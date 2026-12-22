@@ -8,6 +8,7 @@ import { createHash, timingSafeEqual } from "node:crypto"
 
 import { getConfig } from "@copilot-api/runtime/config"
 import {
+  type GatewayApiKeyConfig,
   isApiKeyActive,
   normalizeApiKeyRecords,
   normalizeApiKeys,
@@ -132,12 +133,12 @@ export function createAuthMiddleware(
     }
 
     const auth = getApiKeys ? undefined : getConfig().auth
+    const bearer = extractRequestApiKey(c)
+    let matchedKey: GatewayApiKeyConfig | string | null | undefined
     if (!getApiKeys && usesSharedConfig()) {
-      const bearer = extractRequestApiKey(c)
       if (!bearer) return createUnauthorizedResponse(c)
-      let key: Awaited<ReturnType<typeof lookupSharedClientKey>>
       try {
-        key = await lookupSharedClientKey(bearer)
+        matchedKey = await lookupSharedClientKey(bearer)
       } catch (error) {
         if (!(error instanceof ConfigUnavailableError)) throw error
         return c.json(
@@ -145,35 +146,20 @@ export function createAuthMiddleware(
           503,
         )
       }
-      if (!key || !isApiKeyActive(key)) return createUnauthorizedResponse(c)
-      const context = requestContext.getStore()
-      if (context) context.apiKey = key
-      c.header(
-        "X-API-Key-Usage-Isolated",
-        String(auth?.isolateApiKeyUsage === true),
-      )
-      return next()
-    }
-    const apiKeys =
-      getApiKeys ? getApiKeys() : normalizeApiKeyRecords(auth?.apiKeyConfigs)
-    if (apiKeys.length === 0) {
-      return allowWhenNoApiKeys ? next() : createUnauthorizedResponse(c)
-    }
+    } else {
+      const apiKeys =
+        getApiKeys ? getApiKeys() : normalizeApiKeyRecords(auth?.apiKeyConfigs)
+      if (apiKeys.length === 0)
+        return allowWhenNoApiKeys ? next() : createUnauthorizedResponse(c)
+      if (!bearer) return createUnauthorizedResponse(c)
 
-    const requestApiKey = extractRequestApiKey(c)
-    if (!requestApiKey) return createUnauthorizedResponse(c)
-
-    let matchedKey: (typeof apiKeys)[number] | undefined
-    for (const entry of apiKeys) {
-      const candidate = typeof entry === "string" ? entry : entry.key
-      if (
-        constantTimeEqual(candidate, requestApiKey)
-        && matchedKey === undefined
-      ) {
-        matchedKey = entry
+      for (const entry of apiKeys) {
+        const candidate = typeof entry === "string" ? entry : entry.key
+        if (constantTimeEqual(candidate, bearer) && matchedKey === undefined)
+          matchedKey = entry
       }
     }
-    if (matchedKey === undefined) return createUnauthorizedResponse(c)
+    if (!matchedKey) return createUnauthorizedResponse(c)
     if (typeof matchedKey === "string") return next()
     if (!isApiKeyActive(matchedKey)) return createUnauthorizedResponse(c)
 

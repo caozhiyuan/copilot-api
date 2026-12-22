@@ -14,12 +14,10 @@ import {
 } from "@copilot-api/runtime/config/config-document"
 import {
   getConfigSourceName,
-  getQuotaCurrencyError,
   migrateUpstreamTransportConfig,
 } from "@copilot-api/runtime/config/config-store"
 import {
   currentSharedSnapshot,
-  listSharedClientKeys,
   stageSharedConfig,
 } from "@copilot-api/runtime/config/shared-config-context"
 import { z } from "zod"
@@ -97,7 +95,7 @@ const formUpdate = z.strictObject({
 // Invoked inside withConfigMutation so the authenticated request snapshot is
 // also the expected PG revision at commit. Never reconstruct the full document
 // from the client-provided form.
-export async function writeSharedForm(input: unknown): Promise<void> {
+export function writeSharedForm(input: unknown): void {
   const result = formUpdate.safeParse(input)
   if (!result.success)
     throw new ConfigEditorError("validation", "Invalid form update.")
@@ -105,16 +103,7 @@ export async function writeSharedForm(input: unknown): Promise<void> {
   if (result.data.revision !== current.revision)
     throw new ConfigEditorError("conflict")
   const config = { ...currentSharedSnapshot().config }
-  const requested = parseConfigContent(result.data.content)
-  const keys =
-    equalConfigValue(config.exchangeRates, requested.exchangeRates) ? undefined
-    : await listSharedClientKeys()
-  const updated = mergeSharedForm(
-    config,
-    result.data.content,
-    current.content,
-    keys,
-  )
+  const updated = mergeSharedForm(config, result.data.content, current.content)
   if (updated !== config) stageSharedConfig(updated)
 }
 
@@ -122,7 +111,6 @@ export function mergeSharedForm(
   original: ConfigObject,
   content: string,
   baseline: string,
-  keys = getConfigValue(original, "auth.apiKeyConfigs"),
 ): ConfigObject {
   const requested = parseConfigContent(content)
   if (!equalConfigValue(requested, projectSharedForm(requested)))
@@ -131,10 +119,6 @@ export function mergeSharedForm(
       "Unsupported shared configuration field.",
     )
   validateConfigContent(content, baseline)
-  if (!equalConfigValue(original.exchangeRates, requested.exchangeRates)) {
-    const error = getQuotaCurrencyError(keys, requested.exchangeRates)
-    if (error) throw new ConfigEditorError("validation", error)
-  }
 
   // Only persist legacy transport migration when editing this group.
   const transportChanged = !equalConfigValue(

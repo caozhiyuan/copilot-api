@@ -14,7 +14,7 @@ import {
   normalizeApiKeyRecords,
 } from "@copilot-api/runtime/config/api-key-config"
 import {
-  listSharedClientKeys,
+  findActiveSharedClientKey,
   usesSharedConfig,
 } from "@copilot-api/runtime/config/shared-config-context"
 import { forwardError } from "~/lib/http/error"
@@ -123,10 +123,8 @@ export function isClientModelAllowedForApiKey(
 async function findActiveApiKeyById(
   id: string,
 ): Promise<GatewayApiKeyConfig | null> {
-  const keys =
-    usesSharedConfig() ?
-      await listSharedClientKeys()
-    : normalizeApiKeyRecords(getConfig().auth?.apiKeyConfigs)
+  if (usesSharedConfig()) return findActiveSharedClientKey(id)
+  const keys = normalizeApiKeyRecords(getConfig().auth?.apiKeyConfigs)
   const found = keys.find((entry) => entry.id === id)
   if (!found || !isApiKeyActive(found)) return null
   return found

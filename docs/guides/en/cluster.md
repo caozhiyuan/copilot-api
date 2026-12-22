@@ -202,6 +202,8 @@ In the authenticated Web Console, **Advanced configuration → Visual** edits no
 
 The raw Console editor is disabled in this mode; it would reveal the entire decrypted document. For general-config operations, use a complete current desired document, omitting both `auth.apiKeyConfigs` and `auth.apiKeys`. View the current general-config revision with `bun scripts/config-postgres/apply.ts --show-revision`; apply via `bun scripts/config-postgres/apply.ts /secure/desired.json --revision N`. Ordinary apply preserves client keys and rejects documents containing key arrays. Reconcile any intervening configuration edits before applying. After a lost acknowledgement check the revision before retrying.
 
+In shared mode, `GET` and `PUT /admin/api-keys/server-keys` return `apiKeys: []` and a blank admin key. Sending an `apiKeys` array, even an empty one, returns HTTP 409. Use `GET /admin/api-keys` to list keys, `PUT /admin/api-keys` to save one key and `DELETE /admin/api-keys/:id` to revoke one. Full replacement is available offline only.
+
 To intentionally replace the complete Client API Key set offline, stop ingress and drain and stop every gateway, and prepare a verified current complete document including exactly one explicit key array (`auth.apiKeyConfigs` or legacy `auth.apiKeys`; an empty array revokes all client keys). Key edits no longer advance the general-config revision, so the revision check alone cannot prevent overwriting separately edited keys. Never run bulk replacement while gateways are active. Use the same Redis URL as the gateways if a cache is configured, and run:
 
 ```sh

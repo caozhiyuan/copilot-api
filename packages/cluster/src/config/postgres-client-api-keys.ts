@@ -97,7 +97,7 @@ export function decodeClientKey(
 export function clientRecords(
   input: unknown,
   normalizeApiKeyRecords: NormalizeClientKeyRecords,
-): KeyRecord[] {
+) {
   const validated = normalizeApiKeyRecords(input)
   // Retain extension fields and known policy values as stored previously.
   const original = new Map<string, Document>()
@@ -106,12 +106,13 @@ export function clientRecords(
     if (!original.has(key))
       original.set(key, typeof raw === "string" ? {} : raw)
   }
-  return validated.map(({ id, key, expiresAt }) => ({
+  const records = validated.map(({ id, key, expiresAt }) => ({
     ...original.get(key),
     id,
     key,
     ...(expiresAt && { expiresAt }),
   }))
+  return { records, validated }
 }
 
 export function splitClientKeys(config: Document) {

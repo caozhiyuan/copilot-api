@@ -193,6 +193,14 @@ export async function lookupSharedClientKey(
   return record
 }
 
+export function findActiveSharedClientKey(id?: string) {
+  return requireStore()
+    .findActiveClientKey(id)
+    .catch(() => {
+      throw new ConfigUnavailableError("Could not read shared Client API key.")
+    })
+}
+
 export function listSharedClientKeys(): Promise<GatewayApiKeyConfig[]> {
   return requireStore()
     .listClientKeys()
@@ -253,62 +261,28 @@ export async function deleteSharedClientKey(id: string): Promise<void> {
   await invalidateCommittedKeys(changed)
 }
 
-// Only the legacy management endpoint explicitly replacing the entire list
-// materializes keys. Never publish that management-only view as a config snapshot.
-export function mutateSharedConfigWithClientKeys<T>(
-  operation: () => T | Promise<T>,
-): Promise<T> {
-  return mutateSharedConfig(operation, true)
-}
-
 // Stage updates in a private scope. CAS prevents a superseded request (even one
 // authenticated with a now-revoked admin key) from overwriting newer settings.
 export async function mutateSharedConfig<T>(
   operation: () => T | Promise<T>,
-  replaceKeys = false,
 ): Promise<T> {
   const client = requireStore()
   const caller = contexts.getStore()
   if (caller?.writable) return operation()
   const snapshot = caller?.snapshot ?? (await readPrimary())
-  const baselineKeys = replaceKeys ? await listSharedClientKeys() : undefined
-  const initial =
-    baselineKeys ?
-      {
-        ...snapshot,
-        config: {
-          ...snapshot.config,
-          auth: { ...snapshot.config.auth, apiKeyConfigs: baselineKeys },
-        },
-      }
-    : snapshot
-  const scope: Scope = { snapshot: initial, writable: true }
+  const scope: Scope = { snapshot, writable: true }
   try {
     const value = await contexts.run(scope, operation)
     if (scope.modified) {
       // Config defaults may synthesize an empty array. Never interpret this as
       // a bulk key deletion when an unrelated setting is edited.
       const staged = scope.snapshot.config
-      const { apiKeys: _legacy, apiKeyConfigs, ...auth } = staged.auth ?? {}
+      const { apiKeys: _legacy, apiKeyConfigs: _keys, ...auth } =
+        staged.auth ?? {}
       const config = { ...staged, auth }
-      let revision: number
-      let changed: string[] = []
-      if (replaceKeys) {
-        const result = await client
-          .writeWithClientKeys(
-            config,
-            snapshot.revision,
-            apiKeyConfigs ?? [],
-            baselineKeys,
-          )
-          .catch(throwMutationError)
-        revision = result.revision
-        changed = result.fingerprints
-      } else {
-        revision = await client
-          .write(config, snapshot.revision)
-          .catch(throwMutationError)
-      }
+      const revision = await client
+        .write(config, snapshot.revision)
+        .catch(throwMutationError)
       const committed = { config, revision }
       publish(committed)
       if (caller) caller.snapshot = committed
@@ -321,7 +295,6 @@ export async function mutateSharedConfig<T>(
           "Shared config saved; Redis notification was not confirmed.",
         )
       }
-      await invalidateCommittedKeys(changed)
     }
     return value
   } finally {

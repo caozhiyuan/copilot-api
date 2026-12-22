@@ -172,6 +172,10 @@ test.skipIf(!testUrl)(
       const plain = { auth: {} }
       expect(await store.read()).toEqual({ config: plain, revision: 1 })
       expect(await store.hasClientKeys()).toBe(true)
+      expect(await store.findActiveClientKey()).toEqual(second)
+      expect(await store.findActiveClientKey(first.id)).toBeNull()
+      expect(await store.findActiveClientKey(second.id)).toEqual(second)
+      expect(await store.findActiveClientKey("missing")).toBeNull()
       const rows = () =>
         observer<
           Array<{ encrypted_key: string }>
@@ -261,10 +265,18 @@ test.skipIf(!testUrl)(
         await store.lookupClientKey(store.fingerprintClientKey(second.key)),
       ).toEqual(decimal)
       expect(await store.readIfChanged(6)).toBeNull()
-      const stale = await store.listClientKeys()
-      await store.upsertClientKey({ ...decimal, enabled: false }, 6)
       await expect(
-        store.writeWithClientKeys(plain, 6, stale, stale),
+        store.upsertClientKey({ ...decimal, id: "other" }, 6),
+      ).rejects.toThrow("Client key already exists")
+      await store.upsertClientKey({ ...decimal, enabled: false }, 6)
+      expect(await store.findActiveClientKey()).toBeNull()
+      await store.upsertClientKey(
+        { ...decimal, expiresAt: "2020-01-01T00:00:00.000Z" },
+        6,
+      )
+      expect(await store.findActiveClientKey(second.id)).toBeNull()
+      await expect(
+        store.writeWithClientKeys(plain, 5, []),
       ).rejects.toBeInstanceOf(PostgresConfigConflictError)
       expect(await store.readIfChanged(6)).toBeNull()
     } finally {

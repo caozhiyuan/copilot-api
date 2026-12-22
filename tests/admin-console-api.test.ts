@@ -115,6 +115,7 @@ describe("admin console APIs", () => {
       listClientKeys,
       fingerprintClientKey: unexpected,
       lookupClientKey: unexpected,
+      findActiveClientKey: unexpected,
       hasClientKeys: unexpected,
       upsertClientKey: unexpected,
       deleteClientKey: unexpected,
@@ -148,6 +149,11 @@ describe("admin console APIs", () => {
         .mockResolvedValueOnce([])
         .mockResolvedValueOnce([])
       const app = createServer()
+      const settings = await app.request("/admin/api-keys/server-keys", {
+        headers: { "x-api-key": "admin-key" },
+      })
+      expect(await settings.json()).toMatchObject({ apiKeys: [] })
+      expect(listClientKeys).not.toHaveBeenCalled()
       const request = () =>
         app.request("/admin/api-keys/usage", {
           headers: { "x-api-key": "admin-key" },
