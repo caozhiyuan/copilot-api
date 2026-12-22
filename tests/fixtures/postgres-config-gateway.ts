@@ -172,7 +172,8 @@ export async function startGateway(
     },
     async stop(): Promise<number> {
       gateway.kill("SIGTERM")
-      const timeout = setTimeout(() => gateway.kill("SIGKILL"), 5000)
+      // Graceful shutdown drains any pending five-second cache invalidation.
+      const timeout = setTimeout(() => gateway.kill("SIGKILL"), 10_000)
       try {
         return await gateway.exited
       } finally {

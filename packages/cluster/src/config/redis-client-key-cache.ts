@@ -206,8 +206,8 @@ export function createRedisClientKeyCache(url: string): RedisClientKeyCache {
       }
     },
     async close(options) {
-      // Short-lived management commands must not exit before the second
-      // delete. Runtime shutdown cancels background timers instead.
+      // Management commands and graceful gateway shutdown drain the second
+      // deletion. Other callers may explicitly close without draining.
       if (options?.drain) {
         for (const timer of pending.keys()) timer.ref()
         await Promise.all(pending.values())
