@@ -406,13 +406,15 @@ export function startCopilotRefreshLoop(
 
 export async function getSharedCodexCredentials(
   accountId?: string,
-): Promise<CodexCredentials | undefined> {
+): Promise<
+  Pick<CodexCredentials, "accountId" | "accessToken" | "expiresAt"> | undefined
+> {
   const provider = getRawProviderConfig("codex")
   if (!provider || provider.enabled === false) return
   const id = await getSharedOAuthAccountId("codex", accountId)
   if (!id) return
   return (
-    (await sharedOAuth().resolve(
+    (await sharedOAuth().resolveAccess(
       "codex",
       id,
       (current) => !isCodexCredentialsExpired(current),

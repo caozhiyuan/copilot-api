@@ -124,7 +124,7 @@ async function loadXaiAuthContext(
   if (usesSharedOAuth()) {
     const id = await getSharedOAuthAccountId("xai", accountId)
     if (!id) return null
-    const credentials = await sharedOAuth().resolve(
+    const credentials = await sharedOAuth().resolveAccess(
       "xai",
       id,
       (current) => !isXaiCredentialsExpired(current),

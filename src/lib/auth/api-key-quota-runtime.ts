@@ -18,6 +18,7 @@ import {
   isTokenUsageStorageEnabled,
   isUsageStoreClosing,
   isUsageWorkerFailed,
+  markLedgerWriteFailed,
   registerUsageStoreResetHook,
   registerUsageStoreShutdownHook,
 } from "~/lib/token-usage/runtime"
@@ -96,6 +97,7 @@ export function trackApiKeyUsageWrite(options: {
         state?.ledger.add(id, costNanos, at)
       }
     } catch (error) {
+      markLedgerWriteFailed()
       if (id) quotaWriteFailed = true
       consola.warn("Failed to record token usage", error)
     }

@@ -2,7 +2,7 @@ import type { Context, MiddlewareHandler } from "hono"
 
 import { forwardError } from "../http/error"
 import { requestContext } from "../http/request-context"
-import { getUsageWorker } from "~/lib/token-usage/runtime"
+import { isLedgerAvailable } from "~/lib/token-usage/runtime"
 import { getIsolatedApiKeyId } from "./request-auth"
 import { getApiKeyQuotaAdmission } from "./api-key-quota-runtime"
 import {
@@ -171,21 +171,18 @@ export const postgresUsageAdmission: MiddlewareHandler = async (c, next) => {
   if (
     !requestContext.getStore()?.apiKey?.quota
     && isRateLimitedRequest(c.req.method, c.req.path)
+    && !isLedgerAvailable()
   ) {
-    try {
-      await getUsageWorker().execute("checkUsageDatabase")
-    } catch {
-      c.header("Retry-After", "1")
-      return c.json(
-        {
-          error: {
-            type: "service_unavailable",
-            message: "PostgreSQL usage accounting unavailable",
-          },
+    c.header("Retry-After", "1")
+    return c.json(
+      {
+        error: {
+          type: "service_unavailable",
+          message: "PostgreSQL usage accounting unavailable",
         },
-        503,
-      )
-    }
+      },
+      503,
+    )
   }
   await next()
 }

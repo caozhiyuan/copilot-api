@@ -104,7 +104,7 @@ bun scripts/config-postgres/seed.ts /secure/config.json
 bun scripts/oauth-postgres.ts init
 ```
 
-**先停止旧的本地凭据刷新进程，再导入。** 每个账号准备一份仅授权用户可读的 JSON 文件，不要使用整份配置或账号存储文件。Codex 和 xAI 需要现有账号的 `accountId`、`accessToken`、`refreshToken`、`expiresAt`（Unix 时间戳，单位为毫秒），可选 `alias`。GitHub 需要 `accountId`、`login`、`token`，可选 `alias`；网关会自行换取 Copilot bearer token。每个账号导入一次：
+**先停止旧的本地凭据刷新进程，再导入。** 每个账号准备一份仅授权用户可读的 JSON 文件，不要使用整份配置或账号存储文件。Codex 和 xAI 需要现有账号的 `accountId`、`accessToken`、`refreshToken`、`expiresAt`（Unix 时间戳，单位为毫秒），可选 `alias`。GitHub 需要 `accountId`、`login`、`token`，可选 `alias`；网关会自行换取 Copilot bearer token。每个账号导入一次。导入或修复 Codex/xAI 凭据时，工具必须能连接各副本使用的同一 Redis，才能在 PG 提交前使旧缓存失效：
 
 ```sh
 bun scripts/oauth-postgres.ts seed codex /private/codex-account.json
@@ -175,7 +175,7 @@ FROM copilot_config.document;
 
 **SQL 仅用于查询。** `settings` 和 `revision` 都参与完整性校验，直接修改任一项都会导致校验失败。请通过控制台或 `apply.ts` 保存，网关会同时更新版本号和 `updated_at`，保留 `created_at`。
 
-Client API Key、Provider 设置、模型映射等可通过 Web Console 的结构化接口修改。每个新 HTTP 请求仍在认证前读取 PostgreSQL 主库中的普通配置；普通配置写入带版本检查，不会覆盖另一节点的修改。普通读取不再加载或解密全部客户端密钥。客户端鉴权通过所传密钥的指纹查询 Redis，缓存未命中或不可用时查询 PostgreSQL 的索引记录。缓存只有权限与元数据，不包含 bearer 原文，TTL 为 3,600 秒。无法取得鉴权结果时拒绝请求；缓存命中不代表 PostgreSQL/Redis 故障时依赖普通配置、用量、额度或选路的请求仍能通过。
+Client API Key、Provider 设置、模型映射等可通过 Web Console 的结构化接口修改。推理请求使用本机内存中的配置快照，一次请求使用同一版本。管理员认证和管理接口仍直读 PostgreSQL 主库，配置写入带版本检查，不会覆盖另一节点的修改。普通读取不再加载或解密全部客户端密钥。客户端鉴权通过所传密钥的指纹查询 Redis，缓存未命中或不可用时查询 PostgreSQL 的索引记录。缓存只有权限与元数据，不包含 bearer 原文，TTL 为 3,600 秒。无法取得鉴权结果时拒绝请求；缓存命中不代表 PostgreSQL/Redis 故障时依赖普通配置、用量、额度或选路的请求仍能通过。
 
 客户端密钥修改或吊销提交后，网关立即删除受影响的缓存，并在 5 秒后再次删除，以处理并发请求写回旧缓存的情况。这是最终失效机制，并非严格即时吊销。并发请求可能短暂使用旧权限；删除失败或进程在二次删除前退出，旧缓存可能保留到 TTL 到期。不会中途取消已建立的流。若紧急吊销时无法确认缓存失效，暂停入口流量并停止所有网关，在所配置的 Redis 中仅清理 `copilot-api:client-key-auth:v1:` 命名空间，或等待现有缓存全部过期（1 小时）后再恢复流量。不要清空整个共享 Redis 数据库。
 
@@ -197,7 +197,7 @@ bun scripts/config-postgres/apply.ts /secure/desired.json --revision N --replace
 
 ### 配置版本通知
 
-给 PG 模式下的每个网关设置 `COPILOT_API_REDIS_URL`；网关使用 Redis 时，离线整体替换工具也必须设置该变量。建议同一集群用受控的 Redis 端点，跨机器使用 TLS。通知只发**已提交的版本号**，不发配置、密文或密钥。其他节点收到后立即从 PG 主库重新读取配置，更新内存快照，不必等待下一个请求。首次订阅和重连时也会重新读取，重复或乱序通知不会让配置回退。这只刷新配置数据，不会重新登录、取消正在生成的回复或关闭 WebSocket。Redis 通知故障不回滚 PG 写入，新请求仍读取 PG 普通配置；客户端鉴权缓存失效独立于配置版本通知。不配置 Redis 时，空闲节点在下一次请求更新。Redis 的逻辑库编号不能隔离发布订阅频道。频道固定为 `copilot-api:config:revision:v1`；不同集群请用不同 Redis 实例，收到通知不会授权更改 PG。通知不是持久消息，也不依赖 Redis 的 AOF/RDB。
+给 PG 模式下的每个网关设置 `COPILOT_API_REDIS_URL`；网关使用 Redis 时，离线整体替换工具也必须设置该变量。建议同一集群用受控的 Redis 端点，跨机器使用 TLS。通知只发**已提交的版本号**，不发配置、密文或密钥。其他节点收到后立即从 PG 主库重新读取配置，更新内存快照，不必等待下一个请求。首次订阅和重连时也会重新读取，重复或乱序通知不会让配置回退。这只刷新配置数据，不会重新登录、取消正在生成的回复或关闭 WebSocket。Redis 通知故障不回滚 PG 写入。即使没有请求，每个节点也在启动时和此后每 30 秒查一次 PG 版本。检查失败，或距上次成功探测的开始时间超过 35 秒，节点会拒绝新的推理请求。客户端密钥缓存的失效独立于配置版本检查。Redis 的逻辑库编号不能隔离发布订阅频道。频道固定为 `copilot-api:config:revision:v1`；不同集群请用不同 Redis 实例，收到通知不会授权更改 PG。通知不是持久消息，也不依赖 Redis 的 AOF/RDB。
 
 PG 模式不支持本地 CLI 的 auth/provider 命令、Desktop 管理，或在 Web Console 登录、切换、删除节点本地账号。启动设置、后台定时器、Provider 运行时和连接池可能需要协调重启，配置通知只刷新数据。
 
@@ -207,9 +207,11 @@ PG 模式不支持本地 CLI 的 auth/provider 命令、Desktop 管理，或在 
 
 **旧 v1 网关不能直接连 v2 库回滚**：它只接受唯一的 v1 迁移记录，连 v2 会导致就绪检查失败。若需要回退旧程序，先停写，向独立数据库恢复已验证的 v1 备份，并对升级后的新增写入完成对账后再开放流量。
 
+未配置金额额度时，准入只看本节点的账本健康状态，不逐请求查库。探测会校验 schema、事务可写和账本表权限，不写入虚构用量。节点启动时和此后每 30 秒检查账本；检查失败或发现用量写入失败，就拒绝后续请求，直到探测成功。探测卡住时，旧结果最多有效 35 秒。已获准的请求仍可能因 PG 故障漏记异步用量。配置了金额额度的 Key 仍逐请求查 PG 主库余额，不在 Redis 缓存余额。
+
 PostgreSQL 存储不会自动切回 SQLite。断库时先暂停依赖计费的流量，恢复 PostgreSQL 并核对用量后再开放。每次独立计量在 PostgreSQL 中都有稳定的事件 ID，同一计量事件重放不会重复扣费。但上游没有请求 ID、上一次结果不明时，重新执行的上游调用不保证能去重。用量排队写入，断库或进程退出时仍可能漏记。PG 已产生新写入后，直接切回旧 SQLite 快照会丢用量与额度记录。应先维持单实例和兼容的 PostgreSQL schema；若必须回退数据，要先停写，另行导出和对账。本版不提供反向导入工具。
 
-**后端服务故障时。** 即使 Redis 不可用，网关仍可从 PostgreSQL 读取未过期的 bearer token。凭据过期后，刷新必须依赖 Redis，不会跳过锁或回退到本地文件。Redis 通知只包含修订号；即使通知发送失败，已提交的 PostgreSQL 数据仍是权威记录。请求会重新检查主库，收到通知或重新连接时也会重新加载账号缓存。PostgreSQL 不可用时，网关会停止解析凭据，不会继续信任过期的本地状态。请保持所有副本的系统时钟准确同步。
+**共享 OAuth 的读取。** 显式指定账号时，Codex 和 xAI 可从 Redis 读取加密的 access token，缓存最多 30 秒，且绝不使用距到期不足 60 秒的缓存。refresh token 不进入 Redis。未命中、数据无效或 Redis 不可用时回读 PG；刷新仍须取得 Redis 锁并由 PG 确认刷新权。GitHub Copilot/OpenCode 的请求需要长效源凭据，仍读 PG。旧版本不会使这种缓存失效，请先排空并停止旧副本，再启用新副本。Redis 快照恢复不会延长令牌的内嵌有效期。保持副本时钟同步，恢复数据库或 Redis 备份前先排空流量、停止副本。
 
 **处理轮换令牌。** Codex 和 xAI 会先持久化刷新意图，再联系上游。如果请求可能已经发出、但此时网络或进程中断，网关会阻止该账号继续使用，以免再次使用可能已被消耗的令牌。GitHub 的常规令牌交换不涉及轮换，可以重试。`pending: true` 也可能表示刷新仍在进行，请等操作结束，再判断是否卡住：
 

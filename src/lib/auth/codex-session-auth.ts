@@ -27,11 +27,16 @@ import {
   unavailableOAuthSessionAccount,
 } from "./oauth-session-account"
 
+type CodexAccess = Pick<
+  CodexCredentials,
+  "accountId" | "accessToken" | "expiresAt"
+>
+
 const requestCredentials = new WeakMap<
   RequestContext,
   {
     targetKey: string | undefined
-    pending: Promise<CodexCredentials | undefined>
+    pending: Promise<CodexAccess | undefined>
   }
 >()
 
@@ -51,7 +56,7 @@ export function getCodexSessionAccount(options?: { persist?: boolean }) {
 export async function getCodexSessionCredentials(options?: {
   oauthAccountId?: string
   skipOAuthSession?: boolean
-}): Promise<CodexCredentials | undefined> {
+}): Promise<CodexAccess | undefined> {
   const request = requestContext.getStore()
   const shared = usesSharedOAuth()
   if (
