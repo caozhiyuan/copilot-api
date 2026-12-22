@@ -69,6 +69,8 @@ curl http://localhost:4141/v1/models
 
 Continue with [Claude Code](docs/guides/en/claude-code.md#using-with-claude-code), [OpenCode](docs/guides/en/opencode.md#using-with-opencode), [Codex](docs/guides/en/codex.md#using-with-codex), [Antigravity CLI](docs/guides/en/agy-cli.md#connect-to-copilot-api), [DeepSeek Harness](docs/guides/en/dsh.md#using-with-deepseek-harness), or [Docker](docs/guides/en/docker.md#using-with-docker).
 
+**Running multiple gateways?** Follow the [multi-instance deployment guide](docs/guides/en/multi-instance.md) to share PostgreSQL and Redis with the `latest-native-cluster` Docker image. Single-node installations need neither service.
+
 ## Desktop App and Built-in Web Console
 
 Both interfaces let you configure providers, choose which models clients can see, check subscription quotas and token usage, set USD spending limits per API key, edit settings, and stream logs.
