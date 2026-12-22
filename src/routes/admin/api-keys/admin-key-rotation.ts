@@ -2,6 +2,7 @@ import { ConfigEditorError } from "@copilot-api/core/config-editor-errors"
 import { withConfigMutation } from "@copilot-api/runtime/config/config-mutation"
 import {
   currentSharedSnapshot,
+  listSharedClientKeys,
   stageSharedConfig,
   usesSharedConfig,
 } from "@copilot-api/runtime/config/shared-config-context"
@@ -12,7 +13,6 @@ import { z } from "zod"
 import {
   constantTimeEqual,
   getConfiguredAdminApiKeys,
-  getConfiguredApiKeys,
 } from "~/lib/auth/request-auth"
 
 const rotationInput = z.strictObject({
@@ -77,7 +77,7 @@ adminKeyRotationRoutes.post(
       return c.json({ error: { type: "invalid_new_admin_key" } }, 400)
 
     try {
-      const outcome = await withConfigMutation(() => {
+      const outcome = await withConfigMutation(async () => {
         const [effectiveKey] = getConfiguredAdminApiKeys()
         if (!effectiveKey || !constantTimeEqual(currentKey, effectiveKey))
           return "incorrect_current_key"
@@ -85,7 +85,9 @@ adminKeyRotationRoutes.post(
         if (constantTimeEqual(newKey, effectiveKey))
           return "unchanged_admin_key"
         if (
-          getConfiguredApiKeys().some((key) => constantTimeEqual(newKey, key))
+          (await listSharedClientKeys()).some(({ key }) =>
+            constantTimeEqual(newKey, key),
+          )
         )
           return "admin_key_matches_client_key"
 

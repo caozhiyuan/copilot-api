@@ -3,7 +3,15 @@ import {
   startSharedConfig,
   stopSharedConfig,
 } from "@copilot-api/runtime/config/shared-config-context"
-import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test"
+import {
+  afterEach,
+  beforeEach,
+  describe,
+  expect,
+  mock,
+  spyOn,
+  test,
+} from "bun:test"
 import consola from "consola"
 import fs from "node:fs"
 import os from "node:os"
@@ -94,16 +102,26 @@ describe("admin console APIs", () => {
       key: "first",
       quota: { period: "lifetime", amount: 5 },
     } as const
-    const config = {
-      auth: {
-        adminApiKey: "admin-key",
-        apiKeyConfigs: [first, { id: "two", key: "second" }],
-      },
+    const config = { auth: { adminApiKey: "admin-key" } }
+    const listClientKeys = mock(() =>
+      Promise.resolve([first, { id: "two", key: "second" }]),
+    )
+    const unexpected = () => {
+      throw new Error("unexpected shared config operation")
     }
     const store = spyOn(pgConfig, "createPostgresConfigStore").mockReturnValue({
-      read: () => Promise.resolve({ config, revision: 1 }),
-      provision: () => Promise.reject(new Error("unexpected provision")),
-      write: () => Promise.reject(new Error("unexpected write")),
+      read: unexpected,
+      readIfChanged: () => Promise.resolve({ config, revision: 1 }),
+      listClientKeys,
+      fingerprintClientKey: unexpected,
+      lookupClientKey: unexpected,
+      hasClientKeys: unexpected,
+      upsertClientKey: unexpected,
+      deleteClientKey: unexpected,
+      writeWithClientKeys: unexpected,
+      migrateClientKeys: unexpected,
+      provision: unexpected,
+      write: unexpected,
       close: () => Promise.resolve(),
     })
     const previous = process.env.COPILOT_API_POSTGRES_URL
@@ -139,6 +157,7 @@ describe("admin console APIs", () => {
         { id: "two", usedAmount: 1, remainingAmount: null },
       ])
       expect(read).toHaveBeenCalledTimes(1)
+      expect(listClientKeys).toHaveBeenCalledTimes(1)
       expect(read.mock.calls[0][3]).toBeUndefined()
       expect(await (await request()).json()).toMatchObject([
         { id: "one", usedAmount: 0, remainingAmount: 5 },
@@ -146,6 +165,7 @@ describe("admin console APIs", () => {
       ])
       await getApiKeyQuotaAdmission(first)
       expect(read).toHaveBeenCalledTimes(3)
+      expect(listClientKeys).toHaveBeenCalledTimes(2)
       expect(read.mock.calls[2][3]).toBe("one")
     } finally {
       read.mockRestore()

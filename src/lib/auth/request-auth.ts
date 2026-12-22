@@ -1,4 +1,8 @@
-import { usesSharedConfig } from "@copilot-api/runtime/config/shared-config-context"
+import {
+  ConfigUnavailableError,
+  lookupSharedClientKey,
+  usesSharedConfig,
+} from "@copilot-api/runtime/config/shared-config-context"
 import type { Context, MiddlewareHandler } from "hono"
 import { createHash, timingSafeEqual } from "node:crypto"
 
@@ -128,6 +132,28 @@ export function createAuthMiddleware(
     }
 
     const auth = getApiKeys ? undefined : getConfig().auth
+    if (!getApiKeys && usesSharedConfig()) {
+      const bearer = extractRequestApiKey(c)
+      if (!bearer) return createUnauthorizedResponse(c)
+      let key: Awaited<ReturnType<typeof lookupSharedClientKey>>
+      try {
+        key = await lookupSharedClientKey(bearer)
+      } catch (error) {
+        if (!(error instanceof ConfigUnavailableError)) throw error
+        return c.json(
+          { error: { type: "config_unavailable", message: error.message } },
+          503,
+        )
+      }
+      if (!key || !isApiKeyActive(key)) return createUnauthorizedResponse(c)
+      const context = requestContext.getStore()
+      if (context) context.apiKey = key
+      c.header(
+        "X-API-Key-Usage-Isolated",
+        String(auth?.isolateApiKeyUsage === true),
+      )
+      return next()
+    }
     const apiKeys =
       getApiKeys ? getApiKeys() : normalizeApiKeyRecords(auth?.apiKeyConfigs)
     if (apiKeys.length === 0) {

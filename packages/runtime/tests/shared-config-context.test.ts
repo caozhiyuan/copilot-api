@@ -1,4 +1,6 @@
-import { expect, test } from "bun:test"
+import { expect, mock, spyOn, test } from "bun:test"
+import * as redisCache from "@copilot-api/cluster/config/redis-client-key-cache"
+import type { GatewayApiKeyConfig } from "@copilot-api/core/types/api-key"
 import { randomBytes } from "node:crypto"
 import postgres from "postgres"
 
@@ -6,15 +8,28 @@ import {
   createConfigRevision,
   readAppConfigDocument,
 } from "../src/config/config-document"
-import { createPostgresConfigStore } from "../src/config/postgres-config-store"
+import * as pgConfig from "../src/config/postgres-config-store"
+import * as redisNotifier from "../src/config/config-revision-notifier"
+import {
+  createPostgresConfigStore,
+  PostgresConfigConflictError,
+  PostgresConfigValidationError,
+  type PostgresConfigStore,
+} from "../src/config/postgres-config-store"
 import {
   assertFileConfigMode,
   ConfigUnavailableError,
   currentSharedSnapshot,
+  deleteSharedClientKey,
+  hasSharedClientKeys,
+  listSharedClientKeys,
+  lookupSharedClientKey,
+  mutateSharedConfigWithClientKeys,
   mutateSharedConfig,
   stageSharedConfig,
   startSharedConfig,
   stopSharedConfig,
+  upsertSharedClientKey,
   usesSharedConfig,
   withFreshSharedConfig,
 } from "../src/config/shared-config-context"
@@ -194,3 +209,209 @@ test.skipIf(!testUrl)(
   },
   20_000,
 )
+
+const fixtureKey: GatewayApiKeyConfig = {
+  id: "fixture",
+  key: "fixture-bearer",
+  enabled: true,
+  allowedModels: ["model"],
+}
+
+function fakeSharedServices() {
+  const snapshot = {
+    revision: 2,
+    config: { auth: { adminApiKey: "fixture-admin" } },
+  }
+  const { key: _secret, ...policy } = fixtureKey
+  const unused = () => {
+    throw new Error("unexpected call")
+  }
+  const store = {
+    read: unused,
+    readIfChanged: mock(() => Promise.resolve(snapshot)),
+    fingerprintClientKey: mock((bearer: string) => "fp:" + bearer),
+    lookupClientKey: mock(
+      (_fingerprint: string): Promise<GatewayApiKeyConfig | null> =>
+        Promise.resolve(fixtureKey),
+    ),
+    hasClientKeys: mock(() => Promise.resolve(true)),
+    listClientKeys: mock(() => Promise.resolve([fixtureKey])),
+    upsertClientKey: mock((_record: GatewayApiKeyConfig, _revision: number) =>
+      Promise.resolve(["old", "new"]),
+    ),
+    deleteClientKey: mock((_id: string, _revision: number) =>
+      Promise.resolve(["new"]),
+    ),
+    writeWithClientKeys: mock(
+      (
+        _config: unknown,
+        _revision: number,
+        _records: unknown,
+        _baseline?: GatewayApiKeyConfig[],
+      ) => Promise.resolve({ revision: 3, fingerprints: ["old"] }),
+    ),
+    write: unused,
+    provision: unused,
+    migrateClientKeys: unused,
+    close: mock(() => Promise.resolve()),
+  } satisfies PostgresConfigStore
+  const cache = {
+    read: mock(
+      (_fp: string): Promise<Omit<GatewayApiKeyConfig, "key"> | null> =>
+        Promise.resolve(null),
+    ),
+    write: mock((_fp: string, _record: Omit<GatewayApiKeyConfig, "key">) =>
+      Promise.resolve(),
+    ),
+    invalidate: mock((_fingerprints: string[]) => Promise.resolve()),
+    close: mock(() => Promise.resolve()),
+  } satisfies redisCache.RedisClientKeyCache
+  const notifier = {
+    publish: mock((_revision: number) => {}),
+    close: mock(() => Promise.resolve()),
+  }
+  return { snapshot, policy, store, cache, notifier }
+}
+
+async function withFakeSharedServices(
+  check: (fixture: ReturnType<typeof fakeSharedServices>) => Promise<void>,
+) {
+  const fixture = fakeSharedServices()
+  const store = spyOn(pgConfig, "createPostgresConfigStore").mockReturnValue(
+    fixture.store,
+  )
+  const cache = spyOn(redisCache, "createRedisClientKeyCache").mockReturnValue(
+    fixture.cache,
+  )
+  const notifier = spyOn(
+    redisNotifier,
+    "createRedisConfigRevisionNotifier",
+  ).mockReturnValue(fixture.notifier)
+  const saved = [process.env[urlVar], process.env.COPILOT_API_REDIS_URL]
+  try {
+    setEnv(urlVar, "postgres://unused")
+    setEnv("COPILOT_API_REDIS_URL", "redis://unused")
+    await startSharedConfig()
+    await check(fixture)
+  } finally {
+    await stopSharedConfig()
+    store.mockRestore()
+    cache.mockRestore()
+    notifier.mockRestore()
+    setEnv(urlVar, saved[0])
+    setEnv("COPILOT_API_REDIS_URL", saved[1])
+  }
+}
+
+test("client bearer lookup caches only matched policy; Redis failures fall back to PG", async () => {
+  await withFakeSharedServices(async ({ store, cache, policy }) => {
+    const fingerprint = "fp:" + fixtureKey.key
+    expect(await lookupSharedClientKey(fixtureKey.key)).toEqual(fixtureKey)
+    expect(store.lookupClientKey).toHaveBeenCalledWith(fingerprint)
+    expect(cache.write).toHaveBeenCalledWith(fingerprint, policy)
+    expect(cache.write.mock.calls[0][1]).not.toHaveProperty("key")
+
+    cache.read.mockResolvedValueOnce(policy)
+    expect(await lookupSharedClientKey(fixtureKey.key)).toEqual(fixtureKey)
+    expect(store.lookupClientKey).toHaveBeenCalledTimes(1)
+
+    // The indexed candidate is checked before it may be cached.
+    expect(await lookupSharedClientKey("another-bearer")).toBeNull()
+    expect(await lookupSharedClientKey("too-short")).toBeNull()
+    store.lookupClientKey.mockResolvedValueOnce(null)
+    expect(await lookupSharedClientKey("nonexistent")).toBeNull()
+    expect(cache.write).toHaveBeenCalledTimes(1)
+
+    cache.read.mockRejectedValueOnce(new Error("Redis offline"))
+    expect(await lookupSharedClientKey(fixtureKey.key)).toEqual(fixtureKey)
+    expect(cache.write).toHaveBeenCalledTimes(1)
+
+    cache.write.mockRejectedValueOnce(new Error("Redis write failure"))
+    expect(await lookupSharedClientKey(fixtureKey.key)).toEqual(fixtureKey)
+    store.lookupClientKey.mockRejectedValueOnce(new Error("PG down"))
+    await expect(lookupSharedClientKey(fixtureKey.key)).rejects.toBeInstanceOf(
+      ConfigUnavailableError,
+    )
+  })
+})
+
+test("key management fences mutations with the request revision and surfaces invalidation failures", async () => {
+  await withFakeSharedServices(async ({ store, cache }) => {
+    await withFreshSharedConfig(async () => {
+      await upsertSharedClientKey(fixtureKey)
+      expect(store.upsertClientKey).toHaveBeenCalledWith(fixtureKey, 2)
+      expect(cache.invalidate).toHaveBeenCalledWith(["old", "new"])
+
+      await deleteSharedClientKey(fixtureKey.id)
+      expect(store.deleteClientKey).toHaveBeenCalledWith(fixtureKey.id, 2)
+      expect(cache.invalidate).toHaveBeenCalledWith(["new"])
+
+      cache.invalidate.mockRejectedValueOnce(new Error("Redis down"))
+      await expect(deleteSharedClientKey(fixtureKey.id)).rejects.toThrow(
+        "PostgreSQL committed the Client API key change",
+      )
+
+      store.upsertClientKey.mockRejectedValueOnce(
+        new PostgresConfigConflictError(),
+      )
+      await expect(upsertSharedClientKey(fixtureKey)).rejects.toMatchObject({
+        code: "conflict",
+      })
+      store.upsertClientKey.mockRejectedValueOnce(
+        new PostgresConfigValidationError("invalid key"),
+      )
+      await expect(upsertSharedClientKey(fixtureKey)).rejects.toMatchObject({
+        code: "validation",
+        message: "invalid key",
+      })
+      store.upsertClientKey.mockRejectedValueOnce(new Error("PG down"))
+      await expect(upsertSharedClientKey(fixtureKey)).rejects.toBeInstanceOf(
+        ConfigUnavailableError,
+      )
+      expect(cache.invalidate).toHaveBeenCalledTimes(3)
+
+      store.deleteClientKey.mockResolvedValueOnce([])
+      await deleteSharedClientKey("missing")
+      expect(cache.invalidate).toHaveBeenCalledTimes(3)
+    })
+  })
+})
+
+test("only explicit bulk management may materialize key lists; the committed shared snapshot stays key-free", async () => {
+  await withFakeSharedServices(async ({ store, cache, notifier, snapshot }) => {
+    expect(await hasSharedClientKeys()).toBe(true)
+    expect(await listSharedClientKeys()).toEqual([fixtureKey])
+    store.hasClientKeys.mockRejectedValueOnce(new Error("PG down"))
+    await expect(hasSharedClientKeys()).rejects.toBeInstanceOf(
+      ConfigUnavailableError,
+    )
+    store.listClientKeys.mockRejectedValueOnce(new Error("PG down"))
+    await expect(listSharedClientKeys()).rejects.toBeInstanceOf(
+      ConfigUnavailableError,
+    )
+
+    await withFreshSharedConfig(async () => {
+      await mutateSharedConfigWithClientKeys(() => {
+        expect(currentSharedSnapshot().config.auth?.apiKeyConfigs).toEqual([
+          fixtureKey,
+        ])
+        stageSharedConfig({
+          ...snapshot.config,
+          auth: { ...snapshot.config.auth, apiKeyConfigs: [] },
+        })
+      })
+      expect(store.writeWithClientKeys).toHaveBeenCalledWith(
+        snapshot.config,
+        2,
+        [],
+        [fixtureKey],
+      )
+      expect(cache.invalidate).toHaveBeenCalledWith(["old"])
+      expect(notifier.publish).toHaveBeenCalledWith(3)
+      expect(currentSharedSnapshot()).toEqual({
+        config: snapshot.config,
+        revision: 3,
+      })
+    })
+  })
+})

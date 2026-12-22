@@ -13,6 +13,10 @@ import {
   isApiKeyModelAllowed,
   normalizeApiKeyRecords,
 } from "@copilot-api/runtime/config/api-key-config"
+import {
+  listSharedClientKeys,
+  usesSharedConfig,
+} from "@copilot-api/runtime/config/shared-config-context"
 import { forwardError } from "~/lib/http/error"
 import type { AdminClientModelOption } from "@copilot-api/core/types/admin"
 import type { GatewayApiKeyConfig } from "@copilot-api/core/types/api-key"
@@ -116,8 +120,13 @@ export function isClientModelAllowedForApiKey(
   )
 }
 
-function findActiveApiKeyById(id: string): GatewayApiKeyConfig | null {
-  const keys = normalizeApiKeyRecords(getConfig().auth?.apiKeyConfigs)
+async function findActiveApiKeyById(
+  id: string,
+): Promise<GatewayApiKeyConfig | null> {
+  const keys =
+    usesSharedConfig() ?
+      await listSharedClientKeys()
+    : normalizeApiKeyRecords(getConfig().auth?.apiKeyConfigs)
   const found = keys.find((entry) => entry.id === id)
   if (!found || !isApiKeyActive(found)) return null
   return found
@@ -179,7 +188,8 @@ clientsAdminRoutes.get("/models", async (c) => {
 
   try {
     const apiKeyId = c.req.query("apiKeyId")?.trim()
-    const selectedApiKey = apiKeyId ? findActiveApiKeyById(apiKeyId) : null
+    const selectedApiKey =
+      apiKeyId ? await findActiveApiKeyById(apiKeyId) : null
     if (apiKeyId && !selectedApiKey) return c.json([])
 
     // Dispatch through an isolated synthetic request so browser headers

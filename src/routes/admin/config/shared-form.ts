@@ -19,6 +19,7 @@ import {
 } from "@copilot-api/runtime/config/config-store"
 import {
   currentSharedSnapshot,
+  listSharedClientKeys,
   stageSharedConfig,
 } from "@copilot-api/runtime/config/shared-config-context"
 import { z } from "zod"
@@ -83,7 +84,6 @@ export function readSharedForm(): AppConfigDocument {
     formOnly: true,
     configPath: getConfigSourceName(),
     content,
-    // Includes the canonical PG revision, even for changes outside this form.
     revision: createConfigRevision(content),
     defaultContent: JSON.stringify(projectSharedForm(getEditorDefaults())),
   }
@@ -97,7 +97,7 @@ const formUpdate = z.strictObject({
 // Invoked inside withConfigMutation so the authenticated request snapshot is
 // also the expected PG revision at commit. Never reconstruct the full document
 // from the client-provided form.
-export function writeSharedForm(input: unknown): void {
+export async function writeSharedForm(input: unknown): Promise<void> {
   const result = formUpdate.safeParse(input)
   if (!result.success)
     throw new ConfigEditorError("validation", "Invalid form update.")
@@ -105,7 +105,16 @@ export function writeSharedForm(input: unknown): void {
   if (result.data.revision !== current.revision)
     throw new ConfigEditorError("conflict")
   const config = { ...currentSharedSnapshot().config }
-  const updated = mergeSharedForm(config, result.data.content, current.content)
+  const requested = parseConfigContent(result.data.content)
+  const keys =
+    equalConfigValue(config.exchangeRates, requested.exchangeRates) ? undefined
+    : await listSharedClientKeys()
+  const updated = mergeSharedForm(
+    config,
+    result.data.content,
+    current.content,
+    keys,
+  )
   if (updated !== config) stageSharedConfig(updated)
 }
 
@@ -113,6 +122,7 @@ export function mergeSharedForm(
   original: ConfigObject,
   content: string,
   baseline: string,
+  keys = getConfigValue(original, "auth.apiKeyConfigs"),
 ): ConfigObject {
   const requested = parseConfigContent(content)
   if (!equalConfigValue(requested, projectSharedForm(requested)))
@@ -122,10 +132,7 @@ export function mergeSharedForm(
     )
   validateConfigContent(content, baseline)
   if (!equalConfigValue(original.exchangeRates, requested.exchangeRates)) {
-    const error = getQuotaCurrencyError(
-      getConfigValue(original, "auth.apiKeyConfigs"),
-      requested.exchangeRates,
-    )
+    const error = getQuotaCurrencyError(keys, requested.exchangeRates)
     if (error) throw new ConfigEditorError("validation", error)
   }
 

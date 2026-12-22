@@ -2,6 +2,10 @@ import consola from "consola"
 
 import { syncApiKeyRateLimitKeys } from "~/lib/auth/api-key-rate-limit"
 import { normalizeApiKeyRecords } from "@copilot-api/runtime/config/api-key-config"
+import {
+  listSharedClientKeys,
+  usesSharedConfig,
+} from "@copilot-api/runtime/config/shared-config-context"
 import { withConfigMutation } from "@copilot-api/runtime/config/config-mutation"
 import {
   getConfig,
@@ -41,9 +45,15 @@ async function applyConfigReload(): Promise<void> {
   })
   upstreamCooldownTracker.clear()
   try {
-    syncApiKeyRateLimitKeys(
-      normalizeApiKeyRecords(config.auth?.apiKeyConfigs).map((key) => key.id),
-    )
+    // Redis tracks rate limit state independently. Only the local limiter
+    // needs to forget deleted keys.
+    if (process.env.COPILOT_API_REDIS_URL === undefined) {
+      const keys =
+        usesSharedConfig() ?
+          await listSharedClientKeys()
+        : normalizeApiKeyRecords(config.auth?.apiKeyConfigs)
+      syncApiKeyRateLimitKeys(keys.map((key) => key.id))
+    }
   } catch (error) {
     consola.warn(
       "Config reload: failed to sync API key rate limit states",

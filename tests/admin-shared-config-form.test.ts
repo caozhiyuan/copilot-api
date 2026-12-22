@@ -70,6 +70,31 @@ test("shared rate edits respect hidden key quotas and built-in rates", () => {
   expect(mergeSharedForm(original, "{}", baseline)).toEqual({ auth })
 })
 
+test("shared rate edits respect separately stored keys", () => {
+  const original = { exchangeRates: { GBP: 0.79 } }
+  const keys = [
+    {
+      id: "team",
+      key: "fixture",
+      quota: { period: "month", amount: 50, currency: "GBP" },
+    },
+  ]
+  const baseline = JSON.stringify(projectSharedForm(original))
+  expect(() => mergeSharedForm(original, "{}", baseline, keys)).toThrow(
+    "Cannot remove currency 'GBP'",
+  )
+  expect(
+    mergeSharedForm(
+      original,
+      JSON.stringify({ exchangeRates: { GBP: 0.8 } }),
+      baseline,
+      keys,
+    ),
+  ).toEqual({
+    exchangeRates: { GBP: 0.8 },
+  })
+})
+
 test("shared transport edits migrate only on change and preserve hidden siblings", () => {
   const original = {
     responsesTransport: { headersTimeoutMsV2: 60_000, future: "keep" },
