@@ -277,8 +277,11 @@ export async function mutateSharedConfig<T>(
       // Config defaults may synthesize an empty array. Never interpret this as
       // a bulk key deletion when an unrelated setting is edited.
       const staged = scope.snapshot.config
-      const { apiKeys: _legacy, apiKeyConfigs: _keys, ...auth } =
-        staged.auth ?? {}
+      const {
+        apiKeys: _legacy,
+        apiKeyConfigs: _keys,
+        ...auth
+      } = staged.auth ?? {}
       const config = { ...staged, auth }
       const revision = await client
         .write(config, snapshot.revision)

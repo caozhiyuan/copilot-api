@@ -318,7 +318,8 @@ test.skipIf(!testUrl)(
       expect(await saveForm(withRates.revision, {})).toMatchObject({
         error: {
           code: "validation",
-          message: expect.stringContaining("Cannot remove currency 'GBP'"),
+          message:
+            "Cannot remove currency 'GBP' while it is used by an API key spending limit",
         },
       })
 

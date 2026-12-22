@@ -78,7 +78,8 @@ function buildServerKeysConfig(): ServerKeysConfig {
   const exchangeRates = sanitizeConfiguredExchangeRates(config.exchangeRates)
   return {
     apiKeys:
-      shared ? []
+      shared ?
+        []
       : normalizeApiKeyRecords(auth?.apiKeyConfigs)
           .filter((key) => isApiKeyActive(key))
           .map((key) => key.key),
