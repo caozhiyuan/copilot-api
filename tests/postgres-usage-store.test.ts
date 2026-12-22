@@ -398,6 +398,11 @@ test.skipIf(!maintenanceUrl)(
       const buckets = (await second.readQuotaBuckets(0, 0)).filter(
         (bucket) => bucket.api_key_id === "fixture-key",
       )
+      expect(
+        await second.readQuotaBuckets(0, 0, ["absent", "fixture-key"]),
+      ).toEqual(buckets)
+      expect(await second.readQuotaBuckets(0, 0, ["absent"])).toEqual([])
+      expect(await second.readQuotaBuckets(0, 0, [])).toEqual([])
       expect(buckets).toHaveLength(3)
       expect(buckets.map((bucket) => bucket.used_cost_nanos)).toEqual([7, 7, 7])
       expect(await first.pruneTokenUsageEvents(now + 1)).toBe(1)

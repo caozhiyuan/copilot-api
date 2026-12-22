@@ -115,3 +115,59 @@ export interface ApiKeyQuotaUsage {
   resetsAt: number | null
   rateLimit?: ApiKeyRateLimitUsage
 }
+
+export interface ClientKeyPageQuery {
+  page: number
+  pageSize: number
+  name: string
+}
+
+export type ClientKeyListItem = Omit<GatewayApiKeyConfig, "key"> & {
+  keyPreview: string
+}
+
+export function toClientKeyListItem({
+  key,
+  ...metadata
+}: GatewayApiKeyConfig): ClientKeyListItem {
+  return {
+    ...metadata,
+    keyPreview:
+      key.length > 8 ?
+        key.slice(0, 4) + "••••••••" + key.slice(-4)
+      : "••••••••",
+  }
+}
+
+export interface ClientKeyPage {
+  items: Array<ClientKeyListItem>
+  total: number
+  usedCurrencies: Array<string>
+  isolateApiKeyUsage?: boolean
+  exchangeRates?: Record<string, number>
+}
+
+export function pageLocalClientKeys(
+  keys: Array<GatewayApiKeyConfig>,
+  { page, pageSize, name }: ClientKeyPageQuery,
+): ClientKeyPage {
+  const needle = name.trim().toLowerCase()
+  const matches = keys.filter(
+    (key) => !needle || key.name?.toLowerCase().includes(needle),
+  )
+  matches.sort((a, b) =>
+    a.id < b.id ? -1
+    : a.id > b.id ? 1
+    : 0,
+  )
+  const start = (page - 1) * pageSize
+  return {
+    items: matches.slice(start, start + pageSize).map(toClientKeyListItem),
+    total: matches.length,
+    usedCurrencies: [
+      ...new Set(
+        keys.flatMap(({ quota }) => (quota?.currency ? [quota.currency] : [])),
+      ),
+    ].sort(),
+  }
+}

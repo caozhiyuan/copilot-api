@@ -203,7 +203,7 @@ function readQuotaBalance(
   }
 }
 
-async function readPostgresQuotaLedger(apiKeyId?: string) {
+async function readPostgresQuotaLedger(apiKeyId?: string | Array<string>) {
   const now = Date.now()
   const buckets = await getUsageWorker()
     .execute(
@@ -248,12 +248,12 @@ export async function getApiKeyQuotaUsage(
 
 // Create one reader per admin request. Share the same snapshot across all
 // keys, without caching balances between requests or changing admission.
-export function createApiKeyQuotaUsageReader() {
+export function createApiKeyQuotaUsageReader(ids?: Array<string>) {
   if (process.env.COPILOT_API_POSTGRES_URL === undefined)
     return getApiKeyQuotaUsage
   let pending: ReturnType<typeof readPostgresQuotaLedger> | undefined
   return async (key: GatewayApiKeyConfig) => {
-    pending ??= readPostgresQuotaLedger()
+    pending ??= readPostgresQuotaLedger(ids)
     const snapshot = await pending
     return formatQuotaUsage(key, readQuotaBalance(snapshot, key, snapshot.now))
   }

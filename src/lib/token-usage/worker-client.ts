@@ -60,10 +60,13 @@ function createUsageScheduler(postgres: boolean) {
   // Snapshot only earlier writes. Never make later writes wait for a report.
   function submit(
     run: () => Promise<void>,
-    after: string,
+    after: string | string[],
     ...groups: Array<string>
   ) {
-    const prior = pending.get(after)
+    const prior =
+      Array.isArray(after) ?
+        after.flatMap((group) => [...(pending.get(group) ?? [])])
+      : pending.get(after)
     const task =
       prior ? Promise.all(prior).then(run) : Promise.resolve().then(run)
     for (const group of groups) {
@@ -118,7 +121,10 @@ function createUsageScheduler(postgres: boolean) {
         case "readQuotaBuckets":
           return submit(
             run,
-            task.args[2] === undefined ? "charges" : "key:" + task.args[2],
+            task.args[2] === undefined ? "charges"
+            : Array.isArray(task.args[2]) ?
+              task.args[2].map((id) => "key:" + id)
+            : "key:" + task.args[2],
           )
         case "flushApiKeyQuotas":
           return submit(run, "charges")

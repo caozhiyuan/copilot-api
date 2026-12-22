@@ -2,7 +2,11 @@ import consola from "consola"
 import { timingSafeEqual } from "node:crypto"
 import { AsyncLocalStorage } from "node:async_hooks"
 
-import type { GatewayApiKeyConfig } from "@copilot-api/core/types/api-key"
+import type {
+  ClientKeyPage,
+  ClientKeyPageQuery,
+  GatewayApiKeyConfig,
+} from "@copilot-api/core/types/api-key"
 import type { RedisClientKeyCache } from "@copilot-api/cluster/config/redis-client-key-cache"
 import { ConfigEditorError } from "@copilot-api/core/config-editor-errors"
 import type { AppConfig } from "@copilot-api/core/types/config"
@@ -209,6 +213,26 @@ export function findActiveSharedClientKey(id?: string) {
 export function listSharedClientKeys(): Promise<GatewayApiKeyConfig[]> {
   return requireStore()
     .listClientKeys()
+    .catch(() => {
+      throw new ConfigUnavailableError("Could not list shared Client API keys.")
+    })
+}
+
+export function listSharedClientKeysPage(
+  query: ClientKeyPageQuery,
+): Promise<ClientKeyPage> {
+  return requireStore()
+    .listClientKeysPage(query)
+    .catch(() => {
+      throw new ConfigUnavailableError("Could not list shared Client API keys.")
+    })
+}
+
+export function listSharedClientKeysByIds(
+  ids: string[],
+): Promise<GatewayApiKeyConfig[]> {
+  return requireStore()
+    .listClientKeysByIds(ids)
     .catch(() => {
       throw new ConfigUnavailableError("Could not list shared Client API keys.")
     })

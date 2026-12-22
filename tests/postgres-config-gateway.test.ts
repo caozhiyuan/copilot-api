@@ -122,6 +122,36 @@ test.skipIf(!testUrl)(
           { id: "original", key: oldKey, enabled: true },
           { id: "survivor", key: survivorKey, enabled: true },
         ])
+        const page = await request(base, "/admin/api-keys/page", admin)
+        expect(page.status).toBe(200)
+        const body = (await page.json()) as {
+          items: Array<Record<string, unknown>>
+          total: number
+        }
+        expect(body.total).toBe(2)
+        expect(body.items.map((item) => item.id)).toEqual([
+          "original",
+          "survivor",
+        ])
+        for (const item of body.items) expect(item).not.toHaveProperty("key")
+        const detail = await request(
+          base,
+          "/admin/api-keys/item/original",
+          admin,
+        )
+        expect(await detail.json()).toMatchObject({
+          id: "original",
+          key: oldKey,
+        })
+        await status(401, base, "/admin/api-keys/item/original", survivorKey)
+        const usage = await request(
+          base,
+          "/admin/api-keys/usage",
+          admin,
+          "POST",
+          { ids: ["survivor"] },
+        )
+        expect(await usage.json()).toMatchObject([{ id: "survivor" }])
         const response = await request(base, mappings, admin)
         expect(response.status).toBe(200)
         expect(await response.json()).toMatchObject({

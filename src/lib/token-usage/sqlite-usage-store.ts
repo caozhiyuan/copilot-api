@@ -36,12 +36,16 @@ export const sqliteUsageStore: UsageStore = {
     persistApiKeyQuotaLedger(await getUsageDb())
   },
   readQuotaBuckets: async (dayStartMs, monthStartMs, apiKeyId) => {
+    const ids = Array.isArray(apiKeyId) ? new Set(apiKeyId) : undefined
     const ledger = readApiKeyQuotaLedger(await getUsageDb())
     return ledger
       .snapshot()
       .filter(
         (bucket) =>
-          (apiKeyId === undefined || bucket.api_key_id === apiKeyId)
+          (apiKeyId === undefined
+            || (ids ?
+              ids.has(bucket.api_key_id)
+            : bucket.api_key_id === apiKeyId))
           && (bucket.period === "lifetime"
             || bucket.period_start_ms
               >= (bucket.period === "day" ? dayStartMs : monthStartMs)),

@@ -949,7 +949,7 @@ test("PG reports and failed writes do not block unrelated operations or idle cle
       },
       writeTokenUsageEvent: () => charge.promise,
       readQuotaBuckets: (_day, _month, id) => {
-        calls.push(id ?? "all")
+        calls.push(Array.isArray(id) ? id.join(",") : (id ?? "all"))
         return Promise.resolve([])
       },
       checkUsageDatabase: () => {
@@ -965,14 +965,24 @@ test("PG reports and failed writes do not block unrelated operations or idle cle
   )
   const same = worker.execute("readQuotaBuckets", 0, 0, "one")
   const all = worker.execute("readQuotaBuckets", 0, 0)
+  const subset = worker.execute("readQuotaBuckets", 0, 0, ["one", "two"])
+  await worker.execute("readQuotaBuckets", 0, 0, ["two", "three"])
   await worker.execute("readQuotaBuckets", 0, 0, "two")
   await worker.execute("checkUsageDatabase")
-  expect(calls).toEqual(["summary", "two", "health"])
+  expect(calls).toEqual(["summary", "two,three", "two", "health"])
   const idle = worker.waitForIdle().then(() => calls.push("idle"))
   charge.reject(new Error("lock timeout"))
   await expect(write).rejects.toThrow("lock timeout")
-  await Promise.all([same, all])
-  expect(calls).toEqual(["summary", "two", "health", "one", "all"])
+  await Promise.all([same, all, subset])
+  expect(calls).toEqual([
+    "summary",
+    "two,three",
+    "two",
+    "health",
+    "one",
+    "all",
+    "one,two",
+  ])
   report.resolve()
   await Promise.all([summary, idle])
   expect(calls.at(-1)).toBe("idle")

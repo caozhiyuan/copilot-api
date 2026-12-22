@@ -1233,6 +1233,18 @@ describe('provider management UI', () => {
         Promise.resolve([
           { id: 'desktop-key', key: 'fixture-key', name: 'Desktop key' },
         ]),
+      getManagedApiKeyPage: () =>
+        Promise.resolve({
+          items: [
+            {
+              id: 'desktop-key',
+              keyPreview: 'fixt••••••••-key',
+              name: 'Desktop key',
+            },
+          ],
+          total: 1,
+          usedCurrencies: [],
+        }),
       getApiKeyQuotaUsage: () => Promise.resolve(null),
       getSettings: () =>
         Promise.resolve({ showCreate: true, host: '127.0.0.1' }),

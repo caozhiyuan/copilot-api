@@ -11,7 +11,7 @@ import {
 import { createApiKeyQuotaUsageReader } from "~/lib/auth/api-key-quota-runtime"
 import {
   getApiKeyRateLimitUsage,
-  syncApiKeyRateLimitKeys,
+  removeApiKeyRateLimitKey,
 } from "~/lib/auth/api-key-rate-limit"
 import {
   getConfig,
@@ -26,6 +26,8 @@ import { withConfigMutation } from "@copilot-api/runtime/config/config-mutation"
 import {
   deleteSharedClientKey,
   listSharedClientKeys,
+  listSharedClientKeysPage,
+  listSharedClientKeysByIds,
   upsertSharedClientKey,
   usesSharedConfig,
 } from "@copilot-api/runtime/config/shared-config-context"
@@ -42,6 +44,7 @@ import type {
   ServerKeysConfig,
   ServerKeysConfigUpdate,
 } from "@copilot-api/core/types/admin"
+import { pageLocalClientKeys } from "@copilot-api/core/types/api-key"
 import type { AppConfig } from "@copilot-api/core/types/config"
 import type {
   ApiKeyQuotaUsage,
@@ -98,6 +101,48 @@ function readManagedKeys(): Promise<Array<GatewayApiKeyConfig>> {
   )
 }
 
+const pageSchema = z.object({
+  page: z.coerce.number().int().min(1).max(2147483647).default(1),
+  pageSize: z.coerce
+    .number()
+    .refine((size) => [20, 50, 100].includes(size))
+    .default(20),
+  name: z.string().trim().max(512).default(""),
+})
+const usageIdsSchema = z
+  .object({ ids: z.array(z.string().regex(/^[\w-]{1,128}$/)).max(100) })
+  .strict()
+
+async function keyUsage(
+  keys: Array<GatewayApiKeyConfig>,
+  ids?: Array<string>,
+): Promise<Array<ApiKeyQuotaUsage>> {
+  const readUsage = createApiKeyQuotaUsageReader(ids)
+  return Promise.all(
+    keys.map(async (key) => {
+      let quotaUsage: Omit<ApiKeyQuotaUsage, "id">
+      try {
+        quotaUsage = await readUsage(key)
+      } catch (error) {
+        if (key.quota) throw error
+        quotaUsage = {
+          currency: "USD",
+          usedAmount: 0,
+          remainingAmount: null,
+          resetsAt: null,
+        }
+      }
+      return {
+        id: key.id,
+        ...quotaUsage,
+        ...(key.rateLimit ?
+          { rateLimit: await getApiKeyRateLimitUsage(key) }
+        : {}),
+      }
+    }),
+  )
+}
+
 export const apiKeyUsageRoutes = new Hono()
 apiKeyUsageRoutes.get("/", async (c) => {
   try {
@@ -105,31 +150,36 @@ apiKeyUsageRoutes.get("/", async (c) => {
       usesSharedConfig() ?
         await listSharedClientKeys()
       : normalizeApiKeyRecords(getConfig().auth?.apiKeyConfigs)
-    const readUsage = createApiKeyQuotaUsageReader()
-    const usage: Array<ApiKeyQuotaUsage> = await Promise.all(
-      keys.map(async (key) => {
-        let quotaUsage: Omit<ApiKeyQuotaUsage, "id">
-        try {
-          quotaUsage = await readUsage(key)
-        } catch (error) {
-          if (key.quota) throw error
-          quotaUsage = {
-            currency: "USD",
-            usedAmount: 0,
-            remainingAmount: null,
-            resetsAt: null,
-          }
-        }
-        return {
-          id: key.id,
-          ...quotaUsage,
-          ...(key.rateLimit ?
-            { rateLimit: await getApiKeyRateLimitUsage(key) }
-          : {}),
-        }
-      }),
+    return c.json(await keyUsage(keys))
+  } catch (error) {
+    return forwardError(c, error)
+  }
+})
+
+apiKeyUsageRoutes.post("/", async (c) => {
+  const parsed = usageIdsSchema.safeParse(
+    await c.req.json<unknown>().catch(() => null),
+  )
+  if (!parsed.success)
+    return c.json(
+      {
+        error: {
+          type: "invalid_request_error",
+          message: "Expected at most 100 client key IDs.",
+        },
+      },
+      400,
     )
-    return c.json(usage)
+  const ids = new Set(parsed.data.ids)
+  if (ids.size === 0) return c.json([])
+  try {
+    const keys =
+      usesSharedConfig() ?
+        await listSharedClientKeysByIds([...ids])
+      : normalizeApiKeyRecords(getConfig().auth?.apiKeyConfigs).filter((key) =>
+          ids.has(key.id),
+        )
+    return c.json(await keyUsage(keys, [...ids]))
   } catch (error) {
     return forwardError(c, error)
   }
@@ -147,6 +197,64 @@ apiKeyAdminRoutes.get("/", async (c) => {
     return forwardError(c, error)
   }
 })
+
+apiKeyAdminRoutes.get("/page", async (c) => {
+  const query = pageSchema.safeParse(c.req.query())
+  if (!query.success)
+    return c.json(
+      {
+        error: {
+          type: "invalid_request_error",
+          message: "Invalid client key page or search.",
+        },
+      },
+      400,
+    )
+  try {
+    const config = getConfig()
+    const page =
+      usesSharedConfig() ?
+        await listSharedClientKeysPage(query.data)
+      : pageLocalClientKeys(
+          normalizeApiKeyRecords(config.auth?.apiKeyConfigs),
+          query.data,
+        )
+    return c.json({
+      ...page,
+      isolateApiKeyUsage: config.auth?.isolateApiKeyUsage,
+      exchangeRates: sanitizeConfiguredExchangeRates(config.exchangeRates),
+    })
+  } catch (error) {
+    return forwardError(c, error)
+  }
+})
+
+apiKeyAdminRoutes.get("/item/:id", async (c) => {
+  c.header("Cache-Control", "no-store")
+  try {
+    const id = c.req.param("id")
+    const key =
+      usesSharedConfig() ?
+        (await listSharedClientKeysByIds([id]))[0]
+      : normalizeApiKeyRecords(getConfig().auth?.apiKeyConfigs).find(
+          (entry) => entry.id === id,
+        )
+    return key ?
+        c.json(key)
+      : c.json(
+          { error: { type: "not_found", message: "Client key not found." } },
+          404,
+        )
+  } catch (error) {
+    return forwardError(c, error)
+  }
+})
+
+function keysAfterMutation(c: Context) {
+  return c.req.header("Prefer") === "return=minimal" ?
+      Promise.resolve([])
+    : readManagedKeys()
+}
 
 apiKeyAdminRoutes.put("/", async (c) => {
   let body: unknown
@@ -182,7 +290,7 @@ apiKeyAdminRoutes.put("/", async (c) => {
   try {
     if (usesSharedConfig()) {
       await upsertSharedClientKey(record)
-      return c.json(await readManagedKeys())
+      return c.json(await keysAfterMutation(c))
     }
     const mutationError = await withConfigMutation(() => {
       if (
@@ -216,7 +324,7 @@ apiKeyAdminRoutes.put("/", async (c) => {
       )
     }
     await reloadServerConfig()
-    return c.json(await readManagedKeys())
+    return c.json(await keysAfterMutation(c))
   } catch (error) {
     return forwardKeyError(c, error)
   }
@@ -239,14 +347,13 @@ apiKeyAdminRoutes.delete("/:id", async (c) => {
   try {
     if (usesSharedConfig()) {
       await deleteSharedClientKey(id)
-      const keys = await listSharedClientKeys()
       if (process.env.COPILOT_API_REDIS_URL === undefined)
-        syncApiKeyRateLimitKeys(keys.map((key) => key.id))
-      return c.json(keys)
+        removeApiKeyRateLimitKey(id)
+      return c.json(await keysAfterMutation(c))
     }
     await withConfigMutation(() => removeConfiguredApiKey(id))
     await reloadServerConfig()
-    return c.json(await readManagedKeys())
+    return c.json(await keysAfterMutation(c))
   } catch (error) {
     return forwardError(c, error)
   }

@@ -241,7 +241,7 @@ Open **Advanced config** to edit `config.json` through grouped visual fields or 
 - Saves validate known fields, preserve extension fields, and reject changes if the file was edited externally. With no unsaved edits, returning to this tab reads the latest file. After a conflict, **Reload and keep changes** merges independent edits; overlapping fields require choosing draft or file values before saving. **Reload and discard changes** discards the draft explicitly.
 - Unchanged legacy values that the service already normalizes, such as empty API key entries or an invalid context limit, show a warning without blocking unrelated edits. New invalid values remain blocked. Saving rewrites the entire JSON file with two-space indentation and a trailing newline.
 - While running, **Save and apply** refreshes the service. A refresh failure is reported separately from the successful save and can be retried with **Retry apply**. While stopped, saving takes effect on the next start.
-- Manage providers in the Providers tab and client keys in the adjacent API Keys tab. Desktop runtime, proxy, and appearance preferences remain in `desktop-config.json`.
+- Manage providers in the Providers tab and client keys in the adjacent API Keys tab. Client key management in Desktop and Web Console supports 20, 50 or 100 keys per page and case-insensitive name search. Usage is refreshed for the visible page, and the list returns only masked key previews. Edit and Copy load an individual key on demand. Desktop runtime, proxy, and appearance preferences remain in `desktop-config.json`.
 
 ![Desktop configuration editor](../../screenshots/desktop-config-editor.png)
 

@@ -13,6 +13,7 @@ import { resolveLanguage } from '../../shared/locales'
 import type {
   ApiKeyQuotaCurrency,
   ApiKeyQuotaUsage,
+  ClientKeyPage,
   GatewayApiKeyConfig,
 } from '../../shared/types/ipc'
 import ApiKeyExpiryPicker from './ApiKeyExpiryPicker'
@@ -52,7 +53,19 @@ export default function ApiKeyManager() {
     timeStyle: 'short',
     hourCycle: 'h23',
   })
-  const [keys, setKeys] = useState<GatewayApiKeyConfig[]>([])
+  const [keys, setKeys] = useState<ClientKeyPage['items']>([])
+  const [page, setPage] = useState(1)
+  const [pageSize, setPageSize] = useState(20)
+  const [nameInput, setNameInput] = useState('')
+  const [name, setName] = useState('')
+  const [total, setTotal] = useState(0)
+  const [loading, setLoading] = useState(true)
+  const [pageFailed, setPageFailed] = useState(false)
+  const [revision, setRevision] = useState(0)
+  const [quotaRevision, setQuotaRevision] = useState(0)
+  const [usedCurrencies, setUsedCurrencies] = useState<string[]>([])
+  const pageCount = Math.max(1, Math.ceil(total / pageSize))
+  const reload = () => setRevision((value) => value + 1)
   const [usage, setUsage] = useState<ApiKeyQuotaUsage[] | null>(null)
   const [draft, setDraft] = useState<GatewayApiKeyConfig | null>(null)
   const [secretAutofillLocked, setSecretAutofillLocked] = useState(true)
@@ -74,49 +87,67 @@ export default function ApiKeyManager() {
     ExchangeRatesConfig | undefined
   >(undefined)
   const [exchangeRatesOpen, setExchangeRatesOpen] = useState(false)
-  const mountedRef = useRef(true)
-  const usageRequestSeqRef = useRef(0)
-  const refreshQuotaUsage = async () => {
-    const seq = ++usageRequestSeqRef.current
-    try {
-      const value = await window.electronAPI.getApiKeyQuotaUsage()
-      if (mountedRef.current && seq === usageRequestSeqRef.current) {
-        setUsage(value)
-      }
-    } catch {
-      if (mountedRef.current && seq === usageRequestSeqRef.current) {
-        setUsage(null)
-      }
-    }
-  }
   useEffect(() => {
-    mountedRef.current = true
     let active = true
+    setLoading(true)
+    setPageFailed(false)
+    setKeys([])
+    setUsage(null)
     void (async () => {
       try {
-        const [value, auth] = await Promise.all([
-          window.electronAPI.getManagedApiKeys(),
-          window.electronAPI.getServerKeys(),
-        ])
-        if (active) {
-          setKeys(value)
-          setUsageIsolation(auth.isolateApiKeyUsage === true)
-          setConfiguredExchangeRates(
-            sanitizeConfiguredExchangeRates(auth.exchangeRates),
-          )
+        const value = await window.electronAPI.getManagedApiKeyPage({
+          page,
+          pageSize,
+          name,
+        })
+        if (!active) return
+        setTotal(value.total)
+        const lastPage = Math.max(1, Math.ceil(value.total / pageSize))
+        if (page > lastPage) {
+          setPage(lastPage)
+          return
         }
+        setKeys(value.items)
+        setUsedCurrencies(value.usedCurrencies)
+        setUsageIsolation(value.isolateApiKeyUsage === true)
+        setConfiguredExchangeRates(
+          sanitizeConfiguredExchangeRates(value.exchangeRates),
+        )
+        setLoading(false)
       } catch {
-        if (active) setError(tRef.current('apiKeys.loadError'))
+        if (active) {
+          setPageFailed(true)
+          setLoading(false)
+          setError(tRef.current('apiKeys.loadError'))
+        }
       }
     })()
-    void refreshQuotaUsage()
-    const timer = setInterval(() => void refreshQuotaUsage(), 5000)
     return () => {
-      mountedRef.current = false
+      active = false
+    }
+  }, [page, pageSize, name, revision])
+  useEffect(() => {
+    let active = true
+    let seq = 0
+    setUsage(null)
+    if (keys.length === 0) return
+    const ids = keys.map((key) => key.id)
+    const refresh = async () => {
+      const request = ++seq
+      try {
+        const value = await window.electronAPI.getApiKeyQuotaUsage(ids)
+        if (active && request === seq) setUsage(value)
+      } catch {
+        if (active && request === seq) setUsage(null)
+      }
+    }
+    void refresh()
+    const timer = setInterval(() => void refresh(), 5000)
+    return () => {
       active = false
       clearInterval(timer)
     }
-  }, [])
+  }, [keys, quotaRevision])
   const saveUsageIsolation = async (enabled: boolean) => {
     setBusy(true)
     setError('')
@@ -148,6 +179,20 @@ export default function ApiKeyManager() {
       : '',
     )
     setError('')
+  }
+  const readKey = async (
+    id: string,
+    action: (key: GatewayApiKeyConfig) => void | Promise<void>,
+  ) => {
+    setBusy(true)
+    setError('')
+    try {
+      await action(await window.electronAPI.getManagedApiKey(id))
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : t('apiKeys.loadError'))
+    } finally {
+      setBusy(false)
+    }
   }
   const save = async () => {
     if (!draft) return
@@ -222,26 +267,23 @@ export default function ApiKeyManager() {
           }),
         ...(Object.keys(rateLimit).length > 0 ? { rateLimit } : {}),
       }
-      setKeys(await window.electronAPI.saveManagedApiKey(key))
+      await window.electronAPI.saveManagedApiKey(key)
       setDraft(null)
-      await refreshQuotaUsage()
+      reload()
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : t('apiKeys.saveError'))
-      try {
-        setKeys(await window.electronAPI.getManagedApiKeys())
-      } catch {
-        /* Preserve the editable draft. */
-      }
+      reload()
     } finally {
       setBusy(false)
     }
   }
-  const remove = async (key: GatewayApiKeyConfig) => {
+  const remove = async (id: string) => {
     if (!window.confirm(t('apiKeys.removeConfirm'))) return
     setBusy(true)
     setError('')
     try {
-      setKeys(await window.electronAPI.removeManagedApiKey(key.id))
+      await window.electronAPI.removeManagedApiKey(id)
+      reload()
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : t('apiKeys.saveError'))
     } finally {
@@ -253,11 +295,7 @@ export default function ApiKeyManager() {
     supportedCurrencies.includes(quotaCurrency) ? supportedCurrencies : (
       [...supportedCurrencies, quotaCurrency]
     )
-  const inUseCurrencies = new Set(
-    keys
-      .map((key) => key.quota?.currency)
-      .filter((code): code is string => Boolean(code)),
-  )
+  const inUseCurrencies = new Set(usedCurrencies)
   const field =
     'block min-w-0 w-full rounded-lg border border-line bg-canvas px-3 py-2 text-[13px] text-ink outline-none focus:border-blue-400 focus:ring-2 focus:ring-blue-400/15 disabled:opacity-50'
   const button =
@@ -281,7 +319,7 @@ export default function ApiKeyManager() {
           <button
             type="button"
             className={button}
-            disabled={busy || configuredExchangeRates === undefined}
+            disabled={loading || busy || configuredExchangeRates === undefined}
             onClick={() => setExchangeRatesOpen(true)}
           >
             {t('apiKeys.exchangeRates')}
@@ -322,14 +360,100 @@ export default function ApiKeyManager() {
         <CheckboxSwitch
           ariaLabel={t('apiKeys.isolateUsage')}
           checked={usageIsolation === true}
-          disabled={busy || usageIsolation === null}
+          disabled={loading || busy || usageIsolation === null}
           onChange={(checked) => void saveUsageIsolation(checked)}
         />
       </label>
-      <div className="grid gap-4 lg:grid-cols-2">
-        {keys.length === 0 && (
+      <form
+        className="flex flex-wrap items-end gap-2"
+        role="search"
+        onSubmit={(event) => {
+          event.preventDefault()
+          setError('')
+          setPage(1)
+          setName(nameInput.trim())
+          reload()
+        }}
+      >
+        <label className="min-w-0 flex-1 text-xs text-ink-soft">
+          {t('apiKeys.searchName')}
+          <input
+            aria-label={t('apiKeys.searchName')}
+            type="search"
+            className={`mt-1.5 ${field}`}
+            value={nameInput}
+            onChange={(event) => setNameInput(event.target.value)}
+          />
+        </label>
+        <button type="submit" className={button} disabled={busy}>
+          {t('apiKeys.search')}
+        </button>
+      </form>
+      <div className="flex flex-wrap items-center justify-between gap-3 text-xs text-ink-soft">
+        <span>
+          {t('apiKeys.pageSummary', {
+            page: String(page),
+            pages: String(pageCount),
+            total: String(total),
+          })}
+        </span>
+        <div className="flex items-center gap-2">
+          <label className="flex items-center gap-2">
+            {t('apiKeys.pageSize')}
+            <select
+              aria-label={t('apiKeys.pageSize')}
+              className={field}
+              value={pageSize}
+              disabled={busy}
+              onChange={(event) => {
+                setError('')
+                setPage(1)
+                setPageSize(Number(event.target.value))
+              }}
+            >
+              {[20, 50, 100].map((value) => (
+                <option key={value} value={value}>
+                  {value}
+                </option>
+              ))}
+            </select>
+          </label>
+          <button
+            type="button"
+            className={button}
+            disabled={loading || busy || page <= 1}
+            onClick={() => {
+              setError('')
+              setPage(page - 1)
+            }}
+          >
+            {t('apiKeys.previousPage')}
+          </button>
+          <button
+            type="button"
+            className={button}
+            disabled={loading || busy || page >= pageCount}
+            onClick={() => {
+              setError('')
+              setPage(page + 1)
+            }}
+          >
+            {t('apiKeys.nextPage')}
+          </button>
+        </div>
+      </div>
+      <div className="grid gap-4 lg:grid-cols-2" aria-busy={loading}>
+        {loading && (
+          <p
+            role="status"
+            className="py-8 text-center text-sm text-ink-faint lg:col-span-2"
+          >
+            {t('apiKeys.loading')}
+          </p>
+        )}
+        {!loading && !pageFailed && keys.length === 0 && (
           <p className="rounded-xl border border-dashed border-line bg-surface px-6 py-12 text-center text-sm text-ink-faint lg:col-span-2">
-            {t('apiKeys.empty')}
+            {t(name ? 'apiKeys.emptySearch' : 'apiKeys.empty')}
           </p>
         )}
         {keys.map((key) => {
@@ -357,9 +481,7 @@ export default function ApiKeyManager() {
                 </span>
               </div>
               <div className="mt-2 font-mono text-xs text-ink-soft">
-                {key.key.length > 8 ?
-                  key.key.slice(0, 4) + '••••••••' + key.key.slice(-4)
-                : '••••••••'}
+                {key.keyPreview}
               </div>
               <div className="mt-1 text-ink-faint">
                 {t('apiKeys.usage')}:{' '}
@@ -414,16 +536,19 @@ export default function ApiKeyManager() {
                   type="button"
                   className={button}
                   disabled={busy || draft !== null}
-                  onClick={() => edit(key)}
+                  onClick={() => void readKey(key.id, edit)}
                 >
                   {t('apiKeys.edit')}
                 </button>
                 <button
                   type="button"
                   className={button}
+                  disabled={busy}
                   onClick={() =>
-                    void copyTextToClipboard(key.key).catch(() =>
-                      setError(t('apiKeys.saveError')),
+                    void readKey(key.id, (record) =>
+                      copyTextToClipboard(record.key).catch(() =>
+                        setError(t('apiKeys.saveError')),
+                      ),
                     )
                   }
                 >
@@ -433,7 +558,7 @@ export default function ApiKeyManager() {
                   type="button"
                   className={`${button} hover:border-rose-200 hover:bg-rose-50 hover:text-rose-600 dark:hover:border-rose-500/25 dark:hover:bg-rose-500/10 dark:hover:text-rose-400`}
                   disabled={busy}
-                  onClick={() => void remove(key)}
+                  onClick={() => void remove(key.id)}
                 >
                   {t('apiKeys.remove')}
                 </button>
@@ -442,7 +567,7 @@ export default function ApiKeyManager() {
           )
         })}
       </div>
-      {usage === null && (
+      {!loading && usage === null && (keys.length > 0 || pageFailed) && (
         <p className="mt-2 text-[12px] text-ink-faint">
           {t('apiKeys.unavailable')}
         </p>
@@ -676,10 +801,10 @@ export default function ApiKeyManager() {
           exchangeRates={configuredExchangeRates ?? {}}
           inUseCurrencies={inUseCurrencies}
           onSync={(persisted) => setConfiguredExchangeRates(persisted)}
-          onSaved={async (nextRates) => {
+          onSaved={(nextRates) => {
             setConfiguredExchangeRates(nextRates)
             setExchangeRatesOpen(false)
-            await refreshQuotaUsage()
+            setQuotaRevision((value) => value + 1)
           }}
           onClose={() => setExchangeRatesOpen(false)}
         />

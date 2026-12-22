@@ -1,6 +1,10 @@
 import { expect, mock, spyOn, test } from "bun:test"
 import * as redisCache from "@copilot-api/cluster/config/redis-client-key-cache"
-import type { GatewayApiKeyConfig } from "@copilot-api/core/types/api-key"
+import {
+  toClientKeyListItem,
+  type ClientKeyPageQuery,
+  type GatewayApiKeyConfig,
+} from "@copilot-api/core/types/api-key"
 import { randomBytes } from "node:crypto"
 import postgres from "postgres"
 
@@ -24,6 +28,8 @@ import {
   findActiveSharedClientKey,
   hasSharedClientKeys,
   listSharedClientKeys,
+  listSharedClientKeysPage,
+  listSharedClientKeysByIds,
   lookupSharedClientKey,
   mutateSharedConfig,
   stageSharedConfig,
@@ -243,6 +249,16 @@ function fakeSharedServices() {
     findActiveClientKey: mock(() => Promise.resolve(fixtureKey)),
     hasClientKeys: mock(() => Promise.resolve(true)),
     listClientKeys: mock(() => Promise.resolve([fixtureKey])),
+    listClientKeysPage: mock((_query: ClientKeyPageQuery) =>
+      Promise.resolve({
+        items: [toClientKeyListItem(fixtureKey)],
+        total: 1,
+        usedCurrencies: [],
+      }),
+    ),
+    listClientKeysByIds: mock((_ids: string[]) =>
+      Promise.resolve([fixtureKey]),
+    ),
     upsertClientKey: mock((_record: GatewayApiKeyConfig, _revision: number) =>
       Promise.resolve(["old", "new"]),
     ),
@@ -410,5 +426,30 @@ test("shared config writes neither load nor replace client keys", async () => {
         revision: 3,
       })
     })
+  })
+})
+
+test("scoped key administration never falls back to a full key list", async () => {
+  await withFakeSharedServices(async ({ store }) => {
+    const query = { page: 1, pageSize: 20, name: "fixture" }
+    expect(await listSharedClientKeysPage(query)).toEqual({
+      items: [toClientKeyListItem(fixtureKey)],
+      total: 1,
+      usedCurrencies: [],
+    })
+    expect(store.listClientKeysPage).toHaveBeenCalledWith(query)
+    expect(await listSharedClientKeysByIds([fixtureKey.id])).toEqual([
+      fixtureKey,
+    ])
+    expect(store.listClientKeysByIds).toHaveBeenCalledWith([fixtureKey.id])
+    store.listClientKeysPage.mockRejectedValueOnce(new Error("PG down"))
+    await expect(listSharedClientKeysPage(query)).rejects.toBeInstanceOf(
+      ConfigUnavailableError,
+    )
+    store.listClientKeysByIds.mockRejectedValueOnce(new Error("PG down"))
+    await expect(listSharedClientKeysByIds([])).rejects.toBeInstanceOf(
+      ConfigUnavailableError,
+    )
+    expect(store.listClientKeys).not.toHaveBeenCalled()
   })
 })
