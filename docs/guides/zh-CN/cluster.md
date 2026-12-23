@@ -52,6 +52,12 @@ bun install --frozen-lockfile
 bun scripts/usage-postgres/migrate.ts
 ```
 
+**升级已有 PostgreSQL 集群：**停止全部旧节点和写入进程，备份数据库与配置加密密钥，然后用对**两个 schema** 均有 DDL 权限的账号运行上述迁移。v3 会原地升级受支持的配置、密钥、OAuth 和用量表；无需重新 seed 或导入。大表回填时间、重建索引需要维护窗口和临时磁盘空间。完成后只启动匹配的新版节点。回滚须先恢复升级前的备份，再启动旧版本。
+
+八张业务表都有 `created_by`、`created_at`、`updated_by`、`updated_at`、`deleted`，迁移版本表除外。审计时间用 `timestamptz` 保存绝对时刻，不改变按本地时区划分的额度周期。旧行有可信时间时沿用原值或按事件、附件时间回填；没有历史时间或操作者时，分别记迁移时间和 `system`。
+
+吊销客户端密钥、清理过期用量事件和附件均为软删除，正常查询不再返回这些行。吊销不会删除密钥的用量记录，也不会重置额度；主动复用相同 ID 会继承原有用量和余额。保留期**不是物理删除策略或磁盘上限**：历史行及其中的加密密钥、附件链接仍保存在数据库和备份中。请限制数据库访问并监控磁盘空间；此版本不会自动物理清理。单机 SQLite 的保留策略不变。
+
 没有历史用量的新部署可跳过导入。如果要迁移已有数据：
 
 1. 先确认旧网关已把 SQLite schema 升级到当前版本，记录 Usage 数据和各 Client API Key 的额度。停止接入新请求，等在途请求与写入完成后正常关停网关，再做一致性 SQLite 备份。SQLite 写入 WAL 时，不要只复制主数据库文件。
@@ -66,7 +72,7 @@ bun scripts/usage-postgres/migrate.ts
 
 ### 附件链接、会话绑定和冷却
 
-先停掉所有网关。上述迁移会在原 `copilot_usage` 下安装 v2，不会改写 v1 用量或导入标记。给运行账号授予两张新表的 SELECT、INSERT、DELETE 权限。**在启动新版前**，单独导入旧 SQLite 中的附件链接和会话绑定；已运行 v1 PostgreSQL 的也需要做，因为这两张表以前仍在本地：
+若附件链接和绑定仍在 SQLite（包括用量 schema v1），为运行账号授予绑定表的 SELECT/INSERT 权限和附件表的 SELECT/INSERT/UPDATE 权限。**启动节点前**，分别导入旧 SQLite 中相应的数据：
 
 ```sh
 bun scripts/usage-postgres/import-state.ts /path/to/stopped-gateway.sqlite
@@ -88,7 +94,7 @@ bun scripts/usage-postgres/import-state.ts /path/to/stopped-gateway.sqlite
 bun scripts/config-postgres/seed.ts /secure/config.json
 ```
 
-将示例中的 `<matching-release-tag>` 替换为初始化工具对应的版本。用建表账号执行一次。脚本验证文件，创建 `copilot_config.document` 和 `copilot_config.client_api_keys`，不会覆盖已有数据。每个客户端密钥单独一行，只有 bearer 密钥原文加密，数据库读者可以看到带密钥保护的指纹、名称、状态、到期时间、模型白名单和策略。运行账号需要数据库 CONNECT、`copilot_config` 的 USAGE、`document` 的 SELECT/UPDATE，以及 `client_api_keys` 的 SELECT/INSERT/UPDATE/DELETE。所有网关必须连接主库，不能使用只读副本。未初始化、密钥错误或数据库不可用都会阻止正常启动。源配置仅作为受保护的备份保留。
+将示例中的 `<matching-release-tag>` 替换为初始化工具对应的版本。用建表账号执行一次。脚本验证文件，创建 `copilot_config.document` 和 `copilot_config.client_api_keys`，不会覆盖已有数据。每个客户端密钥单独一行，只有 bearer 密钥原文加密，数据库读者可以看到带密钥保护的指纹、名称、状态、到期时间、模型白名单和策略。运行账号需要数据库 CONNECT、`copilot_config` 的 USAGE、`document` 的 SELECT/UPDATE，以及 `client_api_keys` 的 SELECT/INSERT/UPDATE。升级后请核对新建对象的 schema 和自增序列权限。所有网关必须连接主库，不能使用只读副本。未初始化、密钥错误或数据库不可用都会阻止正常启动。源配置仅作为受保护的备份保留。
 
 **已有 PostgreSQL 部署请注意，v2.11.0 的配置表和实验版 `encrypted_document` 表均不支持原地升级。** 请先停止全部网关，备份数据库和原加密密钥。核对最新配置后，用 `seed.ts` 在全新的 `copilot_config` 下初始化。保留原客户端密钥 ID，确保能关联已有用量。初始化脚本不会复制用量或 OAuth 数据，恢复流量前请分别核对。
 
@@ -168,7 +174,7 @@ SELECT revision, created_at, updated_at,
        settings -> 'modelMappings' AS mappings,
        settings ->> 'responsesImageSoftLimit' AS image_limit,
        settings #>> '{upstreamTransport,headersTimeoutMs}' AS headers_timeout_ms
-FROM copilot_config.document;
+FROM copilot_config.document WHERE NOT deleted;
 ```
 
 其余字段使用 AES-256-GCM 加密后写入 `encrypted_secrets`，包括 Admin Key、Provider 配置、认证信息、自定义提示词和未知顶层字段。Client API Keys 和共享 OAuth 凭据仍独立存储。
@@ -209,7 +215,7 @@ PG 模式不支持本地 CLI 的 auth/provider 命令、Desktop 管理，或在 
 
 ## 7. 备份、恢复与回滚
 
-**旧 v1 网关不能直接连 v2 库回滚**：它只接受唯一的 v1 迁移记录，连 v2 会导致就绪检查失败。若需要回退旧程序，先停写，向独立数据库恢复已验证的 v1 备份，并对升级后的新增写入完成对账后再开放流量。
+**不能混用 schema 版本**：旧网关不能接入 v3 库。若需回退，先停止写入，将已验证的升级前备份恢复到独立数据库，并对备份后的新增写入完成对账再恢复流量。
 
 所有计费请求都会检查本节点的账本健康状态。未配置金额额度的 Key 无需逐请求查询账本。探测会校验 schema、事务可写和账本表权限，不写入虚构用量。节点启动时和此后每 30 秒检查账本；检查失败或发现用量写入失败，就拒绝后续请求，直到探测成功。探测卡住时，旧结果最多有效 35 秒。已获准的请求仍可能因 PG 故障漏记异步用量。配置了金额额度的 Key 仍逐请求查 PG 主库余额，不在 Redis 缓存余额。
 

@@ -52,6 +52,12 @@ bun install --frozen-lockfile
 bun scripts/usage-postgres/migrate.ts
 ```
 
+**Upgrading an existing PostgreSQL cluster:** stop every old replica and writer, back up the database and config encryption key, then run the migration above as an owner of **both** schemas. Schema v3 upgrades supported key, OAuth and usage tables in place; do not re-seed or re-import them. Allow downtime and disk headroom for backfilling timestamps and rebuilding indexes on large tables. Start only replicas built for the migrated schema. To roll back, restore the pre-upgrade backup before restarting old binaries.
+
+All eight business tables carry `created_by`, `created_at`, `updated_by`, `updated_at` and `deleted`; the migration tracking table does not. Audit timestamps are `timestamptz` instants, independent of the time zone used for budget windows. For migrated data, known timestamps are retained or backfilled from the original event/attachment time; where there is no historical timestamp or actor the migration records its own time and `system`.
+
+Revoking a client key and pruning old events or attachments mark rows as deleted rather than erasing them. Normal reads exclude those rows. Revocation does not erase the key’s usage or reset its budget; deliberately reusing its ID inherits the same history and balance. Retention is **not** a physical deletion or storage cap: historical rows (including encrypted key material and attachment URLs) remain in the database and backups. Restrict database access and monitor disk usage; there is no automatic physical purge. Standalone SQLite retention is unchanged.
+
 For a new deployment without old usage history, skip import. To migrate existing history:
 
 1. First ensure the old SQLite gateway has initialized the current schema. Record its Usage and Client API Key budget totals; drain and gracefully stop the writer. Take a consistent SQLite backup/snapshot. Do not copy a live main database file alone while WAL writes may still be pending.
@@ -66,7 +72,7 @@ The import preserves usage event IDs and checks event, token, cost, quota, and j
 
 ### Attachment links, session bindings and cooldowns
 
-Stop **all** instances before upgrading. The matching migration installs schema v2 in place without rewriting v1 usage or its import marker. Grant the runtime role SELECT/INSERT/DELETE on the two new tables. **Before starting the upgraded gateway**, import the old SQLite state separately (also for existing v1 PostgreSQL deployments, where these two tables were local):
+If attachment links and bindings still live in SQLite (including usage schema v1), grant the runtime role SELECT/INSERT on the binding table and SELECT/INSERT/UPDATE on the attachment table. **Before starting any replica**, import the old SQLite state separately:
 
 ```sh
 bun scripts/usage-postgres/import-state.ts /path/to/stopped-gateway.sqlite
@@ -88,7 +94,7 @@ Prepare a complete `/secure/config.json` containing the Admin API Key and intend
 bun scripts/config-postgres/seed.ts /secure/config.json
 ```
 
-Run once with the provisioning role. The seed validates the file, creates `copilot_config.document` and `copilot_config.client_api_keys`, and refuses to overwrite existing data. Only the client bearer secret is encrypted in the separate key row; a database reader can see the keyed fingerprint, name, status, expiry, model allowlist and policies. Grant the gateway role CONNECT on the database, USAGE on `copilot_config`, SELECT/UPDATE on `document`, and SELECT/INSERT/UPDATE/DELETE on `client_api_keys`. All gateways must read the primary, not a read replica. A missing seed, wrong encryption key or unavailable database prevents startup. Retain the source file only as a protected backup.
+Run once with the provisioning role. The seed validates the file, creates `copilot_config.document` and `copilot_config.client_api_keys`, and refuses to overwrite existing data. Only the client bearer secret is encrypted in the separate key row; a database reader can see the keyed fingerprint, name, status, expiry, model allowlist and policies. Grant the gateway role CONNECT on the database, USAGE on `copilot_config`, SELECT/UPDATE on `document`, and SELECT/INSERT/UPDATE on `client_api_keys`. Review schema and identity-sequence grants for newly created objects on upgrade. All gateways must read the primary, not a read replica. A missing seed, wrong encryption key or unavailable database prevents startup. Retain the source file only as a protected backup.
 
 **Existing PostgreSQL installations.** The v2.11.0 configuration schema and the experimental `encrypted_document` layout are incompatible. There is no in-place upgrade. Stop all gateways and back up the database and encryption key. Run `seed.ts` against a fresh `copilot_config` schema using a verified current configuration. Preserve client key IDs to keep links to existing usage. Seeding does not copy usage or OAuth data. Check both before restoring traffic.
 
@@ -168,7 +174,7 @@ SELECT revision, created_at, updated_at,
        settings -> 'modelMappings' AS mappings,
        settings ->> 'responsesImageSoftLimit' AS image_limit,
        settings #>> '{upstreamTransport,headersTimeoutMs}' AS headers_timeout_ms
-FROM copilot_config.document;
+FROM copilot_config.document WHERE NOT deleted;
 ```
 
 The gateway encrypts all remaining fields in `encrypted_secrets` with AES-256-GCM. These include the Admin Key, provider configurations, authentication settings, custom prompts and unknown top-level fields. Client keys and shared OAuth credentials keep their separate stores.
@@ -209,7 +215,7 @@ Node-local CLI auth/provider commands, Desktop management and Web Console login/
 
 ## 7. Back up, recover and roll back
 
-**Do not start a v1 gateway against v2:** it accepts only a single v1 migration row and will fail readiness. To roll back the binary, stop writers and restore an independently verified v1 backup into a separate database; reconcile all writes made after upgrading before resuming traffic.
+**Do not mix schema versions:** older gateways cannot run against schema v3. To roll back the binary, stop writers and restore a verified pre-upgrade backup into a separate database; reconcile writes made since the backup before resuming traffic.
 
 All metered requests use the local ledger health check. Each node checks the ledger at startup and every 30 seconds. Keys without a monetary quota need no per-request ledger query. The probe verifies the schema, a writable transaction and ledger table grants; it does not write a synthetic event. A failed probe or an observed usage write failure closes admission until a successful check; an outstanding probe cannot extend health past 35 seconds. A request already admitted when PG fails can still lose its asynchronous usage write. Keys with monetary quotas still read their balance from the PG primary on admission; Redis is not a balance ledger.
 

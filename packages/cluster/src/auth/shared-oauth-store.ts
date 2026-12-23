@@ -152,7 +152,7 @@ export function createOAuthBackend(options: OAuthBackendOptions) {
       () => sql<
         Entry[]
       >`SELECT revision, ciphertext, owner FROM copilot_config.oauth_account
-      WHERE provider=${provider} AND scope=${scope} AND account_id=${id} AND NOT pg_is_in_recovery()`,
+      WHERE NOT deleted AND provider=${provider} AND scope=${scope} AND account_id=${id} AND NOT pg_is_in_recovery()`,
     )
     const cacheKey = JSON.stringify(key)
     if (!row) {
@@ -230,8 +230,8 @@ export function createOAuthBackend(options: OAuthBackendOptions) {
         if (latest.owner && p !== "github-copilot") throw new Error(UNKNOWN)
         const clearUnsentClaim = () =>
           db(
-            () => sql`UPDATE copilot_config.oauth_account SET owner=NULL
-            WHERE provider=${p} AND scope=${s} AND account_id=${id} AND revision=${latest.revision} AND owner=${owner}`,
+            () => sql`UPDATE copilot_config.oauth_account SET owner=NULL, updated_at=clock_timestamp(), updated_by='system'
+            WHERE NOT deleted AND provider=${p} AND scope=${s} AND account_id=${id} AND revision=${latest.revision} AND owner=${owner}`,
             { awaitOutcome: true },
           )
         const claimStarted = performance.now()
@@ -240,8 +240,8 @@ export function createOAuthBackend(options: OAuthBackendOptions) {
           () =>
             sql.begin(async (tx) => {
               const rows =
-                await tx`UPDATE copilot_config.oauth_account SET owner=${owner}
-            WHERE provider=${p} AND scope=${s} AND account_id=${id} AND revision=${latest.revision}
+                await tx`UPDATE copilot_config.oauth_account SET owner=${owner}, updated_at=clock_timestamp(), updated_by='system'
+            WHERE NOT deleted AND provider=${p} AND scope=${s} AND account_id=${id} AND revision=${latest.revision}
             AND owner IS NOT DISTINCT FROM ${latest.owner} RETURNING revision`
               if (rows.length) marker = await fenceAccess(key)
               return rows
@@ -271,8 +271,8 @@ export function createOAuthBackend(options: OAuthBackendOptions) {
         } catch {
           if (p === "github-copilot") {
             await db(
-              () => sql`UPDATE copilot_config.oauth_account SET owner=NULL
-              WHERE provider=${p} AND scope=${s} AND account_id=${id} AND owner=${owner}`,
+              () => sql`UPDATE copilot_config.oauth_account SET owner=NULL, updated_at=clock_timestamp(), updated_by='system'
+              WHERE NOT deleted AND provider=${p} AND scope=${s} AND account_id=${id} AND owner=${owner}`,
             )
             throw new Error("GitHub Copilot token exchange failed.")
           }
@@ -284,8 +284,8 @@ export function createOAuthBackend(options: OAuthBackendOptions) {
           JSON.stringify([...key, revision]),
         )
         const result = await db(
-          () => sql`UPDATE copilot_config.oauth_account SET ciphertext=${ciphertext}, revision=${revision}, owner=NULL
-          WHERE provider=${p} AND scope=${s} AND account_id=${id} AND revision=${latest.revision} AND owner=${owner} RETURNING revision`,
+          () => sql`UPDATE copilot_config.oauth_account SET ciphertext=${ciphertext}, revision=${revision}, owner=NULL, updated_at=clock_timestamp(), updated_by='system'
+          WHERE NOT deleted AND provider=${p} AND scope=${s} AND account_id=${id} AND revision=${latest.revision} AND owner=${owner} RETURNING revision`,
         )
         if (!result.length)
           throw new Error(
@@ -311,6 +311,9 @@ export function createOAuthBackend(options: OAuthBackendOptions) {
           await tx`CREATE TABLE IF NOT EXISTS copilot_config.oauth_account (
           provider text NOT NULL CHECK(provider IN ('github-copilot','codex','xai')), scope text NOT NULL, account_id text NOT NULL,
           revision integer NOT NULL CHECK(revision>0), ciphertext text NOT NULL, owner uuid,
+          created_by text NOT NULL DEFAULT 'system', created_at timestamptz NOT NULL DEFAULT now(),
+          updated_by text NOT NULL DEFAULT 'system', updated_at timestamptz NOT NULL DEFAULT now(),
+          deleted boolean NOT NULL DEFAULT false,
           PRIMARY KEY(provider,scope,account_id))`
         }),
       )
@@ -318,7 +321,7 @@ export function createOAuthBackend(options: OAuthBackendOptions) {
     async check() {
       await db(async () => {
         const rows =
-          await sql`SELECT pg_is_in_recovery() AS standby, EXISTS (SELECT 1 FROM copilot_config.oauth_account) AS seeded`
+          await sql`SELECT pg_is_in_recovery() AS standby, EXISTS (SELECT 1 FROM copilot_config.oauth_account WHERE NOT deleted) AS seeded`
         if (rows[0]?.standby) throw new Error()
       })
     },
@@ -341,7 +344,7 @@ export function createOAuthBackend(options: OAuthBackendOptions) {
         () => sql<
           { account_id: string }[]
         >`SELECT account_id FROM copilot_config.oauth_account
-        WHERE provider=${provider} AND scope=${scope} AND NOT pg_is_in_recovery() ORDER BY account_id COLLATE "C"`,
+        WHERE NOT deleted AND provider=${provider} AND scope=${scope} AND NOT pg_is_in_recovery() ORDER BY account_id COLLATE "C"`,
       )
       return rows.map((r) => r.account_id)
     },
@@ -489,10 +492,10 @@ export function createOAuthBackend(options: OAuthBackendOptions) {
           sql.begin(async (tx) => {
             const rows =
               expected === undefined ?
-                await tx`INSERT INTO copilot_config.oauth_account(provider,scope,account_id,revision,ciphertext)
-          VALUES (${p},${scope},${id},1,${ciphertext}) ON CONFLICT DO NOTHING RETURNING revision`
-              : await tx`UPDATE copilot_config.oauth_account SET revision=${revision},ciphertext=${ciphertext},owner=NULL
-          WHERE provider=${p} AND scope=${scope} AND account_id=${id} AND revision=${expected} RETURNING revision`
+                await tx`INSERT INTO copilot_config.oauth_account(provider,scope,account_id,revision,ciphertext,created_by,updated_by)
+          VALUES (${p},${scope},${id},1,${ciphertext},'admin','admin') ON CONFLICT DO NOTHING RETURNING revision`
+              : await tx`UPDATE copilot_config.oauth_account SET revision=${revision},ciphertext=${ciphertext},owner=NULL,updated_at=clock_timestamp(),updated_by='admin'
+          WHERE NOT deleted AND provider=${p} AND scope=${scope} AND account_id=${id} AND revision=${expected} RETURNING revision`
             if (rows.length) marker = await fenceAccess(key)
             return rows
           }),

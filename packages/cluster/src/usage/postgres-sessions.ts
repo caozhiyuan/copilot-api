@@ -16,9 +16,12 @@ export function makePostgresSessionResolver(
     persist = true,
   ) => {
     async function readBinding() {
-      const [row] = await sql<Array<{ account_id: string }>>`
-        SELECT account_id FROM oauth_session_accounts
+      const [row] = await sql<Array<{ account_id: string; deleted: boolean }>>`
+        SELECT account_id, deleted FROM oauth_session_accounts
         WHERE provider = ${provider} AND api_key_id = ${apiKeyId} AND session_id = ${sessionId!}`
+      // A deleted durable affinity must never be treated as a missing binding.
+      if (row?.deleted)
+        throw new Error("PostgreSQL OAuth session binding was deleted")
       return row?.account_id
     }
     if (sessionId) {
@@ -48,6 +51,9 @@ export function makePostgresSessionResolver(
       VALUES (${provider}, ${apiKeyId}, ${sessionId}, ${preferred})
       ON CONFLICT (provider, api_key_id, session_id) DO NOTHING RETURNING account_id`
     // A separate statement sees the concurrent winner even if the INSERT's snapshot didn't.
-    return { accountId: inserted.length ? preferred : await readBinding() }
+    const accountId = inserted.length ? preferred : await readBinding()
+    if (accountId === undefined)
+      throw new Error("PostgreSQL OAuth session binding was deleted")
+    return { accountId }
   }
 }

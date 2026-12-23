@@ -70,7 +70,7 @@ test("binds repeated PostgreSQL scopes and preserves string IDs", async () => {
     "api_key_id IS NULL",
   )
   expect(reader.scope({}).table()).toBe(
-    "token_usage_events AS token_usage_events",
+    "(SELECT * FROM token_usage_events WHERE NOT deleted) AS token_usage_events",
   )
   await expect(all("SELECT ?")).rejects.toThrow("Missing")
   await expect(all("SELECT 1", 0)).rejects.toThrow("Unexpected")
@@ -87,11 +87,22 @@ test.skipIf(!testUrl)("PostgreSQL gateway queries match SQLite", async () => {
   const sqlite = await openSqliteDatabase(":memory:")
   try {
     await sql`CREATE SCHEMA ${sql(schema)}`
-    const ddl = await readFile(
-      new URL("../scripts/usage-postgres/schema-v1.sql", import.meta.url),
-      "utf8",
-    )
-    await sql.unsafe(ddl.replaceAll("copilot_usage.", `${schema}.`)).simple()
+    for (const version of [1, 2, 3]) {
+      const ddl = await readFile(
+        new URL(
+          `../scripts/usage-postgres/schema-v${version}.sql`,
+          import.meta.url,
+        ),
+        "utf8",
+      )
+      await sql
+        .unsafe(
+          ddl
+            .replaceAll("copilot_usage.", `${schema}.`)
+            .replaceAll("copilot_config", `${schema}_config`),
+        )
+        .simple()
+    }
     initializeTokenUsageDb(sqlite)
     const today = Date.parse("2026-06-15T12:00:00.000Z")
     const yesterday = today - 86_400_000

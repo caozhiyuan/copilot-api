@@ -129,9 +129,10 @@ async function importSnapshot(
     SELECT version, imported_snapshot FROM copilot_usage.schema_migrations ORDER BY version
   `
   if (
-    versions.length !== 2
+    versions.length !== 3
     || versions[0].version !== 1
     || versions[1].version !== 2
+    || versions[2].version !== 3
   ) {
     throw new UsagePostgresCliError(
       "Run the PostgreSQL usage migration before importing.",

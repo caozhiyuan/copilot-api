@@ -76,7 +76,7 @@ test.skipIf(!pgUrl || !redisUrl)(
     }
     async function cacheAddress() {
       const [row] = await db<Array<{ key_fingerprint: string }>>`
-        SELECT key_fingerprint FROM copilot_config.client_api_keys WHERE id = 'stable-id'
+        SELECT key_fingerprint FROM copilot_config.client_api_keys WHERE id = 'stable-id' AND NOT deleted
       `
       const address = cachePrefix + row.key_fingerprint
       expect(row.key_fingerprint).toMatch(/^[a-f0-9]{64}$/)
@@ -200,7 +200,7 @@ test.skipIf(!pgUrl || !redisUrl)(
       )
       const [stored] = await db<
         Array<{ encrypted_key: string }>
-      >`SELECT encrypted_key FROM copilot_config.client_api_keys WHERE id = 'stable-id'`
+      >`SELECT encrypted_key FROM copilot_config.client_api_keys WHERE id = 'stable-id' AND NOT deleted`
       expect(stored?.encrypted_key).not.toContain(replacement)
 
       // Insert a large synthetic index population. Decoy ciphertexts are
@@ -214,8 +214,8 @@ test.skipIf(!pgUrl || !redisUrl)(
         Array<Record<string, unknown>>
       >`EXPLAIN (ANALYZE, FORMAT JSON)
         SELECT row_to_json(k) AS row FROM copilot_config.document d
-        LEFT JOIN copilot_config.client_api_keys k ON k.key_fingerprint = ${fingerprint}
-        WHERE d.singleton AND d.client_key_version = 2 AND NOT pg_is_in_recovery()`
+        LEFT JOIN copilot_config.client_api_keys k ON NOT k.deleted AND k.key_fingerprint = ${fingerprint}
+        WHERE d.singleton AND NOT d.deleted AND d.client_key_version = 2 AND NOT pg_is_in_recovery()`
       const planText = JSON.stringify(plan)
       expect(planText).toContain("Index Scan")
       expect(planText).toContain('"Actual Rows":1')
@@ -276,11 +276,50 @@ test.skipIf(!pgUrl || !redisUrl)(
       )
       await status(200, a.base, managementPath + "/stable-id", admin, "DELETE")
       await status(401, b.base, protectedPath, replacement)
+      for (const activeOnly of [false, true]) {
+        const options = await request(
+          b.base,
+          managementPath + "/options?name=edited&activeOnly=" + activeOnly,
+          admin,
+        )
+        expect(options.status).toBe(200)
+        expect(await options.json()).toEqual({ items: [], hasMore: false })
+      }
       const [usage] = await db<
         Array<{ api_key_id: string; total_tokens: number }>
       >`SELECT api_key_id, total_tokens FROM copilot_usage.token_usage_events WHERE trace_id = 'history'`
       expect(usage?.api_key_id).toBe(record.id)
       expect(Number(usage?.total_tokens)).toBe(17)
+      // Revocation hides the key, not the ledger. Reusing the internal ID
+      // deliberately inherits its historical charges, never a fresh budget.
+      await db`INSERT INTO copilot_usage.api_key_quota_usage
+        (api_key_id, period, period_start_ms, used_cost_nanos)
+        VALUES (${record.id}, 'lifetime', 0, 12000000000)`
+      await status(200, a.base, managementPath, admin, "PUT", policy)
+      await status(200, b.base, protectedPath, replacement)
+      const denied = await request(
+        b.base,
+        "/v1/responses",
+        replacement,
+        "POST",
+        {
+          model: "fixture",
+          input: "test",
+        },
+      )
+      expect(denied.status).toBe(429)
+      expect(await denied.json()).toMatchObject({
+        error: { code: "api_key_quota_exceeded" },
+      })
+      const generations = await db<
+        Array<{ deleted: boolean; updated_by: string }>
+      >`
+        SELECT deleted, updated_by FROM copilot_config.client_api_keys
+        WHERE id = ${record.id} ORDER BY row_id`
+      expect([...generations]).toEqual([
+        { deleted: true, updated_by: "admin" },
+        { deleted: false, updated_by: "admin" },
+      ])
     } finally {
       redisRelay?.stop()
       pgRelay?.stop()

@@ -167,6 +167,21 @@ test.skipIf(!maintenanceUrl)(
       expect(await left("p", "k", undefined, ["ok"], {}, now)).toEqual({
         accountId: "ok",
       })
+      await clients[0]`UPDATE oauth_session_accounts SET deleted = true
+        WHERE provider = 'p' AND api_key_id = 'k' AND session_id = 'session'`
+      await expect(
+        right("p", "k", "session", ["third"], {}, now),
+      ).rejects.toThrow("deleted")
+      await expect(
+        right("p", "k", "session", ["third"], {}, now, false),
+      ).rejects.toThrow("deleted")
+      const [tombstone] =
+        await clients[0]`SELECT account_id, deleted FROM oauth_session_accounts
+        WHERE provider = 'p' AND api_key_id = 'k' AND session_id = 'session'`
+      expect(tombstone).toEqual({
+        account_id: winners[0].accountId,
+        deleted: true,
+      })
     } finally {
       await Promise.all(clients.map((client) => client.end()))
     }
@@ -178,6 +193,7 @@ test.skipIf(!maintenanceUrl)(
   async () => {
     const left = createPostgresUsageStore(targetUrl.href)
     const right = createPostgresUsageStore(targetUrl.href)
+    const inspector = postgres(targetUrl.href, { max: 1 })
     const one = { hash: "same-hash", url: "https://example.invalid/first" }
     const two = { ...one, url: "https://example.invalid/second" }
     try {
@@ -203,8 +219,29 @@ test.skipIf(!maintenanceUrl)(
       expect(await right.readCopilotChatAttachments("two", [one.hash])).toEqual(
         [],
       )
+      const history =
+        await inspector`SELECT attachment_url, deleted, created_by, updated_by
+        FROM copilot_usage.copilot_chat_attachments WHERE account_key = 'one' ORDER BY row_id`
+      expect([...history]).toEqual([
+        {
+          attachment_url: one.url,
+          deleted: true,
+          created_by: "system",
+          updated_by: "system",
+        },
+        {
+          attachment_url: two.url,
+          deleted: true,
+          created_by: "system",
+          updated_by: "system",
+        },
+      ])
+      await right.saveCopilotChatAttachments("one", [one])
+      expect(await left.readCopilotChatAttachments("one", [one.hash])).toEqual([
+        one,
+      ])
     } finally {
-      await Promise.all([left.close(), right.close()])
+      await Promise.all([left.close(), right.close(), inspector.end()])
     }
   },
 )
@@ -390,6 +427,7 @@ test.skipIf(!maintenanceUrl)(
   async () => {
     const first = createPostgresUsageStore(targetUrl.href)
     const second = createPostgresUsageStore(targetUrl.href)
+    const inspector = postgres(targetUrl.href, { max: 1 })
     try {
       await Promise.all([first.ready(), second.ready()])
       const event = makeEvent()
@@ -427,6 +465,26 @@ test.skipIf(!maintenanceUrl)(
       expect(buckets).toHaveLength(3)
       expect(buckets.map((bucket) => bucket.used_cost_nanos)).toEqual([7, 7, 7])
       expect(await first.pruneTokenUsageEvents(now + 1)).toBe(1)
+      expect(await first.pruneTokenUsageEvents(now + 1)).toBe(0)
+      expect(await second.writeTokenUsageEvent(event)).toBe(false)
+      // Late timing from the already retired request may not alter its history.
+      await first.writeTokenUsageTiming({
+        id: "fixture-request",
+        firstTokenMs: 1,
+        durationMs: 1,
+        safeguardDurationMs: 1,
+        outcome: "completed",
+      })
+      const [retained] =
+        await inspector`SELECT duration_ms, deleted, created_by, updated_by
+        FROM copilot_usage.token_usage_events WHERE request_id = 'fixture-request'
+        AND upstream_request_id = 'fixture-upstream'`
+      expect(retained).toEqual({
+        duration_ms: 1000,
+        deleted: true,
+        created_by: "system",
+        updated_by: "system",
+      })
       expect(
         (await second.getTokenUsageEventsPage(page, now + 1)).items,
       ).toEqual([])
@@ -436,7 +494,7 @@ test.skipIf(!maintenanceUrl)(
         ),
       ).toEqual(buckets)
     } finally {
-      await Promise.all([first.close(), second.close()])
+      await Promise.all([first.close(), second.close(), inspector.end()])
     }
   },
 )
@@ -445,6 +503,7 @@ test.skipIf(!maintenanceUrl)(
   "PG settles a durable video job and records its charge once",
   async () => {
     const store = createPostgresUsageStore(targetUrl.href)
+    const inspector = postgres(targetUrl.href, { max: 1 })
     try {
       const job: Omit<VideoUsageJob, "settled" | "next_poll_at_ms"> = {
         api_key_id: "video-key",
@@ -494,8 +553,55 @@ test.skipIf(!maintenanceUrl)(
         (bucket) => bucket.api_key_id === job.api_key_id,
       )
       expect(buckets.map((bucket) => bucket.used_cost_nanos)).toEqual([7, 7, 7])
+      await inspector`UPDATE copilot_usage.api_key_video_jobs SET deleted = true
+        WHERE provider_name = ${job.provider_name} AND request_id = ${job.request_id}`
+      await store.saveVideoUsageJob(job)
+      expect(
+        await store.getVideoUsageJob(job.provider_name, job.request_id),
+      ).toBeUndefined()
+      expect(await store.deferVideoUsageJob(saved, nextPoll)).toBe(false)
+      expect(await store.writeTokenUsageEvent(event)).toBe(false)
+      expect(await store.readQuotaBuckets(0, 0, job.api_key_id)).toEqual(
+        buckets,
+      )
     } finally {
-      await store.close()
+      await Promise.all([store.close(), inspector.end()])
+    }
+  },
+)
+
+test.skipIf(!maintenanceUrl)(
+  "deleted ledger buckets reject balance reads and new charges without resetting spend",
+  async () => {
+    const store = createPostgresUsageStore(targetUrl.href)
+    const inspector = postgres(targetUrl.href, { max: 1 })
+    const id = "tombstone-quota"
+    const event = makeEvent({
+      api_key_id: id,
+      upstream_request_id: "quota-initial",
+    })
+    try {
+      expect(await store.writeTokenUsageEvent(event)).toBe(true)
+      await inspector`UPDATE copilot_usage.api_key_quota_usage SET deleted = true
+        WHERE api_key_id = ${id} AND period = 'lifetime'`
+      await expect(store.readQuotaBuckets(0, 0, id)).rejects.toThrow("deleted")
+      await expect(
+        store.writeTokenUsageEvent({
+          ...event,
+          upstream_request_id: "quota-retry",
+        }),
+      ).rejects.toThrow("deleted")
+      const [ledger] = await inspector`SELECT used_cost_nanos::int, deleted
+        FROM copilot_usage.api_key_quota_usage WHERE api_key_id = ${id} AND period = 'lifetime'`
+      expect(ledger).toEqual({ used_cost_nanos: 7, deleted: true })
+      const [rolledBack] = await inspector`SELECT count(*)::int AS n
+        FROM copilot_usage.token_usage_events WHERE upstream_request_id = 'quota-retry'`
+      expect(rolledBack.n).toBe(0)
+    } finally {
+      // Test-only cleanup keeps this deliberately invalid ledger state from
+      // breaking other tests that query balances for every key.
+      await inspector`UPDATE copilot_usage.api_key_quota_usage SET deleted = false WHERE api_key_id = ${id}`
+      await Promise.all([store.close(), inspector.end()])
     }
   },
 )
