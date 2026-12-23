@@ -296,8 +296,9 @@ export default function ApiKeyManager() {
       [...supportedCurrencies, quotaCurrency]
     )
   const inUseCurrencies = new Set(usedCurrencies)
-  const field =
-    'block min-w-0 w-full rounded-lg border border-line bg-canvas px-3 py-2 text-[13px] text-ink outline-none focus:border-blue-400 focus:ring-2 focus:ring-blue-400/15 disabled:opacity-50'
+  const fieldStyle =
+    'block min-w-0 rounded-lg border border-line bg-canvas px-3 py-2 text-[13px] text-ink outline-none focus:border-blue-400 focus:ring-2 focus:ring-blue-400/15 disabled:opacity-50'
+  const field = `w-full ${fieldStyle}`
   const button =
     'inline-flex h-9 shrink-0 items-center justify-center whitespace-nowrap rounded-lg border border-line bg-surface px-4 text-[13px] font-medium text-ink-soft transition hover:bg-sunken focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500/20 disabled:cursor-not-allowed disabled:opacity-40'
   const primaryButton = `inline-flex h-9 shrink-0 items-center justify-center px-4 ${primaryButtonClass}`
@@ -397,12 +398,12 @@ export default function ApiKeyManager() {
             total: String(total),
           })}
         </span>
-        <div className="flex items-center gap-2">
-          <label className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          <label className="inline-flex shrink-0 items-center gap-2 whitespace-nowrap">
             {t('apiKeys.pageSize')}
             <select
               aria-label={t('apiKeys.pageSize')}
-              className={field}
+              className={`w-20 ${fieldStyle}`}
               value={pageSize}
               disabled={busy}
               onChange={(event) => {
