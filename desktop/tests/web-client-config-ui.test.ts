@@ -754,7 +754,7 @@ describe('Anti-autofill attributes on secret config and API key inputs', () => {
     expect(secretInput.readOnly).toBe(false)
   })
 
-  test('ApiKeyManager avoids type="password" when adding a key', async () => {
+  test('a new key is masked until revealed, resets on reopen, and avoids password autofill', async () => {
     Object.defineProperty(win, 'electronAPI', {
       configurable: true,
       writable: true,
@@ -799,5 +799,21 @@ describe('Anti-autofill attributes on secret config and API key inputs', () => {
       secretInput.dispatchEvent(new Event('pointerdown', { bubbles: true }))
     })
     expect(secretInput.readOnly).toBe(false)
+
+    const original = secretInput.value
+    await act(async () => findButton(/^Show$/)!.click())
+    expect(secretInput.classList.contains('secret-input')).toBe(false)
+    expect(secretInput.value).toBe(original)
+    expect(secretInput.type).toBe('text')
+    await act(async () => findButton(/^Hide$/)!.click())
+    expect(secretInput.classList.contains('secret-input')).toBe(true)
+    await act(async () => findButton(/^Show$/)!.click())
+    await act(async () => findButton(/^Cancel$/)!.click())
+    await act(async () => addButton.click())
+    const next = container.querySelector<HTMLInputElement>(
+      '#gateway-api-key-secret',
+    )!
+    expect(next.classList.contains('secret-input')).toBe(true)
+    expect(next.value).not.toBe(original)
   })
 })

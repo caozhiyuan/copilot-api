@@ -1,7 +1,12 @@
 import { useEffect, useRef, useState } from 'react'
 import type { ClientKeyOption } from '../../shared/types/ipc'
 import { useLanguage } from '../contexts/LanguageContext'
-import { formFieldClass, formSelectBaseClass } from './ui/FormControls'
+import {
+  compactSelectClass,
+  formFieldClass,
+  formSelectClass,
+  SelectChevron,
+} from './ui/FormControls'
 
 interface ClientKeySelectProps {
   label: string
@@ -37,7 +42,7 @@ export default function ClientKeySelect(props: ClientKeySelectProps) {
         type="button"
         aria-label={label}
         aria-expanded={open}
-        className={`${formSelectBaseClass} flex items-center justify-between gap-2 ${activeOnly ? 'px-3 py-2' : 'h-7 px-2'}`}
+        className={`relative flex items-center justify-between gap-2 ${activeOnly ? formSelectClass : compactSelectClass}`}
         onClick={() => setOpen(!open)}
       >
         <span className="truncate">
@@ -45,7 +50,9 @@ export default function ClientKeySelect(props: ClientKeySelectProps) {
             || value.name
             || value.id}
         </span>
-        <span aria-hidden="true">▾</span>
+        {activeOnly ?
+          <span aria-hidden="true">▾</span>
+        : <SelectChevron />}
       </button>
       {open && (
         <KeyMenu

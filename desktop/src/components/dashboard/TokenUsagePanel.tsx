@@ -23,6 +23,7 @@ import {
 } from './TokenUsageRows'
 import { TokenUsageSummaryMetrics } from './TokenUsageSummaryMetrics'
 import { TokenUsageTrendChart } from './TokenUsageTrendChart'
+import { CompactSelect } from '../ui/FormControls'
 import { InlineLoading, TableSkeleton } from '../ui/LoadingState'
 
 function credentialOptionValue(option: TokenUsageUpstreamCredential): string {
@@ -56,28 +57,25 @@ function UpstreamCredentialFilter({
   }
 
   return (
-    <label className="flex min-w-0 items-center gap-2 text-[13px] text-ink-soft">
-      <select
-        aria-label={t('dashboard.upstreamCredential')}
-        className="min-w-0 max-w-56 rounded-md border border-line bg-surface px-2 py-1 text-ink"
-        value={value}
-        onChange={(event) => onChange(available.get(event.target.value))}
-      >
-        <option value="">{t('dashboard.allUpstreamCredentials')}</option>
-        {[...groups].map(([provider, options]) => (
-          <optgroup key={provider} label={provider}>
-            {options.map((option) => (
-              <option
-                key={option.credential}
-                value={credentialOptionValue(option)}
-              >
-                {option.credential}
-              </option>
-            ))}
-          </optgroup>
-        ))}
-      </select>
-    </label>
+    <CompactSelect
+      aria-label={t('dashboard.upstreamCredential')}
+      value={value}
+      onChange={(event) => onChange(available.get(event.target.value))}
+    >
+      <option value="">{t('dashboard.allUpstreamCredentials')}</option>
+      {[...groups].map(([provider, options]) => (
+        <optgroup key={provider} label={provider}>
+          {options.map((option) => (
+            <option
+              key={option.credential}
+              value={credentialOptionValue(option)}
+            >
+              {option.credential}
+            </option>
+          ))}
+        </optgroup>
+      ))}
+    </CompactSelect>
   )
 }
 
@@ -143,19 +141,19 @@ export function TokenUsagePanel({
           {t('dashboard.tokenUsage')}
         </h3>
         <div className="flex flex-wrap items-center gap-2">
-          <select
+          <CompactSelect
+            aria-label={t('dashboard.usagePeriod')}
             value={period}
             onChange={(event) =>
               onPeriodChange(event.target.value as TokenUsagePeriod)
             }
-            className="h-7 rounded-md border border-line bg-surface px-2 text-[13px] text-ink-soft focus:outline-none focus:ring-2 focus:ring-accent/30"
           >
             {periods.map((item) => (
               <option key={item.key} value={item.key}>
                 {item.label}
               </option>
             ))}
-          </select>
+          </CompactSelect>
           {keyFilterControl}
           <UpstreamCredentialFilter
             credentials={upstreamCredentials}

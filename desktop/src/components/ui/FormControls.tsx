@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react'
+import type { ReactNode, SelectHTMLAttributes } from 'react'
 import { primaryButtonClass } from '../../lib/button-styles'
 
 export { primaryButtonClass }
@@ -11,6 +11,32 @@ export const formFieldClass = `${formFieldBaseClass} px-3 py-2 text-[13px]`
 export const formSelectBaseClass = `${formFieldBaseClass} cursor-pointer text-left text-[13px] [text-align-last:left]`
 
 export const formSelectClass = `${formSelectBaseClass} px-3 py-2`
+
+export const compactSelectClass = `${formSelectBaseClass} h-7 appearance-none truncate py-0 pl-2 pr-7`
+
+export function SelectChevron() {
+  return (
+    <svg
+      aria-hidden="true"
+      viewBox="0 0 12 12"
+      className="pointer-events-none absolute right-2 top-1/2 size-3 -translate-y-1/2 text-ink-soft"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.5"
+    >
+      <path d="m3 4.5 3 3 3-3" />
+    </svg>
+  )
+}
+
+export function CompactSelect(props: SelectHTMLAttributes<HTMLSelectElement>) {
+  return (
+    <span className="relative inline-flex min-w-0 max-w-56">
+      <select {...props} className={compactSelectClass} />
+      <SelectChevron />
+    </span>
+  )
+}
 
 export const secondaryButtonBaseClass =
   'rounded-lg border border-line bg-surface transition-colors hover:bg-sunken hover:text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand/25 disabled:cursor-not-allowed disabled:opacity-40'

@@ -497,6 +497,17 @@ describe('provider management UI', () => {
     const apiKey = container.querySelector<HTMLButtonElement>(
       'button[aria-label="API key"]',
     )!
+    const period = container.querySelector<HTMLSelectElement>(
+      'select[aria-label="Time range"]',
+    )!
+    for (const control of [period, apiKey, upstream]) {
+      for (const token of period.classList) {
+        expect(control.classList.contains(token)).toBe(true)
+      }
+      expect(
+        control.parentElement?.querySelector('svg[aria-hidden="true"]'),
+      ).not.toBeNull()
+    }
     expect(upstream.parentElement?.parentElement).toBe(
       apiKey.parentElement?.parentElement,
     )

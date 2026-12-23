@@ -751,6 +751,7 @@ const en = {
     refreshing: 'Refreshing…',
     refresh: 'Refresh',
     tokenUsage: 'Token usage',
+    usagePeriod: 'Time range',
     upstreamCredential: 'Upstream credential',
     allUpstreamCredentials: 'All upstream credentials',
     tokenUsageAllModels: 'All models',
