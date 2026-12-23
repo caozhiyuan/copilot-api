@@ -1,3 +1,4 @@
+import { prepareClusterSchema } from "./fixtures/postgres-cluster-schema"
 import { SQL } from "bun"
 import { expect, test } from "bun:test"
 import { randomBytes } from "node:crypto"
@@ -109,6 +110,7 @@ test.skipIf(!pgUrl || !redisUrl)(
     try {
       await root`CREATE DATABASE ${root(database)}`
       created = true
+      await prepareClusterSchema(destination.href)
       await configStore.provision(config)
       relay = await startTcpRelay(destination, 5432)
       const a = await startGateway(

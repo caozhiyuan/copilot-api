@@ -47,8 +47,8 @@ async function main(args: string[]) {
   const client = openOAuthBackend()
   try {
     if (verb === "init") {
-      await client.provision()
-      console.log("Shared OAuth storage initialized.")
+      await client.check()
+      console.log("Shared OAuth storage is ready.")
       return
     }
     if (verb === "status") {

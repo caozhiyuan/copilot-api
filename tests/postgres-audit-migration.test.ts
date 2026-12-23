@@ -1,11 +1,10 @@
 import { expect, test } from "bun:test"
 import { randomBytes } from "node:crypto"
-import { readFile } from "node:fs/promises"
 
 import { createPostgresConfigStore } from "@copilot-api/runtime/config/postgres-config-store"
 import postgres from "postgres"
 
-import { migrateUsageDatabase } from "../scripts/usage-postgres/migrate"
+import { migrateClusterDatabase } from "../scripts/cluster-postgres/migrate"
 
 const primary =
   process.env.COPILOT_API_TEST_POSTGRES_URL
@@ -79,134 +78,59 @@ async function assertAuditColumns(
 }
 
 test.skipIf(!primary)(
-  "v3 upgrades populated v2 tables atomically without losing identities or business timestamps",
+  "one cluster baseline creates all eight audited tables and reruns without changing data",
   async () => {
-    await withTestDatabase(async (sql) => {
-      await sql`CREATE SCHEMA copilot_usage`
-      await sql`CREATE TABLE copilot_usage.schema_migrations (version INTEGER PRIMARY KEY, imported_snapshot TEXT)`
-      for (const version of [1, 2]) {
-        await sql.unsafe(
-          await readFile(
-            new URL(
-              `../scripts/usage-postgres/schema-v${version}.sql`,
-              import.meta.url,
-            ),
-            "utf8",
-          ),
-        )
-        await sql`INSERT INTO copilot_usage.schema_migrations VALUES (${version}, ${"snapshot-" + version})`
-      }
-      // Exact pre-v3 configuration table shape, including natural constraints.
-      await sql.unsafe(`
-      CREATE SCHEMA copilot_config;
-      CREATE TABLE copilot_config.document (
-        singleton boolean PRIMARY KEY CHECK (singleton),
-        revision bigint NOT NULL CHECK (revision > 0),
-        settings jsonb NOT NULL CHECK (jsonb_typeof(settings) = 'object'),
-        encrypted_secrets text NOT NULL,
-        created_at timestamptz NOT NULL DEFAULT now(),
-        updated_at timestamptz NOT NULL DEFAULT now(),
-        client_key_version smallint NOT NULL CHECK (client_key_version = 2)
-      );
-      CREATE TABLE copilot_config.client_api_keys (
-        id text COLLATE "C" PRIMARY KEY, encrypted_key text NOT NULL,
-        name text, enabled boolean, expires_at timestamptz, allowed_models text[],
-        quota_period text, quota_amount numeric, quota_currency text,
-        rpm bigint, tpm bigint, max_concurrency bigint, extra jsonb,
-        key_fingerprint varchar(64) NOT NULL UNIQUE
-      );
-      CREATE TABLE copilot_config.oauth_account (
-        provider text NOT NULL CHECK(provider IN ('github-copilot','codex','xai')),
-        scope text NOT NULL, account_id text NOT NULL,
-        revision integer NOT NULL CHECK(revision>0), ciphertext text NOT NULL, owner uuid,
-        PRIMARY KEY(provider,scope,account_id)
-      );
-      INSERT INTO copilot_config.document VALUES (true, 7, '{}', 'fixture-document',
-        '2025-01-01T01:00:00Z', '2025-01-02T02:00:00Z', 2);
-      INSERT INTO copilot_config.client_api_keys (id, encrypted_key, key_fingerprint)
-        VALUES ('key-id', 'fixture-key', 'fingerprint');
-      INSERT INTO copilot_config.oauth_account (provider,scope,account_id,revision,ciphertext)
-        VALUES ('codex','','fixture-account',4,'fixture-oauth');
-      INSERT INTO copilot_usage.token_usage_events (usage_event_id, created_at_ms,
-        created_at_utc, trace_id, source, endpoint, model, api_key_id, api_key_cost_nanos)
-        VALUES ('00000000-0000-4000-8000-000000000001', 1735689600123,
-         '2025-01-01T00:00:00.123Z','trace','provider','responses','fixture-model','key-id',42);
-      INSERT INTO copilot_usage.api_key_quota_usage VALUES ('key-id','lifetime',0,42);
-      INSERT INTO copilot_usage.api_key_video_jobs
-        (provider_name,request_id,api_key_id,model,trace_id,session_id,settled)
-        VALUES ('fixture-provider','request','key-id','fixture-model','trace','session',1);
-      INSERT INTO copilot_usage.oauth_session_accounts VALUES ('codex','key-id','session','fixture-account');
-      INSERT INTO copilot_usage.copilot_chat_attachments VALUES ('fixture-account','fixture-sha','old-url',1735689600456);
-    `)
-      expect(await migrateUsageDatabase(sql)).toBe(
-        "Installed PostgreSQL usage schema version 3.",
+    await withTestDatabase(async (sql, url) => {
+      const config = createPostgresConfigStore(
+        url,
+        randomBytes(32).toString("base64"),
       )
-      expect(await migrateUsageDatabase(sql)).toBe(
-        "PostgreSQL usage schema is already at version 3.",
-      )
-      expect([
-        ...(await sql`SELECT version, imported_snapshot FROM copilot_usage.schema_migrations ORDER BY version`),
-      ]).toEqual([
-        { version: 1, imported_snapshot: "snapshot-1" },
-        { version: 2, imported_snapshot: "snapshot-2" },
-        { version: 3, imported_snapshot: null },
-      ])
-      await assertAuditColumns(sql, "copilot_config", configTables)
-      await assertAuditColumns(sql, "copilot_usage", usageTables)
-      for (const [schema, tables] of [
-        ["copilot_config", configTables],
-        ["copilot_usage", usageTables],
-      ] as const) {
-        for (const table of tables) {
-          const rows =
-            await sql`SELECT created_by, updated_by, deleted, created_at, updated_at
-          FROM ${sql(schema + "." + table)}`
-          expect(rows).toHaveLength(1)
-          expect(rows[0]).toMatchObject({
-            created_by: "system",
-            updated_by: "system",
-            deleted: false,
-          })
-          expect(rows[0]?.created_at).toBeInstanceOf(Date)
-          expect(rows[0]?.updated_at).toBeInstanceOf(Date)
+      try {
+        await expect(config.provision({})).rejects.toThrow()
+        expect(
+          (
+            await sql`SELECT to_regnamespace('copilot_config') IS NULL AS untouched`
+          )[0].untouched,
+        ).toBe(true)
+        // Run the operator entry point on two independent connections. Exactly
+        // one installer wins; the other observes the committed baseline.
+        const install = async () => {
+          const child = Bun.spawn(
+            [process.execPath, "scripts/cluster-postgres/migrate.ts"],
+            {
+              env: { ...process.env, COPILOT_API_POSTGRES_URL: url },
+              stdout: "pipe",
+              stderr: "pipe",
+            },
+          )
+          const [exit, output, error] = await Promise.all([
+            child.exited,
+            child.stdout.text(),
+            child.stderr.text(),
+          ])
+          expect(error).toBe("")
+          expect(exit).toBe(0)
+          return output.trim()
         }
+        const messages = await Promise.all([install(), install()])
+        expect(messages.sort()).toEqual([
+          "Installed PostgreSQL cluster schema version 4.",
+          "PostgreSQL cluster schema is already initialized.",
+        ])
+        await assertAuditColumns(sql, "copilot_config", configTables)
+        await assertAuditColumns(sql, "copilot_usage", usageTables)
+        await config.provision({ auth: { adminApiKey: "fixture-admin" } })
+        expect(await migrateClusterDatabase(sql)).toInclude("already")
+        expect((await config.read()).revision).toBe(1)
+      } finally {
+        await config.close()
       }
-      const [document] =
-        await sql`SELECT revision::int, encrypted_secrets, created_at, updated_at FROM copilot_config.document`
-      expect(document).toEqual({
-        revision: 7,
-        encrypted_secrets: "fixture-document",
-        created_at: new Date("2025-01-01T01:00:00Z"),
-        updated_at: new Date("2025-01-02T02:00:00Z"),
-      })
-      expect(
-        (
-          await sql`SELECT created_at, updated_at, created_at_ms::text, api_key_cost_nanos::int FROM copilot_usage.token_usage_events`
-        )[0],
-      ).toEqual({
-        created_at: new Date("2025-01-01T00:00:00.123Z"),
-        updated_at: new Date("2025-01-01T00:00:00.123Z"),
-        created_at_ms: "1735689600123",
-        api_key_cost_nanos: 42,
-      })
-      expect(
-        (
-          await sql`SELECT updated_at, updated_at_ms::text FROM copilot_usage.copilot_chat_attachments`
-        )[0],
-      ).toEqual({
-        updated_at: new Date("2025-01-01T00:00:00.456Z"),
-        updated_at_ms: "1735689600456",
-      })
-      expect(
-        (
-          await sql`SELECT used_cost_nanos::int FROM copilot_usage.api_key_quota_usage`
-        )[0]?.used_cost_nanos,
-      ).toBe(42)
-      expect(
-        (
-          await sql`SELECT revision, ciphertext, owner FROM copilot_config.oauth_account`
-        )[0],
-      ).toEqual({ revision: 4, ciphertext: "fixture-oauth", owner: null })
+      await sql`INSERT INTO copilot_config.client_api_keys (id, encrypted_key, key_fingerprint)
+        VALUES ('key-id','fixture','fingerprint')`
+      await sql`INSERT INTO copilot_usage.copilot_chat_attachments (account_key,image_sha256,attachment_url,updated_at_ms)
+        VALUES ('fixture-account','fixture-sha','old-url',1735689600000)`
+      await sql`INSERT INTO copilot_usage.token_usage_events (usage_event_id,created_at_ms,created_at_utc,trace_id,source,endpoint,model)
+        VALUES ('00000000-0000-4000-8000-000000000001',0,'fixture','trace','provider','responses','fixture-model')`
       // Old natural-key records survive and cannot conflict with a new active row.
       await sql`UPDATE copilot_config.client_api_keys SET deleted=true WHERE id='key-id'`
       await sql`INSERT INTO copilot_config.client_api_keys (id, encrypted_key, key_fingerprint)
@@ -241,108 +165,34 @@ test.skipIf(!primary)(
 )
 
 test.skipIf(!primary)(
-  "v3 fresh schema works before or after config provisioning",
-  async () => {
-    for (const configFirst of [false, true]) {
-      await withTestDatabase(async (sql, url) => {
-        const config = createPostgresConfigStore(
-          url,
-          randomBytes(32).toString("base64"),
-        )
-        try {
-          const provision = () =>
-            config.provision({ auth: { adminApiKey: "fixture-admin" } })
-          if (configFirst) await provision()
-          await migrateUsageDatabase(sql)
-          if (!configFirst) await provision()
-          await assertAuditColumns(
-            sql,
-            "copilot_config",
-            configTables.filter((table) => table !== "oauth_account"),
-          )
-          await assertAuditColumns(sql, "copilot_usage", usageTables)
-          const snapshot = await config.read()
-          expect(snapshot.revision).toBe(1)
-          expect(snapshot.config.auth).toEqual({ adminApiKey: "fixture-admin" })
-        } finally {
-          await config.close()
-        }
-      })
-    }
-  },
-)
-
-test.skipIf(!primary)(
-  "v3 refuses a legacy configuration without modifying either schema",
+  "refuses to change untracked or legacy cluster schemas",
   async () => {
     await withTestDatabase(async (sql) => {
-      await sql`CREATE SCHEMA copilot_usage`
-      await sql`CREATE TABLE copilot_usage.schema_migrations (version INTEGER PRIMARY KEY, imported_snapshot TEXT)`
-      for (const version of [1, 2]) {
-        await sql.unsafe(
-          await readFile(
-            new URL(
-              `../scripts/usage-postgres/schema-v${version}.sql`,
-              import.meta.url,
-            ),
-            "utf8",
-          ),
-        )
-        await sql`INSERT INTO copilot_usage.schema_migrations VALUES (${version}, 'legacy-snapshot')`
-      }
-      // A pre-fingerprint client key layout cannot be converted without the
-      // proper old config/encryption data. Never drop or rewrite it on upgrade.
-      await sql.unsafe(`
-      CREATE SCHEMA copilot_config;
-      CREATE TABLE copilot_config.document (
-        singleton boolean PRIMARY KEY CHECK (singleton),
-        revision bigint NOT NULL CHECK (revision > 0),
-        settings jsonb NOT NULL CHECK (jsonb_typeof(settings) = 'object'),
-        encrypted_secrets text NOT NULL,
-        created_at timestamptz NOT NULL DEFAULT now(),
-        updated_at timestamptz NOT NULL DEFAULT now()
-      );
-      CREATE TABLE copilot_config.client_api_keys (
-        id text COLLATE "C" PRIMARY KEY, encrypted_key text NOT NULL,
-        name text, enabled boolean, expires_at timestamptz, allowed_models text[],
-        quota_period text, quota_amount numeric, quota_currency text,
-        rpm bigint, tpm bigint, max_concurrency bigint, extra jsonb
-      );
-      INSERT INTO copilot_config.document (singleton,revision,settings,encrypted_secrets)
-        VALUES (true,4,'{}','legacy-document');
-      INSERT INTO copilot_config.client_api_keys (id, encrypted_key) VALUES ('legacy-key-id','legacy-ciphertext');
-      INSERT INTO copilot_usage.api_key_quota_usage VALUES ('legacy-key-id','lifetime',0,42);
-    `)
-      await expect(migrateUsageDatabase(sql)).rejects.toThrow(
-        "Incompatible PostgreSQL configuration schema",
+      await sql`CREATE SCHEMA copilot_config`
+      await expect(migrateClusterDatabase(sql)).rejects.toThrow(
+        "fresh database",
       )
-      expect([
-        ...(await sql`SELECT revision::int, encrypted_secrets FROM copilot_config.document`),
-      ]).toEqual([{ revision: 4, encrypted_secrets: "legacy-document" }])
-      // Even if the document layout is current, the missing fingerprint is
-      // independently incompatible.
-      await sql`ALTER TABLE copilot_config.document ADD COLUMN client_key_version smallint NOT NULL DEFAULT 2`
-      await expect(migrateUsageDatabase(sql)).rejects.toThrow(
-        "Incompatible PostgreSQL configuration schema",
-      )
-      expect([
-        ...(await sql`SELECT id, encrypted_key FROM copilot_config.client_api_keys`),
-      ]).toEqual([{ id: "legacy-key-id", encrypted_key: "legacy-ciphertext" }])
-      expect([
-        ...(await sql`SELECT period, used_cost_nanos::int FROM copilot_usage.api_key_quota_usage`),
-      ]).toEqual([{ period: "lifetime", used_cost_nanos: 42 }])
-      expect([
-        ...(await sql`SELECT * FROM copilot_usage.schema_migrations ORDER BY version`),
-      ]).toEqual([
-        { version: 1, imported_snapshot: "legacy-snapshot" },
-        { version: 2, imported_snapshot: "legacy-snapshot" },
-      ])
       expect(
         (
-          await sql`SELECT column_name FROM information_schema.columns
-      WHERE table_schema IN ('copilot_config', 'copilot_usage') AND column_name='deleted'`
-        ).length,
-      ).toBe(0)
+          await sql`SELECT to_regnamespace('copilot_usage') IS NULL AS untouched`
+        )[0].untouched,
+      ).toBe(true)
+      await sql`CREATE SCHEMA copilot_usage`
+      await sql`CREATE TABLE copilot_usage.schema_migrations (version integer PRIMARY KEY, imported_snapshot text)`
+      await sql`INSERT INTO copilot_usage.schema_migrations VALUES (1, 'original'), (2, NULL), (3, NULL)`
+      await expect(migrateClusterDatabase(sql)).rejects.toThrow(
+        "fresh database",
+      )
+      expect(
+        (
+          await sql`SELECT imported_snapshot FROM copilot_usage.schema_migrations WHERE version=1`
+        )[0].imported_snapshot,
+      ).toBe("original")
+      expect(
+        (
+          await sql`SELECT to_regclass('copilot_config.oauth_account') IS NULL AS untouched`
+        )[0].untouched,
+      ).toBe(true)
     })
   },
 )

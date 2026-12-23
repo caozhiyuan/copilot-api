@@ -1,3 +1,4 @@
+import { migrateClusterDatabase } from "../../../scripts/cluster-postgres/migrate"
 import { expect, test } from "bun:test"
 import { randomBytes } from "node:crypto"
 import postgres from "postgres"
@@ -57,6 +58,7 @@ test.skipIf(!testUrl)(
     }
     try {
       await expect(nodeA.read()).rejects.toThrow("configuration unavailable")
+      await migrateClusterDatabase(observer)
       await nodeA.provision(config)
       const ordinary = { ...config, auth: { adminApiKey: "fixture-admin" } }
       expect(await nodeA.read()).toEqual({ config: ordinary, revision: 1 })
@@ -178,6 +180,7 @@ test.skipIf(!testUrl)(
     const second = { id: "second", key: "fixture-second-client-key" }
     const config = { auth: { apiKeyConfigs: [second, first] } }
     try {
+      await migrateClusterDatabase(observer)
       await store.provision(config)
       const plain = { auth: {} }
       expect(await store.read()).toEqual({ config: plain, revision: 1 })
@@ -379,6 +382,7 @@ test.skipIf(!testUrl)(
       : {}),
     }))
     try {
+      await migrateClusterDatabase(observer)
       await store.provision({
         exchangeRates: { EUR: 0.9 },
         auth: { apiKeyConfigs: [...records].reverse() },

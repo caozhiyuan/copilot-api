@@ -29,24 +29,6 @@ type Seal = (document: object, domain: string) => string
 type Unseal = (ciphertext: string, domain: string) => Document
 type Fingerprint = (key: string) => string
 
-export async function createClientKeysTable(tx: Tx) {
-  await tx`CREATE TABLE IF NOT EXISTS copilot_config.client_api_keys (
-    row_id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
-    id text COLLATE "C" NOT NULL, encrypted_key text NOT NULL,
-    name text, enabled boolean, expires_at timestamptz, allowed_models text[],
-    quota_period text, quota_amount numeric, quota_currency text,
-    rpm bigint, tpm bigint, max_concurrency bigint, extra jsonb,
-    key_fingerprint varchar(64) NOT NULL,
-    created_by text NOT NULL DEFAULT 'system', created_at timestamptz NOT NULL DEFAULT now(),
-    updated_by text NOT NULL DEFAULT 'system', updated_at timestamptz NOT NULL DEFAULT now(),
-    deleted boolean NOT NULL DEFAULT false
-  )`
-  await tx`CREATE UNIQUE INDEX IF NOT EXISTS client_api_keys_active_id
-    ON copilot_config.client_api_keys(id) WHERE NOT deleted`
-  await tx`CREATE UNIQUE INDEX IF NOT EXISTS client_api_keys_active_fingerprint
-    ON copilot_config.client_api_keys(key_fingerprint) WHERE NOT deleted`
-}
-
 const keyDomain = (id: string, fingerprint: string) =>
   "copilot-api:postgres-client-key:v2:" + id + ":" + fingerprint
 

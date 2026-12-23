@@ -43,18 +43,20 @@ Budget up to `64 + 4 + 4` connections per gateway for usage, configuration and O
 
 **Time zone.** New deployments can use `TZ=Etc/UTC` as shown above. For migrations, keep the original gateway’s time zone for the import process and every replica. For example, if the old gateway used Shanghai time, run `export TZ=Asia/Shanghai` before importing and set `TZ=Asia/Shanghai` on both gateway processes. If using an older Compose file, check that `services.copilot-api.environment` includes `TZ:` and add it if missing. Daily and monthly budgets use local midnight. Changing time zones can hide existing charges for the current period.
 
-### Usage schema and optional SQLite import
+### Cluster schema and optional SQLite import
 
 From a checkout at the **same tag or commit** as the gateway you plan to run, use the Bun version required by that checkout and install the dependencies from its lockfile. Set `COPILOT_API_POSTGRES_URL` temporarily to the deployment role's URL. Run the migration once per deployment, not automatically on every gateway startup:
 
 ```sh
 bun install --frozen-lockfile
-bun scripts/usage-postgres/migrate.ts
+bun scripts/cluster-postgres/migrate.ts
 ```
 
-**Upgrading an existing PostgreSQL cluster:** stop every old replica and writer, back up the database and config encryption key, then run the migration above as an owner of **both** schemas. Schema v3 upgrades supported key, OAuth and usage tables in place; do not re-seed or re-import them. Allow downtime and disk headroom for backfilling timestamps and rebuilding indexes on large tables. Start only replicas built for the migrated schema. To roll back, restore the pre-upgrade backup before restarting old binaries.
+The [cluster SQL baseline](../../../scripts/cluster-postgres/schema.sql) creates all eight business tables in `copilot_usage` and `copilot_config`, their constraints and indexes, and a migration ledger in one transaction. Re-running the command against the same baseline is a no-op. Gateways and seed commands never create tables.
 
-All eight business tables carry `created_by`, `created_at`, `updated_by`, `updated_at` and `deleted`; the migration tracking table does not. Audit timestamps are `timestamptz` instants, independent of the time zone used for budget windows. For migrated data, known timestamps are retained or backfilled from the original event/attachment time; where there is no historical timestamp or actor the migration records its own time and `system`.
+**Older experimental PostgreSQL schemas are not upgraded.** The command rejects existing layouts without modifying them. Keep the old database and encryption key backed up. Use a separate fresh database for this version; before switching traffic, verify any required usage history, balances, configuration and credentials. Do not mix gateway versions.
+
+All eight business tables carry `created_by`, `created_at`, `updated_by`, `updated_at` and `deleted`; the migration tracking table does not. Audit timestamps are `timestamptz` instants, independent of the time zone used for budget windows.
 
 Revoking a client key and pruning old events or attachments mark rows as deleted rather than erasing them. Normal reads exclude those rows. Revocation does not erase the key’s usage or reset its budget; deliberately reusing its ID inherits the same history and balance. Retention is **not** a physical deletion or storage cap: historical rows (including encrypted key material and attachment URLs) remain in the database and backups. Restrict database access and monitor disk usage; there is no automatic physical purge. Standalone SQLite retention is unchanged.
 
@@ -72,7 +74,7 @@ The import preserves usage event IDs and checks event, token, cost, quota, and j
 
 ### Attachment links, session bindings and cooldowns
 
-If attachment links and bindings still live in SQLite (including usage schema v1), grant the runtime role SELECT/INSERT on the binding table and SELECT/INSERT/UPDATE on the attachment table. **Before starting any replica**, import the old SQLite state separately:
+If attachment links and bindings still live in SQLite, grant the runtime role SELECT/INSERT on the binding table and SELECT/INSERT/UPDATE on the attachment table. **Before starting any replica**, import the old SQLite state separately:
 
 ```sh
 bun scripts/usage-postgres/import-state.ts /path/to/stopped-gateway.sqlite
@@ -94,9 +96,7 @@ Prepare a complete `/secure/config.json` containing the Admin API Key and intend
 bun scripts/config-postgres/seed.ts /secure/config.json
 ```
 
-Run once with the provisioning role. The seed validates the file, creates `copilot_config.document` and `copilot_config.client_api_keys`, and refuses to overwrite existing data. Only the client bearer secret is encrypted in the separate key row; a database reader can see the keyed fingerprint, name, status, expiry, model allowlist and policies. Grant the gateway role CONNECT on the database, USAGE on `copilot_config`, SELECT/UPDATE on `document`, and SELECT/INSERT/UPDATE on `client_api_keys`. Review schema and identity-sequence grants for newly created objects on upgrade. All gateways must read the primary, not a read replica. A missing seed, wrong encryption key or unavailable database prevents startup. Retain the source file only as a protected backup.
-
-**Existing PostgreSQL installations.** The v2.11.0 configuration schema and the experimental `encrypted_document` layout are incompatible. There is no in-place upgrade. Stop all gateways and back up the database and encryption key. Run `seed.ts` against a fresh `copilot_config` schema using a verified current configuration. Preserve client key IDs to keep links to existing usage. Seeding does not copy usage or OAuth data. Check both before restoring traffic.
+Run once with the provisioning role. The seed validates the file, writes the initial document and key rows to the existing tables, and refuses to overwrite existing data. Only the client bearer secret is encrypted in the separate key row; a database reader can see the keyed fingerprint, name, status, expiry, model allowlist and policies. Grant the gateway role CONNECT on the database, USAGE on `copilot_config`, SELECT/UPDATE on `document`, and SELECT/INSERT/UPDATE on `client_api_keys`. Review schema and identity-sequence grants for newly created objects on upgrade. All gateways must read the primary, not a read replica. A missing seed, wrong encryption key or unavailable database prevents startup. Retain the source file only as a protected backup.
 
 <a id="oauth"></a>
 
@@ -104,7 +104,7 @@ Run once with the provisioning role. The seed validates the file, creates `copil
 
 For multiple gateway replicas you control, keep OAuth credentials in one PostgreSQL primary, **not** in a writable shared data directory. This option covers GitHub Copilot, Codex and xAI. Existing file-backed installations are unchanged unless explicitly enabled. This is not permission to share subscriptions outside their provider terms.
 
-Skip this step and leave the flag unset for API-key-only deployments or separate per-node accounts. For shared OAuth, initialize the store once with a provisioning role. This does not automatically copy any account. The runtime role needs schema USAGE and table SELECT/UPDATE; seed and repair operations need the appropriate write grants.
+Skip this step and leave the flag unset for API-key-only deployments or separate per-node accounts. The baseline creates the OAuth table even when this feature is off. The optional check below verifies access to the primary without creating tables or copying credentials. The runtime role needs schema USAGE and table SELECT/UPDATE; seed and repair operations need the appropriate write grants.
 
 ```sh
 bun scripts/oauth-postgres.ts init
@@ -215,7 +215,7 @@ Node-local CLI auth/provider commands, Desktop management and Web Console login/
 
 ## 7. Back up, recover and roll back
 
-**Do not mix schema versions:** older gateways cannot run against schema v3. To roll back the binary, stop writers and restore a verified pre-upgrade backup into a separate database; reconcile writes made since the backup before resuming traffic.
+**Do not mix schema versions:** use a gateway built for the installed baseline. To roll back the binary, stop writers and restore a verified pre-upgrade backup into a separate database; reconcile writes made since the backup before resuming traffic.
 
 All metered requests use the local ledger health check. Each node checks the ledger at startup and every 30 seconds. Keys without a monetary quota need no per-request ledger query. The probe verifies the schema, a writable transaction and ledger table grants; it does not write a synthetic event. A failed probe or an observed usage write failure closes admission until a successful check; an outstanding probe cannot extend health past 35 seconds. A request already admitted when PG fails can still lose its asynchronous usage write. Keys with monetary quotas still read their balance from the PG primary on admission; Redis is not a balance ledger.
 

@@ -1,3 +1,4 @@
+import { prepareClusterSchema } from "./fixtures/postgres-cluster-schema"
 import { RedisClient, SQL } from "bun"
 import { expect, test } from "bun:test"
 import { randomBytes } from "node:crypto"
@@ -72,7 +73,11 @@ test.skipIf(!pgUrl || !redisUrl)(
     try {
       await sql`CREATE DATABASE ${sql(db)}`
       created = true
-      await external.provision({ auth, modelMappings: { alias: "gpt-5-mini" } })
+      await prepareClusterSchema(destination.href)
+      await external.provision({
+        auth,
+        modelMappings: { alias: "gpt-5-mini" },
+      })
       await monitor.subscribe(channel, (message) => messages.push(message))
       relay = await startTcpRelay(new URL(redisUrl!), 6379)
       const a = await startGateway(

@@ -43,18 +43,20 @@ PostgreSQL 保存网关配置、客户端密钥、用量和额度、视频结算
 
 **时区。** 新部署可使用示例中的 `TZ=Etc/UTC`。迁移时，导入进程和所有副本都要沿用旧网关的实际时区。例如，旧网关按北京时间结算，就在运行导入命令前执行 `export TZ=Asia/Shanghai`，并给两个网关进程都设置 `TZ=Asia/Shanghai`。如果使用旧版 Compose 文件，检查 `services.copilot-api.environment` 下是否有 `TZ:`，缺少时补上。日、月额度按本地零点计算，切换时区可能导致网关读不到当期已用额度。
 
-### 用量表和可选的 SQLite 导入
+### 集群表结构与可选的 SQLite 导入
 
 使用和准备运行的网关**同一个 tag 或 commit** 的源码，按该版本要求使用 Bun，并按 lockfile 安装依赖。临时将 `COPILOT_API_POSTGRES_URL` 设为部署账号的连接串。每次部署显式执行一次迁移，不让各网关实例启动时自动迁移：
 
 ```sh
 bun install --frozen-lockfile
-bun scripts/usage-postgres/migrate.ts
+bun scripts/cluster-postgres/migrate.ts
 ```
 
-**升级已有 PostgreSQL 集群：**停止全部旧节点和写入进程，备份数据库与配置加密密钥，然后用对**两个 schema** 均有 DDL 权限的账号运行上述迁移。v3 会原地升级受支持的配置、密钥、OAuth 和用量表；无需重新 seed 或导入。大表回填时间、重建索引需要维护窗口和临时磁盘空间。完成后只启动匹配的新版节点。回滚须先恢复升级前的备份，再启动旧版本。
+[集群建表 SQL](../../../scripts/cluster-postgres/schema.sql) 在一个事务中创建 `copilot_usage`、`copilot_config` 两个 schema 下的全部八张业务表、约束、索引及单独的版本记录表。相同版本重复运行不会改动数据。网关和 seed 命令都不建表。
 
-八张业务表都有 `created_by`、`created_at`、`updated_by`、`updated_at`、`deleted`，迁移版本表除外。审计时间用 `timestamptz` 保存绝对时刻，不改变按本地时区划分的额度周期。旧行有可信时间时沿用原值或按事件、附件时间回填；没有历史时间或操作者时，分别记迁移时间和 `system`。
+**不支持旧实验版 PostgreSQL 结构原地升级。** 命令会拒绝修改旧结构。保留旧库和加密密钥的备份，用独立空库初始化新版。切流前核对需要保留的历史用量、额度、配置及凭据；不要混用不同版本的网关。
+
+八张业务表都有 `created_by`、`created_at`、`updated_by`、`updated_at`、`deleted`，迁移版本表除外。审计时间用 `timestamptz` 保存绝对时刻，不改变按本地时区划分的额度周期。
 
 吊销客户端密钥、清理过期用量事件和附件均为软删除，正常查询不再返回这些行。吊销不会删除密钥的用量记录，也不会重置额度；主动复用相同 ID 会继承原有用量和余额。保留期**不是物理删除策略或磁盘上限**：历史行及其中的加密密钥、附件链接仍保存在数据库和备份中。请限制数据库访问并监控磁盘空间；此版本不会自动物理清理。单机 SQLite 的保留策略不变。
 
@@ -72,7 +74,7 @@ bun scripts/usage-postgres/migrate.ts
 
 ### 附件链接、会话绑定和冷却
 
-若附件链接和绑定仍在 SQLite（包括用量 schema v1），为运行账号授予绑定表的 SELECT/INSERT 权限和附件表的 SELECT/INSERT/UPDATE 权限。**启动节点前**，分别导入旧 SQLite 中相应的数据：
+若附件链接和绑定仍在 SQLite，为运行账号授予绑定表的 SELECT/INSERT 权限和附件表的 SELECT/INSERT/UPDATE 权限。**启动节点前**，分别导入旧 SQLite 中相应的数据：
 
 ```sh
 bun scripts/usage-postgres/import-state.ts /path/to/stopped-gateway.sqlite
@@ -94,9 +96,7 @@ bun scripts/usage-postgres/import-state.ts /path/to/stopped-gateway.sqlite
 bun scripts/config-postgres/seed.ts /secure/config.json
 ```
 
-将示例中的 `<matching-release-tag>` 替换为初始化工具对应的版本。用建表账号执行一次。脚本验证文件，创建 `copilot_config.document` 和 `copilot_config.client_api_keys`，不会覆盖已有数据。每个客户端密钥单独一行，只有 bearer 密钥原文加密，数据库读者可以看到带密钥保护的指纹、名称、状态、到期时间、模型白名单和策略。运行账号需要数据库 CONNECT、`copilot_config` 的 USAGE、`document` 的 SELECT/UPDATE，以及 `client_api_keys` 的 SELECT/INSERT/UPDATE。升级后请核对新建对象的 schema 和自增序列权限。所有网关必须连接主库，不能使用只读副本。未初始化、密钥错误或数据库不可用都会阻止正常启动。源配置仅作为受保护的备份保留。
-
-**已有 PostgreSQL 部署请注意，v2.11.0 的配置表和实验版 `encrypted_document` 表均不支持原地升级。** 请先停止全部网关，备份数据库和原加密密钥。核对最新配置后，用 `seed.ts` 在全新的 `copilot_config` 下初始化。保留原客户端密钥 ID，确保能关联已有用量。初始化脚本不会复制用量或 OAuth 数据，恢复流量前请分别核对。
+将示例中的 `<matching-release-tag>` 替换为初始化工具对应的版本。用建表账号执行一次。脚本验证文件，向已建好的配置表和客户端密钥表写入初始数据，不会覆盖已有数据。每个客户端密钥单独一行，只有 bearer 密钥原文加密，数据库读者可以看到带密钥保护的指纹、名称、状态、到期时间、模型白名单和策略。运行账号需要数据库 CONNECT、`copilot_config` 的 USAGE、`document` 的 SELECT/UPDATE，以及 `client_api_keys` 的 SELECT/INSERT/UPDATE。升级后请核对新建对象的 schema 和自增序列权限。所有网关必须连接主库，不能使用只读副本。未初始化、密钥错误或数据库不可用都会阻止正常启动。源配置仅作为受保护的备份保留。
 
 <a id="oauth"></a>
 
@@ -104,7 +104,7 @@ bun scripts/config-postgres/seed.ts /secure/config.json
 
 如果你管理多个网关副本，请将 OAuth 凭据保存在同一个 PostgreSQL 主库中，**不要使用多个副本都能写入的共享数据目录**。此功能支持 GitHub Copilot、Codex 和 xAI；除非显式启用，否则现有部署仍从本地文件读取凭据。使用此功能仍须遵守各服务商的订阅共享条款。
 
-仅使用上游 API Key 或由各节点独立管理账号时，跳过本节且不设置开关。共享 OAuth 需要用建表账号初始化一次，不会自动复制任何账号。网关运行账号需要 schema 的 USAGE 和表的 SELECT/UPDATE；导入、修复操作还需要相应写权限。
+仅使用上游 API Key 或由各节点独立管理账号时，跳过本节且不设置开关。即使没有启用共享 OAuth，统一建表时也会创建凭据表。以下可选命令仅检查是否能读取主库中的凭据表，不会建表或复制账号。网关运行账号需要 schema 的 USAGE 和表的 SELECT/UPDATE；导入、修复操作还需要相应写权限。
 
 ```sh
 bun scripts/oauth-postgres.ts init
@@ -215,7 +215,7 @@ PG 模式不支持本地 CLI 的 auth/provider 命令、Desktop 管理，或在 
 
 ## 7. 备份、恢复与回滚
 
-**不能混用 schema 版本**：旧网关不能接入 v3 库。若需回退，先停止写入，将已验证的升级前备份恢复到独立数据库，并对备份后的新增写入完成对账再恢复流量。
+**不能混用 schema 版本**：网关版本必须与当前数据库结构匹配。若需回退，先停止写入，将已验证的升级前备份恢复到独立数据库，并对备份后的新增写入完成对账再恢复流量。
 
 所有计费请求都会检查本节点的账本健康状态。未配置金额额度的 Key 无需逐请求查询账本。探测会校验 schema、事务可写和账本表权限，不写入虚构用量。节点启动时和此后每 30 秒检查账本；检查失败或发现用量写入失败，就拒绝后续请求，直到探测成功。探测卡住时，旧结果最多有效 35 秒。已获准的请求仍可能因 PG 故障漏记异步用量。配置了金额额度的 Key 仍逐请求查 PG 主库余额，不在 Redis 缓存余额。
 

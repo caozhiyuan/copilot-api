@@ -6,7 +6,7 @@ import type postgres from "postgres"
 import { readApiKeyQuotaLedger } from "~/lib/auth/api-key-quota-store"
 import type { SqliteDatabase, SqliteStatement } from "~/lib/storage/sqlite"
 
-import { runUsagePostgresCli, UsagePostgresCliError } from "./shared"
+import { runPostgresCli, PostgresCliError } from "../cluster-postgres/shared"
 
 const BATCH_SIZE = 500
 const eventColumns = [
@@ -103,7 +103,7 @@ function requireCurrentSource(db: Database): void {
     ])
     || !hasColumns("api_key_quota_checkpoint", ["id", "event_id"])
   ) {
-    throw new UsagePostgresCliError(
+    throw new PostgresCliError(
       "SQLite snapshot uses an older or incompatible schema. Start and stop the current SQLite gateway before taking a new snapshot.",
     )
   }
@@ -111,7 +111,7 @@ function requireCurrentSource(db: Database): void {
 
 function safeInteger(value: unknown): bigint {
   if (typeof value !== "number" || !Number.isSafeInteger(value)) {
-    throw new UsagePostgresCliError(
+    throw new PostgresCliError(
       "SQLite snapshot contains a value outside the exact integer range.",
     )
   }
@@ -124,21 +124,16 @@ async function importSnapshot(
 ): Promise<string> {
   await tx`SELECT pg_advisory_xact_lock(28617, 4101)`
   const versions = await tx<
-    Array<{ version: number; imported_snapshot: string | null }>
+    Array<{ version: number; usage_snapshot: string | null }>
   >`
-    SELECT version, imported_snapshot FROM copilot_usage.schema_migrations ORDER BY version
+    SELECT version, usage_snapshot FROM copilot_usage.schema_migrations ORDER BY version
   `
-  if (
-    versions.length !== 3
-    || versions[0].version !== 1
-    || versions[1].version !== 2
-    || versions[2].version !== 3
-  ) {
-    throw new UsagePostgresCliError(
-      "Run the PostgreSQL usage migration before importing.",
+  if (versions.length !== 1 || versions[0]?.version !== 4) {
+    throw new PostgresCliError(
+      "Run the PostgreSQL cluster migration before importing.",
     )
   }
-  const existingSnapshot = versions[0].imported_snapshot
+  const existingSnapshot = versions[0].usage_snapshot
   if (!existingSnapshot) {
     await tx`
       LOCK TABLE copilot_usage.token_usage_events, copilot_usage.api_key_quota_usage,
@@ -150,7 +145,7 @@ async function importSnapshot(
         OR EXISTS (SELECT 1 FROM copilot_usage.api_key_video_jobs) AS nonempty
     `
     if (target.nonempty) {
-      throw new UsagePostgresCliError(
+      throw new PostgresCliError(
         "PostgreSQL usage tables are not empty. Import requires a new target database.",
       )
     }
@@ -258,7 +253,7 @@ async function importSnapshot(
   const snapshotId = digest.digest("hex")
   if (existingSnapshot) {
     if (snapshotId !== existingSnapshot) {
-      throw new UsagePostgresCliError(
+      throw new PostgresCliError(
         "A different SQLite snapshot has already been imported. Import requires a new target database.",
       )
     }
@@ -300,7 +295,7 @@ async function importSnapshot(
     || totals.quota !== String(quotaNanos)
     || totals.jobs !== String(videoJobCount)
   ) {
-    throw new UsagePostgresCliError(
+    throw new PostgresCliError(
       "PostgreSQL import reconciliation failed; no rows were committed.",
     )
   }
@@ -309,7 +304,7 @@ async function importSnapshot(
   await tx.unsafe(
     `ALTER TABLE copilot_usage.token_usage_events ALTER COLUMN id RESTART WITH ${nextId}`,
   )
-  await tx`UPDATE copilot_usage.schema_migrations SET imported_snapshot = ${snapshotId} WHERE version = 1`
+  await tx`UPDATE copilot_usage.schema_migrations SET usage_snapshot = ${snapshotId} WHERE version = 4`
   return `Imported and reconciled ${eventCount} usage events, ${quotaBuckets.length} quota buckets, and ${videoJobCount} video jobs.`
 }
 
@@ -329,9 +324,9 @@ export async function importSqliteUsageSnapshot(
 }
 
 if (import.meta.main) {
-  await runUsagePostgresCli(async (sql) => {
+  await runPostgresCli(async (sql) => {
     if (process.argv.length !== 3) {
-      throw new UsagePostgresCliError(
+      throw new PostgresCliError(
         "Usage: bun scripts/usage-postgres/import-sqlite.ts /path/to/copilot-api.sqlite",
       )
     }

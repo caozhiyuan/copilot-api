@@ -86,23 +86,17 @@ test.skipIf(!testUrl)("PostgreSQL gateway queries match SQLite", async () => {
   })
   const sqlite = await openSqliteDatabase(":memory:")
   try {
-    await sql`CREATE SCHEMA ${sql(schema)}`
-    for (const version of [1, 2, 3]) {
-      const ddl = await readFile(
-        new URL(
-          `../scripts/usage-postgres/schema-v${version}.sql`,
-          import.meta.url,
-        ),
-        "utf8",
+    const ddl = await readFile(
+      new URL("../scripts/cluster-postgres/schema.sql", import.meta.url),
+      "utf8",
+    )
+    await sql
+      .unsafe(
+        ddl
+          .replaceAll("copilot_usage", schema)
+          .replaceAll("copilot_config", schema + "_config"),
       )
-      await sql
-        .unsafe(
-          ddl
-            .replaceAll("copilot_usage.", `${schema}.`)
-            .replaceAll("copilot_config", `${schema}_config`),
-        )
-        .simple()
-    }
+      .simple()
     initializeTokenUsageDb(sqlite)
     const today = Date.parse("2026-06-15T12:00:00.000Z")
     const yesterday = today - 86_400_000
@@ -199,7 +193,7 @@ test.skipIf(!testUrl)("PostgreSQL gateway queries match SQLite", async () => {
   } finally {
     sqlite.close?.()
     try {
-      await sql`DROP SCHEMA IF EXISTS ${sql(schema)} CASCADE`
+      await sql`DROP SCHEMA IF EXISTS ${sql(schema)}, ${sql(schema + "_config")} CASCADE`
     } finally {
       await sql.end()
     }

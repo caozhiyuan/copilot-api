@@ -303,21 +303,6 @@ export function createOAuthBackend(options: OAuthBackendOptions) {
   }
 
   return {
-    async provision() {
-      await db(() =>
-        sql.begin(async (tx) => {
-          await tx`SELECT pg_advisory_xact_lock(1223121005, 2)`
-          await tx`CREATE SCHEMA IF NOT EXISTS copilot_config`
-          await tx`CREATE TABLE IF NOT EXISTS copilot_config.oauth_account (
-          provider text NOT NULL CHECK(provider IN ('github-copilot','codex','xai')), scope text NOT NULL, account_id text NOT NULL,
-          revision integer NOT NULL CHECK(revision>0), ciphertext text NOT NULL, owner uuid,
-          created_by text NOT NULL DEFAULT 'system', created_at timestamptz NOT NULL DEFAULT now(),
-          updated_by text NOT NULL DEFAULT 'system', updated_at timestamptz NOT NULL DEFAULT now(),
-          deleted boolean NOT NULL DEFAULT false,
-          PRIMARY KEY(provider,scope,account_id))`
-        }),
-      )
-    },
     async check() {
       await db(async () => {
         const rows =

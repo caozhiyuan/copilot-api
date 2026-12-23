@@ -34,7 +34,7 @@ To change defaults **before creating** the containers, set `COPILOT_SERVICES_PG_
 
 ## Start two gateways on the host
 
-Follow the [migration steps](../../guides/en/cluster.md#migration) once, including dependency installation and configuration seeding. If sharing OAuth accounts, [provision the store and accounts](../../guides/en/cluster.md#oauth) first, then run `export COPILOT_API_SHARED_OAUTH=1` in both gateway terminals. Otherwise leave it unset.
+Follow the [migration steps](../../guides/en/cluster.md#migration) once, including dependency installation and configuration seeding. If sharing OAuth accounts, [seed the shared accounts](../../guides/en/cluster.md#oauth) first, then run `export COPILOT_API_SHARED_OAUTH=1` in both gateway terminals. Otherwise leave it unset.
 
 Build the Console once with `bun run build:web`. Open two terminals with the settings above, including the same encryption key. Use a separate data directory per process and leave `COPILOT_API_SQLITE_DB_PATH` unset so each uses its own local database. The first `start` selects the Bun script and the second selects the gateway subcommand.
 
