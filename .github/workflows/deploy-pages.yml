@@ -47,7 +47,7 @@ jobs:
           releases=$(gh api "repos/$GITHUB_REPOSITORY/releases?per_page=30" --jq '[.[] | select(.draft == false and .prerelease == false) | {tag: .tag_name, assets: [.assets[].name]}]')
           DESKTOP_RELEASES="$releases" bun run build:website
           bun run --cwd website typecheck
-          bun test --isolate website/tests
+          WEBSITE_TEST_PREBUILT=1 bun test --isolate website/tests
           cp -R pages "$RUNNER_TEMP/site"
           cp -R website/dist "$RUNNER_TEMP/site/home"
 

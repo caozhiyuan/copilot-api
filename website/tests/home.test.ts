@@ -1,5 +1,7 @@
-import { expect, test } from "bun:test"
+import { $ } from "bun"
+import { beforeAll, expect, test } from "bun:test"
 import { existsSync, readFileSync } from "node:fs"
+import { fileURLToPath } from "node:url"
 import { Window } from "happy-dom"
 
 import { platformFor, setupHome } from "../src/browser"
@@ -8,6 +10,12 @@ import { resolveDesktop } from "../src/desktop"
 
 const base = "https://caozhiyuan.github.io/copilot-api/home/"
 const dist = new URL("../dist/", import.meta.url)
+
+// Pages tests the exact build it will publish, including its release metadata.
+beforeAll(async () => {
+  if (process.env.WEBSITE_TEST_PREBUILT === "1") return
+  await $`bun run build`.cwd(fileURLToPath(new URL("../", import.meta.url)))
+}, 120_000)
 
 test("only complete desktop releases are advertised", () => {
   const local = resolveDesktop()
