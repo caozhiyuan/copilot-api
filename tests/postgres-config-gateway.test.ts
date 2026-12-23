@@ -159,6 +159,84 @@ test.skipIf(!testUrl)(
         })
       }
 
+      // PostgreSQL-backed deployments must isolate Client API Key usage
+      // even when the provisioned configuration omits the flag. A client
+      // must not be able to select another account via a query parameter.
+      const usageDb = new SQL({ url: destination.href, max: 1 })
+      try {
+        const now = Date.now()
+        for (const id of ["original", "survivor"]) {
+          await usageDb`INSERT INTO copilot_usage.token_usage_events
+            (created_at_ms, created_at_utc, trace_id, source, endpoint, model, total_tokens, api_key_id)
+            VALUES (${now}, ${new Date(now).toISOString()}, ${id}, 'fixture', 'responses', 'fixture', 1, ${id})`
+        }
+      } finally {
+        await usageDb.close()
+      }
+      const serverKeys = "/admin/api-keys/server-keys"
+      const usageEvents = "/token-usage/events?period=lifetime"
+      const usageIsolation = async (base: string) => {
+        const settings = await request(base, serverKeys, admin)
+        expect(settings.status).toBe(200)
+        expect(await settings.json()).toMatchObject({
+          isolateApiKeyUsage: true,
+        })
+        const page = await request(base, "/admin/api-keys/page", admin)
+        expect(await page.json()).toMatchObject({
+          isolateApiKeyUsage: true,
+          usageIsolationLocked: true,
+        })
+        const ownEvents = await request(
+          base,
+          usageEvents + "&api_key_id=survivor",
+          oldKey,
+        )
+        expect(ownEvents.status).toBe(200)
+        expect(ownEvents.headers.get("X-API-Key-Usage-Isolated")).toBe("true")
+        const events = (await ownEvents.json()) as {
+          total: number
+          items: Array<{ trace_id: string }>
+        }
+        expect(events.total).toBe(1)
+        expect(events.items.map((event) => event.trace_id)).toEqual([
+          "original",
+        ])
+        // The usage policy must reject before hitting any upstream service.
+        await status(403, base, "/usage/codex", oldKey)
+        await status(401, base, "/admin" + usageEvents, oldKey)
+        const allEvents = await request(base, "/admin" + usageEvents, admin)
+        expect(allEvents.status).toBe(200)
+        expect(await allEvents.json()).toMatchObject({ total: 2 })
+      }
+      await usageIsolation(nodeA.base)
+      await usageIsolation(nodeB.base)
+      // The legacy shared document may explicitly set false. This must not
+      // bypass the effective server policy either.
+      const legacy = createPostgresConfigStore(destination.href, encryptionKey)
+      try {
+        const current = await legacy.read()
+        await legacy.write(
+          {
+            ...current.config,
+            auth: { adminApiKey: admin, isolateApiKeyUsage: false },
+          },
+          current.revision,
+        )
+      } finally {
+        await legacy.close()
+      }
+      await usageIsolation(nodeB.base)
+      await status(409, nodeA.base, serverKeys, admin, "PUT", {
+        isolateApiKeyUsage: false,
+      })
+      await usageIsolation(nodeB.base)
+      const update = await request(nodeA.base, serverKeys, admin, "PUT", {
+        isolateApiKeyUsage: true,
+      })
+      expect(update.status).toBe(200)
+      expect(await update.json()).toMatchObject({ isolateApiKeyUsage: true })
+      await usageIsolation(nodeB.base)
+
       // PG never exposes a decrypted full document or lets admin OAuth actions
       // mutate only one node, but still authenticates before reporting the limit.
       await status(401, nodeA.base, "/admin/config/document", localOnlyKey)
@@ -310,6 +388,7 @@ test.skipIf(!testUrl)(
       expect(await masked.json()).toEqual({
         adminApiKey: "",
         apiKeys: [],
+        isolateApiKeyUsage: true,
       })
       await status(409, nodeA.base, legacyKeys, admin, "PUT", {
         adminApiKey: "should-not-change",

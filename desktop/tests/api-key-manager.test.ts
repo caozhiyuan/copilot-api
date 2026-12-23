@@ -350,6 +350,26 @@ test('defaults to shared history and saves only the usage isolation switch', asy
   expect(save).not.toHaveBeenCalled()
 })
 
+test('locks usage isolation on in cluster mode without saving settings', async () => {
+  window.electronAPI.getManagedApiKeyPage = async (query) => ({
+    ...(await mockPage(query)),
+    isolateApiKeyUsage: true,
+    usageIsolationLocked: true,
+  })
+  await render('en')
+  const toggle =
+    dom.container.querySelector<HTMLInputElement>('[role="switch"]')!
+  expect(toggle.checked).toBe(true)
+  expect(toggle.disabled).toBe(true)
+  expect(dom.container.textContent).toContain('Required in cluster mode')
+  await act(async () => toggle.click())
+  expect(saveAuth).not.toHaveBeenCalled()
+  await render('zh')
+  expect(dom.container.textContent).toContain('集群模式下必须启用')
+  expect(toggle.checked).toBe(true)
+  expect(toggle.disabled).toBe(true)
+})
+
 test('loads persisted isolation and preserves it on a save failure', async () => {
   auth.isolateApiKeyUsage = true
   saveAuth.mockRejectedValueOnce(new Error('refresh failed'))

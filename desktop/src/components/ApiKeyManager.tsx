@@ -83,6 +83,7 @@ export default function ApiKeyManager() {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const [usageIsolation, setUsageIsolation] = useState<boolean | null>(null)
+  const [usageIsolationLocked, setUsageIsolationLocked] = useState(false)
   const [configuredExchangeRates, setConfiguredExchangeRates] = useState<
     ExchangeRatesConfig | undefined
   >(undefined)
@@ -110,6 +111,7 @@ export default function ApiKeyManager() {
         setKeys(value.items)
         setUsedCurrencies(value.usedCurrencies)
         setUsageIsolation(value.isolateApiKeyUsage === true)
+        setUsageIsolationLocked(value.usageIsolationLocked === true)
         setConfiguredExchangeRates(
           sanitizeConfiguredExchangeRates(value.exchangeRates),
         )
@@ -149,6 +151,7 @@ export default function ApiKeyManager() {
     }
   }, [keys, quotaRevision])
   const saveUsageIsolation = async (enabled: boolean) => {
+    if (usageIsolationLocked) return
     setBusy(true)
     setError('')
     try {
@@ -349,19 +352,27 @@ export default function ApiKeyManager() {
           {error}
         </p>
       )}
-      <label className="flex cursor-pointer items-center justify-between gap-4 rounded-xl border border-line bg-surface p-4">
+      <label
+        className={`flex items-center justify-between gap-4 rounded-xl border border-line bg-surface p-4 ${usageIsolationLocked ? 'cursor-default' : 'cursor-pointer'}`}
+      >
         <div>
           <div className="text-[13px] font-medium text-ink">
             {t('apiKeys.isolateUsage')}
           </div>
           <p className="mt-1 text-xs leading-5 text-ink-faint">
-            {t('apiKeys.isolateUsageHint')}
+            {t(
+              usageIsolationLocked ?
+                'apiKeys.isolateUsageLockedHint'
+              : 'apiKeys.isolateUsageHint',
+            )}
           </p>
         </div>
         <CheckboxSwitch
           ariaLabel={t('apiKeys.isolateUsage')}
-          checked={usageIsolation === true}
-          disabled={loading || busy || usageIsolation === null}
+          checked={usageIsolationLocked || usageIsolation === true}
+          disabled={
+            loading || busy || usageIsolation === null || usageIsolationLocked
+          }
           onChange={(checked) => void saveUsageIsolation(checked)}
         />
       </label>

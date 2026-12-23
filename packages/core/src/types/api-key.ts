@@ -144,6 +144,7 @@ export interface ClientKeyPage {
   total: number
   usedCurrencies: Array<string>
   isolateApiKeyUsage?: boolean
+  usageIsolationLocked?: boolean
   exchangeRates?: Record<string, number>
 }
 

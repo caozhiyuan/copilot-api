@@ -534,7 +534,9 @@ export function getConfig(): AppConfig {
     let view = sharedViews.get(raw)
     if (!view) {
       const merged = mergeDefaultConfig(migrateApiKeyConfig(raw)).mergedConfig
-      view = migrateRetiredRoleModels(merged).mergedConfig
+      const config = migrateRetiredRoleModels(merged).mergedConfig
+      // Shared usage is always per client key, including for older stored documents.
+      view = { ...config, auth: { ...config.auth, isolateApiKeyUsage: true } }
       sharedViews.set(raw, view)
     }
     return view
