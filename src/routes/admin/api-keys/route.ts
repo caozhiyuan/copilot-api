@@ -72,8 +72,8 @@ function forwardKeyError(c: Context, error: unknown) {
 
 function buildServerKeysConfig(): ServerKeysConfig {
   const config = readEditableConfigFromDisk()
-  const auth = config.auth
   const shared = usesSharedConfig()
+  const auth = shared ? getConfig().auth : config.auth
   const adminApiKey =
     !shared && typeof auth?.adminApiKey === "string" ?
       auth.adminApiKey.trim()
@@ -221,6 +221,7 @@ apiKeyAdminRoutes.get("/page", async (c) => {
         )
     return c.json({
       ...page,
+      ...(usesSharedConfig() && { usageIsolationLocked: true }),
       isolateApiKeyUsage: config.auth?.isolateApiKeyUsage,
       exchangeRates: sanitizeConfiguredExchangeRates(config.exchangeRates),
     })
@@ -398,6 +399,17 @@ apiKeyAdminRoutes.put("/server-keys", async (c) => {
   }
 
   const shared = usesSharedConfig()
+  if (shared && parsed.data.isolateApiKeyUsage === false)
+    return c.json(
+      {
+        error: {
+          type: "usage_isolation_required",
+          message:
+            "Client key usage isolation cannot be disabled in shared configuration mode.",
+        },
+      },
+      409,
+    )
   if (shared && parsed.data.adminApiKey !== undefined)
     return c.json({ error: { type: "use_admin_key_rotation" } }, 409)
   if (shared && parsed.data.apiKeys !== undefined)

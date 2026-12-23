@@ -56,6 +56,8 @@ const zh: Locale = {
     isolateUsage: 'API Key 仅查看自己的用量',
     isolateUsageHint:
       '默认关闭，所有 Key 可查看全部用量和历史数据。开启后仅能查看各自用量，网页端隐藏订阅额度页。保存后立即生效，网页刷新后更新。',
+    isolateUsageLockedHint:
+      '集群模式下必须启用。每个 Key 仅能查看自己的用量，网页端隐藏订阅额度页。',
     exchangeRates: '汇率设置',
     exchangeRatesTitle: '汇率设置',
     exchangeRatesSubtitle: '以 1 USD 为基准配置各币种换算汇率。',
