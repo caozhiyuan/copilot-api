@@ -1,24 +1,22 @@
 import { readFile } from "node:fs/promises"
 
-import type { SharedProvider } from "../packages/runtime/src/auth/shared-oauth"
+import type { SharedProvider } from "../../packages/runtime/src/auth/shared-oauth"
 import {
   openOAuthBackend,
   OAUTH_CHANNEL,
-} from "../packages/runtime/src/auth/shared-oauth-store"
-import { publishConfigRevisionOnce } from "../packages/runtime/src/config/config-revision-notifier"
+} from "../../packages/runtime/src/auth/shared-oauth-store"
+import { publishConfigRevisionOnce } from "../../packages/runtime/src/config/config-revision-notifier"
 
 const USAGE =
-  "Usage: bun scripts/oauth-postgres.ts init | seed PROVIDER FILE [--scope S] | status PROVIDER ACCOUNT [--scope S] | repair PROVIDER FILE --revision N [--scope S]"
+  "Usage: bun scripts/cluster-postgres/oauth.ts seed PROVIDER FILE [--scope S] | status PROVIDER ACCOUNT [--scope S] | repair PROVIDER FILE --revision N [--scope S]"
 async function main(args: string[]) {
   const [verb, providerName, input, ...rest] = args
   const provider = providerName as SharedProvider
   if (
-    verb === "init" ?
-      args.length !== 1
-    : !["seed", "status", "repair"].includes(verb ?? "")
-      || !["github-copilot", "xai", "codex"].includes(provider)
-      || !input
-      || rest.length % 2
+    !["seed", "status", "repair"].includes(verb ?? "")
+    || !["github-copilot", "xai", "codex"].includes(provider)
+    || !input
+    || rest.length % 2
   )
     throw new Error(USAGE)
   let revision: number | undefined
@@ -46,11 +44,6 @@ async function main(args: string[]) {
     throw new Error(USAGE)
   const client = openOAuthBackend()
   try {
-    if (verb === "init") {
-      await client.check()
-      console.log("Shared OAuth storage is ready.")
-      return
-    }
     if (verb === "status") {
       const status = await client.status(provider, input, scope)
       if (!status) throw new Error("Account not provisioned.")

@@ -3,13 +3,13 @@ import {
   openConfigStoreForCommand,
   readValidatedConfig,
   reportConfigCommandError,
-} from "./shared"
+} from "./config-shared"
 
 async function main() {
   const [file, ...extra] = process.argv.slice(2)
   if (!file || extra.length) {
     throw new Error(
-      "Usage: bun scripts/config-postgres/seed.ts /path/to/config.json",
+      "Usage: bun scripts/cluster-postgres/config-seed.ts /path/to/config.json",
     )
   }
   const doc = await readValidatedConfig(file)
@@ -21,7 +21,7 @@ async function main() {
     await store.close()
   }
   console.log(
-    "PostgreSQL gateway configuration provisioned (revision 1). Only allowlisted settings are readable in copilot_config.document.settings. Use the Console or apply.ts for changes.",
+    "PostgreSQL gateway configuration provisioned (revision 1). Only allowlisted settings are readable in copilot_config.document.settings. Use the Console or config-apply.ts for changes.",
   )
 }
 

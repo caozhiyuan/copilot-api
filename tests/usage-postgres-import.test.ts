@@ -10,8 +10,8 @@ import { persistApiKeyQuotaLedger } from "~/lib/auth/api-key-quota-store"
 import type { SqliteDatabase, SqliteStatement } from "~/lib/storage/sqlite"
 import { initializeTokenUsageDb } from "~/lib/token-usage/db"
 
-import { importSqliteRuntimeState } from "../scripts/usage-postgres/import-state"
-import { importSqliteUsageSnapshot } from "../scripts/usage-postgres/import-sqlite"
+import { importSqliteRuntimeState } from "../scripts/cluster-postgres/import-state"
+import { importSqliteUsageSnapshot } from "../scripts/cluster-postgres/import-sqlite"
 import { migrateClusterDatabase } from "../scripts/cluster-postgres/migrate"
 
 const maintenanceUrl = process.env.COPILOT_API_TEST_POSTGRES_URL

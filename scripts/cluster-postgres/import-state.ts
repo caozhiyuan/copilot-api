@@ -3,7 +3,7 @@ import { Database } from "bun:sqlite"
 import { createHash } from "node:crypto"
 import type postgres from "postgres"
 
-import { runPostgresCli, PostgresCliError } from "../cluster-postgres/shared"
+import { runPostgresCli, PostgresCliError } from "./shared"
 
 const tables = [
   [
@@ -99,7 +99,7 @@ if (import.meta.main) {
   await runPostgresCli(async (sql) => {
     if (process.argv.length !== 3)
       throw new PostgresCliError(
-        "Usage: bun scripts/usage-postgres/import-state.ts /path/to/copilot-api.sqlite",
+        "Usage: bun scripts/cluster-postgres/import-state.ts /path/to/copilot-api.sqlite",
       )
     return importSqliteRuntimeState(sql, process.argv[2])
   })
