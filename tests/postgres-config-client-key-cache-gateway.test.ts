@@ -276,6 +276,15 @@ test.skipIf(!pgUrl || !redisUrl)(
       )
       await status(200, a.base, managementPath + "/stable-id", admin, "DELETE")
       await status(401, b.base, protectedPath, replacement)
+      for (const activeOnly of [false, true]) {
+        const options = await request(
+          b.base,
+          managementPath + "/options?name=edited&activeOnly=" + activeOnly,
+          admin,
+        )
+        expect(options.status).toBe(200)
+        expect(await options.json()).toEqual({ items: [], hasMore: false })
+      }
       const [usage] = await db<
         Array<{ api_key_id: string; total_tokens: number }>
       >`SELECT api_key_id, total_tokens FROM copilot_usage.token_usage_events WHERE trace_id = 'history'`

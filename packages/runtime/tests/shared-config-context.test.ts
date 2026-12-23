@@ -28,6 +28,7 @@ import {
   findActiveSharedClientKey,
   hasSharedClientKeys,
   listSharedClientKeys,
+  listSharedClientKeyOptions,
   listSharedClientKeysPage,
   listSharedClientKeysByIds,
   lookupSharedClientKey,
@@ -249,6 +250,9 @@ function fakeSharedServices() {
     findActiveClientKey: mock(() => Promise.resolve(fixtureKey)),
     hasClientKeys: mock(() => Promise.resolve(true)),
     listClientKeys: mock(() => Promise.resolve([fixtureKey])),
+    listClientKeyOptions: mock(() =>
+      Promise.resolve({ items: [], hasMore: false }),
+    ),
     listClientKeysPage: mock((_query: ClientKeyPageQuery) =>
       Promise.resolve({
         items: [toClientKeyListItem(fixtureKey)],
@@ -432,6 +436,15 @@ test("shared config writes neither load nor replace client keys", async () => {
 test("scoped key administration never falls back to a full key list", async () => {
   await withFakeSharedServices(async ({ store }) => {
     const query = { page: 1, pageSize: 20, name: "fixture" }
+    const options = { name: "fixture", limit: 20, activeOnly: true }
+    expect(await listSharedClientKeyOptions(options)).toEqual({
+      items: [],
+      hasMore: false,
+    })
+    store.listClientKeyOptions.mockRejectedValueOnce(new Error("PG down"))
+    await expect(listSharedClientKeyOptions(options)).rejects.toBeInstanceOf(
+      ConfigUnavailableError,
+    )
     expect(await listSharedClientKeysPage(query)).toEqual({
       items: [toClientKeyListItem(fixtureKey)],
       total: 1,

@@ -7,6 +7,7 @@ import {
   type ReactNode,
 } from 'react'
 
+import ClientKeySelect from '../components/ClientKeySelect'
 import type { DashboardModel } from '../components/dashboard/dashboard-format'
 import {
   IconAdvancedConfig,
@@ -137,7 +138,6 @@ export default function DashboardPage({
   })
 
   const usage = useTokenUsage({
-    isTokenUsageTab: tab === 'tokenUsage',
     serverActive: server.started && !server.restarting,
   })
   resetTokenUsageRef.current = usage.resetTokenUsageState
@@ -501,26 +501,19 @@ export default function DashboardPage({
             <div className="p-4">
               <TokenUsagePanel
                 keyFilterControl={
-                  <label className="flex items-center gap-2 text-[13px] text-ink-soft">
-                    <select
-                      aria-label={t('apiKeys.keyFilter')}
-                      className="rounded-md border border-line bg-surface px-2 py-1 text-ink"
-                      value={usage.apiKeyFilter}
-                      onChange={(event) =>
-                        usage.handleApiKeyFilterChange(event.target.value)
-                      }
-                    >
-                      <option value="">{t('apiKeys.allKeys')}</option>
-                      <option value="__unattributed__">
-                        {t('apiKeys.unattributed')}
-                      </option>
-                      {usage.managedApiKeys.map((key, index) => (
-                        <option key={key.id} value={key.id}>
-                          {key.name ?? t('clients.keyNumber', { n: index + 1 })}
-                        </option>
-                      ))}
-                    </select>
-                  </label>
+                  <ClientKeySelect
+                    label={t('apiKeys.keyFilter')}
+                    value={usage.apiKeyFilter}
+                    activeOnly={false}
+                    shortcuts={[
+                      { id: '', name: t('apiKeys.allKeys') },
+                      {
+                        id: '__unattributed__',
+                        name: t('apiKeys.unattributed'),
+                      },
+                    ]}
+                    onChange={usage.handleApiKeyFilterChange}
+                  />
                 }
                 dailyUsage={usage.tokenUsageDaily}
                 eventsPage={usage.tokenUsageEvents}

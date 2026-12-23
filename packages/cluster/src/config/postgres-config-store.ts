@@ -12,6 +12,8 @@ import {
 } from "@copilot-api/core/currency"
 import {
   toClientKeyListItem,
+  type ClientKeyOptions,
+  type ClientKeyOptionsQuery,
   type ClientKeyPage,
   type ClientKeyPageQuery,
   type GatewayApiKeyConfig,
@@ -43,6 +45,7 @@ export interface PostgresConfigStore {
   findActiveClientKey(id?: string): Promise<GatewayApiKeyConfig | null>
   hasClientKeys(): Promise<boolean>
   listClientKeys(): Promise<GatewayApiKeyConfig[]>
+  listClientKeyOptions(query: ClientKeyOptionsQuery): Promise<ClientKeyOptions>
   listClientKeysPage(query: ClientKeyPageQuery): Promise<ClientKeyPage>
   listClientKeysByIds(ids: string[]): Promise<GatewayApiKeyConfig[]>
   upsertClientKey(
@@ -436,6 +439,30 @@ export function createPostgresConfigStore(
           ORDER BY k.id`
         if (!rows.length) throw new Error("No PostgreSQL primary configuration")
         return rows.flatMap(({ row }) => (row ? [decodeKey(row)] : []))
+      }),
+    listClientKeyOptions: ({ name, limit, activeOnly, after = "" }) =>
+      run(async () => {
+        const pattern = "%" + name.replace(/[!%_]/g, "!$&") + "%"
+        const [result] = await sql<
+          Array<{ rows: Array<{ id: string; name: string | null }> }>
+        >`
+          SELECT (SELECT COALESCE(json_agg(k ORDER BY k.id), '[]'::json)
+            FROM (
+              SELECT id, name FROM copilot_config.client_api_keys
+              WHERE NOT deleted AND id > ${after}
+                ${name ? sql`AND name ILIKE ${pattern} ESCAPE '!'` : sql``}
+                ${activeOnly ? sql`AND enabled IS NOT FALSE AND (expires_at IS NULL OR expires_at > now())` : sql``}
+              ORDER BY id LIMIT ${limit + 1}
+            ) k) AS rows
+          FROM copilot_config.document
+          WHERE singleton AND NOT deleted AND client_key_version = 2 AND NOT pg_is_in_recovery()`
+        if (!result) throw new Error("No PostgreSQL primary configuration")
+        return {
+          items: result.rows
+            .slice(0, limit)
+            .map(({ id, name }) => ({ id, name: name ?? undefined })),
+          hasMore: result.rows.length > limit,
+        }
       }),
     listClientKeysPage: ({ page, pageSize, name }) =>
       run(async () => {

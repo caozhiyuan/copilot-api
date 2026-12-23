@@ -7,6 +7,7 @@ import { invalidateConfigCache } from '@copilot-api/runtime/config/config-store'
 import { PATHS, reconfigurePaths } from '@copilot-api/runtime/storage/paths'
 import {
   parseApiKeyQuotaUsage,
+  readManagedApiKeyOptions,
   readManagedApiKeys,
   readServerKeysConfig,
   writeServerKeysConfig,
@@ -106,6 +107,15 @@ describe('desktop server-auth-config', () => {
         },
       })
       expect((await readServerKeysConfig()).apiKeys).toEqual(['rotated-key'])
+      expect(readManagedApiKeyOptions({ activeOnly: true })).toEqual({
+        items: [{ id: 'active' }],
+        hasMore: false,
+      })
+      expect(readManagedApiKeyOptions({ after: 'active', limit: 1 })).toEqual({
+        items: [{ id: 'disabled' }],
+        hasMore: true,
+      })
+      expect(() => readManagedApiKeyOptions({ limit: 101 })).toThrow()
       expect(readManagedApiKeys().map((key) => key.id)).toEqual([
         'disabled',
         'expired',

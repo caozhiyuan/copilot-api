@@ -2,6 +2,7 @@ import { contextBridge, ipcRenderer } from 'electron'
 import { tokenUsageFilterArgs } from '../shared/token-usage-filters'
 import type {
   AppUpdateStatus,
+  ClientKeyOptionsQuery,
   ClientKeyPageQuery,
   CopilotDeviceCodeInfo,
   ServerLogRecord,
@@ -211,6 +212,8 @@ contextBridge.exposeInMainWorld('electronAPI', {
   getManagedApiKeys: () => ipcRenderer.invoke('auth:get-managed-api-keys'),
   getManagedApiKey: (id: string) =>
     ipcRenderer.invoke('auth:get-managed-api-key', id),
+  getManagedApiKeyOptions: (query: ClientKeyOptionsQuery) =>
+    ipcRenderer.invoke('auth:get-managed-api-key-options', query),
   getManagedApiKeyPage: (query: ClientKeyPageQuery) =>
     ipcRenderer.invoke('auth:get-managed-api-key-page', query),
   saveManagedApiKey: (key: unknown) =>
