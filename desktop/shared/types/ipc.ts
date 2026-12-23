@@ -39,6 +39,9 @@ import type {
 import type {
   ApiKeyQuotaCurrency,
   ApiKeyQuotaUsage,
+  ClientKeyOption,
+  ClientKeyOptions,
+  ClientKeyOptionsQuery,
   ClientKeyPage,
   ClientKeyPageQuery,
   GatewayApiKeyConfig,
@@ -96,6 +99,9 @@ export type {
   AdminStatusResponse,
   ApiKeyQuotaCurrency,
   ApiKeyQuotaUsage,
+  ClientKeyOption,
+  ClientKeyOptions,
+  ClientKeyOptionsQuery,
   ClientKeyPage,
   ClientKeyPageQuery,
   AppConfigDocument,
@@ -475,6 +481,9 @@ declare global {
       getServerAuthInfo: () => Promise<ServerAuthInfo>
       getManagedApiKeys: () => Promise<GatewayApiKeyConfig[]>
       getManagedApiKey: (id: string) => Promise<GatewayApiKeyConfig>
+      getManagedApiKeyOptions: (
+        query: ClientKeyOptionsQuery,
+      ) => Promise<ClientKeyOptions>
       getManagedApiKeyPage: (
         query: ClientKeyPageQuery,
       ) => Promise<ClientKeyPage>

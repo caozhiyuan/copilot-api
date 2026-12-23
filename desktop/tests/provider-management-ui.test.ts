@@ -484,15 +484,18 @@ describe('provider management UI', () => {
       fetchTokenUsageDaily: fetchDaily,
       fetchTokenUsageEvents: fetchEvents,
       fetchTokenUsageSessions: fetchSessions,
-      getManagedApiKeys: () =>
-        Promise.resolve([{ id: 'team', name: 'Team', key: 'fixture-key' }]),
+      getManagedApiKeyOptions: () =>
+        Promise.resolve({
+          items: [{ id: 'team', name: 'Team' }],
+          hasMore: false,
+        }),
     })
 
     const upstream = container.querySelector<HTMLSelectElement>(
       'select[aria-label="Upstream credential"]',
     )!
-    const apiKey = container.querySelector<HTMLSelectElement>(
-      'select[aria-label="API key"]',
+    const apiKey = container.querySelector<HTMLButtonElement>(
+      'button[aria-label="API key"]',
     )!
     expect(upstream.parentElement?.parentElement).toBe(
       apiKey.parentElement?.parentElement,
@@ -500,10 +503,9 @@ describe('provider management UI', () => {
     expect(
       [...upstream.querySelectorAll('optgroup')].map((group) => group.label),
     ).toEqual(['xai', 'azure'])
-    await act(async () => {
-      apiKey.value = 'team'
-      apiKey.dispatchEvent(new Event('change', { bubbles: true }))
-    })
+    await act(async () => apiKey.click())
+    await act(async () => button('Team').click())
+    expect(apiKey.textContent).toContain('Team')
     await act(async () => {
       upstream.value = upstream.options[1].value
       upstream.dispatchEvent(new Event('change', { bubbles: true }))

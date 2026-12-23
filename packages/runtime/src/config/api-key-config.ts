@@ -1,3 +1,4 @@
+import { z } from "zod"
 import consola from "consola"
 import { createHash } from "node:crypto"
 
@@ -6,6 +7,8 @@ import {
   normalizeCurrencyCode,
 } from "@copilot-api/core/currency"
 import type {
+  ClientKeyOptions,
+  ClientKeyOptionsQuery,
   ApiKeyQuotaCurrency,
   ApiKeyRateLimitConfig,
   GatewayApiKeyConfig,
@@ -199,6 +202,39 @@ export function isApiKeyActive(
     key.enabled !== false
     && (key.expiresAt === undefined || Date.parse(key.expiresAt) > now)
   )
+}
+
+export const clientKeyOptionsSchema = z.object({
+  name: z.string().trim().max(512).default(""),
+  limit: z.number().int().min(1).max(100).default(20),
+  after: z
+    .string()
+    .regex(/^[\w-]{1,128}$/)
+    .optional(),
+  activeOnly: z.boolean().default(false),
+})
+
+export function localClientKeyOptions(
+  keys: GatewayApiKeyConfig[],
+  { name, limit, after = "", activeOnly }: ClientKeyOptionsQuery,
+): ClientKeyOptions {
+  const needle = name.toLowerCase()
+  const now = Date.now()
+  const matches = keys.filter(
+    (key) =>
+      key.id > after
+      && (!activeOnly || isApiKeyActive(key, now))
+      && (!needle || key.name?.toLowerCase().includes(needle)),
+  )
+  matches.sort((a, b) =>
+    a.id < b.id ? -1
+    : a.id > b.id ? 1
+    : 0,
+  )
+  return {
+    items: matches.slice(0, limit).map(({ id, name }) => ({ id, name })),
+    hasMore: matches.length > limit,
+  }
 }
 
 export function isApiKeyModelAllowed(

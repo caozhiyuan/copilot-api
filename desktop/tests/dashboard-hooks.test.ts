@@ -107,28 +107,20 @@ describe('useTokenUsage', () => {
     })
 
     let latest!: ReturnType<typeof useTokenUsage>
-    function Harness({
-      isTokenUsageTab,
-      serverActive,
-    }: {
-      isTokenUsageTab: boolean
-      serverActive: boolean
-    }) {
-      latest = useTokenUsage({ isTokenUsageTab, serverActive })
+    function Harness() {
+      latest = useTokenUsage({ serverActive: true })
       return null
     }
 
     await act(async () => {
-      dom.root.render(
-        createElement(Harness, { isTokenUsageTab: true, serverActive: true }),
-      )
+      dom.root.render(createElement(Harness))
     })
-    expect(getManagedApiKeys).toHaveBeenCalledTimes(1)
+    expect(getManagedApiKeys).not.toHaveBeenCalled()
 
     await act(async () => {
-      latest.handleApiKeyFilterChange('key-alpha')
+      latest.handleApiKeyFilterChange({ id: 'key-alpha' })
     })
-    expect(latest.apiKeyFilter).toBe('key-alpha')
+    expect(latest.apiKeyFilter.id).toBe('key-alpha')
     expect(fetchTokenUsage).toHaveBeenLastCalledWith('today', 'key-alpha')
     expect(latest.tokenUsage?.totals.total_tokens).toBe(150)
 

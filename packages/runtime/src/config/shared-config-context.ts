@@ -4,6 +4,8 @@ import { timingSafeEqual } from "node:crypto"
 import { AsyncLocalStorage } from "node:async_hooks"
 
 import type {
+  ClientKeyOptions,
+  ClientKeyOptionsQuery,
   ClientKeyPage,
   ClientKeyPageQuery,
   GatewayApiKeyConfig,
@@ -227,6 +229,16 @@ export function findActiveSharedClientKey(id?: string) {
 export function listSharedClientKeys(): Promise<GatewayApiKeyConfig[]> {
   return requireStore()
     .listClientKeys()
+    .catch(() => {
+      throw new ConfigUnavailableError("Could not list shared Client API keys.")
+    })
+}
+
+export function listSharedClientKeyOptions(
+  query: ClientKeyOptionsQuery,
+): Promise<ClientKeyOptions> {
+  return requireStore()
+    .listClientKeyOptions(query)
     .catch(() => {
       throw new ConfigUnavailableError("Could not list shared Client API keys.")
     })

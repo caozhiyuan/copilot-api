@@ -50,6 +50,7 @@ import {
 import {
   parseApiKeyQuotaUsage,
   readManagedApiKeys,
+  readManagedApiKeyOptions,
   readManagedApiKeyPage,
   readServerKeysConfig,
   writeServerKeysConfig,
@@ -59,6 +60,7 @@ import { readSettings, writeSettings } from '../settings-store'
 import type {
   AuthResult,
   CodexLoginInput,
+  ClientKeyOptionsQuery,
   ClientKeyPageQuery,
   CopilotDeviceCodeInfo,
   CopilotLoginInput,
@@ -361,6 +363,10 @@ export function registerAuthIpcHandlers({
     if (!key) throw new Error('API key not found')
     return key
   })
+  ipcMain.handle(
+    'auth:get-managed-api-key-options',
+    (_event, query: ClientKeyOptionsQuery) => readManagedApiKeyOptions(query),
+  )
   ipcMain.handle(
     'auth:get-managed-api-key-page',
     (_event, query: ClientKeyPageQuery) => readManagedApiKeyPage(query),
