@@ -1,3 +1,4 @@
+import { prepareClusterSchema } from "./fixtures/postgres-cluster-schema"
 import { SQL } from "bun"
 import { expect, test } from "bun:test"
 import { randomBytes } from "node:crypto"
@@ -43,6 +44,7 @@ test.skipIf(!testUrl)(
     let databaseCreated = false
     try {
       await sql`CREATE DATABASE ${sql(database)}`
+      await prepareClusterSchema(destination.href)
       databaseCreated = true
       const seed = createPostgresConfigStore(destination.href, encryptionKey)
       try {

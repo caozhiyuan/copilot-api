@@ -1,4 +1,4 @@
-import { prepareUsageSchema } from "./fixtures/postgres-config-gateway"
+import { prepareClusterSchema } from "./fixtures/postgres-cluster-schema"
 import { SQL } from "bun"
 import { expect, spyOn, test } from "bun:test"
 import { randomBytes } from "node:crypto"
@@ -239,7 +239,7 @@ test.skipIf(!postgresUrl || !redisUrl)(
     )
     try {
       await admin`CREATE DATABASE ${admin(db)}`
-      await prepareUsageSchema(target.href)
+      await prepareClusterSchema(target.href)
       process.env.COPILOT_API_SHARED_OAUTH = "1"
       delete process.env.COPILOT_API_OAUTH_APP
       delete process.env.COPILOT_API_ENTERPRISE_URL
@@ -261,7 +261,7 @@ test.skipIf(!postgresUrl || !redisUrl)(
         redisUrl: redisUrl!,
         encryptionKey,
       })
-      await backend.provision()
+      await backend.check()
       const config = createPostgresConfigStore(target.href, encryptionKey)
       try {
         await config.provision({

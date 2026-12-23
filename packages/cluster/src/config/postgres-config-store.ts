@@ -24,7 +24,6 @@ import {
   clientRecords,
   splitClientKeys,
   decodeClientKey,
-  createClientKeysTable,
   writeClientRows,
   replaceClientRows,
   type KeyRow,
@@ -99,7 +98,7 @@ const DEADLINE_MS = 5_000
 
 function incompatibleSchema() {
   return new PostgresConfigValidationError(
-    "Incompatible PostgreSQL configuration schema. Back up the database and run the matching scripts/usage-postgres/migrate.ts before starting the gateway. See the cluster upgrade guide for unsupported legacy formats.",
+    "Incompatible PostgreSQL configuration schema. Back up the database. Run scripts/cluster-postgres/migrate.ts against a fresh database and seed it before starting this gateway.",
   )
 }
 
@@ -581,24 +580,8 @@ export function createPostgresConfigStore(
     provision: (config) =>
       run(async () => {
         await sql.begin(async (tx) => {
-          // Serialize concurrent seed attempts, including first schema creation.
+          // Serialize concurrent seed attempts.
           await tx`SELECT pg_advisory_xact_lock(1223121005, 1)`
-          await tx`CREATE SCHEMA IF NOT EXISTS copilot_config`
-          await tx`
-          CREATE TABLE IF NOT EXISTS copilot_config.document (
-            singleton boolean PRIMARY KEY CHECK (singleton),
-            revision bigint NOT NULL CHECK (revision > 0),
-            settings jsonb NOT NULL CHECK (jsonb_typeof(settings) = 'object'),
-            encrypted_secrets text NOT NULL,
-            created_at timestamptz NOT NULL DEFAULT now(),
-            updated_at timestamptz NOT NULL DEFAULT now(),
-            client_key_version smallint NOT NULL CHECK (client_key_version = 2),
-            created_by text NOT NULL DEFAULT 'system',
-            updated_by text NOT NULL DEFAULT 'system',
-            deleted boolean NOT NULL DEFAULT false
-          )
-        `
-          await createClientKeysTable(tx)
           if (
             (await tx`SELECT 1 FROM copilot_config.document WHERE singleton`)
               .length

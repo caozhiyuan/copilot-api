@@ -1,3 +1,4 @@
+import { migrateClusterDatabase } from "../../../scripts/cluster-postgres/migrate"
 import { expect, mock, spyOn, test } from "bun:test"
 import * as redisCache from "@copilot-api/cluster/config/redis-client-key-cache"
 import {
@@ -99,6 +100,7 @@ test.skipIf(!testUrl)(
         ConfigUnavailableError,
       )
       expect(currentSharedSnapshot).toThrow("No shared configuration snapshot")
+      await migrateClusterDatabase(driver)
       await external.provision(config("fixture-one"))
       await driver`ALTER TABLE copilot_config.document RENAME COLUMN client_key_version TO old_version`
       await expect(startSharedConfig()).rejects.toThrow(

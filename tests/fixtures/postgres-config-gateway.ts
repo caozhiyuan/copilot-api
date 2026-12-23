@@ -1,9 +1,6 @@
 import { connect, createServer, type Socket } from "node:net"
 import { fileURLToPath } from "node:url"
 
-import postgres from "postgres"
-import { migrateUsageDatabase } from "../../scripts/usage-postgres/migrate"
-
 const host = "127.0.0.1"
 
 export async function startTcpRelay(destination: URL, defaultPort: number) {
@@ -70,16 +67,6 @@ export interface SnapshotReading {
   modelMappings: Record<string, string | Array<string>>
 }
 
-export async function prepareUsageSchema(url: string): Promise<void> {
-  // A gateway using the shared primary needs both the config and usage schemas.
-  const db = postgres(url, { max: 1, onnotice: () => {} })
-  try {
-    await migrateUsageDatabase(db)
-  } finally {
-    await db.end()
-  }
-}
-
 export async function startGateway(
   home: string,
   url: string,
@@ -88,7 +75,6 @@ export async function startGateway(
   sharedOAuth = false,
   mockModel = false,
 ) {
-  await prepareUsageSchema(url)
   let reading: SnapshotReading | undefined
 
   const portProbe = Bun.serve({

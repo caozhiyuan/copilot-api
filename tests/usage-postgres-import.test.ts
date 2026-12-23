@@ -1,6 +1,6 @@
 import { Database } from "bun:sqlite"
 import { afterAll, beforeAll, expect, test } from "bun:test"
-import { mkdtemp, readFile, rm } from "node:fs/promises"
+import { mkdtemp, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import path from "node:path"
 
@@ -12,7 +12,7 @@ import { initializeTokenUsageDb } from "~/lib/token-usage/db"
 
 import { importSqliteRuntimeState } from "../scripts/usage-postgres/import-state"
 import { importSqliteUsageSnapshot } from "../scripts/usage-postgres/import-sqlite"
-import { migrateUsageDatabase } from "../scripts/usage-postgres/migrate"
+import { migrateClusterDatabase } from "../scripts/cluster-postgres/migrate"
 
 const maintenanceUrl = process.env.COPILOT_API_TEST_POSTGRES_URL
 const database = `copilot_usage_import_test_${process.pid}_${crypto.randomUUID().slice(0, 8)}`
@@ -125,26 +125,8 @@ function updateSnapshot(query: string): void {
 test.skipIf(!maintenanceUrl)(
   "migrates and imports SQLite atomically with quota reconciliation and safe reruns",
   async () => {
-    // Simulate an already running v1 pilot, including its existing metadata.
-    await sql`CREATE SCHEMA copilot_usage`
-    await sql`CREATE TABLE copilot_usage.schema_migrations (version INTEGER PRIMARY KEY, imported_snapshot TEXT)`
-    await sql.unsafe(
-      await readFile(
-        new URL("../scripts/usage-postgres/schema-v1.sql", import.meta.url),
-        "utf8",
-      ),
-    )
-    await sql`INSERT INTO copilot_usage.schema_migrations VALUES (1, 'previous-import')`
-    expect(await migrateUsageDatabase(sql)).toInclude("Installed")
-    expect(await migrateUsageDatabase(sql)).toInclude("already")
-    expect([
-      ...(await sql`SELECT version, imported_snapshot FROM copilot_usage.schema_migrations ORDER BY version`),
-    ]).toEqual([
-      { version: 1, imported_snapshot: "previous-import" },
-      { version: 2, imported_snapshot: null },
-      { version: 3, imported_snapshot: null },
-    ])
-    await sql`UPDATE copilot_usage.schema_migrations SET imported_snapshot = NULL WHERE version = 1`
+    expect(await migrateClusterDatabase(sql)).toInclude("Installed")
+    expect(await migrateClusterDatabase(sql)).toInclude("already")
     const oldSnapshotPath = path.join(path.dirname(snapshotPath), "old.sqlite")
     const oldSnapshot = new Database(oldSnapshotPath)
     oldSnapshot.close()
@@ -153,7 +135,7 @@ test.skipIf(!maintenanceUrl)(
     ).rejects.toThrow("older or incompatible schema")
     makeSnapshot()
     await sql`INSERT INTO copilot_usage.schema_migrations (version) VALUES (99)`
-    await expect(migrateUsageDatabase(sql)).rejects.toThrow("Unsupported")
+    await expect(migrateClusterDatabase(sql)).rejects.toThrow("Unsupported")
     await expect(importSqliteUsageSnapshot(sql, snapshotPath)).rejects.toThrow(
       "migration before importing",
     )

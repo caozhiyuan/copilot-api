@@ -99,14 +99,9 @@ export function createPostgresUsageStore(
             WHERE NOT has_table_privilege(ledger.name, required.privilege)
           ) AS writable
         FROM copilot_usage.schema_migrations ORDER BY version`
-      if (
-        versions.length !== 3
-        || versions[0]?.version !== 1
-        || versions[1]?.version !== 2
-        || versions[2]?.version !== 3
-      )
+      if (versions.length !== 1 || versions[0]?.version !== 4)
         throw new Error(
-          "Unsupported PostgreSQL usage schema; run the matching usage migration",
+          "Unsupported PostgreSQL usage schema; run the matching cluster migration",
         )
       if (!versions[0]?.writable)
         throw new Error(

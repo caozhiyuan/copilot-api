@@ -29,7 +29,7 @@ import type {
   VideoUsageJob,
 } from "@copilot-api/core/types/token-usage"
 
-import { migrateUsageDatabase } from "../scripts/usage-postgres/migrate"
+import { migrateClusterDatabase } from "../scripts/cluster-postgres/migrate"
 
 const maintenanceUrl = process.env.COPILOT_API_TEST_POSTGRES_URL
 const database = `usage_runtime_${process.pid}_${crypto.randomUUID().slice(0, 8)}`
@@ -50,7 +50,7 @@ beforeAll(async () => {
   targetUrl.pathname = `/${database}`
   const migration = postgres(targetUrl.href, { max: 1, onnotice: () => {} })
   try {
-    await migrateUsageDatabase(migration)
+    await migrateClusterDatabase(migration)
   } finally {
     await migration.end()
   }

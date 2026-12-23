@@ -1,3 +1,4 @@
+import { prepareClusterSchema } from "./fixtures/postgres-cluster-schema"
 import { expect, test } from "bun:test"
 import { randomBytes } from "node:crypto"
 import { mkdtemp, rm, writeFile } from "node:fs/promises"
@@ -44,6 +45,7 @@ test.skipIf(!primary || !redis)(
     try {
       await admin`CREATE DATABASE ${admin(name)}`
       created = true
+      await prepareClusterSchema(dest.href)
       await config.provision({
         auth: {
           adminApiKey: "fixture-admin",

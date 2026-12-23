@@ -1,3 +1,4 @@
+import { prepareClusterSchema } from "../../../tests/fixtures/postgres-cluster-schema"
 import { test, expect } from "bun:test"
 import { randomBytes, randomUUID, createHash } from "node:crypto"
 import { SQL, RedisClient } from "bun"
@@ -54,7 +55,7 @@ test.skipIf(!primary || !redisUrl)(
     try {
       await dbc`CREATE DATABASE ${dbc(name)}`
       created = true
-      await a.provision()
+      await prepareClusterSchema(url.href)
       await b.check()
       a.subscribe()
       b.subscribe()
@@ -305,7 +306,7 @@ test.skipIf(!primary || !redisUrl)(
     try {
       await admin`CREATE DATABASE ${admin(name)}`
       created = true
-      await direct.provision()
+      await prepareClusterSchema(target.href)
       await direct.seed("codex", tokens)
       await new Promise<void>((resolve, reject) => {
         listener.once("error", reject)
@@ -374,7 +375,7 @@ test.skipIf(!primary || !redisUrl)(
     try {
       await admin`CREATE DATABASE ${admin(name)}`
       created = true
-      await a.provision()
+      await prepareClusterSchema(target.href)
       for (const provider of ["codex", "xai"] as const) {
         const cache =
           "copilot-api:oauth:access:v1:"
@@ -532,7 +533,7 @@ test.skipIf(!primary || !redisUrl)(
     try {
       await admin`CREATE DATABASE ${admin(name)}`
       created = true
-      await a.provision()
+      await prepareClusterSchema(target.href)
       await a.seed("codex", tokens)
       const fresh = (v: { expiresAt: number }) => v.expiresAt > Date.now()
       const updated = {
@@ -638,7 +639,7 @@ test.skipIf(!primary || !redisUrl)(
     try {
       await admin`CREATE DATABASE ${admin(name)}`
       created = true
-      await a.provision()
+      await prepareClusterSchema(target.href)
       const original = { ...tokens, expiresAt: Date.now() + 3600_000 }
       const fresh = () => true
       const refresh = () => Promise.resolve(original)
