@@ -588,7 +588,8 @@ describe('WebConsoleLogin and Web Console shell', () => {
         if (url === '/admin/providers') {
           return jsonResponse({ configPath: 'config.json', providers: [] })
         }
-        if (url === '/admin/api-keys') return jsonResponse([])
+        if (url === '/admin/api-keys/options?limit=1&name=&activeOnly=true')
+          return jsonResponse({ items: [], hasMore: false })
         if (url.startsWith('/admin/clients/models')) {
           return jsonResponse([
             {

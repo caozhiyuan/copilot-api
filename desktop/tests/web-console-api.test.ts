@@ -305,6 +305,11 @@ describe('runtime-mode and web-api bridge', () => {
         ) {
           return jsonResponse({ configPath: 'config.json', providers: [] })
         }
+        if (
+          url
+          === '/admin/api-keys/options?limit=20&name=QA+%26+release&activeOnly=true&after=k1'
+        )
+          return jsonResponse({ items: [{ id: 'k2' }], hasMore: false })
         if (url.startsWith('/admin/api-keys/page?'))
           return jsonResponse({ items: [], total: 0, usedCurrencies: [] })
         if (url === '/admin/api-keys/item/k1')
@@ -519,6 +524,14 @@ describe('runtime-mode and web-api bridge', () => {
       providers: [],
     })
 
+    expect(
+      await api.getManagedApiKeyOptions({
+        limit: 20,
+        name: 'QA & release',
+        activeOnly: true,
+        after: 'k1',
+      }),
+    ).toEqual({ items: [{ id: 'k2' }], hasMore: false })
     await api.getManagedApiKeys()
     expect(
       await api.getManagedApiKeyPage({

@@ -40,6 +40,7 @@ const zh: Locale = {
     save: '保存 Key',
     cancel: '取消',
     empty: '尚未配置 API Key。',
+    loadMore: '加载更多',
     searchName: '按名称搜索',
     search: '搜索',
     emptySearch: '没有匹配的 API Key。',
@@ -195,6 +196,7 @@ const zh: Locale = {
       gatewayHint:
         '如果客户端通过其他局域网 IP、VPN 或域名访问网关，可直接修改此地址。',
       customKeyOption: '自定义密钥…',
+      managedKeyHint: '如需按网关 Key 的白名单筛选模型，请从上方按名称选择。',
       customKeyPlaceholder: '输入网关 API Key 或 dummy',
       platformLabel: '终端环境',
       platformUnix: 'macOS / Linux',

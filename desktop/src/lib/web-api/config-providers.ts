@@ -11,7 +11,9 @@ import type {
 } from '@copilot-api/core/types/admin'
 import type {
   ApiKeyQuotaUsage,
+  ClientKeyOptions,
   ClientKeyPage,
+  ClientKeyOptionsQuery,
   ClientKeyPageQuery,
   GatewayApiKeyConfig,
 } from '@copilot-api/core/types/api-key'
@@ -96,6 +98,21 @@ export function createWebConfigAndProvidersAPI() {
     getManagedApiKey: (id: string) =>
       adminJson<GatewayApiKeyConfig>(
         `/admin/api-keys/item/${encodeURIComponent(id)}`,
+      ),
+    getManagedApiKeyOptions: ({
+      limit,
+      name,
+      activeOnly,
+      after,
+    }: ClientKeyOptionsQuery) =>
+      adminJson<ClientKeyOptions>(
+        '/admin/api-keys/options?'
+          + new URLSearchParams({
+            limit: String(limit),
+            name,
+            activeOnly: String(activeOnly),
+            ...(after && { after }),
+          }).toString(),
       ),
     getManagedApiKeyPage: ({ page, pageSize, name }: ClientKeyPageQuery) =>
       adminJson<ClientKeyPage>(

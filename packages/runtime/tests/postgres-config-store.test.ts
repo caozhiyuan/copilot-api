@@ -358,6 +358,24 @@ test.skipIf(!testUrl)(
       }
       await observer`UPDATE copilot_config.client_api_keys
         SET encrypted_key = 'invalid' WHERE id = 'key-21'`
+      const options = { name: "", activeOnly: false, limit: 1 }
+      expect(await store.listClientKeyOptions(options)).toEqual({
+        items: [{ id: "key-00", name: "Team_%!" }],
+        hasMore: true,
+      })
+      expect(
+        await store.listClientKeyOptions({ ...options, name: "tEam_%!" }),
+      ).toEqual({
+        items: [{ id: "key-00", name: "Team_%!" }],
+        hasMore: false,
+      })
+      // Even a matching row with a corrupt bearer can be listed by name.
+      expect(
+        await store.listClientKeyOptions({ ...options, after: "key-20" }),
+      ).toEqual({
+        items: [{ id: "key-21", name: "Other" }],
+        hasMore: false,
+      })
       // A corrupt off-page bearer should not be selected or decrypted.
       expect((await store.listClientKeysPage(query)).items).toEqual(
         summaries.slice(0, 20),
@@ -372,7 +390,26 @@ test.skipIf(!testUrl)(
       await expect(store.listClientKeys()).rejects.toThrow(
         "configuration unavailable",
       )
+      await observer`UPDATE copilot_config.client_api_keys SET enabled = false WHERE id = 'key-20'`
+      await observer`UPDATE copilot_config.client_api_keys SET expires_at = now() WHERE id = 'key-21'`
+      expect(
+        await store.listClientKeyOptions({
+          ...options,
+          activeOnly: true,
+          after: "key-19",
+        }),
+      ).toEqual({
+        items: [],
+        hasMore: false,
+      })
+      expect(
+        (await store.listClientKeyOptions({ ...options, after: "key-19" }))
+          .hasMore,
+      ).toBe(true)
       await observer`DELETE FROM copilot_config.document`
+      await expect(store.listClientKeyOptions(options)).rejects.toThrow(
+        "configuration unavailable",
+      )
       await expect(store.listClientKeysPage(query)).rejects.toThrow(
         "configuration unavailable",
       )

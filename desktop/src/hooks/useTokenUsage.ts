@@ -1,7 +1,7 @@
-import { useEffect, useRef, useState } from 'react'
+import { useRef, useState } from 'react'
 import { tokenUsageFilterArgs } from '../../shared/token-usage-filters'
 import type {
-  GatewayApiKeyConfig,
+  ClientKeyOption,
   TokenUsageDailySummary,
   TokenUsageEventsPage,
   TokenUsagePeriod,
@@ -14,14 +14,10 @@ const TOKEN_USAGE_EVENTS_PAGE_SIZE = 10
 const TOKEN_USAGE_SESSIONS_PAGE_SIZE = 5
 
 interface UseTokenUsageOptions {
-  isTokenUsageTab: boolean
   serverActive: boolean
 }
 
-export function useTokenUsage({
-  isTokenUsageTab,
-  serverActive,
-}: UseTokenUsageOptions) {
+export function useTokenUsage({ serverActive }: UseTokenUsageOptions) {
   const [tokenUsage, setTokenUsage] = useState<TokenUsageSummary | null>(null)
   const [tokenUsageDaily, setTokenUsageDaily] =
     useState<TokenUsageDailySummary | null>(null)
@@ -33,7 +29,7 @@ export function useTokenUsage({
   const [tokenUsageSessionsPage, setTokenUsageSessionsPage] = useState(1)
   const [tokenUsagePeriod, setTokenUsagePeriod] =
     useState<TokenUsagePeriod>('today')
-  const [apiKeyFilter, setApiKeyFilter] = useState('')
+  const [apiKeyFilter, setApiKeyFilter] = useState<ClientKeyOption>({ id: '' })
   const apiKeyFilterRef = useRef('')
   const [upstreamCredential, setUpstreamCredential] =
     useState<TokenUsageUpstreamCredential>()
@@ -41,9 +37,6 @@ export function useTokenUsage({
   const [upstreamCredentials, setUpstreamCredentials] = useState<
     TokenUsageUpstreamCredential[]
   >([])
-  const [managedApiKeys, setManagedApiKeys] = useState<GatewayApiKeyConfig[]>(
-    [],
-  )
   const [tokenUsageLoading, setTokenUsageLoading] = useState(false)
   const [tokenUsageSettled, setTokenUsageSettled] = useState(false)
   const [tokenUsageEventsLoading, setTokenUsageEventsLoading] = useState(false)
@@ -174,22 +167,6 @@ export function useTokenUsage({
     }
   }
 
-  useEffect(() => {
-    if (!isTokenUsageTab) return
-    let active = true
-    void (async () => {
-      try {
-        const keys = await window.electronAPI.getManagedApiKeys()
-        if (active) setManagedApiKeys(keys)
-      } catch {
-        /* Global and unattributed views remain available. */
-      }
-    })()
-    return () => {
-      active = false
-    }
-  }, [isTokenUsageTab])
-
   const resetTokenUsageState = () => {
     setTokenUsage(null)
     setUpstreamCredentials([])
@@ -215,8 +192,8 @@ export function useTokenUsage({
     if (serverActive) void fetchTokenUsageData(tokenUsagePeriod, 1, 1)
   }
 
-  const handleApiKeyFilterChange = (value: string) => {
-    apiKeyFilterRef.current = value
+  const handleApiKeyFilterChange = (value: ClientKeyOption) => {
+    apiKeyFilterRef.current = value.id
     setApiKeyFilter(value)
     refreshFilteredUsage()
   }
@@ -260,7 +237,6 @@ export function useTokenUsage({
     handleTokenUsageSessionsPageChange,
     isRefreshing:
       tokenUsageLoading || tokenUsageEventsLoading || tokenUsageSessionsLoading,
-    managedApiKeys,
     resetTokenUsageState,
     tokenUsage,
     tokenUsageDaily,

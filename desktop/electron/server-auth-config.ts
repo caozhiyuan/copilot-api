@@ -11,6 +11,8 @@ import {
   sanitizeConfiguredExchangeRates,
 } from '@copilot-api/core/currency'
 import {
+  clientKeyOptionsSchema,
+  localClientKeyOptions,
   isApiKeyActive,
   normalizeApiKeyRecord,
   normalizeApiKeyRecords,
@@ -145,6 +147,11 @@ export function readManagedApiKeys() {
   return normalizeApiKeyRecords(
     readEditableConfigFromDisk().auth?.apiKeyConfigs,
   )
+}
+
+export function readManagedApiKeyOptions(query: unknown) {
+  const parsed = clientKeyOptionsSchema.parse(query)
+  return localClientKeyOptions(readManagedApiKeys(), parsed)
 }
 
 export function readManagedApiKeyPage(query: ClientKeyPageQuery) {

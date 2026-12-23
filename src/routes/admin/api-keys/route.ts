@@ -26,6 +26,7 @@ import { withConfigMutation } from "@copilot-api/runtime/config/config-mutation"
 import {
   deleteSharedClientKey,
   listSharedClientKeys,
+  listSharedClientKeyOptions,
   listSharedClientKeysPage,
   listSharedClientKeysByIds,
   upsertSharedClientKey,
@@ -33,6 +34,8 @@ import {
 } from "@copilot-api/runtime/config/shared-config-context"
 import { adminKeyRotationRoutes } from "./admin-key-rotation"
 import {
+  clientKeyOptionsSchema,
+  localClientKeyOptions,
   isApiKeyActive,
   normalizeApiKeyRecord,
   normalizeApiKeyRecords,
@@ -193,6 +196,40 @@ apiKeyAdminRoutes.route("/admin-key-rotation", adminKeyRotationRoutes)
 apiKeyAdminRoutes.get("/", async (c) => {
   try {
     return c.json(await readManagedKeys())
+  } catch (error) {
+    return forwardError(c, error)
+  }
+})
+
+apiKeyAdminRoutes.get("/options", async (c) => {
+  const { limit, activeOnly, ...params } = c.req.query()
+  const query = clientKeyOptionsSchema.safeParse({
+    ...params,
+    limit: limit === undefined ? undefined : Number(limit),
+    activeOnly:
+      activeOnly === "true" ? true
+      : activeOnly === "false" ? false
+      : activeOnly,
+  })
+  if (!query.success)
+    return c.json(
+      {
+        error: {
+          type: "invalid_request_error",
+          message: "Invalid client key options query.",
+        },
+      },
+      400,
+    )
+  try {
+    return c.json(
+      usesSharedConfig() ?
+        await listSharedClientKeyOptions(query.data)
+      : localClientKeyOptions(
+          normalizeApiKeyRecords(getConfig().auth?.apiKeyConfigs),
+          query.data,
+        ),
+    )
   } catch (error) {
     return forwardError(c, error)
   }

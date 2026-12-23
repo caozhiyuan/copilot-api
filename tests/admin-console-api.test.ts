@@ -113,6 +113,9 @@ describe("admin console APIs", () => {
       read: unexpected,
       readIfChanged: () => Promise.resolve({ config, revision: 1 }),
       listClientKeys,
+      listClientKeyOptions: mock(() =>
+        Promise.resolve({ items: [], hasMore: false }),
+      ),
       listClientKeysPage: mock(() =>
         Promise.resolve({ items: [], total: 0, usedCurrencies: [] }),
       ),
@@ -158,6 +161,10 @@ describe("admin console APIs", () => {
         headers: { "x-api-key": "admin-key" },
       })
       expect(await settings.json()).toMatchObject({ apiKeys: [] })
+      const options = await app.request("/admin/api-keys/options", {
+        headers: { "x-api-key": "admin-key" },
+      })
+      expect(await options.json()).toEqual({ items: [], hasMore: false })
       expect(listClientKeys).not.toHaveBeenCalled()
       const request = () =>
         app.request("/admin/api-keys/usage", {
@@ -290,6 +297,36 @@ describe("admin console APIs", () => {
         headers,
         body: JSON.stringify({ ids }),
       })
+    expect((await app.request(list + "/options")).status).toBe(401)
+    expect(await (await get("/options")).json()).toEqual({
+      items: [...keys]
+        .reverse()
+        .slice(0, 20)
+        .map(({ id, name }) => ({ id, name })),
+      hasMore: true,
+    })
+    expect(
+      await (
+        await get(
+          "/options?after=team-19&name=WEEKEND%25_&limit=2&activeOnly=true",
+        )
+      ).json(),
+    ).toEqual({
+      items: [
+        { id: "team-20", name: "Weekend%_" },
+        { id: "team-21", name: "Weekend%_" },
+      ],
+      hasMore: false,
+    })
+    for (const invalid of [
+      "limit=101",
+      "limit=0",
+      "limit=1.5",
+      "after=!!",
+      "activeOnly=no",
+    ]) {
+      expect((await get("/options?" + invalid)).status).toBe(400)
+    }
     expect((await app.request(list + "/page")).status).toBe(401)
     const response = await get("/page")
     expect(response.status).toBe(200)

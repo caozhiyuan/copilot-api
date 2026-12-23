@@ -116,6 +116,20 @@ export interface ApiKeyQuotaUsage {
   rateLimit?: ApiKeyRateLimitUsage
 }
 
+export type ClientKeyOption = Pick<GatewayApiKeyConfig, "id" | "name">
+
+export interface ClientKeyOptionsQuery {
+  name: string
+  limit: number
+  after?: string
+  activeOnly: boolean
+}
+
+export interface ClientKeyOptions {
+  items: ClientKeyOption[]
+  hasMore: boolean
+}
+
 export interface ClientKeyPageQuery {
   page: number
   pageSize: number

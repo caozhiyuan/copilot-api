@@ -4,6 +4,11 @@ import { act, createElement } from 'react'
 import type { Root } from 'react-dom/client'
 import { createTestDom } from './helpers/dom'
 
+import ClientKeySelect from '../src/components/ClientKeySelect'
+import type {
+  ClientKeyOptions,
+  ClientKeyOptionsQuery,
+} from '../shared/types/ipc'
 import ApiKeyManager from '../src/components/ApiKeyManager'
 import ConfigFieldEditor from '../src/components/ConfigFieldEditor'
 import { LanguageProvider } from '../src/contexts/LanguageContext'
@@ -49,6 +54,34 @@ function findButton(pattern: RegExp): HTMLButtonElement | undefined {
   )
 }
 
+function managedKeys(keys: GatewayApiKeyConfig[]) {
+  return {
+    getManagedApiKeyOptions: mock(({ limit }: { limit: number }) => {
+      const active = keys.filter((key) => key.enabled !== false)
+      return Promise.resolve({
+        items: active.slice(0, limit).map(({ id, name }) => ({ id, name })),
+        hasMore: active.length > limit,
+      })
+    }),
+    getManagedApiKey: mock((id: string) =>
+      Promise.resolve(keys.find((key) => key.id === id)!),
+    ),
+  }
+}
+
+async function chooseKey(title: string) {
+  await act(async () => {
+    container
+      .querySelector<HTMLButtonElement>('button[aria-label="Gateway API key"]')!
+      .click()
+  })
+  await act(async () => {
+    container
+      .querySelector<HTMLButtonElement>(`button[title="${title}"]`)!
+      .click()
+  })
+}
+
 beforeEach(async () => {
   ;({ win, root, container, cleanup: cleanupDom } = await createTestDom())
 })
@@ -58,6 +91,94 @@ afterEach(async () => {
     root.unmount()
   })
   await cleanupDom()
+})
+
+test('searches usage keys on demand, appends by ID, and ignores stale results', async () => {
+  const stale = Promise.withResolvers<ClientKeyOptions>()
+  const options = mock(({ name, after }: ClientKeyOptionsQuery) => {
+    if (name === 'old') return stale.promise
+    if (name === 'error') return Promise.reject(new Error('offline'))
+    if (name === 'team')
+      return Promise.resolve({ items: [{ id: 'team' }], hasMore: false })
+    if (after) return Promise.resolve({ items: [{ id: 'b' }], hasMore: false })
+    return Promise.resolve({ items: [{ id: 'a' }], hasMore: true })
+  })
+  Object.defineProperty(win, 'electronAPI', {
+    configurable: true,
+    value: { getManagedApiKeyOptions: options },
+  })
+  const onChange = mock(() => {})
+  await act(async () => {
+    root.render(
+      createElement(LanguageProvider, {
+        children: createElement(ClientKeySelect, {
+          activeOnly: false,
+          label: 'Usage',
+          value: { id: '' },
+          shortcuts: [{ id: '', name: 'All keys' }],
+          onChange,
+        }),
+      }),
+    )
+  })
+  const trigger = container.querySelector<HTMLButtonElement>(
+    'button[aria-label="Usage"]',
+  )!
+  expect(options).not.toHaveBeenCalled()
+  await act(async () => trigger.click())
+  await act(async () => findButton(/^Load more$/)!.click())
+  expect(options).toHaveBeenLastCalledWith({
+    name: '',
+    after: 'a',
+    activeOnly: false,
+    limit: 20,
+  })
+  expect(findButton(/^a$/)).toBeDefined()
+  expect(findButton(/^b$/)).toBeDefined()
+  const search =
+    container.querySelector<HTMLInputElement>('input[type=search]')!
+  const type = async (value: string) => {
+    await act(async () => setInputValue(search, value))
+  }
+  const debounce = async () => {
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 340))
+    })
+  }
+  await type('o')
+  await type('old')
+  expect(options).toHaveBeenCalledTimes(2)
+  await debounce()
+  expect(options).toHaveBeenCalledTimes(3)
+  await type('error')
+  await debounce()
+  expect(container.textContent).toContain('Could not load API keys')
+  expect(findButton(/^All keys$/)).toBeDefined()
+  await type('team')
+  await debounce()
+  expect(options).toHaveBeenLastCalledWith({
+    name: 'team',
+    after: undefined,
+    activeOnly: false,
+    limit: 20,
+  })
+  await act(async () =>
+    stale.resolve({ items: [{ id: 'late' }], hasMore: false }),
+  )
+  expect(findButton(/^late$/)).toBeUndefined()
+  await act(async () => findButton(/^team$/)!.click())
+  expect(onChange).toHaveBeenCalledWith({ id: 'team' })
+  expect(trigger.getAttribute('aria-expanded')).toBe('false')
+  await act(async () => trigger.click())
+  await act(async () => {
+    trigger.dispatchEvent(
+      new win.KeyboardEvent('keydown', {
+        key: 'Escape',
+        bubbles: true,
+      }) as unknown as Event,
+    )
+  })
+  expect(trigger.getAttribute('aria-expanded')).toBe('false')
 })
 
 describe('WebClientConfigPage UI', () => {
@@ -87,13 +208,13 @@ describe('WebClientConfigPage UI', () => {
         data: client === 'codex' ? codexModels : claudeModels,
       }),
     )
-    const getManagedApiKeys = mock(() => Promise.resolve(keys))
+    const api = managedKeys(keys)
 
     Object.defineProperty(win, 'electronAPI', {
       configurable: true,
       writable: true,
       value: {
-        getManagedApiKeys,
+        ...api,
         getClientModels,
       },
     })
@@ -205,12 +326,7 @@ describe('WebClientConfigPage UI', () => {
       expect(container.textContent).toContain('daemon_auto_start = true')
 
       // Switch to custom API key and edit Gateway URL.
-      const keySelect = container.querySelector<HTMLSelectElement>(
-        'select[aria-label="Gateway API key"]',
-      )!
-      await act(async () => {
-        setSelectValue(keySelect, '__custom__')
-      })
+      await chooseKey('Custom key…')
       const customInput = container.querySelector<HTMLInputElement>(
         'input[name="web-client-custom-api-key"]',
       )!
@@ -340,16 +456,59 @@ describe('WebClientConfigPage UI', () => {
       })
       expect(container.textContent).not.toContain('plugin/agy/statusline')
 
-      // Refresh reloads keys.
+      // Refresh keeps custom keys local.
       await act(async () => {
         findButton(/^Refresh$/i)!.click()
       })
       await flush()
-      expect(getManagedApiKeys).toHaveBeenCalledTimes(2)
+      expect(api.getManagedApiKeyOptions).toHaveBeenCalledTimes(2)
+      expect(api.getManagedApiKeyOptions).toHaveBeenCalledWith({
+        name: '',
+        limit: 1,
+        activeOnly: true,
+      })
+      expect(api.getManagedApiKey).toHaveBeenCalledTimes(1)
+      expect(api.getManagedApiKey).toHaveBeenCalledWith('k1')
     } finally {
       URL.createObjectURL = origCreate
       URL.revokeObjectURL = origRevoke
     }
+  })
+
+  test('clears generated credentials while switching and rejects a disabled selection', async () => {
+    const api = managedKeys([
+      { id: 'one', key: 'first-secret' },
+      { id: 'two', key: 'second-secret' },
+    ])
+    const pending = Promise.withResolvers<GatewayApiKeyConfig>()
+    Object.defineProperty(win, 'electronAPI', {
+      configurable: true,
+      value: {
+        ...api,
+        getClientModels: () => Promise.resolve({ data: [{ id: 'model' }] }),
+      },
+    })
+    await act(async () => {
+      root.render(
+        createElement(LanguageProvider, {
+          children: createElement(WebClientConfigPage),
+        }),
+      )
+    })
+    expect(container.textContent).toContain('first-secret')
+    api.getManagedApiKey.mockImplementationOnce(() => pending.promise)
+    await chooseKey('two')
+    expect(container.querySelector('pre')).toBeNull()
+    await act(async () =>
+      pending.resolve({ id: 'two', key: 'second-secret', enabled: false }),
+    )
+    expect(container.querySelector('[role="alert"]')?.textContent).toContain(
+      'Could not load API keys',
+    )
+    expect(container.querySelector('pre')).toBeNull()
+    await act(async () => findButton(/^Refresh$/)!.click())
+    expect(container.textContent).toContain('second-secret')
+    expect(container.textContent).not.toContain('first-secret')
   })
 
   test('updates Codex and Claude model choices when switching managed keys', async () => {
@@ -375,7 +534,7 @@ describe('WebClientConfigPage UI', () => {
     Object.defineProperty(win, 'electronAPI', {
       configurable: true,
       value: {
-        getManagedApiKeys: () => Promise.resolve(keys),
+        ...managedKeys(keys),
         getClientModels,
       },
     })
@@ -389,12 +548,7 @@ describe('WebClientConfigPage UI', () => {
     await flush()
     expect(getClientModels).toHaveBeenCalledWith('codex', 'all')
     expect(container.textContent).toContain('model = "codex-large"')
-    const keySelect = container.querySelector<HTMLSelectElement>(
-      'select[aria-label="Gateway API key"]',
-    )!
-    await act(async () => {
-      setSelectValue(keySelect, 'key:mini')
-    })
+    await chooseKey('mini')
     expect(getClientModels).toHaveBeenCalledWith('codex', 'mini')
     expect(container.textContent).toContain('model = "codex-mini"')
     expect(container.textContent).not.toContain('Large model')
@@ -406,9 +560,18 @@ describe('WebClientConfigPage UI', () => {
     expect(container.textContent).toContain('"model": "claude-mini"')
     expect(container.textContent).not.toContain('codex-auto-review')
 
+    await chooseKey('Custom key…')
     await act(async () => {
-      setSelectValue(keySelect, 'key:none')
+      setInputValue(
+        container.querySelector<HTMLInputElement>(
+          'input[name="web-client-custom-api-key"]',
+        )!,
+        'mini-key',
+      )
     })
+    expect(getClientModels).toHaveBeenLastCalledWith('claude', 'mini')
+    expect(container.textContent).not.toContain('Large model')
+    await chooseKey('none')
     expect(getClientModels).toHaveBeenCalledWith('claude', 'none')
     expect(container.querySelector('[role="alert"]')?.textContent).toContain(
       'No models are available for this API key',
@@ -422,7 +585,7 @@ describe('WebClientConfigPage UI', () => {
       configurable: true,
       writable: true,
       value: {
-        getManagedApiKeys: () => Promise.resolve([]),
+        ...managedKeys([]),
         getClientModels: () => Promise.resolve({ error: 'modelsFailed' }),
       },
     })
@@ -439,6 +602,11 @@ describe('WebClientConfigPage UI', () => {
     expect(container.querySelector('[role="alert"]')?.textContent).toContain(
       'Could not load the models',
     )
+    await chooseKey('Custom key…')
+    await chooseKey('Authentication disabled · dummy')
+    expect(
+      container.querySelector('input[name="web-client-custom-api-key"]'),
+    ).toBeNull()
     const manualInput = container.querySelector<HTMLInputElement>(
       'input[aria-label="Default model"]',
     )!
@@ -473,7 +641,7 @@ describe('WebClientConfigPage UI', () => {
       configurable: true,
       writable: true,
       value: {
-        getManagedApiKeys: () => Promise.resolve([]),
+        ...managedKeys([]),
         getClientModels,
       },
     })
