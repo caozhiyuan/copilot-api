@@ -1,0 +1,230 @@
+---
+import claude from "@lobehub/icons-static-svg/icons/claude-color.svg?url"
+import codex from "@lobehub/icons-static-svg/icons/codex-color.svg?url"
+import opencode from "@lobehub/icons-static-svg/icons/opencode.svg?url"
+import copilot from "@lobehub/icons-static-svg/icons/githubcopilot.svg?url"
+import openai from "@lobehub/icons-static-svg/icons/openai.svg?url"
+import antigravity from "@lobehub/icons-static-svg/icons/antigravity-color.svg?url"
+import deepseek from "@lobehub/icons-static-svg/icons/deepseek-color.svg?url"
+import gemini from "@lobehub/icons-static-svg/icons/gemini-color.svg?url"
+import kimi from "@lobehub/icons-static-svg/icons/kimi-color.svg?url"
+import openrouter from "@lobehub/icons-static-svg/icons/openrouter.svg?url"
+import xai from "@lobehub/icons-static-svg/icons/xai.svg?url"
+import dashscope from "@lobehub/icons-static-svg/icons/alibabacloud-color.svg?url"
+import { ArrowUpRight, Plus, X } from "@lucide/astro"
+import { copy } from "../content"
+import logo from "../../../desktop/assets/tray-icon-colored.svg?url"
+
+interface Props { lang: keyof typeof copy; docs: string }
+const { lang, docs } = Astro.props
+const t = copy[lang]
+const sides = [
+  [["Claude Code", claude], ["Codex CLI", codex], ["OpenCode", opencode]],
+  [["GitHub Copilot", copilot], ["OpenCode Go", opencode], ["Codex", openai]],
+]
+const clients = [
+  ["Antigravity CLI", antigravity, "agy-cli.md"],
+  ["DeepSeek Harness", deepseek, "dsh.md"],
+]
+const providers = [
+  ["xAI", xai], ["DeepSeek", deepseek], ["Gemini", gemini],
+  ["Kimi", kimi], ["OpenRouter", openrouter], [lang === "en" ? "DashScope" : "阿里云百炼", dashscope],
+]
+const paths = [
+  "M0 26 H58 C155 26 120 98 231 98 H310",
+  "M0 94 H58 C155 94 120 118 231 118 H310",
+  "M0 162 H58 C155 162 120 138 231 138 H310",
+  "M0 230 H58 C155 230 120 158 231 158 H310",
+]
+---
+<div class="network" role="group" aria-label={t.diagram}>
+  <div class="aura"></div>
+  {sides.map((items, side) => (
+    <div class:list={["side", {right: side}]}>
+      <span class="caption">{t.columns[side]}</span>
+      {items.map(([name, src]) => (
+        <div class="node">
+          <img class:list={{mono: src !== claude && src !== codex}} src={src} alt="" />
+          <span>{name}</span>
+        </div>
+      ))}
+      <button class="node more" popovertarget={`more-${side}`} aria-haspopup="dialog">
+        <Plus size={19} />{t.more[side]}
+      </button>
+      <svg class="wires" viewBox="0 0 310 256" preserveAspectRatio="none" fill="none" aria-hidden="true">
+        {paths.map((path, index) => (
+          <g>
+            <path d={path} stroke="currentColor" opacity=".55" stroke-width="1.4" stroke-dasharray={index === 3 ? "5 6" : undefined}/>
+            {index < 3 && <path class="pulse" pathLength="100" d={path} stroke="currentColor" stroke-width="2.6" stroke-linecap="round" style={`animation-delay:-${index * 1.1 + side * .6}s`}/>}
+            <circle cx="0" cy={26 + index * 68} r="4" fill="currentColor"/>
+          </g>
+        ))}
+      </svg>
+    </div>
+  ))}
+  <div class="hub"><img src={logo} alt="" /></div>
+</div>
+{t.more.map((title, side) => (
+  <div class="more-panel" id={`more-${side}`} popover="auto" role="dialog" aria-label={title}>
+    <div class="flex items-center justify-between mb-5">
+      <h3>{title}</h3>
+      <button popovertarget={`more-${side}`} popovertargetaction="hide" aria-label={t.close}><X size={20} /></button>
+    </div>
+    {side === 0 ? (
+      <div class="grid gap-2">
+        {clients.map(([name, src, path]) => (
+          <a class="entry" href={docs + path}>
+            <img src={src} alt="" />{name}<ArrowUpRight class="ml-auto" size={16}/>
+          </a>
+        ))}
+      </div>
+    ) : (
+      <ul class="grid grid-cols-2 sm:grid-cols-3 gap-2">
+        {providers.map(([name, src]) => (
+          <li class="entry flex-col"><img class:list={{mono: src === xai || src === openrouter || src === kimi}} src={src} alt="" />{name}</li>
+        ))}
+      </ul>
+    )}
+    <a class="guide" href={docs + (side === 0 ? "api.md" : "configuration.md")}>
+      {side === 0 ? t.clientGuide : t.providerGuide}<ArrowUpRight size={16}/>
+    </a>
+  </div>
+))}
+
+<style>
+  .network {
+    --node: 20%;
+    width: min(88%, 896px);
+    height: 256px;
+    position: relative;
+    margin: 74px auto 72px;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+  }
+  .aura {
+    position: absolute;
+    inset: -46% -32%;
+    background: radial-gradient(ellipse at 42% 50%, #1267ff45, transparent 40%),
+      radial-gradient(ellipse at 58% 50%, #8548fd40, transparent 40%);
+    pointer-events: none;
+  }
+  .aura::before, .aura::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    background-image: radial-gradient(#89abfc66 .8px, transparent 1px);
+    background-size: 18px 18px;
+    mask-image: radial-gradient(ellipse, black, transparent 72%);
+  }
+  .aura::after {
+    background: repeating-radial-gradient(circle, transparent 0 47px, #95c4ff30 48px, transparent 49px);
+    mask-image: radial-gradient(circle, black 2%, transparent 42%);
+  }
+  .side {
+    --signal: #57bbff;
+    width: var(--node);
+    display: grid;
+    height: 100%;
+    grid-template-rows: repeat(4, 20.3125%);
+    align-content: space-between;
+  }
+  .right { --signal: #a387ff }
+  .caption {
+    position: absolute;
+    top: -30px;
+    width: var(--node);
+    font-size: 12px;
+    font-weight: 550;
+    color: var(--muted);
+  }
+  .node {
+    position: relative;
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    padding-left: 12%;
+    border-radius: 15px;
+    border: 1px solid var(--edge);
+    background: linear-gradient(120deg, var(--raised), var(--surface));
+    box-shadow: 0 10px 24px #0002, inset 0 1px 1px #ffffff0a;
+    font-size: 15px;
+    font-weight: 540;
+    letter-spacing: -.025em;
+  }
+  .node img { width: 26px; height: 26px; }
+  .more { border-style: dashed; color: var(--muted); background: var(--surface); }
+  .more:hover, .more:focus-visible { color: var(--ink); border-color: var(--signal); background: var(--raised); }
+  .more-panel {
+    margin: auto;
+    width: min(92vw, 480px);
+    max-height: 90dvh;
+    padding: clamp(16px, 4vw, 26px);
+    background: var(--surface);
+    color: var(--ink);
+    border-radius: 20px;
+    border: 1px solid var(--edge);
+    box-shadow: 0 24px 80px #0006;
+  }
+  .more-panel::backdrop { background: #030916aa; backdrop-filter: blur(6px); }
+  .more-panel button { padding: 8px; }
+  .entry, .guide { display: flex; gap: 10px; align-items: center; font-size: 14px; font-weight: 550; }
+  .entry { background: var(--raised); border-radius: 12px; padding: 16px; }
+  .entry img { width: 27px; height: 27px; }
+  .guide { margin-top: 22px; color: var(--accent); justify-content: center; }
+  .guide:hover { text-decoration: underline; }
+  .node::after {
+    content: "";
+    position: absolute;
+    right: -24px;
+    width: 8px;
+    height: 8px;
+    border-left: 2px solid var(--signal);
+    border-bottom: 2px solid var(--signal);
+    transform: rotate(225deg);
+    z-index: 1;
+  }
+  .right .node::after { left: -24px; right: auto; }
+  .wires {
+    position: absolute;
+    top: 0;
+    left: var(--node);
+    width: calc(50% - var(--node));
+    height: 100%;
+    color: var(--signal);
+    overflow: visible;
+    filter: drop-shadow(0 0 6px currentColor);
+  }
+  .right .wires { left: 50%; transform: scaleX(-1); }
+  .pulse { stroke-dasharray: 8 92; animation: flow 3.8s linear infinite; }
+  /* Mirror the animation too so both halves flow from client to provider. */
+  .right .pulse { animation-direction: reverse; }
+  @keyframes flow { to { stroke-dashoffset: -100; } }
+  .hub {
+    position: absolute;
+    left: 50%;
+    translate: -50% 0;
+    padding: 10px;
+    width: 118px;
+    border-radius: 30%;
+    background: linear-gradient(140deg, #aeedff, #256cea 28%, #162a66 68%, #cfaaff);
+    box-shadow: 0 0 0 8px #82b5ff12, 0 0 0 9px #a0d8ff3b, 0 0 50px #306effab, 0 12px 40px #0006;
+  }
+  .hub img { width: 100%; border-radius: 23%; }
+  @media(min-width: 661px) and (max-height: 860px) {
+    .network { margin-top: 48px; margin-bottom: 48px; height: 232px; }
+  }
+  @media(max-width: 850px) {
+    .network { --node: 25%; }
+    .node { padding-left: 8%; font-size: 14px; gap: 8px; }
+  }
+  @media(max-width: 660px) {
+    .network { --node: min(28%, 96px); width: min(94%, 460px); margin: 50px auto; height: 256px; }
+    .node { padding: 0; justify-content: center; flex-direction: column; gap: 3px; font-size: clamp(10px, 2.8vw, 12px); }
+    .node img { width: 21px; height: 21px; }
+    .node::after { right: -14px; width: 6px; height: 6px; top: calc(50% - 3px); }
+    .right .node::after { left: -14px; }
+    .hub { width: 78px; padding: 6px; }
+  }
+  @media(prefers-reduced-motion: reduce) { .pulse { animation: none; } }
+</style>

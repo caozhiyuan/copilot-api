@@ -1,0 +1,21 @@
+{
+  "name": "@copilot-api/website",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "astro dev",
+    "build": "astro build",
+    "preview": "astro preview",
+    "typecheck": "astro check"
+  },
+  "devDependencies": {
+    "@astrojs/check": "0.9.12",
+    "@fontsource-variable/geist": "^5.3.1",
+    "@lobehub/icons-static-svg": "1.107.0",
+    "@lucide/astro": "^1.96.0",
+    "@tailwindcss/vite": "^4.3.5",
+    "astro": "7.5.3",
+    "tailwindcss": "^4.3.5",
+    "typescript": "^5.9.3"
+  }
+}

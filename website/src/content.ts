@@ -1,0 +1,171 @@
+export const repository = "https://github.com/caozhiyuan/copilot-api"
+export const command = "npx @jeffreycao/copilot-api@latest start"
+
+export const copy = {
+  en: {
+    title: "Copilot API — Local AI gateway for Claude Code, Codex and OpenCode",
+    description:
+      "Connect Claude Code, Codex and OpenCode to your existing AI subscriptions and API keys through one local gateway.",
+    language: "简体中文",
+    nav: ["Features", "Quick start", "FAQ"],
+    docs: "Docs",
+    heading: ["One gateway.", "Any coding agent."],
+    subtitle:
+      "Use Claude Code, Codex and OpenCode with your favorite models. Bring your own subscriptions or API keys.",
+    release: "Release notes",
+    download: "Download desktop",
+    platforms: "Choose a platform",
+    other: "All releases",
+    install: "Install guide",
+    theme: "Toggle light and dark themes",
+    menu: "Menu",
+    columns: ["Coding agents", "Model providers"],
+    more: ["More clients", "More providers"],
+    close: "Close",
+    clientGuide: "Connect other compatible clients",
+    providerGuide: "Configure a provider or add your own",
+    diagram:
+      "Claude Code, Codex CLI and OpenCode send requests through Copilot API to GitHub Copilot, OpenCode Go or Codex.",
+    features: "A closer look",
+    featureTitle: "Your AI setup in one place",
+    tabs: [
+      [
+        "Clients",
+        "Connect your coding tools",
+        "Choose a model and apply the connection settings to your client. Restore your previous configuration whenever you need it.",
+      ],
+      [
+        "Providers",
+        "Switch models without changing tools",
+        "Sign in to a subscription or add an API key. Choose which models appear in your client and map familiar names to a different provider.",
+      ],
+      [
+        "Usage",
+        "See where your tokens go",
+        "Compare requests, cached tokens and estimated costs by model. Set spending limits for individual gateway keys.",
+      ],
+    ],
+    start: "Send your first request",
+    steps: [
+      [
+        "Add a provider",
+        "Open the desktop app and sign in to GitHub Copilot, Codex or xAI, or enter a provider API key.",
+      ],
+      [
+        "Connect your client",
+        "Start the gateway. In Client integrations, choose your installed coding tool, select a model and apply the settings.",
+      ],
+      [
+        "Try it out",
+        "Restart your client and send a message. Check the dashboard for the model and token usage.",
+      ],
+    ],
+    terminal: "Prefer the terminal?",
+    copy: "Copy command",
+    copied: "Copied",
+    failed: "Select the command to copy it manually",
+    questions: "Frequently asked questions",
+    faq: [
+      [
+        "Do I need a GitHub Copilot subscription?",
+        "No. You can start with another supported account or a provider API key, including DeepSeek, Google Gemini and OpenRouter.",
+      ],
+      [
+        "Is Copilot API free?",
+        "The gateway is open source under the MIT license. Your model providers still apply their own subscription terms, usage charges and quotas.",
+      ],
+      [
+        "Where do my requests go?",
+        "The gateway runs on your machine by default. It forwards requests to the model provider you select. Using a cloud model still sends data to that provider.",
+      ],
+      [
+        "Can I run it on a server?",
+        "Yes. Run the CLI or Docker image and use the built-in web console to manage providers, API keys and usage.",
+      ],
+    ],
+    dashboard: "Dashboard",
+  },
+  "zh-CN": {
+    title: "Copilot API — 为 Claude Code、Codex 和 OpenCode 打造的本地 AI 网关",
+    description:
+      "通过一个本地 AI 网关，把 Claude Code、Codex 和 OpenCode 接入你已有的模型订阅和 API Key。",
+    language: "English",
+    nav: ["功能", "快速开始", "常见问题"],
+    docs: "文档",
+    heading: ["一个网关，", "连接你的编程助手"],
+    subtitle:
+      "用已有的订阅或 API Key，在 Claude Code、Codex 和 OpenCode 里使用你喜欢的模型。",
+    release: "更新日志",
+    download: "下载桌面端",
+    platforms: "选择下载平台",
+    other: "全部版本",
+    install: "安装指南",
+    theme: "切换明暗主题",
+    menu: "菜单",
+    columns: ["编程助手", "模型服务"],
+    more: ["更多客户端", "更多模型服务"],
+    close: "关闭",
+    clientGuide: "接入其他兼容客户端",
+    providerGuide: "配置模型服务或添加自定义服务",
+    diagram:
+      "Claude Code、Codex CLI 和 OpenCode 通过 Copilot API 向 GitHub Copilot、OpenCode Go 或 Codex 发送请求。",
+    features: "功能一览",
+    featureTitle: "在一处管理你的 AI 工具",
+    tabs: [
+      [
+        "客户端接入",
+        "把模型接入常用的编程助手",
+        "选好模型，将连接设置写入客户端。需要时，可以从备份恢复原有配置。",
+      ],
+      [
+        "模型服务",
+        "更换模型，保留使用习惯",
+        "登录订阅账号或添加 API Key。选择在客户端显示的模型，也可以把熟悉的模型名称映射到其他服务。",
+      ],
+      [
+        "用量分析",
+        "看清每个模型的用量",
+        "按模型查看请求数、缓存命中和预估费用，还可以给每个网关密钥单独设置消费上限。",
+      ],
+    ],
+    start: "发出第一条请求",
+    steps: [
+      [
+        "添加模型服务",
+        "打开桌面端，登录 GitHub Copilot、Codex 或 xAI，也可以填写其他模型服务的 API Key。",
+      ],
+      [
+        "连接编程助手",
+        "启动网关，在「客户端接入」中选中已安装的编程助手，选择模型并应用配置。",
+      ],
+      [
+        "试发一条消息",
+        "重启编程助手，发送一条消息，然后在仪表盘查看实际使用的模型和 Token 用量。",
+      ],
+    ],
+    terminal: "更喜欢用终端？",
+    copy: "复制命令",
+    copied: "已复制",
+    failed: "请选择命令后手动复制",
+    questions: "常见问题",
+    faq: [
+      [
+        "必须订阅 GitHub Copilot 吗？",
+        "不用。你可以登录其他支持的账号，或使用 DeepSeek、Google Gemini、OpenRouter 等模型服务的 API Key。",
+      ],
+      [
+        "使用 Copilot API 要收费吗？",
+        "网关按 MIT 许可开源，可免费使用。模型服务的订阅费、用量费用和额度由各服务商决定。",
+      ],
+      [
+        "我的请求会发到哪里？",
+        "默认情况下，网关在你的电脑上运行，并将请求转发给你选择的模型服务。使用云端模型时，请求内容仍会发送给对应的服务商。",
+      ],
+      [
+        "可以部署到服务器吗？",
+        "可以。用命令行或 Docker 镜像启动网关，然后通过内置的 Web 管理台管理模型服务、密钥和用量。",
+      ],
+    ],
+    dashboard: "用量面板",
+  },
+} as const

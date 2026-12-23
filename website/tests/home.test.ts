@@ -1,0 +1,182 @@
+import { expect, test } from "bun:test"
+import { existsSync, readFileSync } from "node:fs"
+import { Window } from "happy-dom"
+
+import { platformFor, setupHome } from "../src/browser"
+import { command, copy, repository } from "../src/content"
+import { resolveDesktop } from "../src/desktop"
+
+const base = "https://caozhiyuan.github.io/copilot-api/home/"
+const dist = new URL("../dist/", import.meta.url)
+
+test("only complete desktop releases are advertised", () => {
+  const local = resolveDesktop()
+  expect(local.installers).toHaveLength(3)
+  const assets = [
+    "Copilot.API.Setup.1.2.3.exe",
+    "Copilot.API-1.2.3-arm64.dmg",
+    "Copilot-API-1.2.3-linux-x86_64.AppImage",
+  ]
+  const incomplete = [
+    { tag: "v1.2.4", assets: [] },
+    { tag: "preview", assets },
+  ]
+  expect(() => resolveDesktop(JSON.stringify(incomplete))).toThrow(
+    "No complete",
+  )
+  const result = resolveDesktop(
+    JSON.stringify([...incomplete, { tag: "v1.2.3", assets }]),
+  )
+  expect(result.version).toBe("1.2.3")
+  expect(assets).toEqual(result.installers.map((item) => item[2]))
+})
+
+test("recommend only a supported desktop OS", () => {
+  expect(platformFor("Windows NT 10.0")).toBe("Windows")
+  expect(platformFor("Macintosh; Intel Mac OS X")).toBe("macOS")
+  expect(platformFor("Linux x86_64")).toBe("Linux")
+  expect(platformFor("Linux; Android")).toBeUndefined()
+  expect(platformFor("Macintosh Mobile")).toBeUndefined()
+  expect(platformFor("Other")).toBeUndefined()
+})
+
+for (const lang of ["en", "zh-CN"] as const) {
+  const path = lang === "en" ? "" : "zh/"
+  const t = copy[lang]
+  test(`${lang} keeps Pages links under home and the dashboard at the root`, async () => {
+    const win = new Window({
+      url: base + path,
+      settings: {
+        disableJavaScriptEvaluation: true,
+        disableCSSFileLoading: true,
+        disableJavaScriptFileLoading: true,
+        disableIframePageLoading: true,
+      },
+    })
+    try {
+      const doc = win.document as unknown as Document
+      doc.documentElement.innerHTML = readFileSync(
+        new URL(path + "index.html", dist),
+        "utf8",
+      )
+      doc.documentElement.lang = lang
+      expect(doc.title).toBe(t.title)
+      expect(doc.querySelector(".network")?.getAttribute("aria-label")).toBe(
+        t.diagram,
+      )
+      expect(
+        Array.from(
+          doc.querySelectorAll(".caption"),
+          (item) => item.textContent,
+        ),
+      ).toEqual([...t.columns])
+      expect(
+        Array.from(
+          doc.querySelectorAll(".side:not(.right) .node span"),
+          (item) => item.textContent,
+        ),
+      ).toEqual(["Claude Code", "Codex CLI", "OpenCode"])
+      expect(
+        doc.querySelector<HTMLLinkElement>("link[rel=canonical]")?.href,
+      ).toBe(base + path)
+      expect(
+        doc.querySelector<HTMLAnchorElement>("footer a:nth-child(2)")?.href,
+      ).toBe(new URL("../", base).href)
+      expect(
+        doc.querySelector<HTMLAnchorElement>("header a[aria-label]")?.href,
+      ).toBe(base + (path ? "" : "zh/"))
+      expect(
+        Array.from(
+          doc.querySelectorAll(".side.right .node span"),
+          (item) => item.textContent,
+        ),
+      ).toEqual(["GitHub Copilot", "OpenCode Go", "Codex"])
+      const triggers = doc.querySelectorAll(".network button.more")
+      expect(triggers).toHaveLength(2)
+      for (const [index, button] of triggers.entries()) {
+        const id = button.getAttribute("popovertarget")!
+        const panel = doc.getElementById(id)!
+        expect(button.textContent.trim()).toBe(t.more[index])
+        expect(panel.getAttribute("popover")).toBe("auto")
+        expect(panel.getAttribute("aria-label")).toBe(t.more[index])
+        expect(
+          panel
+            .querySelector('[popovertargetaction="hide"]')
+            ?.getAttribute("popovertarget"),
+        ).toBe(id)
+        for (const link of panel.querySelectorAll<HTMLAnchorElement>("a")) {
+          const file = link.href.split("/").pop()
+          expect(link.href).toBe(
+            `${repository}/blob/dev/docs/guides/${lang}/${file}`,
+          )
+          expect(
+            existsSync(
+              new URL(`../../docs/guides/${lang}/${file}`, import.meta.url),
+            ),
+          ).toBe(true)
+        }
+      }
+      expect(doc.querySelector("#more-0")?.textContent).toContain(
+        "Antigravity CLI",
+      )
+      expect(doc.querySelector("#more-0")?.textContent).toContain(
+        "DeepSeek Harness",
+      )
+      expect(doc.querySelectorAll("#more-1 li")).toHaveLength(6)
+      expect(
+        doc.querySelectorAll(".wires path[stroke-dasharray]"),
+      ).toHaveLength(2)
+      expect(doc.querySelectorAll("#faq details")).toHaveLength(t.faq.length)
+      expect(doc.querySelectorAll("figure img")).toHaveLength(t.tabs.length)
+      for (const img of doc.querySelectorAll("figure img")) {
+        const src = img.getAttribute("src")!
+        expect(src.startsWith("/copilot-api/home/")).toBe(true)
+        expect(
+          existsSync(new URL(src.slice("/copilot-api/home/".length), dist)),
+        ).toBe(true)
+      }
+      for (const anchor of doc.querySelectorAll<HTMLAnchorElement>(
+        'a[href^="#"]',
+      )) {
+        expect(doc.getElementById(anchor.hash.slice(1))).not.toBeNull()
+      }
+      let copied = ""
+      const browser = {
+        userAgent: "Windows",
+        clipboard: {
+          writeText(text: string) {
+            copied = text
+            if (path) throw new Error("Denied")
+          },
+        },
+      }
+      setupHome(doc, browser as unknown as Navigator)
+      const download = doc.querySelector<HTMLAnchorElement>("#download")!
+      expect(download.href).toStartWith(repository + "/releases/download/v")
+      expect(download.href).toEndWith(".exe")
+      expect(download.textContent).toContain("Windows")
+      doc.getElementById("theme")!.click()
+      expect(doc.documentElement.classList.contains("light")).toBe(true)
+      const menu = doc.querySelector<HTMLDetailsElement>(".split details")!
+      menu.open = true
+      doc.dispatchEvent(
+        new win.KeyboardEvent("keydown", { key: "Tab" }) as unknown as Event,
+      )
+      expect(menu.open).toBe(true)
+      doc.dispatchEvent(
+        new win.KeyboardEvent("keydown", { key: "Escape" }) as unknown as Event,
+      )
+      expect(menu.open).toBe(false)
+      menu.open = true
+      doc.getElementById("copy")!.click()
+      await Promise.resolve()
+      expect(menu.open).toBe(false)
+      expect(copied).toBe(command)
+      expect(doc.getElementById("status")?.textContent).toBe(
+        path ? t.failed : t.copied,
+      )
+    } finally {
+      await win.happyDOM.close()
+    }
+  })
+}

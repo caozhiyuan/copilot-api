@@ -40,6 +40,8 @@ desktop/tests/
 desktop/build/
 desktop/assets/
 desktop/scripts/
+website/*
+!website/package.json
 
 # OS/editor files
 .DS_Store

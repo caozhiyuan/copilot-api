@@ -1,0 +1,159 @@
+---
+import { ArrowUpRight, ChevronDown, Download, Languages, Sun, Moon, Terminal, Copy, Plus, Menu } from "@lucide/astro"
+import github from "@lobehub/icons-static-svg/icons/github.svg?url"
+import logo from "../../../desktop/assets/tray-icon-colored.svg?url"
+import clients from "../../../docs/screenshots/desktop-client-integrations.png"
+import providers from "../../../docs/screenshots/provider-management.png"
+import usage from "../../../docs/screenshots/desktop-token-usage.png"
+import { resolveDesktop } from "../desktop"
+import { repository, command, copy } from "../content"
+import Gateway from "./Gateway.astro"
+import "@fontsource-variable/geist"
+import "../styles/site.css"
+
+interface Props { lang: keyof typeof copy }
+const { lang } = Astro.props
+const t = copy[lang]
+const base = import.meta.env.BASE_URL
+const english = new URL(base, Astro.site)
+const chinese = new URL("zh/", english)
+const docs = `${repository}/blob/dev/docs/guides/${lang}/`
+const nav = ["features", "start", "faq"]
+const screenshots = [clients, providers, usage]
+const { version, installers } = resolveDesktop(process.env.DESKTOP_RELEASES)
+const release = `${repository}/releases`
+---
+<!doctype html>
+<html lang={lang}>
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>{t.title}</title>
+    <meta name="description" content={t.description} />
+    <link rel="icon" type="image/svg+xml" href={logo} />
+    <link rel="canonical" href={new URL(Astro.url.pathname, Astro.site)} />
+    <link rel="alternate" hreflang="en" href={english} />
+    <link rel="alternate" hreflang="zh-CN" href={chinese} />
+    <link rel="alternate" hreflang="x-default" href={english} />
+    <meta property="og:title" content={t.title} />
+    <meta property="og:description" content={t.description} />
+    <meta property="og:type" content="website" />
+    <meta property="og:url" content={new URL(Astro.url.pathname, Astro.site)} />
+    <meta property="og:image" content={new URL(clients.src, Astro.site)} />
+    <meta name="twitter:card" content="summary_large_image" />
+  </head>
+  <body>
+    <header>
+      <div class="wrap flex items-center justify-between gap-4">
+        <a class="brand" href="#top"><img src={logo} width="34" height="34" alt="" />Copilot API</a>
+        <nav class="hidden lg:flex items-center gap-8">
+          {nav.map((id, index) => <a href={`#${id}`}>{t.nav[index]}</a>)}
+          <a href={docs + "README.md"}>{t.docs}<ArrowUpRight size={15} /></a>
+        </nav>
+        <div class="flex items-center gap-4 sm:gap-6">
+          <a href={lang === "en" ? base + "zh/" : base} aria-label={t.language}><Languages size={18}/>{t.language}</a>
+          <button id="theme" aria-label={t.theme}><Sun size={18}/><Moon size={18}/></button>
+          <a class="repo" href={repository} aria-label="GitHub"><img class="mono" src={github} alt="" width="18" height="18"/><span class="hidden sm:inline">GitHub</span></a>
+          <details class="lg:hidden relative">
+            <summary aria-label={t.menu}><Menu size={22}/></summary>
+            <nav class="popup">
+              {nav.map((id, index) => <a href={`#${id}`}>{t.nav[index]}</a>)}
+              <a href={docs + "README.md"}>{t.docs}<ArrowUpRight size={15} /></a>
+            </nav>
+          </details>
+        </div>
+      </div>
+    </header>
+    <main id="top">
+      <div class="hero text-center">
+        <a class="release" href={`${release}/tag/v${version}`}>
+          <span class="dot"></span>v{version}<span class="divider"></span>{t.release}<ArrowUpRight size={14} />
+        </a>
+        <h1>{t.heading[0]}<br/><span>{t.heading[1]}</span></h1>
+        <p>{t.subtitle}</p>
+        <div class="actions">
+          <div class="split relative flex items-center">
+            <a id="download" href={release}><Download size={19}/><span>{t.download}</span></a>
+            <details>
+              <summary aria-label={t.platforms}><ChevronDown size={17}/></summary>
+              <div class="popup">
+                {installers.map(([os, format, name]) =>
+                  <a data-os={os} href={`${release}/download/v${version}/${name}`}>{os}<small>{format}</small></a>
+                )}
+                <a href={docs + "desktop.md"}>{t.install}<ArrowUpRight size={15}/></a>
+                <a href={release}>{t.other}<ArrowUpRight size={15}/></a>
+              </div>
+            </details>
+          </div>
+          <a class="secondary" href="#start"><Terminal size={20} />{t.nav[1]}</a>
+        </div>
+        <Gateway lang={lang} docs={docs} />
+      </div>
+      <section id="features" class="section">
+        <div class="wrap text-center">
+          <p class="eyebrow">{t.features}</p>
+          <h2>{t.featureTitle}</h2>
+          <fieldset class="gallery">
+            <legend class="sr-only">{t.features}</legend>
+            {t.tabs.map(([tab], i) => (
+              <label><input class="sr-only" type="radio" name="view" value={i} checked={i === 0}/>{tab}</label>
+            ))}
+            {t.tabs.map(([, title, text], i) => (
+              <figure>
+                <figcaption><h3>{title}</h3><p>{text}</p></figcaption>
+                <a href={screenshots[i].src} aria-label={title}><img {...screenshots[i]} alt={title} loading="lazy" /></a>
+              </figure>
+            ))}
+          </fieldset>
+        </div>
+      </section>
+      <section id="start" class="section">
+        <div class="wrap">
+          <p class="eyebrow">{t.nav[1]}</p>
+          <h2>{t.start}</h2>
+          <ol class="grid gap-8 md:grid-cols-3 mt-12">
+            {t.steps.map(([title, text], index) => (
+              <li><span>0{index + 1}</span><h3>{title}</h3><p>{text}</p></li>
+            ))}
+          </ol>
+          <div class="cli">
+            <div class="flex gap-4 items-center flex-wrap">
+              <h3>{t.terminal}</h3>
+              <a href={docs + "getting-started.md"}>{t.docs}<ArrowUpRight size={15}/></a>
+              <a href={docs + "docker.md"}>Docker<ArrowUpRight size={15}/></a>
+            </div>
+            <div class="command flex items-center justify-between gap-2">
+              <code>{command}</code>
+              <button id="copy" aria-label={t.copy} title={t.copy} data-copied={t.copied} data-failed={t.failed}><Copy size={18}/></button>
+            </div>
+            <div id="status" role="status"></div>
+          </div>
+        </div>
+      </section>
+      <section id="faq" class="section">
+        <div class="wrap">
+          <h2>{t.questions}</h2>
+          {t.faq.map(([question, answer]) =>
+            <details>
+              <summary>{question}<Plus size={20}/></summary>
+              <p>{answer}</p>
+            </details>
+          )}
+        </div>
+      </section>
+    </main>
+    <footer>
+      <div class="wrap flex flex-wrap items-center gap-6">
+        <a class="brand mr-auto" href="#top"><img src={logo} width="28" height="28" alt="" />Copilot API</a>
+        <a href={base + "../"}>{t.dashboard}</a>
+        <a href={docs + "README.md"}>{t.docs}</a>
+        <a href={repository}>GitHub</a>
+        <a href={repository + "/blob/dev/LICENSE"}>MIT</a>
+      </div>
+    </footer>
+    <script>
+      import { setupHome } from "../browser"
+      setupHome(document, navigator)
+    </script>
+  </body>
+</html>

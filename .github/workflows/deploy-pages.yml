@@ -2,7 +2,16 @@ name: Deploy to GitHub Pages
 
 on:
   push:
-    branches: [ "main" ]
+    branches: [dev]
+    paths:
+      - "pages/**"
+      - "website/**"
+      - "docs/screenshots/**"
+      - "desktop/assets/tray-icon-colored.svg"
+      - ".github/workflows/deploy-pages.yml"
+  workflow_run:
+    workflows: ["Release Desktop"]
+    types: [completed]
   workflow_dispatch:
 
 # Sets permissions of the GITHUB_TOKEN to allow deployment to GitHub Pages
@@ -19,6 +28,7 @@ concurrency:
 
 jobs:
   deploy:
+    if: github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success'
     runs-on: ubuntu-latest
     environment:
       name: github-pages
@@ -26,14 +36,28 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
-        
+
+      - uses: ./.github/actions/setup-workspace
+
+      - name: Build website alongside the existing dashboard
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ASTRO_TELEMETRY_DISABLED: "1"
+        run: |
+          releases=$(gh api "repos/$GITHUB_REPOSITORY/releases?per_page=30" --jq '[.[] | select(.draft == false and .prerelease == false) | {tag: .tag_name, assets: [.assets[].name]}]')
+          DESKTOP_RELEASES="$releases" bun run build:website
+          bun run --cwd website typecheck
+          bun test --isolate website/tests
+          cp -R pages "$RUNNER_TEMP/site"
+          cp -R website/dist "$RUNNER_TEMP/site/home"
+
       - name: Setup Pages
         uses: actions/configure-pages@v6
 
       - name: Upload artifact
         uses: actions/upload-pages-artifact@v5
         with:
-          path: ./pages
+          path: ${{ runner.temp }}/site
 
       - name: Deploy to GitHub Pages
         id: deployment

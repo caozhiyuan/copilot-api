@@ -1,13 +1,21 @@
 # Copilot API
 
+用已有的订阅和 API Key，在 **Claude Code、Codex、OpenCode 和 Antigravity CLI** 里使用你喜欢的模型。Copilot API 在本地运行，让这些编程助手通过同一个地址连接多家模型服务。
+
+**没有 GitHub Copilot 订阅也能用。** 比如，你可以用自己的 DeepSeek API Key 把 Claude Code 接到 DeepSeek。
+
 <p align="center">
-  <img src="docs/hero/copilot-api-hero.svg" alt="Copilot API - Universal AI Gateway" width="1600" />
+  <strong><a href="https://github.com/caozhiyuan/copilot-api/releases">下载桌面端</a></strong> &middot;
+  <a href="https://caozhiyuan.github.io/copilot-api/home/zh/">中文官网</a> &middot;
+  <a href="#desktop-app">观看演示</a> &middot;
+  <a href="#cli">命令行</a> &middot;
+  <a href="docs/guides/zh-CN/docker.md#using-with-docker">Docker</a> &middot;
+  <a href="docs/guides/zh-CN/README.md">项目文档</a> &middot;
+  <a href="README.md">English</a>
 </p>
 
 <p align="center">
-  <strong>Universal AI Gateway</strong><br />
-  One Gateway. Any Client. Multiple AI Providers.<br />
-  Chat Completions &middot; OpenAI Responses &middot; Anthropic Messages &middot; Gemini REST
+  Windows x64 (.exe) &middot; macOS Apple Silicon (.dmg) &middot; Linux x64 (.AppImage)
 </p>
 
 <p align="center">
@@ -20,10 +28,8 @@
 </p>
 
 <p align="center">
-  <a href="README.md">English</a> | 简体中文 &middot; <a href="docs/guides/zh-CN/README.md">项目文档</a>
+  <img src="docs/hero/copilot-api-hero.svg" alt="编程助手通过 Copilot API 连接多家模型服务" width="1600" />
 </p>
-
-Copilot API 是一个本地 AI 网关。你可以把 Claude Code、OpenCode、Codex、Antigravity CLI（`agy`）等客户端连接到它，再通过同一个地址使用 GitHub Copilot、Codex、xAI 或其他模型服务。
 
 <a id="highlights"></a>
 
@@ -38,6 +44,16 @@ Copilot API 是一个本地 AI 网关。你可以把 Claude Code、OpenCode、Co
 <a id="quick-start"></a>
 
 ## 快速开始
+
+### 桌面端
+
+1. [下载并安装 Copilot API](docs/guides/zh-CN/desktop.md#electron-desktop-app)。桌面端已内置 Node.js，无需单独安装。
+2. 登录账号或填写模型服务的 API Key，启动网关。在「客户端接入」里选择已安装的编程助手和模型，应用配置。
+3. 重启编程助手，发送一条消息。在仪表盘查看这次请求和 Token 用量。
+
+<a id="cli"></a>
+
+### 命令行
 
 请使用已安装下述安全更新的 **Node.js 22.x、24.x 或 26.x**（npx），或 **Bun >= 1.4.4**。使用 GitHub Copilot 时需要相应订阅；也可以配置其他 provider 独立运行。
 

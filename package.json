@@ -26,7 +26,8 @@
   "type": "module",
   "workspaces": [
     "packages/*",
-    "desktop"
+    "desktop",
+    "website"
   ],
   "bin": {
     "copilot-api": "./dist/main.js"
@@ -43,6 +44,9 @@
     "compile:native": "bun compile --trim --root . --asset pages --asset dist/web --aot-allow-code-from-disk --compile-exec-argv=--use-system-ca",
     "build:native:windows:medium": "bun -e \"if (process.platform !== 'win32') throw new Error('Windows only')\" && bun run build:native && icacls.exe ./dist-native/copilot-api-native.exe /setintegritylevel M /L",
     "build:web": "bun run --cwd desktop build:web",
+    "build:website": "bun run --cwd website build",
+    "dev:website": "bun run --cwd website dev",
+    "preview:website": "bun run --cwd website preview",
     "dev": "NODE_USE_SYSTEM_CA=1 bun run --watch ./src/main.ts",
     "lint": "bun lint --no-script",
     "lint:all": "bun run lint && bun run --cwd desktop lint",
