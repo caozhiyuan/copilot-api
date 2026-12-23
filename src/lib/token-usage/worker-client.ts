@@ -57,7 +57,7 @@ function createUsageScheduler(postgres: boolean) {
   let serial = Promise.resolve()
   const pending = new Map<string, Set<Promise<void>>>()
 
-  // Snapshot only earlier writes. Never make later writes wait for a report.
+  // Snapshot only earlier dependencies. Never make later writes wait for a report.
   function submit(
     run: () => Promise<void>,
     after: string | string[],
@@ -69,9 +69,14 @@ function createUsageScheduler(postgres: boolean) {
       : pending.get(after)
     const task =
       prior ? Promise.all(prior).then(run) : Promise.resolve().then(run)
+    const dependencies =
+      groups.length && Array.isArray(after) ? new Set(after) : undefined
     for (const group of groups) {
       if (!group) continue
       const writes = pending.get(group) ?? new Set<Promise<void>>()
+      // If this task already waits for the entire group, later callers only
+      // need its tail. Avoid quadratic fan-out on a busy session or image.
+      if (group === after || dependencies?.has(group)) writes.clear()
       writes.add(task)
       pending.set(group, writes)
     }
@@ -95,6 +100,33 @@ function createUsageScheduler(postgres: boolean) {
       switch (task.operation) {
         case "checkUsageDatabase":
           return submit(run, "")
+        case "readCopilotChatAttachments":
+        case "saveCopilotChatAttachments":
+        case "deleteCopilotChatAttachments": {
+          const [account, images] = task.args
+          const keys = images.map((image) =>
+            JSON.stringify([
+              "attachment",
+              account,
+              typeof image === "string" ? image : image.hash,
+            ]),
+          )
+          return submit(run, keys, ...keys)
+        }
+        case "writeUpstreamQuotaCooldown": {
+          const cooldown = "cooldown:" + task.args[0]
+          return submit(run, cooldown, cooldown)
+        }
+        case "readUpstreamQuotaCooldowns":
+          return submit(run, "cooldown:" + task.args[0])
+        case "resolveOAuthSessionAccount": {
+          const [provider, key, session] = task.args
+          // A provider-wide cooldown can affect any new binding.
+          const cooldown = "cooldown:" + provider
+          if (!session) return submit(run, cooldown)
+          const binding = JSON.stringify(["session", provider, key, session])
+          return submit(run, [cooldown, binding], binding)
+        }
         case "writeTokenUsageEvent": {
           const [event] = task.args
           const job =
