@@ -155,9 +155,12 @@ export async function adminJson<T>(
   return (await response.json()) as T
 }
 
-export async function adminNullableJson(path: string): Promise<unknown> {
+export async function adminNullableJson(
+  path: string,
+  init?: RequestInit,
+): Promise<unknown> {
   try {
-    const response = await adminFetch(path)
+    const response = await adminFetch(path, init)
     if (!response.ok) return null
     return (await response.json()) as unknown
   } catch {

@@ -1,5 +1,9 @@
 import { z } from 'zod'
 import {
+  pageLocalClientKeys,
+  type ClientKeyPageQuery,
+} from '@copilot-api/core/types/api-key'
+import {
   CURRENCY_CODE_PATTERN,
   getExchangeRatePerUsd,
   normalizeExchangeRates,
@@ -141,4 +145,16 @@ export function readManagedApiKeys() {
   return normalizeApiKeyRecords(
     readEditableConfigFromDisk().auth?.apiKeyConfigs,
   )
+}
+
+export function readManagedApiKeyPage(query: ClientKeyPageQuery) {
+  const config = readEditableConfigFromDisk()
+  return {
+    ...pageLocalClientKeys(
+      normalizeApiKeyRecords(config.auth?.apiKeyConfigs),
+      query,
+    ),
+    isolateApiKeyUsage: config.auth?.isolateApiKeyUsage === true,
+    exchangeRates: sanitizeConfiguredExchangeRates(config.exchangeRates),
+  }
 }

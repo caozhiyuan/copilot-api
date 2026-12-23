@@ -266,7 +266,7 @@ export interface UsageStore {
   readQuotaBuckets: (
     dayStartMs: number,
     monthStartMs: number,
-    apiKeyId?: string,
+    apiKeyId?: string | Array<string>,
   ) => Promise<Array<ApiKeyQuotaBucket>>
   getVideoUsageJob: (
     provider: string,

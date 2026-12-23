@@ -321,6 +321,10 @@ export class ApiKeyRateLimiter implements RateLimitStore {
     }
   }
 
+  removeKey(id: string): void {
+    this.states.delete(id)
+  }
+
   syncKeys(validKeyIds: Iterable<string>): void {
     const valid = new Set(validKeyIds)
     for (const keyId of this.states.keys()) {
@@ -377,6 +381,10 @@ export function getApiKeyRateLimitUsage(
   key: GatewayApiKeyConfig,
 ): ReturnType<RateLimitStore["inspect"]> {
   return (sharedStore ?? defaultLimiter).inspect(key)
+}
+
+export function removeApiKeyRateLimitKey(id: string): void {
+  defaultLimiter.removeKey(id)
 }
 
 export function syncApiKeyRateLimitKeys(validKeyIds: Iterable<string>): void {

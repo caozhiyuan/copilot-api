@@ -305,6 +305,10 @@ describe('runtime-mode and web-api bridge', () => {
         ) {
           return jsonResponse({ configPath: 'config.json', providers: [] })
         }
+        if (url.startsWith('/admin/api-keys/page?'))
+          return jsonResponse({ items: [], total: 0, usedCurrencies: [] })
+        if (url === '/admin/api-keys/item/k1')
+          return jsonResponse({ id: 'k1', key: 'sk-1' })
         if (url === '/admin/api-keys') return jsonResponse([])
         if (url === '/admin/api-keys/k1') return jsonResponse([])
         if (url === '/admin/api-keys/usage') return jsonResponse([])
@@ -516,6 +520,28 @@ describe('runtime-mode and web-api bridge', () => {
     })
 
     await api.getManagedApiKeys()
+    expect(
+      await api.getManagedApiKeyPage({
+        page: 2,
+        pageSize: 20,
+        name: 'QA & release',
+      }),
+    ).toEqual({ items: [], total: 0, usedCurrencies: [] })
+    expect(await api.getManagedApiKey('k1')).toEqual({ id: 'k1', key: 'sk-1' })
+    expect(await api.getApiKeyQuotaUsage(['k1'])).toEqual([])
+    expect(
+      calls.some(
+        ({ url, method }) =>
+          url === '/admin/api-keys/page?page=2&pageSize=20&name=QA+%26+release'
+          && method === 'GET',
+      ),
+    ).toBe(true)
+    expect(
+      calls.some(
+        ({ url, method }) =>
+          url === '/admin/api-keys/usage' && method === 'POST',
+      ),
+    ).toBe(true)
     await api.saveManagedApiKey({ id: 'k1', key: 'sk-1' })
     await api.removeManagedApiKey('k1')
     expect(await api.getApiKeyQuotaUsage()).toEqual([])

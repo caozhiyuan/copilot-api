@@ -145,9 +145,12 @@ export function createPostgresUsageStore(
     // The PG ledger is already durable in the event transaction.
     flushApiKeyQuotas: () => Promise.resolve(),
     readQuotaBuckets: async (day, month, apiKeyId) =>
-      sql<
-        Array<ApiKeyQuotaBucket>
-      >`SELECT * FROM api_key_quota_usage WHERE ${apiKeyId === undefined ? sql`TRUE` : sql`api_key_id = ${apiKeyId}`} AND (period = 'lifetime'
+      sql<Array<ApiKeyQuotaBucket>>`SELECT * FROM api_key_quota_usage WHERE ${
+        apiKeyId === undefined ? sql`TRUE`
+        : Array.isArray(apiKeyId) ?
+          sql`api_key_id = ANY(${sql.array(apiKeyId)}::text[])`
+        : sql`api_key_id = ${apiKeyId}`
+      } AND (period = 'lifetime'
         OR period_start_ms >= CASE period WHEN 'day' THEN ${day}::bigint ELSE ${month}::bigint END)`,
     getVideoUsageJob: async (provider, id) =>
       (

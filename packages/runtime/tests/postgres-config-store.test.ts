@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test"
 import { randomBytes } from "node:crypto"
 import postgres from "postgres"
+import { toClientKeyListItem } from "@copilot-api/core/types/api-key"
 
 import { legacyApiKeyId } from "../src/config/api-key-config"
 import {
@@ -279,6 +280,105 @@ test.skipIf(!testUrl)(
         store.writeWithClientKeys(plain, 5, []),
       ).rejects.toBeInstanceOf(PostgresConfigConflictError)
       expect(await store.readIfChanged(6)).toBeNull()
+    } finally {
+      await Promise.allSettled([observer.end(), store.close()])
+      await admin`DROP DATABASE ${admin(database)}`
+      await admin.end()
+    }
+  },
+  20_000,
+)
+
+test.skipIf(!testUrl)(
+  "pages client keys and retrieves usage policies by ID without decoding other rows",
+  async () => {
+    const admin = postgres(testUrl!, { max: 1 })
+    const database = "copilot_key_pages_test_" + randomBytes(7).toString("hex")
+    const url = new URL(testUrl!)
+    url.pathname = "/" + database
+    await admin`CREATE DATABASE ${admin(database)}`
+    const observer = postgres(url.href, { max: 1 })
+    const store = createPostgresConfigStore(
+      url.href,
+      randomBytes(32).toString("base64"),
+    )
+    const records = Array.from({ length: 22 }, (_, i) => ({
+      id: `key-${String(i).padStart(2, "0")}`,
+      key: `fixture-bearer-${i}`,
+      name:
+        i === 0 ? "Team_%!"
+        : i === 21 ? "Other"
+        : "TEAM",
+      ...(i === 21 ?
+        { quota: { period: "month" as const, amount: 5, currency: "EUR" } }
+      : {}),
+    }))
+    try {
+      await store.provision({
+        exchangeRates: { EUR: 0.9 },
+        auth: { apiKeyConfigs: [...records].reverse() },
+      })
+      const summaries = records.map(toClientKeyListItem)
+      const query = { page: 1, pageSize: 20, name: "" }
+      expect(await store.listClientKeysPage(query)).toEqual({
+        items: summaries.slice(0, 20),
+        total: 22,
+        usedCurrencies: ["EUR"],
+      })
+      expect(await store.listClientKeysPage({ ...query, page: 2 })).toEqual({
+        items: summaries.slice(20),
+        total: 22,
+        usedCurrencies: ["EUR"],
+      })
+      expect(await store.listClientKeysPage({ ...query, page: 3 })).toEqual({
+        items: [],
+        total: 22,
+        usedCurrencies: ["EUR"],
+      })
+      expect(
+        await store.listClientKeysPage({ ...query, name: "TeAm" }),
+      ).toEqual({
+        items: summaries.slice(0, 20),
+        total: 21,
+        usedCurrencies: ["EUR"],
+      })
+      for (const name of ["_%!", "%", "_", "!"]) {
+        expect(await store.listClientKeysPage({ ...query, name })).toEqual({
+          items: summaries.slice(0, 1),
+          total: 1,
+          usedCurrencies: ["EUR"],
+        })
+      }
+      for (const name of ["fixture-bearer", "' OR 1=1 --", "missing"]) {
+        expect(await store.listClientKeysPage({ ...query, name })).toEqual({
+          items: [],
+          total: 0,
+          usedCurrencies: ["EUR"],
+        })
+      }
+      await observer`UPDATE copilot_config.client_api_keys
+        SET encrypted_key = 'invalid' WHERE id = 'key-21'`
+      // A corrupt off-page bearer should not be selected or decrypted.
+      expect((await store.listClientKeysPage(query)).items).toEqual(
+        summaries.slice(0, 20),
+      )
+      expect(
+        await store.listClientKeysByIds(["key-05", "missing", "key-00"]),
+      ).toEqual([records[0], records[5]])
+      expect(await store.listClientKeysByIds([])).toEqual([])
+      await expect(
+        store.listClientKeysPage({ ...query, page: 2 }),
+      ).rejects.toThrow("configuration unavailable")
+      await expect(store.listClientKeys()).rejects.toThrow(
+        "configuration unavailable",
+      )
+      await observer`DELETE FROM copilot_config.document`
+      await expect(store.listClientKeysPage(query)).rejects.toThrow(
+        "configuration unavailable",
+      )
+      await expect(store.listClientKeysByIds([])).rejects.toThrow(
+        "configuration unavailable",
+      )
     } finally {
       await Promise.allSettled([observer.end(), store.close()])
       await admin`DROP DATABASE ${admin(database)}`

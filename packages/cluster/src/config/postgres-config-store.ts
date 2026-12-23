@@ -10,7 +10,12 @@ import {
   normalizeExchangeRates,
   normalizeCurrencyCode,
 } from "@copilot-api/core/currency"
-import type { GatewayApiKeyConfig } from "@copilot-api/core/types/api-key"
+import {
+  toClientKeyListItem,
+  type ClientKeyPage,
+  type ClientKeyPageQuery,
+  type GatewayApiKeyConfig,
+} from "@copilot-api/core/types/api-key"
 import postgres from "postgres"
 import { isDeepStrictEqual } from "node:util"
 import {
@@ -38,6 +43,8 @@ export interface PostgresConfigStore {
   findActiveClientKey(id?: string): Promise<GatewayApiKeyConfig | null>
   hasClientKeys(): Promise<boolean>
   listClientKeys(): Promise<GatewayApiKeyConfig[]>
+  listClientKeysPage(query: ClientKeyPageQuery): Promise<ClientKeyPage>
+  listClientKeysByIds(ids: string[]): Promise<GatewayApiKeyConfig[]>
   upsertClientKey(
     record: GatewayApiKeyConfig,
     expectedConfigRevision: number,
@@ -425,6 +432,44 @@ export function createPostgresConfigStore(
         const rows = await sql<Array<{ row: KeyRow | null }>>`
           SELECT row_to_json(k) AS row FROM copilot_config.document d
           LEFT JOIN copilot_config.client_api_keys k ON true
+          WHERE d.singleton AND d.client_key_version = 2 AND NOT pg_is_in_recovery()
+          ORDER BY k.id`
+        if (!rows.length) throw new Error("No PostgreSQL primary configuration")
+        return rows.flatMap(({ row }) => (row ? [decodeKey(row)] : []))
+      }),
+    listClientKeysPage: ({ page, pageSize, name }) =>
+      run(async () => {
+        // Escaped substring search treats wildcard characters as literal text.
+        const pattern = "%" + name.replace(/[!%_]/g, "!$&") + "%"
+        const filter =
+          name ? sql`WHERE name ILIKE ${pattern} ESCAPE '!'` : sql``
+        const [result] = await sql<
+          Array<{ rows: KeyRow[]; total: string; currencies: string[] }>
+        >`
+          SELECT
+            (SELECT count(*)::text FROM copilot_config.client_api_keys ${filter}) AS total,
+            ARRAY(SELECT DISTINCT quota_currency FROM copilot_config.client_api_keys
+                  WHERE quota_currency IS NOT NULL ORDER BY quota_currency) AS currencies,
+            (SELECT COALESCE(json_agg(row_to_json(k) ORDER BY k.id), '[]'::json)
+             FROM (
+               SELECT * FROM copilot_config.client_api_keys ${filter}
+               ORDER BY id LIMIT ${pageSize} OFFSET ${(page - 1) * pageSize}
+             ) k) AS rows
+          FROM copilot_config.document
+          WHERE singleton AND client_key_version = 2 AND NOT pg_is_in_recovery()`
+        if (!result) throw new Error("No PostgreSQL primary configuration")
+        return {
+          items: result.rows.map((row) => toClientKeyListItem(decodeKey(row))),
+          total: Number(result.total),
+          usedCurrencies: result.currencies,
+        }
+      }),
+    listClientKeysByIds: (ids) =>
+      run(async () => {
+        const rows = await sql<Array<{ row: KeyRow | null }>>`
+          SELECT row_to_json(k) AS row FROM copilot_config.document d
+          LEFT JOIN copilot_config.client_api_keys k
+            ON ${ids.length ? sql`k.id IN ${sql(ids)}` : sql`false`}
           WHERE d.singleton AND d.client_key_version = 2 AND NOT pg_is_in_recovery()
           ORDER BY k.id`
         if (!rows.length) throw new Error("No PostgreSQL primary configuration")

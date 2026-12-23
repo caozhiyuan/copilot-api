@@ -591,7 +591,8 @@ describe('Anti-autofill attributes on secret config and API key inputs', () => {
       configurable: true,
       writable: true,
       value: {
-        getManagedApiKeys: () => Promise.resolve([]),
+        getManagedApiKeyPage: () =>
+          Promise.resolve({ items: [], total: 0, usedCurrencies: [] }),
         getServerKeys: () =>
           Promise.resolve({ apiKeys: [], adminApiKey: 'adm' }),
         saveServerKeys: () =>
