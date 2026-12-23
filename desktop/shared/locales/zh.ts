@@ -707,6 +707,7 @@ const zh: Locale = {
     refreshing: '刷新中…',
     refresh: '刷新',
     tokenUsage: 'Token 使用',
+    usagePeriod: '时间范围',
     upstreamCredential: '上游凭证',
     allUpstreamCredentials: '全部上游凭证',
     tokenUsageAllModels: '全部模型',

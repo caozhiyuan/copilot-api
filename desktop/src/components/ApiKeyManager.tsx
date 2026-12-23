@@ -68,6 +68,7 @@ export default function ApiKeyManager() {
   const reload = () => setRevision((value) => value + 1)
   const [usage, setUsage] = useState<ApiKeyQuotaUsage[] | null>(null)
   const [draft, setDraft] = useState<GatewayApiKeyConfig | null>(null)
+  const [showSecret, setShowSecret] = useState(false)
   const [secretAutofillLocked, setSecretAutofillLocked] = useState(true)
   const [expiry, setExpiry] = useState('')
   const [models, setModels] = useState('')
@@ -167,6 +168,7 @@ export default function ApiKeyManager() {
   }
   const edit = (key: GatewayApiKeyConfig) => {
     setDraft({ ...key })
+    setShowSecret(false)
     setSecretAutofillLocked(true)
     setExpiry(localExpiry(key.expiresAt))
     setModels(key.allowedModels?.join('\n') ?? '')
@@ -610,40 +612,55 @@ export default function ApiKeyManager() {
               }
             />
           </label>
-          <label className="block text-xs text-ink-soft">
-            {t('apiKeys.secret')}
+          <div className="block text-xs text-ink-soft">
+            <label htmlFor="gateway-api-key-secret">
+              {t('apiKeys.secret')}
+            </label>
             <div className="mt-1.5 flex items-center gap-3">
-              <input
-                aria-label={t('apiKeys.secret')}
-                name="gateway-api-key-secret"
-                type="text"
-                autoComplete="off"
-                autoCorrect="off"
-                autoCapitalize="off"
-                spellCheck={false}
-                data-1p-ignore="true"
-                data-lpignore="true"
-                data-bwignore="true"
-                data-form-type="other"
-                readOnly={secretAutofillLocked}
-                className={`${field} secret-input`}
-                value={draft.key}
-                onPointerDown={(event) => {
-                  if (secretAutofillLocked) {
-                    event.currentTarget.readOnly = false
-                    setSecretAutofillLocked(false)
+              <div className="relative min-w-0 flex-1">
+                <input
+                  id="gateway-api-key-secret"
+                  aria-label={t('apiKeys.secret')}
+                  name="gateway-api-key-secret"
+                  type="text"
+                  autoComplete="off"
+                  autoCorrect="off"
+                  autoCapitalize="off"
+                  spellCheck={false}
+                  data-1p-ignore="true"
+                  data-lpignore="true"
+                  data-bwignore="true"
+                  data-form-type="other"
+                  readOnly={secretAutofillLocked}
+                  className={`${field} pr-16 ${showSecret ? '' : 'secret-input'}`}
+                  value={draft.key}
+                  onPointerDown={(event) => {
+                    if (secretAutofillLocked) {
+                      event.currentTarget.readOnly = false
+                      setSecretAutofillLocked(false)
+                    }
+                  }}
+                  onFocus={(event) => {
+                    if (secretAutofillLocked) {
+                      event.currentTarget.readOnly = false
+                      setSecretAutofillLocked(false)
+                    }
+                  }}
+                  onChange={(event) =>
+                    setDraft({ ...draft, key: event.target.value })
                   }
-                }}
-                onFocus={(event) => {
-                  if (secretAutofillLocked) {
-                    event.currentTarget.readOnly = false
-                    setSecretAutofillLocked(false)
-                  }
-                }}
-                onChange={(event) =>
-                  setDraft({ ...draft, key: event.target.value })
-                }
-              />
+                />
+                <button
+                  type="button"
+                  aria-controls="gateway-api-key-secret"
+                  onClick={() => setShowSecret((visible) => !visible)}
+                  className="absolute right-2 top-1/2 -translate-y-1/2 rounded px-2 py-1 text-xs text-ink-soft hover:bg-sunken hover:text-ink"
+                >
+                  {showSecret ?
+                    t('webConsole.hideKey')
+                  : t('webConsole.showKey')}
+                </button>
+              </div>
               <button
                 type="button"
                 className={button}
@@ -652,7 +669,7 @@ export default function ApiKeyManager() {
                 {t('apiKeys.rotate')}
               </button>
             </div>
-          </label>
+          </div>
           <label className="flex items-center gap-2 text-xs text-ink-soft">
             <input
               type="checkbox"
