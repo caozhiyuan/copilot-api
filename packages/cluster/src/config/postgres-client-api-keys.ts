@@ -31,12 +31,20 @@ type Fingerprint = (key: string) => string
 
 export async function createClientKeysTable(tx: Tx) {
   await tx`CREATE TABLE IF NOT EXISTS copilot_config.client_api_keys (
-    id text COLLATE "C" PRIMARY KEY, encrypted_key text NOT NULL,
+    row_id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    id text COLLATE "C" NOT NULL, encrypted_key text NOT NULL,
     name text, enabled boolean, expires_at timestamptz, allowed_models text[],
     quota_period text, quota_amount numeric, quota_currency text,
     rpm bigint, tpm bigint, max_concurrency bigint, extra jsonb,
-    key_fingerprint varchar(64) NOT NULL UNIQUE
+    key_fingerprint varchar(64) NOT NULL,
+    created_by text NOT NULL DEFAULT 'system', created_at timestamptz NOT NULL DEFAULT now(),
+    updated_by text NOT NULL DEFAULT 'system', updated_at timestamptz NOT NULL DEFAULT now(),
+    deleted boolean NOT NULL DEFAULT false
   )`
+  await tx`CREATE UNIQUE INDEX IF NOT EXISTS client_api_keys_active_id
+    ON copilot_config.client_api_keys(id) WHERE NOT deleted`
+  await tx`CREATE UNIQUE INDEX IF NOT EXISTS client_api_keys_active_fingerprint
+    ON copilot_config.client_api_keys(key_fingerprint) WHERE NOT deleted`
 }
 
 const keyDomain = (id: string, fingerprint: string) =>
@@ -185,9 +193,18 @@ export async function writeClientRows(
   const changed = records.map((record) =>
     encodeClientKey(record, seal, fingerprint),
   )
-  await tx`INSERT INTO copilot_config.client_api_keys
-      SELECT * FROM jsonb_populate_recordset(NULL::copilot_config.client_api_keys, ${JSON.stringify(changed)}::text::jsonb)
-      ON CONFLICT (id) DO UPDATE SET encrypted_key = EXCLUDED.encrypted_key,
+  await tx`INSERT INTO copilot_config.client_api_keys (
+        id, encrypted_key, key_fingerprint, name, enabled, expires_at, allowed_models,
+        quota_period, quota_amount, quota_currency, rpm, tpm, max_concurrency, extra,
+        created_by, updated_by
+      )
+      SELECT id, encrypted_key, key_fingerprint, name, enabled, expires_at, allowed_models,
+        quota_period, quota_amount, quota_currency, rpm, tpm, max_concurrency, extra,
+        'admin', 'admin'
+      FROM jsonb_populate_recordset(NULL::copilot_config.client_api_keys, ${JSON.stringify(changed)}::text::jsonb)
+      ON CONFLICT (id) WHERE NOT deleted DO UPDATE SET
+        updated_at = clock_timestamp(), updated_by = 'admin',
+        encrypted_key = EXCLUDED.encrypted_key,
         key_fingerprint = EXCLUDED.key_fingerprint,
         name = EXCLUDED.name, enabled = EXCLUDED.enabled, expires_at = EXCLUDED.expires_at,
         allowed_models = EXCLUDED.allowed_models, quota_period = EXCLUDED.quota_period,
@@ -226,10 +243,12 @@ export async function replaceClientRows(
     deleteIds.add(row.id)
     invalidations.add(row.key_fingerprint)
   }
-  // Delete changed rows before inserting so an explicit administrative bulk
+  // Soft-delete changed rows before inserting so an explicit administrative bulk
   // replacement can move a credential between IDs without uniqueness races.
   if (deleteIds.size)
-    await tx`DELETE FROM copilot_config.client_api_keys WHERE id = ANY(${tx.array([...deleteIds])}::text[])`
+    await tx`UPDATE copilot_config.client_api_keys
+      SET deleted = true, updated_at = clock_timestamp(), updated_by = 'admin'
+      WHERE NOT deleted AND id = ANY(${tx.array([...deleteIds])}::text[])`
   await writeClientRows(tx, changed, seal, fingerprint)
   return [...invalidations]
 }

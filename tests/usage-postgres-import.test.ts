@@ -142,6 +142,7 @@ test.skipIf(!maintenanceUrl)(
     ]).toEqual([
       { version: 1, imported_snapshot: "previous-import" },
       { version: 2, imported_snapshot: null },
+      { version: 3, imported_snapshot: null },
     ])
     await sql`UPDATE copilot_usage.schema_migrations SET imported_snapshot = NULL WHERE version = 1`
     const oldSnapshotPath = path.join(path.dirname(snapshotPath), "old.sqlite")
@@ -161,6 +162,10 @@ test.skipIf(!maintenanceUrl)(
       INSERT INTO copilot_usage.api_key_quota_usage (api_key_id, period, period_start_ms, used_cost_nanos)
       VALUES ('existing-key', 'lifetime', 0, 1)
     `
+    await expect(importSqliteUsageSnapshot(sql, snapshotPath)).rejects.toThrow(
+      "not empty",
+    )
+    await sql`UPDATE copilot_usage.api_key_quota_usage SET deleted = true WHERE api_key_id = 'existing-key'`
     await expect(importSqliteUsageSnapshot(sql, snapshotPath)).rejects.toThrow(
       "not empty",
     )
@@ -212,7 +217,7 @@ test.skipIf(!maintenanceUrl)(
     updateSnapshot(
       "INSERT INTO copilot_chat_attachments VALUES ('account','hash','https://example.invalid/image',1000)",
     )
-    await sql`INSERT INTO copilot_usage.copilot_chat_attachments VALUES ('existing','hash','fixture',1)`
+    await sql`INSERT INTO copilot_usage.copilot_chat_attachments (account_key,image_sha256,attachment_url,updated_at_ms,deleted) VALUES ('existing','hash','fixture',1,true)`
     await expect(importSqliteRuntimeState(sql, snapshotPath)).rejects.toThrow(
       "empty target",
     )

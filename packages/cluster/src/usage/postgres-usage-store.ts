@@ -47,10 +47,16 @@ async function insertEvent(
       event.api_key_cost_nanos,
       event.created_at_ms,
     )
-    if (buckets.length)
-      await tx`INSERT INTO api_key_quota_usage ${tx(buckets.map((bucket) => ({ ...bucket })))}
-      ON CONFLICT(api_key_id, period, period_start_ms) DO UPDATE SET
-        used_cost_nanos = api_key_quota_usage.used_cost_nanos + excluded.used_cost_nanos`
+    if (buckets.length) {
+      const written =
+        await tx`INSERT INTO api_key_quota_usage ${tx(buckets.map((bucket) => ({ ...bucket })))}
+        ON CONFLICT(api_key_id, period, period_start_ms) DO UPDATE SET
+          used_cost_nanos = api_key_quota_usage.used_cost_nanos + excluded.used_cost_nanos,
+          updated_at = clock_timestamp(), updated_by = 'system'
+        WHERE NOT api_key_quota_usage.deleted`
+      if (written.count !== buckets.length)
+        throw new Error("PostgreSQL usage quota bucket was deleted")
+    }
   }
   return true
 }
@@ -94,9 +100,10 @@ export function createPostgresUsageStore(
           ) AS writable
         FROM copilot_usage.schema_migrations ORDER BY version`
       if (
-        versions.length !== 2
+        versions.length !== 3
         || versions[0]?.version !== 1
         || versions[1]?.version !== 2
+        || versions[2]?.version !== 3
       )
         throw new Error(
           "Unsupported PostgreSQL usage schema; run the matching usage migration",
@@ -118,45 +125,60 @@ export function createPostgresUsageStore(
           return insertEvent(tx, event, options.quotaBuckets)
         }
         const [job] = await tx<
-          Array<{ settled: number }>
-        >`SELECT settled FROM api_key_video_jobs
+          Array<{ settled: number; deleted: boolean }>
+        >`SELECT settled, deleted FROM api_key_video_jobs
           WHERE provider_name = ${event.provider_name} AND request_id = ${id} FOR UPDATE`
-        if (job?.settled) return false
+        if (job?.settled || job?.deleted) return false
         const inserted = await insertEvent(tx, event, options.quotaBuckets)
         if (job)
-          await tx`UPDATE api_key_video_jobs SET settled = 1, next_poll_at_ms = NULL
-          WHERE provider_name = ${event.provider_name} AND request_id = ${id}`
+          await tx`UPDATE api_key_video_jobs SET settled = 1, next_poll_at_ms = NULL,
+            updated_at = clock_timestamp(), updated_by = 'system'
+          WHERE provider_name = ${event.provider_name} AND request_id = ${id} AND NOT deleted`
         return inserted
       })
     },
     async writeTokenUsageTiming(timing) {
       await sql`UPDATE token_usage_events SET first_token_ms = ${timing.firstTokenMs},
-        duration_ms = ${timing.durationMs}, safeguard_duration_ms = ${timing.safeguardDurationMs}, request_outcome = ${timing.outcome}
-        WHERE request_id = ${timing.id}`
+        duration_ms = ${timing.durationMs}, safeguard_duration_ms = ${timing.safeguardDurationMs}, request_outcome = ${timing.outcome},
+        updated_at = clock_timestamp(), updated_by = 'system'
+        WHERE request_id = ${timing.id} AND NOT deleted`
     },
     async pruneTokenUsageEvents(cutoffMs) {
       return sql.begin(async (tx) => {
-        await tx`DELETE FROM copilot_chat_attachments WHERE updated_at_ms < ${cutoffMs}`
+        await tx`UPDATE copilot_chat_attachments
+          SET deleted = true, updated_at = clock_timestamp(), updated_by = 'system'
+          WHERE NOT deleted AND updated_at_ms < ${cutoffMs}`
         return (
-          await tx`DELETE FROM token_usage_events WHERE created_at_ms < ${cutoffMs}`
+          await tx`UPDATE token_usage_events
+            SET deleted = true, updated_at = clock_timestamp(), updated_by = 'system'
+            WHERE NOT deleted AND created_at_ms < ${cutoffMs}`
         ).count
       })
     },
     // The PG ledger is already durable in the event transaction.
     flushApiKeyQuotas: () => Promise.resolve(),
-    readQuotaBuckets: async (day, month, apiKeyId) =>
-      sql<Array<ApiKeyQuotaBucket>>`SELECT * FROM api_key_quota_usage WHERE ${
-        apiKeyId === undefined ? sql`TRUE`
-        : Array.isArray(apiKeyId) ?
-          sql`api_key_id = ANY(${sql.array(apiKeyId)}::text[])`
-        : sql`api_key_id = ${apiKeyId}`
-      } AND (period = 'lifetime'
-        OR period_start_ms >= CASE period WHEN 'day' THEN ${day}::bigint ELSE ${month}::bigint END)`,
+    readQuotaBuckets: async (day, month, apiKeyId) => {
+      const rows = await sql<
+        Array<ApiKeyQuotaBucket & { deleted: boolean }>
+      >`SELECT api_key_id, period, period_start_ms, used_cost_nanos, deleted
+        FROM api_key_quota_usage WHERE ${
+          apiKeyId === undefined ? sql`TRUE`
+          : Array.isArray(apiKeyId) ?
+            sql`api_key_id = ANY(${sql.array(apiKeyId)}::text[])`
+          : sql`api_key_id = ${apiKeyId}`
+        } AND (period = 'lifetime'
+        OR period_start_ms >= CASE period WHEN 'day' THEN ${day}::bigint ELSE ${month}::bigint END)`
+      // Hiding a tombstoned authoritative ledger would silently reset spending.
+      if (rows.some((row) => row.deleted))
+        throw new Error("PostgreSQL usage quota bucket was deleted")
+      return rows.map(({ deleted: _deleted, ...bucket }) => bucket)
+    },
     getVideoUsageJob: async (provider, id) =>
       (
         await sql<
           Array<VideoUsageJob>
-        >`SELECT * FROM api_key_video_jobs WHERE provider_name = ${provider} AND request_id = ${id}`
+        >`SELECT provider_name, request_id, api_key_id, api_key_name, upstream_credential, oauth_account_id, model, trace_id, root_session_id, session_id, settled, next_poll_at_ms
+          FROM api_key_video_jobs WHERE provider_name = ${provider} AND request_id = ${id} AND NOT deleted`
       )[0],
     async saveVideoUsageJob(job) {
       const row = {
@@ -168,16 +190,18 @@ export function createPostgresUsageStore(
     },
     getDueVideoUsageJobs: async (provider, now, limit) => sql<
       Array<VideoUsageJob>
-    >`SELECT * FROM api_key_video_jobs
-      WHERE provider_name = ${provider} AND next_poll_at_ms <= ${now} ORDER BY next_poll_at_ms, request_id LIMIT ${limit}`,
+    >`SELECT provider_name, request_id, api_key_id, api_key_name, upstream_credential, oauth_account_id, model, trace_id, root_session_id, session_id, settled, next_poll_at_ms FROM api_key_video_jobs
+      WHERE provider_name = ${provider} AND NOT deleted AND next_poll_at_ms <= ${now} ORDER BY next_poll_at_ms, request_id LIMIT ${limit}`,
     deferVideoUsageJob: async (job, at) =>
       (
-        await sql`UPDATE api_key_video_jobs SET next_poll_at_ms = ${at} WHERE provider_name = ${job.provider_name}
-        AND request_id = ${job.request_id} AND next_poll_at_ms = ${job.next_poll_at_ms}`
+        await sql`UPDATE api_key_video_jobs SET next_poll_at_ms = ${at}, updated_at = clock_timestamp(), updated_by = 'system'
+        WHERE provider_name = ${job.provider_name}
+        AND request_id = ${job.request_id} AND next_poll_at_ms = ${job.next_poll_at_ms} AND NOT deleted`
       ).count > 0,
     async stopPollingVideoUsageJob(job) {
-      await sql`UPDATE api_key_video_jobs SET next_poll_at_ms = NULL WHERE provider_name = ${job.provider_name}
-        AND request_id = ${job.request_id}`
+      await sql`UPDATE api_key_video_jobs SET next_poll_at_ms = NULL, updated_at = clock_timestamp(), updated_by = 'system'
+        WHERE provider_name = ${job.provider_name}
+        AND request_id = ${job.request_id} AND NOT deleted`
     },
     close: () => sql.end({ timeout: 5 }),
   }

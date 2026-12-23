@@ -18,7 +18,7 @@ export function makePostgresAttachmentOperations(
       return sql<
         Array<{ hash: string; url: string }>
       >`SELECT image_sha256 AS hash, attachment_url AS url
-        FROM copilot_chat_attachments WHERE account_key = ${accountKey} AND image_sha256 IN ${sql(hashes)}`
+        FROM copilot_chat_attachments WHERE account_key = ${accountKey} AND image_sha256 IN ${sql(hashes)} AND NOT deleted`
     },
     async saveCopilotChatAttachments(accountKey, attachments) {
       if (!attachments.length) return
@@ -30,13 +30,14 @@ export function makePostgresAttachmentOperations(
           attachment_url: url,
           updated_at_ms: now,
         })),
-      )} ON CONFLICT (account_key, image_sha256) DO NOTHING`
+      )} ON CONFLICT (account_key, image_sha256) WHERE NOT deleted DO NOTHING`
     },
     async deleteCopilotChatAttachments(accountKey, attachments) {
       if (!attachments.length) return
-      await sql`DELETE FROM copilot_chat_attachments AS a
-        USING jsonb_to_recordset(${sql.json(attachments.map(({ hash, url }) => ({ hash, url })))}::jsonb) AS rejected(hash text,url text)
-        WHERE a.account_key = ${accountKey} AND a.image_sha256 = rejected.hash AND a.attachment_url = rejected.url`
+      await sql`UPDATE copilot_chat_attachments AS a
+        SET deleted = true, updated_at = clock_timestamp(), updated_by = 'system'
+        FROM jsonb_to_recordset(${sql.json(attachments.map(({ hash, url }) => ({ hash, url })))}::jsonb) AS rejected(hash text,url text)
+        WHERE a.account_key = ${accountKey} AND a.image_sha256 = rejected.hash AND a.attachment_url = rejected.url AND NOT a.deleted`
     },
   }
 }

@@ -21,7 +21,7 @@ export function createPostgresUsageQueryReader(
   return {
     dayTuple: "(?::text, ?::bigint, ?::bigint)",
     scope: ({ apiKeyId, upstreamCredential }) => {
-      const predicates: Array<string> = []
+      const predicates: Array<string> = ["NOT deleted"]
       const values = new Map<string, UsageQueryParameter>()
       if (apiKeyId === null) {
         predicates.push("api_key_id IS NULL")
@@ -39,9 +39,7 @@ export function createPostgresUsageQueryReader(
       }
       return {
         table: (alias = "token_usage_events") =>
-          predicates.length === 0 ?
-            `token_usage_events AS ${alias}`
-          : `(SELECT * FROM token_usage_events WHERE ${predicates.join(" AND ")}) AS ${alias}`,
+          `(SELECT * FROM token_usage_events WHERE ${predicates.join(" AND ")}) AS ${alias}`,
         all: async (statement, ...parameters) => {
           const bound: Array<UsageQueryParameter> = []
           let parameterIndex = 0

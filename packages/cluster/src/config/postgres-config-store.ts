@@ -96,7 +96,7 @@ const DEADLINE_MS = 5_000
 
 function incompatibleSchema() {
   return new PostgresConfigValidationError(
-    "Incompatible PostgreSQL configuration schema. Back up the old database and run seed.ts against a fresh configuration schema.",
+    "Incompatible PostgreSQL configuration schema. Back up the database and run the matching scripts/usage-postgres/migrate.ts before starting the gateway. See the cluster upgrade guide for unsupported legacy formats.",
   )
 }
 
@@ -275,7 +275,7 @@ export function createPostgresConfigStore(
     if (admin && admin !== adminKey(previous)) {
       if (
         (
-          await tx`SELECT 1 FROM copilot_config.client_api_keys WHERE key_fingerprint = ${fingerprint(admin)}`
+          await tx`SELECT 1 FROM copilot_config.client_api_keys WHERE NOT deleted AND key_fingerprint = ${fingerprint(admin)}`
         ).length
       )
         throw new PostgresConfigValidationError(
@@ -289,7 +289,7 @@ export function createPostgresConfigStore(
       )
     ) {
       const currencies = await tx<Array<{ quota_currency: string }>>`
-        SELECT DISTINCT quota_currency FROM copilot_config.client_api_keys WHERE quota_currency IS NOT NULL`
+        SELECT DISTINCT quota_currency FROM copilot_config.client_api_keys WHERE NOT deleted AND quota_currency IS NOT NULL`
       for (const row of currencies)
         validateClientCurrency(row.quota_currency, config, true)
     }
@@ -304,7 +304,7 @@ export function createPostgresConfigStore(
     const [row] = await tx<ConfigRow[]>`
       SELECT revision::text, settings, encrypted_secrets, client_key_version
       FROM copilot_config.document
-      WHERE singleton AND NOT pg_is_in_recovery() AND revision = ${expectedVersion}
+      WHERE singleton AND NOT deleted AND NOT pg_is_in_recovery() AND revision = ${expectedVersion}
       FOR UPDATE`
     if (!row) throw new PostgresConfigConflictError()
     return unpack(row)
@@ -321,7 +321,7 @@ export function createPostgresConfigStore(
     const { settings, encrypted } = pack(config, revision)
     await tx`UPDATE copilot_config.document SET revision = ${revision},
       settings = ${settings}::text::jsonb, encrypted_secrets = ${encrypted},
-      updated_at = clock_timestamp() WHERE singleton`
+      updated_at = clock_timestamp(), updated_by = 'admin' WHERE singleton AND NOT deleted`
     return revision
   }
 
@@ -346,7 +346,7 @@ export function createPostgresConfigStore(
       // Even a driver error can occur after COMMIT, before its reply. Do not
       // retry automatically; callers must read the authoritative revision.
       if (mutation) throw new PostgresConfigWriteOutcomeUnknownError()
-      // Older schemas lack client_key_version (PostgreSQL undefined_column).
+      // Older schemas lack a required column such as deleted or client_key_version.
       if (error instanceof Error && "code" in error && error.code === "42703")
         throw incompatibleSchema()
       // Database errors and JSON parsing errors may contain credentials or plaintext.
@@ -371,7 +371,7 @@ export function createPostgresConfigStore(
         SELECT revision::text, client_key_version,
           CASE WHEN revision IS DISTINCT FROM ${previous ?? null}::bigint THEN settings END AS settings,
           CASE WHEN revision IS DISTINCT FROM ${previous ?? null}::bigint THEN encrypted_secrets END AS encrypted_secrets
-        FROM copilot_config.document WHERE singleton AND NOT pg_is_in_recovery()
+        FROM copilot_config.document WHERE singleton AND NOT deleted AND NOT pg_is_in_recovery()
       `
       if (!row) throw new Error("No PostgreSQL primary configuration")
       if (row.client_key_version !== 2) throw incompatibleSchema()
@@ -397,8 +397,8 @@ export function createPostgresConfigStore(
         // unavailable or incompatible primary without aggregating the key set.
         const [result] = await sql<Array<{ row: KeyRow | null }>>`
           SELECT row_to_json(k) AS row FROM copilot_config.document d
-          LEFT JOIN copilot_config.client_api_keys k ON k.key_fingerprint = ${fp}
-          WHERE d.singleton AND d.client_key_version = 2 AND NOT pg_is_in_recovery()`
+          LEFT JOIN copilot_config.client_api_keys k ON NOT k.deleted AND k.key_fingerprint = ${fp}
+          WHERE d.singleton AND NOT d.deleted AND d.client_key_version = 2 AND NOT pg_is_in_recovery()`
         if (!result) throw new Error("No PostgreSQL primary configuration")
         if (!result.row) return null
         if (result.row.key_fingerprint !== fp)
@@ -410,20 +410,20 @@ export function createPostgresConfigStore(
         const [result] = await sql<Array<{ row: KeyRow | null }>>`
           SELECT (
             SELECT row_to_json(k) FROM copilot_config.client_api_keys k
-            WHERE enabled IS NOT FALSE AND (expires_at IS NULL OR expires_at > now())
+            WHERE NOT deleted AND enabled IS NOT FALSE AND (expires_at IS NULL OR expires_at > now())
               ${id === undefined ? sql`` : sql`AND id = ${id}`}
             ORDER BY id LIMIT 1
           ) AS row
           FROM copilot_config.document
-          WHERE singleton AND client_key_version = 2 AND NOT pg_is_in_recovery()`
+          WHERE singleton AND NOT deleted AND client_key_version = 2 AND NOT pg_is_in_recovery()`
         if (!result) throw new Error("No PostgreSQL primary configuration")
         return result.row ? decodeKey(result.row) : null
       }),
     hasClientKeys: () =>
       run(async () => {
         const [result] = await sql<Array<{ exists: boolean }>>`
-          SELECT EXISTS (SELECT 1 FROM copilot_config.client_api_keys WHERE key_fingerprint IS NOT NULL)
-          FROM copilot_config.document WHERE singleton AND client_key_version = 2 AND NOT pg_is_in_recovery()`
+          SELECT EXISTS (SELECT 1 FROM copilot_config.client_api_keys WHERE NOT deleted AND key_fingerprint IS NOT NULL)
+          FROM copilot_config.document WHERE singleton AND NOT deleted AND client_key_version = 2 AND NOT pg_is_in_recovery()`
         if (!result) throw new Error("No PostgreSQL primary configuration")
         return result.exists
       }),
@@ -431,8 +431,8 @@ export function createPostgresConfigStore(
       run(async () => {
         const rows = await sql<Array<{ row: KeyRow | null }>>`
           SELECT row_to_json(k) AS row FROM copilot_config.document d
-          LEFT JOIN copilot_config.client_api_keys k ON true
-          WHERE d.singleton AND d.client_key_version = 2 AND NOT pg_is_in_recovery()
+          LEFT JOIN copilot_config.client_api_keys k ON NOT k.deleted
+          WHERE d.singleton AND NOT d.deleted AND d.client_key_version = 2 AND NOT pg_is_in_recovery()
           ORDER BY k.id`
         if (!rows.length) throw new Error("No PostgreSQL primary configuration")
         return rows.flatMap(({ row }) => (row ? [decodeKey(row)] : []))
@@ -442,21 +442,23 @@ export function createPostgresConfigStore(
         // Escaped substring search treats wildcard characters as literal text.
         const pattern = "%" + name.replace(/[!%_]/g, "!$&") + "%"
         const filter =
-          name ? sql`WHERE name ILIKE ${pattern} ESCAPE '!'` : sql``
+          name ?
+            sql`WHERE NOT deleted AND name ILIKE ${pattern} ESCAPE '!'`
+          : sql`WHERE NOT deleted`
         const [result] = await sql<
           Array<{ rows: KeyRow[]; total: string; currencies: string[] }>
         >`
           SELECT
             (SELECT count(*)::text FROM copilot_config.client_api_keys ${filter}) AS total,
             ARRAY(SELECT DISTINCT quota_currency FROM copilot_config.client_api_keys
-                  WHERE quota_currency IS NOT NULL ORDER BY quota_currency) AS currencies,
+                  WHERE NOT deleted AND quota_currency IS NOT NULL ORDER BY quota_currency) AS currencies,
             (SELECT COALESCE(json_agg(row_to_json(k) ORDER BY k.id), '[]'::json)
              FROM (
                SELECT * FROM copilot_config.client_api_keys ${filter}
                ORDER BY id LIMIT ${pageSize} OFFSET ${(page - 1) * pageSize}
              ) k) AS rows
           FROM copilot_config.document
-          WHERE singleton AND client_key_version = 2 AND NOT pg_is_in_recovery()`
+          WHERE singleton AND NOT deleted AND client_key_version = 2 AND NOT pg_is_in_recovery()`
         if (!result) throw new Error("No PostgreSQL primary configuration")
         return {
           items: result.rows.map((row) => toClientKeyListItem(decodeKey(row))),
@@ -469,8 +471,8 @@ export function createPostgresConfigStore(
         const rows = await sql<Array<{ row: KeyRow | null }>>`
           SELECT row_to_json(k) AS row FROM copilot_config.document d
           LEFT JOIN copilot_config.client_api_keys k
-            ON ${ids.length ? sql`k.id IN ${sql(ids)}` : sql`false`}
-          WHERE d.singleton AND d.client_key_version = 2 AND NOT pg_is_in_recovery()
+            ON NOT k.deleted AND (${ids.length ? sql`k.id IN ${sql(ids)}` : sql`false`})
+          WHERE d.singleton AND NOT d.deleted AND d.client_key_version = 2 AND NOT pg_is_in_recovery()
           ORDER BY k.id`
         if (!rows.length) throw new Error("No PostgreSQL primary configuration")
         return rows.flatMap(({ row }) => (row ? [decodeKey(row)] : []))
@@ -492,7 +494,7 @@ export function createPostgresConfigStore(
             const matches = await tx<
               Array<{ id: string; key_fingerprint: string }>
             >`SELECT id, key_fingerprint FROM copilot_config.client_api_keys
-              WHERE id = ${normalized.id} OR key_fingerprint = ${fp}`
+              WHERE NOT deleted AND (id = ${normalized.id} OR key_fingerprint = ${fp})`
             if (matches.some((row) => row.id !== normalized.id))
               throw new PostgresConfigValidationError(
                 "Client key already exists",
@@ -509,7 +511,9 @@ export function createPostgresConfigStore(
           sql.begin(async (tx) => {
             await lockRevision(tx, expectedVersion)
             const [deleted] = await tx<Array<{ key_fingerprint: string }>>`
-          DELETE FROM copilot_config.client_api_keys WHERE id = ${id} RETURNING key_fingerprint`
+          UPDATE copilot_config.client_api_keys
+          SET deleted = true, updated_at = clock_timestamp(), updated_by = 'admin'
+          WHERE NOT deleted AND id = ${id} RETURNING key_fingerprint`
             return deleted ? [deleted.key_fingerprint] : []
           }),
         true,
@@ -533,7 +537,7 @@ export function createPostgresConfigStore(
             validateKeyRecords(config, replacement.validated)
             const rows = await tx<
               KeyRow[]
-            >`SELECT * FROM copilot_config.client_api_keys`
+            >`SELECT * FROM copilot_config.client_api_keys WHERE NOT deleted`
             const fingerprints = await replaceClientRows(
               tx,
               rows,
@@ -561,7 +565,10 @@ export function createPostgresConfigStore(
             encrypted_secrets text NOT NULL,
             created_at timestamptz NOT NULL DEFAULT now(),
             updated_at timestamptz NOT NULL DEFAULT now(),
-            client_key_version smallint NOT NULL CHECK (client_key_version = 2)
+            client_key_version smallint NOT NULL CHECK (client_key_version = 2),
+            created_by text NOT NULL DEFAULT 'system',
+            updated_by text NOT NULL DEFAULT 'system',
+            deleted boolean NOT NULL DEFAULT false
           )
         `
           await createClientKeysTable(tx)
@@ -584,8 +591,8 @@ export function createPostgresConfigStore(
           )
           const { settings, encrypted } = pack(separated.config, 1)
           const inserted = await tx`
-          INSERT INTO copilot_config.document (singleton, revision, settings, encrypted_secrets, client_key_version)
-          VALUES (true, 1, ${settings}::text::jsonb, ${encrypted}, 2)
+          INSERT INTO copilot_config.document (singleton, revision, settings, encrypted_secrets, client_key_version, created_by, updated_by)
+          VALUES (true, 1, ${settings}::text::jsonb, ${encrypted}, 2, 'admin', 'admin')
           ON CONFLICT (singleton) DO NOTHING
           RETURNING revision
         `

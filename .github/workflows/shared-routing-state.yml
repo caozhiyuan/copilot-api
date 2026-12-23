@@ -19,6 +19,7 @@ on:
       - "src/lib/providers/upstream-quota-cooldown.ts"
       - "src/services/upstream-failover.ts"
       - "src/services/copilot/chat-attachments.ts"
+      - "tests/postgres-audit-migration.test.ts"
       - "tests/postgres-usage-store.test.ts"
       - "tests/usage-postgres-import.test.ts"
 concurrency:
@@ -50,4 +51,4 @@ jobs:
         env:
           COPILOT_API_TEST_POSTGRES_URL: postgres://ci_gateway:ci-only@127.0.0.1:${{ job.services.postgres.ports['5432'] }}/postgres
           COPILOT_API_TEST_REDIS_URL: redis://127.0.0.1:${{ job.services.redis.ports['6379'] }}/0
-        run: bun test --isolate tests/postgres-usage-store.test.ts packages/cluster/tests/redis-quota-cooldowns.test.ts tests/usage-postgres-import.test.ts
+        run: bun test --isolate tests/postgres-audit-migration.test.ts tests/postgres-usage-store.test.ts packages/cluster/tests/redis-quota-cooldowns.test.ts tests/usage-postgres-import.test.ts
