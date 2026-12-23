@@ -7,7 +7,7 @@ import {
   splitApplyConfig,
   invalidateClientKeys,
   reportConfigCommandError,
-} from "./shared"
+} from "./config-shared"
 
 async function main() {
   const args = process.argv.slice(2)
@@ -24,7 +24,7 @@ async function main() {
       || !/^[1-9]\d*$/.test(rawRevision ?? ""))
   ) {
     throw new Error(
-      "Usage: bun scripts/config-postgres/apply.ts --show-revision | /path/to/config.json --revision N [--replace-client-keys (offline only)]",
+      "Usage: bun scripts/cluster-postgres/config-apply.ts --show-revision | /path/to/config.json --revision N [--replace-client-keys (offline only)]",
     )
   }
   const store = openConfigStoreForCommand()

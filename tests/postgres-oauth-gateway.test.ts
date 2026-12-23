@@ -5,7 +5,6 @@ import { mkdtemp, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import path from "node:path"
 
-import { createPostgresConfigStore } from "@copilot-api/runtime/config/postgres-config-store"
 import { startGateway } from "./fixtures/postgres-config-gateway"
 
 const primary = process.env.COPILOT_API_TEST_CONFIG_POSTGRES_URL
@@ -18,7 +17,6 @@ test.skipIf(!primary || !redis)(
     const dest = new URL(primary!)
     dest.pathname = "/" + name
     const key = randomBytes(32).toString("base64")
-    const config = createPostgresConfigStore(dest.href, key)
     const folder = await mkdtemp(path.join(tmpdir(), "oauth-gateway-"))
     const file = path.join(folder, "synthetic.json")
     const env = {
@@ -28,9 +26,9 @@ test.skipIf(!primary || !redis)(
     }
     const gateways: Array<Awaited<ReturnType<typeof startGateway>>> = []
     const secret = "only-synthetic-secret"
-    async function cli(...args: string[]) {
+    async function command(script: string, ...args: string[]) {
       const child = Bun.spawn(
-        [process.execPath, "scripts/oauth-postgres.ts", ...args],
+        [process.execPath, `scripts/cluster-postgres/${script}.ts`, ...args],
         { env, stdout: "pipe", stderr: "pipe" },
       )
       const [exit, stdout, stderr] = await Promise.all([
@@ -41,26 +39,41 @@ test.skipIf(!primary || !redis)(
       expect(stdout + stderr).not.toContain(secret)
       return { exit, stdout, stderr }
     }
+    const cli = (...args: string[]) => command("oauth", ...args)
     let created = false
     try {
       await admin`CREATE DATABASE ${admin(name)}`
       created = true
       await prepareClusterSchema(dest.href)
-      await config.provision({
-        auth: {
-          adminApiKey: "fixture-admin",
-          apiKeyConfigs: [{ id: "one", key: "fixture-client", enabled: true }],
-        },
-        providers: {
-          "github-copilot": { enabled: false },
-          xai: {
-            enabled: true,
-            authType: "oauth2",
-            accountId: "fixture-account",
+      const configFile = path.join(folder, "config.json")
+      await writeFile(
+        configFile,
+        JSON.stringify({
+          auth: {
+            adminApiKey: "fixture-admin",
+            apiKeyConfigs: [
+              { id: "one", key: "fixture-client", enabled: true },
+            ],
           },
-        },
-      })
-      expect((await cli("init")).exit).toBe(0)
+          providers: {
+            "github-copilot": { enabled: false },
+            xai: {
+              enabled: true,
+              authType: "oauth2",
+              accountId: "fixture-account",
+            },
+          },
+        }),
+        { mode: 0o600 },
+      )
+      expect((await command("config-seed", configFile)).exit).toBe(0)
+      expect(
+        (await command("config-apply", "--show-revision")).stdout.trim(),
+      ).toBe("1")
+      const removed = await cli("init")
+      expect(removed.exit).toBe(1)
+      expect(removed.stderr).toContain("Usage:")
+      expect(removed.stderr).not.toContain(" init")
       const example = {
         accountId: "fixture-account",
         accessToken: secret,
@@ -124,7 +137,6 @@ test.skipIf(!primary || !redis)(
         expect(await accounts(g.base)).toContain("second label")
     } finally {
       await Promise.all(gateways.map((g) => g.stop()))
-      await config.close()
       if (created) await admin`DROP DATABASE ${admin(name)}`
       await admin.close()
       await rm(folder, { recursive: true, force: true })

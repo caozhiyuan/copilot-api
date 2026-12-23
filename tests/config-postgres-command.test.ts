@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test"
 
-import { splitApplyConfig } from "../scripts/config-postgres/shared"
+import { splitApplyConfig } from "../scripts/cluster-postgres/config-shared"
 
 const base = { auth: { adminApiKey: "admin" }, modelMappings: { foo: "bar" } }
 
