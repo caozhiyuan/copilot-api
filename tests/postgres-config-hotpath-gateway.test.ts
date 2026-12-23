@@ -196,6 +196,7 @@ test.skipIf(!pgUrl || !redisUrl)(
       expect(await model(a.base)).toBe(200)
       relay.resume()
       expect(await health(b.base)).toBe(503)
+      expect(await model(b.base, budgetBearer)).toBe(503)
       expect(
         await eventually(
           () => model(b.base),
@@ -203,6 +204,7 @@ test.skipIf(!pgUrl || !redisUrl)(
         ),
       ).toBe(200)
       expect(await health(b.base)).toBe(200)
+      expect(await model(b.base, budgetBearer)).toBe(200)
       expect(await Promise.all(clients.map((client) => client.stop()))).toEqual(
         [0, 0],
       )

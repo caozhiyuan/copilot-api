@@ -458,6 +458,87 @@ test.skipIf(!primary || !redisUrl)(
 )
 
 test.skipIf(!primary || !redisUrl)(
+  "local access callers wait past the remote lock timeout and observe repairs",
+  async () => {
+    const admin = new SQL(primary!)
+    const name = "oauth_wait_" + randomBytes(8).toString("hex")
+    const target = new URL(primary!)
+    target.pathname = "/" + name
+    const settings = {
+      postgresUrl: target.href,
+      redisUrl: redisUrl!,
+      encryptionKey: key,
+    }
+    const a = createOAuthBackend(settings)
+    const b = createOAuthBackend(settings)
+    const release = Promise.withResolvers<void>()
+    let created = false
+    try {
+      await admin`CREATE DATABASE ${admin(name)}`
+      created = true
+      await a.provision()
+      await a.seed("codex", tokens)
+      const fresh = (v: { expiresAt: number }) => v.expiresAt > Date.now()
+      const updated = {
+        ...tokens,
+        accessToken: "fixture-refreshed",
+        expiresAt: Date.now() + 3600_000,
+      }
+      let exchanges = 0
+      const started = Promise.withResolvers<void>()
+      const read = () =>
+        a.resolveAccess("codex", tokens.accountId, fresh, async () => {
+          exchanges++
+          started.resolve()
+          await Bun.sleep(5000)
+          return updated
+        })
+      const first = read()
+      await started.promise
+      const results = await Promise.all([first, read(), read()])
+      expect(exchanges).toBe(1)
+      for (const result of results)
+        expect(result?.accessToken).toBe(updated.accessToken)
+
+      await a.seed("xai", tokens)
+      const claimed = Promise.withResolvers<void>()
+      const pending = a.resolveAccess(
+        "xai",
+        tokens.accountId,
+        fresh,
+        async () => {
+          claimed.resolve()
+          await release.promise
+          return updated
+        },
+      )
+      await claimed.promise
+      const repaired = {
+        ...updated,
+        accessToken: "fixture-repaired",
+        refreshToken: "fixture-new-family",
+      }
+      await b.seed("xai", repaired, "", 1)
+      const current = await a.resolveAccess(
+        "xai",
+        tokens.accountId,
+        fresh,
+        () => Promise.resolve(updated),
+      )
+      expect(current?.accessToken).toBe(repaired.accessToken)
+      release.resolve()
+      await expect(pending).rejects.toThrow("changed")
+    } finally {
+      release.resolve()
+      await Promise.all([a.close(), b.close()])
+      if (created) await admin`DROP DATABASE ${admin(name)}`
+      await admin.close()
+    }
+  },
+  20_000,
+)
+
+test.skipIf(!primary || !redisUrl)(
   "a delayed PostgreSQL access read cannot refill stale credentials after repair",
   async () => {
     const admin = new SQL(primary!)

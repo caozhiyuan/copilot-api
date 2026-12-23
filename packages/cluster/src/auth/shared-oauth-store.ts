@@ -89,6 +89,7 @@ export function createOAuthBackend(options: OAuthBackendOptions) {
   let notifier: ConfigRevisionNotifier | undefined
   const active = new Map<string, { key: Key; row: Entry; document?: unknown }>()
   const inflight = new Map<string, Promise<unknown>>()
+  const localClaims = new Map<string, Promise<void>>()
 
   // SQL drivers can include bound parameters in errors. Never expose driver errors.
   async function db<T>(
@@ -196,6 +197,13 @@ export function createOAuthBackend(options: OAuthBackendOptions) {
     while (true) {
       const row = await snapshot(key)
       if (!row) return null
+      // Wait only for the exact local owner observed in PG. Re-read after it
+      // finishes so a concurrent repair always wins over an old refresh.
+      const pending = row.owner && localClaims.get(row.owner)
+      if (pending) {
+        await pending
+        continue
+      }
       if (!row.owner) {
         const current = decode(provider, key, row)
         if (fresh(current)) return current
@@ -209,6 +217,8 @@ export function createOAuthBackend(options: OAuthBackendOptions) {
         await delay(75)
         continue
       }
+      const claim = Promise.withResolvers<void>()
+      localClaims.set(owner, claim.promise)
       try {
         const latest = await snapshot(key)
         if (!latest) return null
@@ -286,6 +296,8 @@ export function createOAuthBackend(options: OAuthBackendOptions) {
       } finally {
         // Lease expiry or Redis failover must not release a successor's lock.
         await redisOp(() => redis.eval(unlock, 1, lock, owner)).catch(() => {})
+        localClaims.delete(owner)
+        claim.resolve()
       }
     }
   }

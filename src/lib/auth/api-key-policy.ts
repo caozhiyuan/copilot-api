@@ -165,14 +165,10 @@ function unavailableRateLimitResponse(c: Context): Response {
   )
 }
 
-// Keys with a spending limit read their authoritative PG balance in the
-// existing quota middleware. Other metered requests still require a live ledger.
+// All metered requests need a writable ledger. Spending limits additionally
+// require an authoritative balance read in the quota middleware.
 export const postgresUsageAdmission: MiddlewareHandler = async (c, next) => {
-  if (
-    !requestContext.getStore()?.apiKey?.quota
-    && isRateLimitedRequest(c.req.method, c.req.path)
-    && !isLedgerAvailable()
-  ) {
+  if (isRateLimitedRequest(c.req.method, c.req.path) && !isLedgerAvailable()) {
     c.header("Retry-After", "1")
     return c.json(
       {

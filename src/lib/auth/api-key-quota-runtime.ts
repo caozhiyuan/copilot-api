@@ -97,8 +97,11 @@ export function trackApiKeyUsageWrite(options: {
         state?.ledger.add(id, costNanos, at)
       }
     } catch (error) {
-      markLedgerWriteFailed()
-      if (id) quotaWriteFailed = true
+      // PG admission recovers after a successful ledger probe. Only SQLite
+      // needs to keep its in-memory quota state invalid until a reload.
+      if (process.env.COPILOT_API_POSTGRES_URL !== undefined)
+        markLedgerWriteFailed()
+      else if (id) quotaWriteFailed = true
       consola.warn("Failed to record token usage", error)
     }
   })()
