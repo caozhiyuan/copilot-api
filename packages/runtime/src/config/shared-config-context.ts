@@ -1,4 +1,5 @@
 import consola from "consola"
+import { createPrimaryPoll } from "../storage/primary-poll"
 import { timingSafeEqual } from "node:crypto"
 import { AsyncLocalStorage } from "node:async_hooks"
 
@@ -13,6 +14,7 @@ type Scope = { snapshot: Snapshot; writable?: boolean; modified?: boolean }
 const contexts = new AsyncLocalStorage<Scope>()
 let store: PostgresConfigStore | undefined
 let latest: Snapshot | undefined
+let primaryPoll: ReturnType<typeof createPrimaryPoll> | undefined
 let keyCache: RedisClientKeyCache | undefined
 let notifier:
   | { publish: (revision: number) => void; close: () => Promise<void> }
@@ -84,7 +86,8 @@ export async function startSharedConfig(): Promise<void> {
         await import("@copilot-api/cluster/config/redis-client-key-cache")
       keyCache = createRedisClientKeyCache(redisUrl)
     }
-    await readPrimary()
+    primaryPoll = createPrimaryPoll(readPrimary)
+    await primaryPoll.start()
   } catch (error) {
     await stopSharedConfig()
     throw error
@@ -97,20 +100,22 @@ export async function startSharedConfig(): Promise<void> {
         redisUrl,
         async (revision) => {
           // Redis only hints. Publish canonical data from the same PG primary
-          // used by auth. Zero requests catch-up after a reconnect.
+          // used by auth. Revision zero forces catch-up after a reconnect.
           if (!revision || revision > (latest?.revision ?? 0))
             await readPrimary()
         },
       )
     } catch {
       consola.warn(
-        "Shared config notifications unavailable; request authentication still reads PostgreSQL.",
+        "Shared config notifications unavailable; polling PostgreSQL every 30 seconds.",
       )
     }
   }
 }
 
 export async function stopSharedConfig(): Promise<void> {
+  primaryPoll?.stop()
+  primaryPoll = undefined
   const client = store
   const cache = keyCache
   keyCache = undefined
@@ -135,6 +140,15 @@ export function currentSharedSnapshot(): Snapshot {
       "No shared configuration snapshot. Use the gateway or offline config tool instead.",
     )
   return snapshot
+}
+
+export function isSharedModelConfigReady(): boolean {
+  return primaryPoll?.healthy() === true
+}
+
+export function withCachedModelConfig<T>(operation: () => T): T {
+  if (!isSharedModelConfigReady() || !latest) throw new ConfigUnavailableError()
+  return contexts.run({ snapshot: latest }, operation)
 }
 
 export async function withFreshSharedConfig<T>(

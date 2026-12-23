@@ -73,7 +73,7 @@ export async function announceConfigRevision(revision: number): Promise<void> {
     // Never expose connection options, config values or credentials.
   }
   console.warn(
-    "Configuration saved. Redis notification not confirmed; new requests still read PostgreSQL.",
+    "Configuration saved. Redis notification not confirmed; gateways also check the primary every 30 seconds.",
   )
 }
 

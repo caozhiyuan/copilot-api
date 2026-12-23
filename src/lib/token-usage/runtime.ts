@@ -1,5 +1,6 @@
 import consola from "consola"
 import path from "node:path"
+import { createPrimaryPoll } from "@copilot-api/runtime/storage/primary-poll"
 
 import { registerProcessCleanup } from "~/lib/process-cleanup"
 import { PATHS } from "@copilot-api/runtime/storage/paths"
@@ -63,6 +64,26 @@ export function isUsageWorkerFailed(): boolean {
   return worker?.failed === true
 }
 
+let ledgerPoll: ReturnType<typeof createPrimaryPoll> | undefined
+
+export async function startLedgerAdmission(): Promise<void> {
+  ledgerPoll?.stop()
+  ledgerPoll = createPrimaryPoll(() =>
+    getUsageWorker().execute("checkUsageDatabase"),
+  )
+  await ledgerPoll.start()
+}
+
+export function isLedgerAvailable(): boolean {
+  return (
+    !!ledgerPoll?.healthy() && !isUsageStoreClosing() && !isUsageWorkerFailed()
+  )
+}
+
+export function markLedgerWriteFailed(): void {
+  ledgerPoll?.fail()
+}
+
 export function getUsageStoreHealthStatus(): {
   enabled: boolean
   status: "ok" | "degraded" | "disabled" | "closing"
@@ -92,7 +113,10 @@ export async function getUsageStoreReadiness(): Promise<
     return health
   try {
     await getUsageWorker().execute("checkUsageDatabase", "readiness")
-    return health
+    // A live probe alone must not advertise readiness before admission recovers.
+    return ledgerPoll && !isLedgerAvailable() ?
+        { ...health, status: "degraded" }
+      : health
   } catch {
     return { enabled: true, status: "degraded" }
   }
@@ -136,6 +160,8 @@ export function registerUsageStoreResetHook(hook: () => void): void {
 }
 
 export function closeUsageStore(): Promise<void> {
+  ledgerPoll?.stop()
+  ledgerPoll = undefined
   closing ??= (async () => {
     for (const hook of shutdownHooks) {
       await hook()

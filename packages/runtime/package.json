@@ -52,6 +52,7 @@
     "./providers/upstream-credential": "./src/providers/upstream-credential.ts",
     "./state": "./src/state.ts",
     "./storage/atomic-file": "./src/storage/atomic-file.ts",
+    "./storage/primary-poll": "./src/storage/primary-poll.ts",
     "./storage/paths": "./src/storage/paths.ts",
     "./testing/models-dev-catalog": "./src/testing/models-dev-catalog.ts"
   },

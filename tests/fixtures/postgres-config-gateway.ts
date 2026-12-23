@@ -86,6 +86,7 @@ export async function startGateway(
   key: string,
   redisUrl?: string,
   sharedOAuth = false,
+  mockModel = false,
 ) {
   await prepareUsageSchema(url)
   let reading: SnapshotReading | undefined
@@ -106,7 +107,9 @@ export async function startGateway(
       "--eval",
       `globalThis.fetch = (input) => input === "https://models.dev/api.json"
         ? Promise.resolve(Response.json({ "opencode-go": { models: { fixture: { id: "fixture", name: "Fixture" } } } }))
-        : Promise.reject(new Error("Unexpected external request in integration fixture"))
+        : ${mockModel} && String(input) === "https://hotpath.fixture.invalid/v1/responses"
+          ? Promise.resolve(Response.json({ id: "resp_hotpath_fixture", object: "response", status: "completed", output: [], usage: { input_tokens: 1, output_tokens: 1, total_tokens: 2 } }))
+          : Promise.reject(new Error("Unexpected external request in integration fixture"))
       const { runServer } = await import("./src/start")
       await runServer({ host: ${JSON.stringify(host)}, port: ${new URL(base).port}, verbose: false, proxyEnv: false, showToken: false, consoleSetup: true })
       if (process.send) {

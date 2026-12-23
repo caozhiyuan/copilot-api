@@ -1,4 +1,6 @@
 import {
+  isSharedModelConfigReady,
+  withCachedModelConfig,
   withFreshSharedConfig,
   usesSharedConfig,
   ConfigUnavailableError,
@@ -31,6 +33,7 @@ import {
   createAuthMiddleware,
   getConfiguredAdminApiKeys,
 } from "./lib/auth/request-auth"
+import { isRateLimitedRequest } from "./lib/auth/api-key-rate-limit"
 import { traceIdMiddleware } from "./lib/http/trace"
 import type { GatewayPlugins } from "./lib/plugins/gateway-plugins"
 import { requestEventsMiddleware } from "./lib/http/request-events"
@@ -112,7 +115,21 @@ export function createServer(options: CreateServerOptions = {}): Hono {
   if (usesSharedConfig()) {
     server.use("*", async (c, next) => {
       try {
-        return await withFreshSharedConfig(next)
+        // Only inference endpoints may use the bounded snapshot. Admin auth,
+        // writes and readiness retain their live primary check.
+        if (
+          !c.req.path.startsWith("/admin/")
+          && isRateLimitedRequest(c.req.method, c.req.path)
+        )
+          return await withCachedModelConfig(next)
+        return await withFreshSharedConfig(() => {
+          if (
+            c.req.path.replace(/\/$/, "") === "/health"
+            && !isSharedModelConfigReady()
+          )
+            throw new ConfigUnavailableError()
+          return next()
+        })
       } catch (error) {
         if (!(error instanceof ConfigUnavailableError)) throw error
         return c.json(

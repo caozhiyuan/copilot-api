@@ -294,3 +294,347 @@ test.skipIf(!primary || !redisUrl)(
   },
   20_000,
 )
+
+test.skipIf(!primary || !redisUrl)(
+  "rotating access tokens are encrypted, expire early, skip PG when warm and are fenced by repair",
+  async () => {
+    const admin = new SQL(primary!)
+    const name = "oauth_cache_" + randomBytes(8).toString("hex")
+    const target = new URL(primary!)
+    target.pathname = "/" + name
+    const settings = {
+      postgresUrl: target.href,
+      redisUrl: redisUrl!,
+      encryptionKey: key,
+    }
+    const a = createOAuthBackend(settings),
+      b = createOAuthBackend(settings)
+    const db = new SQL(target.href)
+    const cmds = new RedisClient(redisUrl)
+    const fresh = (v: { expiresAt: number }) =>
+      v.expiresAt > Date.now() + 60_000
+    const credential = { ...tokens, expiresAt: Date.now() + 3_600_000 }
+    let created = false
+    try {
+      await admin`CREATE DATABASE ${admin(name)}`
+      created = true
+      await a.provision()
+      for (const provider of ["codex", "xai"] as const) {
+        const cache =
+          "copilot-api:oauth:access:v1:"
+          + createHash("sha256")
+            .update(
+              JSON.stringify([
+                target.pathname,
+                provider,
+                "",
+                credential.accountId,
+              ]),
+            )
+            .digest("hex")
+        let refreshes = 0
+        const refresh = () => {
+          refreshes++
+          return Promise.resolve({
+            ...credential,
+            accessToken: "fixture-refreshed",
+          })
+        }
+        await a.seed(provider, credential)
+        expect(
+          await a.resolveAccess(provider, credential.accountId, fresh, refresh),
+        ).toEqual({
+          accountId: credential.accountId,
+          accessToken: credential.accessToken,
+          expiresAt: credential.expiresAt,
+        })
+        const wire = await cmds.get(cache)
+        expect(wire).toBeTruthy()
+        expect(wire).not.toContain(credential.refreshToken)
+        const decrypted = createCredentialCodec(key).decrypt(wire!, cache)
+        expect(decrypted).not.toHaveProperty("refreshToken")
+        expect(decrypted).toMatchObject({
+          accessToken: credential.accessToken,
+        })
+        expect(await cmds.send("PTTL", [cache])).toBeLessThanOrEqual(30_000)
+        // An exclusive table lock would make any snapshot query fail. A warm
+        // cache lookup on a different replica avoids touching PostgreSQL.
+        await db.begin(async (tx) => {
+          await tx`LOCK TABLE copilot_config.oauth_account IN ACCESS EXCLUSIVE MODE`
+          expect(
+            (
+              await b.resolveAccess(
+                provider,
+                credential.accountId,
+                fresh,
+                refresh,
+              )
+            )?.accessToken,
+          ).toBe(credential.accessToken)
+        })
+        const repaired = {
+          ...credential,
+          accessToken: "fixture-repaired",
+          refreshToken: "fixture-new-family",
+        }
+        await b.seed(provider, repaired, "", 1)
+        expect(await cmds.get(cache)).toBeNull()
+        expect(
+          (
+            await a.resolveAccess(
+              provider,
+              credential.accountId,
+              fresh,
+              refresh,
+            )
+          )?.accessToken,
+        ).toBe(repaired.accessToken)
+        await cmds.send("PEXPIRE", [cache, "1"])
+        await Bun.sleep(15)
+        expect(await cmds.get(cache)).toBeNull()
+        expect(
+          (
+            await b.resolveAccess(
+              provider,
+              credential.accountId,
+              fresh,
+              refresh,
+            )
+          )?.accessToken,
+        ).toBe(repaired.accessToken)
+        // A restored Redis ciphertext cannot extend its authenticated deadline.
+        await cmds.set(
+          cache,
+          createCredentialCodec(key).encrypt(
+            {
+              accountId: credential.accountId,
+              accessToken: "fixture-replay",
+              expiresAt: credential.expiresAt,
+              validUntil: Date.now() - 1,
+            },
+            cache,
+          ),
+          "PX",
+          30_000,
+        )
+        expect(
+          (
+            await b.resolveAccess(
+              provider,
+              credential.accountId,
+              fresh,
+              refresh,
+            )
+          )?.accessToken,
+        ).toBe(repaired.accessToken)
+        expect(refreshes).toBe(0)
+      }
+      const unavailable = createOAuthBackend({
+        ...settings,
+        redisUrl: "redis://127.0.0.1:1",
+      })
+      try {
+        expect(
+          (
+            await unavailable.resolveAccess(
+              "codex",
+              credential.accountId,
+              fresh,
+              () => Promise.resolve(credential),
+            )
+          )?.accessToken,
+        ).toBe("fixture-repaired")
+      } finally {
+        await unavailable.close()
+      }
+    } finally {
+      cmds.close()
+      await Promise.all([a.close(), b.close(), db.close()])
+      if (created) await admin`DROP DATABASE ${admin(name)}`
+      await admin.close()
+    }
+  },
+  20_000,
+)
+
+test.skipIf(!primary || !redisUrl)(
+  "local access callers wait past the remote lock timeout and observe repairs",
+  async () => {
+    const admin = new SQL(primary!)
+    const name = "oauth_wait_" + randomBytes(8).toString("hex")
+    const target = new URL(primary!)
+    target.pathname = "/" + name
+    const settings = {
+      postgresUrl: target.href,
+      redisUrl: redisUrl!,
+      encryptionKey: key,
+    }
+    const a = createOAuthBackend(settings)
+    const b = createOAuthBackend(settings)
+    const release = Promise.withResolvers<void>()
+    let created = false
+    try {
+      await admin`CREATE DATABASE ${admin(name)}`
+      created = true
+      await a.provision()
+      await a.seed("codex", tokens)
+      const fresh = (v: { expiresAt: number }) => v.expiresAt > Date.now()
+      const updated = {
+        ...tokens,
+        accessToken: "fixture-refreshed",
+        expiresAt: Date.now() + 3600_000,
+      }
+      let exchanges = 0
+      const started = Promise.withResolvers<void>()
+      const read = () =>
+        a.resolveAccess("codex", tokens.accountId, fresh, async () => {
+          exchanges++
+          started.resolve()
+          await Bun.sleep(5000)
+          return updated
+        })
+      const first = read()
+      await started.promise
+      const results = await Promise.all([first, read(), read()])
+      expect(exchanges).toBe(1)
+      for (const result of results)
+        expect(result?.accessToken).toBe(updated.accessToken)
+
+      await a.seed("xai", tokens)
+      const claimed = Promise.withResolvers<void>()
+      const pending = a.resolveAccess(
+        "xai",
+        tokens.accountId,
+        fresh,
+        async () => {
+          claimed.resolve()
+          await release.promise
+          return updated
+        },
+      )
+      await claimed.promise
+      const repaired = {
+        ...updated,
+        accessToken: "fixture-repaired",
+        refreshToken: "fixture-new-family",
+      }
+      await b.seed("xai", repaired, "", 1)
+      const current = await a.resolveAccess(
+        "xai",
+        tokens.accountId,
+        fresh,
+        () => Promise.resolve(updated),
+      )
+      expect(current?.accessToken).toBe(repaired.accessToken)
+      release.resolve()
+      await expect(pending).rejects.toThrow("changed")
+    } finally {
+      release.resolve()
+      await Promise.all([a.close(), b.close()])
+      if (created) await admin`DROP DATABASE ${admin(name)}`
+      await admin.close()
+    }
+  },
+  20_000,
+)
+
+test.skipIf(!primary || !redisUrl)(
+  "a delayed PostgreSQL access read cannot refill stale credentials after repair",
+  async () => {
+    const admin = new SQL(primary!)
+    const name = "oauth_fill_" + randomBytes(8).toString("hex")
+    const target = new URL(primary!)
+    target.pathname = "/" + name
+    const settings = {
+      postgresUrl: target.href,
+      redisUrl: redisUrl!,
+      encryptionKey: key,
+    }
+    const a = createOAuthBackend(settings)
+    const cmds = new RedisClient(redisUrl)
+    const arrived = Promise.withResolvers<void>()
+    const release = Promise.withResolvers<void>()
+    const listener = createServer((client) => {
+      const upstream = createConnection({
+        host: target.hostname,
+        port: Number(target.port),
+      })
+      upstream.on("error", () => client.destroy())
+      upstream.on("close", () => client.destroy())
+      client.on("error", () => upstream.destroy())
+      client.on("close", () => upstream.destroy())
+      client.pipe(upstream)
+      upstream.on("data", (chunk: Buffer) => {
+        if (hold && chunk.includes("SELECT 1\0")) {
+          hold = false
+          upstream.pause()
+          arrived.resolve()
+          void release.promise.then(() => {
+            client.write(chunk)
+            upstream.resume()
+          })
+        } else client.write(chunk)
+      })
+    })
+    let hold = false
+    let delayed: ReturnType<typeof createOAuthBackend> | undefined
+    let created = false
+    try {
+      await admin`CREATE DATABASE ${admin(name)}`
+      created = true
+      await a.provision()
+      const original = { ...tokens, expiresAt: Date.now() + 3600_000 }
+      const fresh = () => true
+      const refresh = () => Promise.resolve(original)
+      await a.seed("codex", original)
+      await new Promise<void>((resolve) => {
+        listener.listen(0, "127.0.0.1", resolve)
+      })
+      const address = listener.address()
+      if (!address || typeof address === "string") throw new Error()
+      const proxy = new URL(target)
+      proxy.port = String(address.port)
+      delayed = createOAuthBackend({ ...settings, postgresUrl: proxy.href })
+      await delayed.check()
+      hold = true
+      const pending = delayed.resolveAccess(
+        "codex",
+        original.accountId,
+        fresh,
+        refresh,
+      )
+      await arrived.promise
+      const updated = {
+        ...original,
+        refreshToken: "fixture-new",
+        accessToken: "fixture-new",
+      }
+      await a.seed("codex", updated, "", 1)
+      release.resolve()
+      expect((await pending)?.accessToken).toBe(original.accessToken)
+      expect(
+        (await a.resolveAccess("codex", original.accountId, fresh, refresh))
+          ?.accessToken,
+      ).toBe(updated.accessToken)
+      expect(
+        (
+          await delayed.resolveAccess(
+            "codex",
+            original.accountId,
+            fresh,
+            refresh,
+          )
+        )?.accessToken,
+      ).toBe(updated.accessToken)
+    } finally {
+      release.resolve()
+      await delayed?.close()
+      listener.close()
+      cmds.close()
+      await a.close()
+      if (created) await admin`DROP DATABASE ${admin(name)}`
+      await admin.close()
+    }
+  },
+  20_000,
+)

@@ -63,16 +63,20 @@ function fakeSharedBackend(records: {
       refresh: (current: Credential) => Promise<Credential>,
     ) => {
       const current = await read(provider, id)
-      if (!current || isFresh(current)) return current
-      const next = await refresh(current)
+      if (!current) return null
+      const next = isFresh(current) ? current : await refresh(current)
       get(provider)?.set(id, next)
-      return next
+      return {
+        accountId: next.accountId,
+        accessToken: next.accessToken,
+        expiresAt: next.expiresAt,
+      }
     },
   )
   spyOn(backend, "sharedOAuth").mockReturnValue({
     list,
     read,
-    resolve,
+    resolveAccess: resolve,
   } as unknown as ReturnType<typeof backend.sharedOAuth>)
   return { list, read, resolve }
 }
@@ -164,10 +168,8 @@ test("Codex routes explicit, default and request-scoped shared credentials and c
       expect(await getCodexRequestAuth()).toMatchObject({
         accountId: account.accountId,
         accessToken: access,
-        refreshToken: "fixture-new-refresh",
-        alias: "fixture",
       })
-      expect(await getCodexRequestAuth()).toMatchObject({ accessToken: access })
+      expect(await getCodexRequestAuth()).not.toHaveProperty("refreshToken")
     },
   )
   expect(adapter.resolve).toHaveBeenCalledTimes(2)

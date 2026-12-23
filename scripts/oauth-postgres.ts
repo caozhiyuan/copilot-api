@@ -73,7 +73,7 @@ async function main(args: string[]) {
       "OAuth credential committed at revision "
         + next
         + (announced ? "." : (
-          "; Redis notification unconfirmed, requests still read PostgreSQL."
+          "; Redis notification unconfirmed. PostgreSQL holds the committed revision."
         )),
     )
   } finally {
