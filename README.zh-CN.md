@@ -8,7 +8,7 @@
   <a href="#cli">用 npx / bunx 启动</a> &middot;
   <a href="https://github.com/caozhiyuan/copilot-api/releases">下载桌面端</a> &middot;
   <a href="docs/guides/zh-CN/docker.md#using-with-docker">Docker</a> &middot;
-  <a href="https://caozhiyuan.github.io/copilot-api/home/zh/">中文官网</a> &middot;
+  <a href="https://caozhiyuan.github.io/copilot-api/zh/">中文官网</a> &middot;
   <a href="#desktop-app">观看演示</a> &middot;
   <a href="docs/guides/zh-CN/README.md">项目文档</a> &middot;
   <a href="README.md">English</a>

@@ -47,9 +47,6 @@ jobs:
           DESKTOP_RELEASES="$releases" bun run build:website
           bun run --cwd website typecheck
           WEBSITE_TEST_PREBUILT=1 bun test --isolate website/tests
-          mkdir -p "$RUNNER_TEMP/site"
-          echo '<!doctype html><meta charset="utf-8"><meta http-equiv="refresh" content="0;url=./home/"><a href="./home/">Copilot API</a>' > "$RUNNER_TEMP/site/index.html"
-          cp -R website/dist "$RUNNER_TEMP/site/home"
 
       - name: Setup Pages
         uses: actions/configure-pages@v6
@@ -57,7 +54,7 @@ jobs:
       - name: Upload artifact
         uses: actions/upload-pages-artifact@v5
         with:
-          path: ${{ runner.temp }}/site
+          path: website/dist
 
       - name: Deploy to GitHub Pages
         id: deployment

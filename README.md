@@ -8,7 +8,7 @@ Use **Claude Code, Codex, OpenCode and Antigravity CLI** with the AI subscriptio
   <a href="#cli">Run with npx / bunx</a> &middot;
   <a href="https://github.com/caozhiyuan/copilot-api/releases">Download the desktop app</a> &middot;
   <a href="docs/guides/en/docker.md#using-with-docker">Docker</a> &middot;
-  <a href="https://caozhiyuan.github.io/copilot-api/home/">Website</a> &middot;
+  <a href="https://caozhiyuan.github.io/copilot-api/">Website</a> &middot;
   <a href="#desktop-app">Watch the demo</a> &middot;
   <a href="docs/guides/en/README.md">Docs</a> &middot;
   <a href="README.zh-CN.md">简体中文</a>
