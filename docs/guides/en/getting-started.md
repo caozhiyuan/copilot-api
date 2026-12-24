@@ -14,8 +14,6 @@ Sign in to GitHub Copilot, Codex, or xAI, or configure an API key for a provider
 - Alternatively, use npx with Node.js `^22.23.4 || ^24.22.1 || >=26.12.1`.
 - The GitHub Copilot provider requires a Copilot subscription. Other providers require their own API key or account.
 
-See the [home page](../../../README.md#quick-start) for runtime security updates.
-
 ## Configure an account or API key
 
 The commands below use Bun. With Node.js only, replace `bunx --bun @jeffreycao/copilot-api` with `npx @jeffreycao/copilot-api@latest`.

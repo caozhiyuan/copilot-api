@@ -18,8 +18,6 @@ Copilot API 把多个模型服务接到同一个本地地址。Claude Code、Ope
 - 也可通过 npx 运行，Node.js 版本需满足 `^22.23.4 || ^24.22.1 || >=26.12.1`。
 - 使用 GitHub Copilot 时，需要有相应订阅的 GitHub 账号；使用其他服务时，需要该服务的 API Key 或账号。
 
-运行时安全更新说明见[项目首页](../../../README.zh-CN.md#quick-start)。
-
 ## 配置账号或 API Key
 
 下面的命令使用 Bun。如果只安装了 Node.js，将 `bunx --bun @jeffreycao/copilot-api` 换成 `npx @jeffreycao/copilot-api@latest` 即可。
