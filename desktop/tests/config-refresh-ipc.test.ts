@@ -7,6 +7,7 @@ import {
   spyOn,
   test,
 } from 'bun:test'
+import type { ClientIntegrationsState } from '../shared/client-integrations'
 import type { BrowserWindow } from 'electron'
 import fs from 'node:fs'
 import os from 'node:os'
@@ -1622,7 +1623,7 @@ describe('desktop client integration IPC', () => {
     expect(rendererInvoke).toHaveBeenCalledWith('clients:open-config', 'claude')
     expect(rendererInvoke).toHaveBeenCalledWith('clients:setup', harnessInput)
   })
-  test('uses the actual running or saved gateway address and never supplies the admin key', async () => {
+  test('uses the actual running or saved gateway address and omits API keys from the integration state', async () => {
     spyOn(serverAuth, 'readManagedApiKeys').mockReturnValue([
       {
         id: 'model-restricted',
@@ -1633,42 +1634,22 @@ describe('desktop client integration IPC', () => {
       { id: 'disabled', key: 'disabled-key', name: 'Disabled', enabled: false },
     ])
     const runningState = (await invoke('clients:get-state', 'opencode')) as {
-      data: {
-        baseUrl: string
-        apiKeys: string[]
-        apiKeyNames?: Array<{ key: string; name: string }>
-        clients: Array<{ client: string }>
-        harnessProfiles: string[]
-      }
+      data: ClientIntegrationsState
     }
-    expect(runningState.data.baseUrl).toBe('http://127.0.0.1:4141')
-    expect(runningState.data.apiKeys).toEqual(['old-api'])
-    expect(runningState.data.apiKeyNames).toEqual([
-      { key: 'old-api', name: 'Team Key' },
-    ])
-    expect(runningState.data).toHaveProperty('restrictedKeys', [
-      { id: 'model-restricted', key: 'old-api' },
-    ])
-    expect(runningState.data).not.toHaveProperty('adminApiKey')
+    expect(runningState.data).toEqual({
+      baseUrl: 'http://127.0.0.1:4141',
+      clients: runningState.data.clients,
+      harnessProfiles: [],
+    })
     expect(runningState.data.clients.map((item) => item.client)).toEqual([
       'opencode',
     ])
-    expect(runningState.data.harnessProfiles).toEqual([])
-    const agyState = (await invoke('clients:get-state', 'agy')) as {
+    expect(await invoke('clients:get-state', 'agy')).toEqual({
       data: {
-        baseUrl: string
-        apiKeys: string[]
-        apiKeyNames?: Array<{ key: string; name: string }>
-        clients: Array<{ client: string }>
-        harnessProfiles: string[]
-      }
-    }
-    expect(agyState.data).toMatchObject({
-      baseUrl: 'http://127.0.0.1:4141',
-      apiKeys: ['old-api'],
-      apiKeyNames: [{ key: 'old-api', name: 'Team Key' }],
-      clients: [],
-      harnessProfiles: [],
+        baseUrl: 'http://127.0.0.1:4141',
+        clients: [],
+        harnessProfiles: [],
+      },
     })
     running = false
     settings.lastPort = 6161

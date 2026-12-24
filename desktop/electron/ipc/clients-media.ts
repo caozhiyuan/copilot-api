@@ -47,21 +47,12 @@ export function registerClientsAndMediaIpcHandlers({
       getGateway: async () => {
         const settings = await readSettings()
         const keys = readManagedApiKeys().filter((key) => isApiKeyActive(key))
-        const apiKeyNames = keys.flatMap(({ key, name }) => {
-          const trimmed = name?.trim()
-          return trimmed ? [{ key, name: trimmed }] : []
-        })
-        const restrictedKeys = keys
-          .filter((key) => key.allowedModels !== undefined)
-          .map(({ id, key }) => ({ id, key }))
         return {
           baseUrl: buildServerBaseUrl(
             isRunning() ? getHost() : settings.host,
             isRunning() ? getPort() : settings.lastPort,
           ),
-          apiKeys: keys.map((key) => key.key),
-          ...(apiKeyNames.length ? { apiKeyNames } : {}),
-          ...(restrictedKeys.length ? { restrictedKeys } : {}),
+          apiKeys: keys,
         }
       },
       getAdminHeaders: () => getServerRequestHeaders('admin'),

@@ -101,7 +101,6 @@ const en = {
     noAuth: 'Authentication disabled · dummy',
     noModelsForKey:
       'No models are available for this API key. Choose a different key or update its model permissions.',
-    keyNumber: 'Gateway key {{n}}',
     refresh: 'Refresh',
     loading: 'Checking…',
     configure: 'Configure client',

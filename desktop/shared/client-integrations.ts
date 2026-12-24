@@ -102,9 +102,6 @@ export interface ClientIntegrationStatus {
 
 export interface ClientIntegrationsState {
   baseUrl: string
-  apiKeys: string[]
-  apiKeyNames?: Array<{ key: string; name: string }>
-  restrictedKeys?: Array<{ id: string; key: string }>
   clients: ClientIntegrationStatus[]
   harnessProfiles: string[]
 }

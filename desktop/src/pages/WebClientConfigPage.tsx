@@ -16,6 +16,7 @@ import {
   secondaryButtonClass,
 } from '../components/ui/FormControls'
 import { useLanguage } from '../contexts/LanguageContext'
+import { useClientKey } from '../hooks/useClientKey'
 import { copyTextToClipboard, downloadTextFile } from '../lib/browser-compat'
 import {
   CLIENT_AGENT_LABELS,
@@ -26,13 +27,8 @@ import {
   type WebClientAgent,
   type WebClientConfigInput,
 } from '../lib/web-client-config'
-import type {
-  ClientKeyOption,
-  GatewayApiKeyConfig,
-} from '../../shared/types/ipc'
 
 const AGENT_PREF_KEY = 'copilot-api-web-client-agent'
-const CUSTOM_KEY_SENTINEL = ':custom'
 type ClientModelReply = Awaited<
   ReturnType<Window['electronAPI']['getClientModels']>
 >
@@ -64,12 +60,6 @@ function defaultGatewayUrl(initialBaseUrl?: string): string {
     return window.location.origin
   }
   return 'http://localhost:4141'
-}
-
-function isKeyActive(key: GatewayApiKeyConfig): boolean {
-  if (key.enabled === false) return false
-  if (!key.expiresAt) return true
-  return Date.parse(key.expiresAt) > Date.now()
 }
 
 function pickHighestEffort(efforts: string[] | undefined): string {
@@ -106,20 +96,12 @@ export default function WebClientConfigPage({
     ...createDefaultWebClientInput(defaultGatewayUrl(initialBaseUrl)),
     agent: readInitialAgent(),
   }))
-  const [choice, setChoice] = useState<ClientKeyOption>()
   const [customApiKey, setCustomApiKey] = useState('')
-  const [keyResult, setKeyResult] = useState<{
-    choice?: ClientKeyOption
-    tick: number
-    key?: GatewayApiKeyConfig
-    error?: boolean
-  }>()
   const [modelResult, setModelResult] = useState<{
     scope: string
     reply: ClientModelReply
   } | null>(null)
   const [platform, setPlatform] = useState<ShellPlatform>(detectInitialPlatform)
-  const [refreshTick, setRefreshTick] = useState(0)
   const [copiedId, setCopiedId] = useState('')
   const [downloadedId, setDownloadedId] = useState('')
   const feedbackTimer = useRef<ReturnType<typeof setTimeout>>()
@@ -131,66 +113,15 @@ export default function WebClientConfigPage({
     [],
   )
 
-  const usingCustomKey = choice?.id === CUSTOM_KEY_SENTINEL
-  useEffect(() => {
-    if (usingCustomKey) return
-    let active = true
-    const load = async () => {
-      try {
-        const option =
-          choice
-          ?? (
-            await window.electronAPI.getManagedApiKeyOptions({
-              name: '',
-              limit: 1,
-              activeOnly: true,
-            })
-          ).items[0]
-        if (!active) return
-        const key =
-          option ?
-            await window.electronAPI.getManagedApiKey(option.id)
-          : undefined
-        if (key && !isKeyActive(key)) throw new Error('Inactive key')
-        if (active) setKeyResult({ choice, tick: refreshTick, key })
-      } catch {
-        if (active) setKeyResult({ choice, tick: refreshTick, error: true })
-      }
-    }
-    void load()
-    return () => {
-      active = false
-    }
-  }, [choice, refreshTick, usingCustomKey])
-
-  const keysLoading =
-    !usingCustomKey
-    && (keyResult?.tick !== refreshTick || keyResult.choice !== choice)
-  const keyError = !usingCustomKey && !keysLoading && keyResult?.error === true
-  const loadedKey = keysLoading ? undefined : keyResult?.key
-  // Never upload a manually entered secret for discovery.
-  const selectedKey =
-    (
-      usingCustomKey
-      && loadedKey
-      && (!isKeyActive(loadedKey) || loadedKey.key !== customApiKey.trim())
-    ) ?
-      undefined
-    : loadedKey
-  const customOption = {
-    id: CUSTOM_KEY_SENTINEL,
-    name: t('clients.web.customKeyOption'),
-  }
-  const noAuth = { id: '', name: t('clients.noAuth') }
-  const noActiveKeys = keyResult && !keyResult.error && !keyResult.key
-  const placeholder =
-    keysLoading ? t('apiKeys.loading')
-    : keyError ? t('apiKeys.loadError')
-    : noAuth.name
-  const displayedKey =
-    usingCustomKey ? customOption : (
-      (selectedKey ?? choice ?? { id: '', name: placeholder })
-    )
+  const {
+    selectedKey,
+    usingCustomKey,
+    keysLoading,
+    keyError,
+    refreshTick,
+    refreshKeys,
+    keySelectProps,
+  } = useClientKey(customApiKey)
   const selectedKeyId = selectedKey?.id
   const keyRestrictsModels = selectedKey?.allowedModels !== undefined
   const currentAgent = input.agent
@@ -379,11 +310,7 @@ export default function WebClientConfigPage({
           type="button"
           className={buttonClass}
           disabled={modelsLoading}
-          onClick={() => {
-            if (!choice && selectedKey)
-              setChoice({ id: selectedKey.id, name: selectedKey.name })
-            setRefreshTick((value) => value + 1)
-          }}
+          onClick={refreshKeys}
         >
           {modelsLoading ? t('clients.loading') : t('clients.refresh')}
         </button>
@@ -446,15 +373,7 @@ export default function WebClientConfigPage({
           <div className="space-y-2">
             <div className="text-xs text-ink-soft">
               {t('clients.apiKey')}
-              <ClientKeySelect
-                label={t('clients.apiKey')}
-                value={displayedKey}
-                shortcuts={
-                  noActiveKeys ? [noAuth, customOption] : [customOption]
-                }
-                activeOnly
-                onChange={(item) => setChoice(item.id ? item : undefined)}
-              />
+              <ClientKeySelect {...keySelectProps} />
             </div>
             {keyError && (
               <p

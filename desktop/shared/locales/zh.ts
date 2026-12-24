@@ -97,7 +97,6 @@ const zh: Locale = {
     noAuth: '未启用鉴权 · dummy',
     noModelsForKey:
       '这把 API Key 没有可用模型。请选择其他 Key，或调整它的模型权限。',
-    keyNumber: '网关密钥 {{n}}',
     refresh: '刷新',
     loading: '检查中…',
     configure: '一键配置',

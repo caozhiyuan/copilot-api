@@ -1,3 +1,4 @@
+import type { GatewayApiKeyConfig } from '../shared/types/ipc'
 import { createHash } from 'node:crypto'
 import fs from 'node:fs'
 import os from 'node:os'
@@ -210,12 +211,10 @@ export default {
 export interface ClientIntegrationOptions {
   dataDir: string
   resourceDir: string
-  getGateway: () => Promise<
-    Pick<
-      ClientIntegrationsState,
-      'baseUrl' | 'apiKeys' | 'apiKeyNames' | 'restrictedKeys'
-    >
-  >
+  getGateway: () => Promise<{
+    baseUrl: string
+    apiKeys: GatewayApiKeyConfig[]
+  }>
   getAdminHeaders?: () => Promise<Record<string, string> | undefined>
   homeDir?: string
   env?: NodeJS.ProcessEnv
@@ -317,8 +316,10 @@ export function createClientIntegrations(options: ClientIntegrationOptions) {
     environment: string | null,
     saved: Backup | undefined,
   ) => hash(JSON.stringify([[...current], environment, saved]))
-  const isKeyValid = (key: string, apiKeys: string[]) =>
-    apiKeys.length ? apiKeys.includes(key) : key === 'dummy'
+  const isKeyValid = (key: string, apiKeys: GatewayApiKeyConfig[]) =>
+    apiKeys.length ?
+      apiKeys.some((entry) => entry.key === key)
+    : key === 'dummy'
 
   async function status(client: ClientId): Promise<ClientIntegrationStatus> {
     let current = new Map<string, string | null>()
@@ -675,7 +676,7 @@ export function createClientIntegrations(options: ClientIntegrationOptions) {
 
   return {
     status,
-    async getState(agentInput?: unknown) {
+    async getState(agentInput?: unknown): Promise<ClientIntegrationsState> {
       const selection = agentSchema.safeParse(agentInput)
       if (!selection.success) throw new Error('invalidInput')
       const agent = selection.data
@@ -696,7 +697,7 @@ export function createClientIntegrations(options: ClientIntegrationOptions) {
         : agent ? [agent]
         : ['claude', 'opencode', 'codex']
       return {
-        ...gateway,
+        baseUrl: gateway.baseUrl,
         clients: await Promise.all(selectedClients.map(status)),
         harnessProfiles: [...new Set(harnessProfiles)].sort(),
       }
@@ -714,7 +715,10 @@ export function createClientIntegrations(options: ClientIntegrationOptions) {
       const { baseUrl, apiKeys } = await options.getGateway()
       const fetchModels = options.fetch ?? fetch
       const signal = AbortSignal.timeout(15_000)
-      if (apiKeyId) {
+      const selectedKey =
+        apiKeyId ? apiKeys.find((entry) => entry.id === apiKeyId) : apiKeys[0]
+      if (apiKeyId && !selectedKey) throw new Error('modelsFailed')
+      if (apiKeyId && selectedKey?.allowedModels !== undefined) {
         const headers = await options.getAdminHeaders?.()
         if (!headers) throw new Error('modelsFailed')
         const params = new URLSearchParams({ client, apiKeyId })
@@ -735,7 +739,7 @@ export function createClientIntegrations(options: ClientIntegrationOptions) {
 
       const response = await fetchModels(`${baseUrl}/v1/models`, {
         headers: {
-          'x-api-key': apiKeys[0] ?? 'dummy',
+          'x-api-key': selectedKey?.key ?? 'dummy',
           'user-agent':
             client === 'claude' ?
               'claude-code/copilot-api-desktop'

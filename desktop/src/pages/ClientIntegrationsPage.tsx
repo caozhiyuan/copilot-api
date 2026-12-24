@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
+import ClientKeySelect from '../components/ClientKeySelect'
 import {
   CheckboxSwitch,
   formFieldClass,
@@ -6,6 +7,7 @@ import {
   secondaryButtonClass,
 } from '../components/ui/FormControls'
 import { useLanguage } from '../contexts/LanguageContext'
+import { useClientKey } from '../hooks/useClientKey'
 import { copyTextToClipboard } from '../lib/browser-compat'
 import {
   CLIENT_AGENT_LABELS,
@@ -102,35 +104,40 @@ export default function ClientIntegrationsPage({
       ) ?? 'codex',
   )
   const [state, setState] = useState<ClientIntegrationsState>()
-  const [apiKey, setApiKey] = useState('dummy')
   const [modelResult, setModelResult] = useState<{
     scope: string
     reply: ClientIntegrationReply<ClientModelOption[]>
   }>()
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
-  const [refresh, setRefresh] = useState(0)
+  const {
+    selectedKey,
+    keysLoading,
+    keyError,
+    refreshTick: refresh,
+    refreshKeys,
+    keySelectProps,
+  } = useClientKey()
+  const apiKey = selectedKey?.key ?? 'dummy'
   const [agyIncludeStatusline, setAgyIncludeStatusline] = useState(true)
   const [shellPlatform, setShellPlatform] = useState<ShellPlatform>(
     detectInitialPlatform,
   )
   const displayState = state ?? {
     baseUrl: initialBaseUrl,
-    apiKeys: [],
     clients: initialClientStatuses,
     harnessProfiles: [],
   }
   const checkState: ClientCheckState =
-    loading ? 'checking'
-    : state ? undefined
+    loading || keysLoading ? 'checking'
+    : state && !keyError ? undefined
     : 'error'
   const modelClient = agent === 'claude' || agent === 'codex'
-  const restrictedKeyId =
-    modelClient ?
-      state?.restrictedKeys?.find((entry) => entry.key === apiKey)?.id
-    : undefined
-  const canLoadModels = modelClient && serverRunning
-  const modelScope = `${agent}:${restrictedKeyId ?? ''}:${refresh}`
+  const selectedKeyId = selectedKey?.id
+  const restrictModels = modelClient && selectedKey?.allowedModels !== undefined
+  const canLoadModels =
+    modelClient && serverRunning && !keysLoading && !keyError
+  const modelScope = `${agent}:${selectedKeyId ?? ''}:${refresh}`
   const catalog =
     canLoadModels && modelResult?.scope === modelScope ?
       modelResult.reply
@@ -138,7 +145,7 @@ export default function ClientIntegrationsPage({
   const models = catalog && 'data' in catalog ? catalog.data : []
   const modelError = catalog && 'error' in catalog
   const noModelsForKey =
-    restrictedKeyId && catalog && !modelError && models.length === 0
+    restrictModels && catalog && !modelError && models.length === 0
 
   useEffect(() => {
     let active = true
@@ -151,9 +158,6 @@ export default function ClientIntegrationsPage({
         const value = unwrap(reply)
         if (!active) return
         setState(value)
-        setApiKey((key) =>
-          value.apiKeys.includes(key) ? key : (value.apiKeys[0] ?? 'dummy'),
-        )
       })
       .catch((error: unknown) => {
         if (active)
@@ -171,8 +175,8 @@ export default function ClientIntegrationsPage({
     if (!canLoadModels || (agent !== 'claude' && agent !== 'codex')) return
     let active = true
     const request =
-      restrictedKeyId ?
-        window.electronAPI.getClientModels(agent, restrictedKeyId)
+      selectedKeyId ?
+        window.electronAPI.getClientModels(agent, selectedKeyId)
       : window.electronAPI.getClientModels(agent)
     void request
       .then((reply) => {
@@ -188,7 +192,7 @@ export default function ClientIntegrationsPage({
     return () => {
       active = false
     }
-  }, [agent, canLoadModels, modelScope, restrictedKeyId])
+  }, [agent, canLoadModels, modelScope, selectedKeyId])
 
   const selectAgent = (next: ClientAgent) => {
     if (next === agent) return
@@ -202,14 +206,6 @@ export default function ClientIntegrationsPage({
   const selectedStatus = displayState.clients.find(
     (item) => item.client === agent,
   )
-  const apiKeyLabel = (key: string, index: number) => {
-    const numberedLabel = t('clients.keyNumber', { n: index + 1 })
-    const name = displayState.apiKeyNames
-      ?.find((entry) => entry.key === key)
-      ?.name.trim()
-    return name ? `${numberedLabel} · ${name}` : numberedLabel
-  }
-
   const updateStatus = (status: ClientIntegrationStatus) =>
     setState(
       (current) =>
@@ -235,7 +231,7 @@ export default function ClientIntegrationsPage({
         <button
           className={buttonClass}
           disabled={loading}
-          onClick={() => setRefresh((value) => value + 1)}
+          onClick={refreshKeys}
         >
           {t(loading ? 'clients.loading' : 'clients.refresh')}
         </button>
@@ -277,32 +273,18 @@ export default function ClientIntegrationsPage({
               <p>{t('clients.gateway')}</p>
               <p className={gatewayClass}>{displayState.baseUrl || '—'}</p>
             </div>
-            <label className="text-xs text-ink-soft">
+            <div className="text-xs text-ink-soft">
               {t('clients.apiKey')}
-              <select
-                aria-label={t('clients.apiKey')}
-                className={fieldClass}
-                value={apiKey}
-                disabled={!!checkState}
-                onChange={(event) => setApiKey(event.target.value)}
-              >
-                {!state ?
-                  <option value={apiKey}>
-                    {t(
-                      checkState === 'error' ? 'clients.error' : (
-                        'clients.loading'
-                      ),
-                    )}
-                  </option>
-                : displayState.apiKeys.length ?
-                  displayState.apiKeys.map((key, index) => (
-                    <option key={key} value={key}>
-                      {apiKeyLabel(key, index)}
-                    </option>
-                  ))
-                : <option value="dummy">{t('clients.noAuth')}</option>}
-              </select>
-            </label>
+              <ClientKeySelect {...keySelectProps} />
+              {keyError && (
+                <p
+                  role="alert"
+                  className="mt-2 text-amber-600 dark:text-amber-400"
+                >
+                  {t('apiKeys.loadError')}
+                </p>
+              )}
+            </div>
           </div>
         </div>
         {!serverRunning && (agent === 'claude' || agent === 'codex') && (
@@ -344,7 +326,7 @@ export default function ClientIntegrationsPage({
               checkState={checkState}
               apiKey={apiKey}
               models={models}
-              restrictModels={restrictedKeyId !== undefined}
+              restrictModels={restrictModels}
               profiles={displayState.harnessProfiles}
               onUpdate={updateStatus}
               t={t}

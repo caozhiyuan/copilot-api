@@ -12,10 +12,20 @@ import {
   type ClientSetupInput,
   type ClientIntegrationStatus,
 } from '../shared/client-integrations'
-import type { ClientIntegrationReply } from '../shared/types/ipc'
+import { localClientKeyOptions } from '@copilot-api/runtime/config/api-key-config'
+import type {
+  ClientIntegrationReply,
+  ClientKeyOptionsQuery,
+  GatewayApiKeyConfig,
+} from '../shared/types/ipc'
 
 let dom: Awaited<ReturnType<typeof createTestDom>>
 let state: ClientIntegrationsState
+let keys: GatewayApiKeyConfig[]
+let getKey: ReturnType<typeof mock<Window['electronAPI']['getManagedApiKey']>>
+let getOptions: ReturnType<
+  typeof mock<Window['electronAPI']['getManagedApiKeyOptions']>
+>
 let readState: ReturnType<
   typeof mock<Window['electronAPI']['getClientIntegrations']>
 >
@@ -55,9 +65,15 @@ function savedStatus(input: ClientSetupInput): ClientIntegrationStatus {
 
 beforeEach(async () => {
   dom = await createTestDom()
+  keys = [{ id: 'main', key: 'private-gateway-key' }]
+  getOptions = mock((query: ClientKeyOptionsQuery) =>
+    Promise.resolve(localClientKeyOptions(keys, query)),
+  )
+  getKey = mock((id: string) =>
+    Promise.resolve(keys.find((entry) => entry.id === id)!),
+  )
   state = {
     baseUrl: 'http://localhost:5141',
-    apiKeys: ['private-gateway-key'],
     harnessProfiles: ['desktop', 'web'],
     clients: (['claude', 'opencode', 'codex', 'harness'] as const).map(
       (client) => ({
@@ -122,6 +138,8 @@ beforeEach(async () => {
   Object.defineProperty(dom.win, 'electronAPI', {
     configurable: true,
     value: {
+      getManagedApiKeyOptions: getOptions,
+      getManagedApiKey: getKey,
       getClientIntegrations: readState,
       getClientModels: getModels,
       setupClient: setup,
@@ -182,6 +200,15 @@ function button(container: HTMLElement, text: string) {
 }
 async function click(container: HTMLElement, text: string) {
   await act(async () => button(container, text).click())
+}
+function keyPicker(label = 'Gateway API key') {
+  return dom.container.querySelector<HTMLButtonElement>(
+    `button[aria-label="${label}"]`,
+  )!
+}
+async function chooseKey(name: string) {
+  await act(async () => keyPicker().click())
+  await click(dom.container, name)
 }
 async function select(client: string, index: number, value: string) {
   await act(async () => {
@@ -266,7 +293,7 @@ describe('client integration page', () => {
     )
     await selectAgent('codex')
     expect(button(dom.container, 'Refresh').disabled).toBe(false)
-    expect(getModels).toHaveBeenCalledWith('codex')
+    expect(getModels).toHaveBeenCalledWith('codex', 'main')
     await selectAgent('opencode')
     expect(button(dom.container, 'OpenCode').getAttribute('aria-pressed')).toBe(
       'true',
@@ -278,7 +305,7 @@ describe('client integration page', () => {
     expect(dom.container.textContent).not.toContain('OpenCode v1')
     expect(dom.container.textContent).not.toContain('private-gateway-key')
     expect(dom.container.textContent).toContain('http://localhost:5141')
-    expect(dom.container.textContent).toContain('Gateway key 1')
+    expect(keyPicker().textContent).toContain('main')
     expect(getModels).toHaveBeenCalledTimes(1)
     await selectAgent('claude')
     expect(button(card('claude'), 'Configure client').disabled).toBe(true)
@@ -538,11 +565,10 @@ describe('client integration page', () => {
     expect(getModels).toHaveBeenCalledTimes(1)
   })
   test('uses the allowed models for a restricted key and prevents writing a config without one', async () => {
-    state.apiKeys.push('team-key', 'no-models-key')
-    state.restrictedKeys = [
-      { id: 'team', key: 'team-key' },
-      { id: 'none', key: 'no-models-key' },
-    ]
+    keys.push(
+      { id: 'team', key: 'team-key', allowedModels: ['*small*'] },
+      { id: 'none', key: 'no-models-key', allowedModels: [] },
+    )
     const claude = state.clients.find((client) => client.client === 'claude')!
     claude.model = 'codex/my-claude-gpt[1m]'
     claude.opusModel = claude.model
@@ -554,20 +580,12 @@ describe('client integration page', () => {
             []
           : [
               { id: 'my-claude-small[1m]', name: 'Small' },
-              ...(id ? [] : [{ id: claude.model, name: 'Large' }]),
+              ...(id === 'team' ? [] : [{ id: claude.model, name: 'Large' }]),
             ],
       }),
     )
     await render(true, undefined, 'claude')
-    const keyPicker = dom.container.querySelector<HTMLSelectElement>(
-      'select[aria-label="Gateway API key"]',
-    )!
-    const chooseKey = (key: string) =>
-      act(async () => {
-        keyPicker.value = key
-        keyPicker.dispatchEvent(new Event('change', { bubbles: true }))
-      })
-    await chooseKey('team-key')
+    await chooseKey('team')
     expect(getModels).toHaveBeenLastCalledWith('claude', 'team')
     const clientCard = card('claude')
     const modelPicker = clientCard.querySelector<HTMLSelectElement>(
@@ -585,7 +603,7 @@ describe('client integration page', () => {
       reviewModel: '',
     })
 
-    await chooseKey('no-models-key')
+    await chooseKey('none')
     expect(getModels).toHaveBeenLastCalledWith('claude', 'none')
     expect(dom.container.textContent).toContain(
       'No models are available for this API key',
@@ -745,7 +763,7 @@ describe('client integration page', () => {
     expect(card('claude').textContent).not.toContain('Exit code:')
   })
   test('installs OpenCode plugins while stopped and does not fetch model catalogs', async () => {
-    state.apiKeys = []
+    keys = []
     await render(false, undefined, 'opencode')
     expect(getModels).not.toHaveBeenCalled()
     expect(dom.container.textContent).toContain('Authentication disabled')
@@ -795,7 +813,7 @@ describe('client integration page', () => {
     await render(true, undefined, 'harness')
     expect(getModels).not.toHaveBeenCalled()
     expect(dom.container.textContent).toContain('http://localhost:5141')
-    expect(dom.container.textContent).toContain('Gateway key 1')
+    expect(keyPicker().textContent).toContain('main')
     expect(dom.container.textContent).not.toContain('private-gateway-key')
     expect(card('harness').querySelector('input')!.value).toBe('web')
     await profile('desktop')
@@ -851,43 +869,111 @@ describe('client integration page', () => {
       language: 'en',
       theme: 'light',
       pickerLabel: 'Gateway API key',
-      keyLabel: 'Gateway key',
     },
     {
       language: 'zh',
       theme: 'dark',
       pickerLabel: '网关 API Key',
-      keyLabel: '网关密钥',
     },
   ])(
-    'numbers API keys with matching names ($language, $theme)',
-    async ({ language, theme, pickerLabel, keyLabel }) => {
+    'shows active keys by name or ID ($language, $theme)',
+    async ({ language, theme, pickerLabel }) => {
       dom.win.localStorage.setItem('copilot-api-lang-pref', language)
       dom.win.document.documentElement.classList.add(theme)
-      state.apiKeys = ['private-gateway-key', 'second-key', 'third-key']
-      state.apiKeyNames = [
-        { key: 'private-gateway-key', name: 'Work Key' },
-        { key: 'second-key', name: 'Work Key' },
+      keys = [
+        { id: 'z', key: 'private-gateway-key' },
+        { id: 'b', key: 'second-key', name: 'Work Key' },
+        { id: 'a', key: 'expired', expiresAt: '2020-01-01T00:00:00Z' },
+        { id: 'c', key: 'disabled', enabled: false },
       ]
       await render(true, undefined, 'opencode')
-      const keyPicker = dom.container.querySelector<HTMLSelectElement>(
-        `select[aria-label="${pickerLabel}"]`,
-      )!
+      const trigger = keyPicker(pickerLabel)
+      expect(trigger.textContent).toContain('Work Key')
+      expect(getOptions).toHaveBeenCalledWith({
+        name: '',
+        limit: 1,
+        activeOnly: true,
+      })
+      expect(getKey).toHaveBeenCalledWith('b')
+      await act(async () => trigger.click())
       expect(
-        [...keyPicker.options].map((option) => option.textContent),
-      ).toEqual([
-        `${keyLabel} 1 · Work Key`,
-        `${keyLabel} 2 · Work Key`,
-        `${keyLabel} 3`,
-      ])
+        [...dom.container.querySelectorAll('button[title]')].map(
+          (item) => item.textContent,
+        ),
+      ).toEqual(['Work Key', 'z'])
+      expect(getKey).toHaveBeenCalledTimes(1)
+      expect(dom.container.innerHTML).not.toContain('second-key')
     },
   )
+  test('pages and searches active keys and keeps the selected ID on refresh and agent changes', async () => {
+    keys = Array.from({ length: 21 }, (_, index) => ({
+      id: String(100 + index),
+      key: 'secret-' + index,
+      name: 'Team ' + index,
+    }))
+    await render(false, undefined, 'opencode')
+    await act(async () => keyPicker().click())
+    await click(dom.container, 'Load more')
+    expect(getOptions).toHaveBeenLastCalledWith({
+      name: '',
+      limit: 20,
+      activeOnly: true,
+      after: '119',
+    })
+    expect(button(dom.container, 'Team 20')).toBeDefined()
+    const search =
+      dom.container.querySelector<HTMLInputElement>('input[type=search]')!
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(
+        dom.win.HTMLInputElement.prototype,
+        'value',
+      )!.set!.call(search, 'team 15')
+      search.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 350))
+    })
+    expect(getOptions).toHaveBeenLastCalledWith({
+      name: 'team 15',
+      limit: 20,
+      activeOnly: true,
+      after: undefined,
+    })
+    expect(dom.container.textContent).not.toContain('Team 20')
+    await click(dom.container, 'Team 15')
+    keys[15].key = 'rotated'
+    await click(dom.container, 'Refresh')
+    await selectAgent('harness')
+    expect(keyPicker().textContent).toContain('Team 15')
+    await click(card('harness'), 'Configure client')
+    expect(setup.mock.calls[0][0].apiKey).toBe('rotated')
+  })
+  test('blocks setup during key changes, ignores stale replies and rejects an inactive key', async () => {
+    keys.push({ id: 'team', key: 'team-key' })
+    await render(false, undefined, 'opencode')
+    const pending = Promise.withResolvers<GatewayApiKeyConfig>()
+    getKey.mockImplementationOnce(() => pending.promise)
+    await chooseKey('team')
+    expect(button(card('opencode'), 'Configure client').disabled).toBe(true)
+    await chooseKey('main')
+    await act(async () => pending.resolve(keys[1]))
+    expect(keyPicker().textContent).toContain('main')
+    getKey.mockResolvedValueOnce({ ...keys[1], enabled: false })
+    await chooseKey('team')
+    expect(dom.container.textContent).toContain('Could not load API keys')
+    expect(button(card('opencode'), 'Configure client').disabled).toBe(true)
+    getKey.mockResolvedValueOnce({
+      ...keys[1],
+      expiresAt: '2020-01-01T00:00:00Z',
+    })
+    await click(dom.container, 'Refresh')
+    expect(button(card('opencode'), 'Configure client').disabled).toBe(true)
+    await click(dom.container, 'Refresh')
+    await click(card('opencode'), 'Configure client')
+    expect(setup.mock.calls[0][0].apiKey).toBe('team-key')
+  })
   test('renders read-only AGY CLI configuration without install actions and reacts to key, toggle, platform, and copy', async () => {
-    state.apiKeys = ['private-gateway-key', 'team-agy-key']
-    state.apiKeyNames = [
-      { key: 'private-gateway-key', name: 'Personal' },
-      { key: 'team-agy-key', name: 'Team AGY' },
-    ]
+    keys.push({ id: 'team', key: 'team-agy-key', name: 'Team AGY' })
     const copied: string[] = []
     Object.defineProperty(dom.win.navigator, 'clipboard', {
       configurable: true,
@@ -910,11 +996,7 @@ describe('client integration page', () => {
     Object.defineProperty(dom.win, 'electronAPI', {
       configurable: true,
       value: {
-        getClientIntegrations: readState,
-        getClientModels: getModels,
-        setupClient: setup,
-        restoreClient: restore,
-        openClientConfig: open,
+        ...window.electronAPI,
         platform: 'win32',
       },
     })
@@ -945,13 +1027,7 @@ describe('client integration page', () => {
     )
     expect(agyCard.textContent).toContain('plugin/agy/statusline')
 
-    const keyPicker = dom.container.querySelector<HTMLSelectElement>(
-      'select[aria-label="Gateway API key"]',
-    )!
-    await act(async () => {
-      keyPicker.value = 'team-agy-key'
-      keyPicker.dispatchEvent(new Event('change', { bubbles: true }))
-    })
+    await chooseKey('Team AGY')
     expect(agyCard.textContent).toContain(
       "$env:AGY_LLM_GATEWAY_API_KEY = 'team-agy-key'",
     )
@@ -969,10 +1045,7 @@ describe('client integration page', () => {
     expect(copied[0]).toContain("export AGY_LLM_GATEWAY_API_KEY='team-agy-key'")
     expect(agyCard.textContent).toContain('✓ Copied')
 
-    await act(async () => {
-      keyPicker.value = 'private-gateway-key'
-      keyPicker.dispatchEvent(new Event('change', { bubbles: true }))
-    })
+    await chooseKey('main')
     expect(agyCard.textContent).toContain(
       "export AGY_LLM_GATEWAY_API_KEY='private-gateway-key'",
     )
@@ -1025,7 +1098,7 @@ describe('client integration page', () => {
     ).toBe(false)
 
     state.baseUrl = 'http://localhost:6161'
-    state.apiKeys = ['rotated-gateway-key']
+    keys[0].key = 'rotated-gateway-key'
     await click(dom.container, 'Refresh')
     expect(card('agy').textContent).toContain(
       "export AGY_LLM_GATEWAY_URL='http://localhost:6161'",

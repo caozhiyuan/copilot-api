@@ -49,7 +49,14 @@ function fixture(
     resourceDir,
     platform: 'linux',
     env: {},
-    getGateway: () => Promise.resolve(gateway),
+    getGateway: () =>
+      Promise.resolve({
+        baseUrl: gateway.baseUrl,
+        apiKeys: gateway.apiKeys.map((key, index) => ({
+          key,
+          id: String(index),
+        })),
+      }),
     runCommand: run,
     readEnvironment: () => Promise.resolve(environment),
     writeEnvironment,
@@ -1252,6 +1259,21 @@ describe('client setup and restore', () => {
       { id: 'codex/empty', name: 'codex/empty' },
     ])
   })
+  test('loads the catalog with the selected unrestricted key and rejects a missing key', async () => {
+    gateway.apiKeys.push('second-key')
+    const fetchModels = mock((_url: unknown, _options?: RequestInit) =>
+      Promise.resolve(Response.json({ models: [] })),
+    )
+    const manager = fixture({ fetch: fetchModels as unknown as typeof fetch })
+    await manager.getModels('codex', '1')
+    expect(recordHeaders(fetchModels.mock.calls[0][1]).get('x-api-key')).toBe(
+      'second-key',
+    )
+    await expect(manager.getModels('codex', 'deleted')).rejects.toThrow(
+      'modelsFailed',
+    )
+    expect(fetchModels).toHaveBeenCalledTimes(1)
+  })
   test('loads the catalog for a restricted gateway key through the admin endpoint', async () => {
     const allowed = [
       { id: 'codex/mini', name: 'Mini', reasoningEfforts: ['high'] },
@@ -1259,8 +1281,16 @@ describe('client setup and restore', () => {
     const fetchModels = mock((_url: unknown, _options?: RequestInit) =>
       Promise.resolve(Response.json(allowed)),
     )
+    const getGateway = () =>
+      Promise.resolve({
+        baseUrl: gateway.baseUrl,
+        apiKeys: [
+          { id: 'team', key: 'team-key', allowedModels: ['codex/mini'] },
+        ],
+      })
     const manager = fixture({
       fetch: fetchModels as unknown as typeof fetch,
+      getGateway,
       getAdminHeaders: () => Promise.resolve({ 'x-api-key': 'test-admin' }),
     })
     expect(await manager.getModels('codex', 'team')).toEqual(allowed)
@@ -1278,24 +1308,16 @@ describe('client setup and restore', () => {
     await expect(manager.getModels('claude', 'team')).rejects.toThrow(
       'modelsFailed',
     )
-    await expect(fixture().getModels('claude', 'team')).rejects.toThrow(
-      'modelsFailed',
-    )
+    await expect(
+      fixture({ getGateway }).getModels('claude', 'team'),
+    ).rejects.toThrow('modelsFailed')
   })
   test('returns gateway-only state for AGY CLI without scanning client configs or allowing installs', async () => {
     persist('.dsh/profiles/web.yaml', 'name: web\n')
-    const manager = fixture({
-      getGateway: () =>
-        Promise.resolve({
-          ...gateway,
-          apiKeyNames: [{ key: 'test-gateway-key', name: 'Work Key' }],
-        }),
-    })
+    const manager = fixture()
     const state = await manager.getState('agy')
     expect(state).toEqual({
       baseUrl: gateway.baseUrl,
-      apiKeys: gateway.apiKeys,
-      apiKeyNames: [{ key: 'test-gateway-key', name: 'Work Key' }],
       clients: [],
       harnessProfiles: [],
     })
