@@ -262,6 +262,8 @@ export type TraceDetail = {
   mapping?: { source: string; targets: string[] }
   attempts: TraceAttempt[]
   safeguardMs?: number
+  safeguardStartMs?: number
+  safeguardRequestId?: string
   failure?: string
 }
 

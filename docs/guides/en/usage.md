@@ -13,7 +13,7 @@ The npm package, Docker images, and Desktop installers include the Web Console. 
 - **Time range** offers Today, This week, 7 days, This month, 30 days, and Lifetime. For any period except Today, the daily trend chart lets you filter by model and metric.
 - **Model & Session Breakdown**: Switch between **Model breakdown** (requests, input/output/cache tokens, cache hit rate, Avg. TTFT, Output speed, and estimated cost) and paginated **Session breakdown**.
 - **Event details** lists the time, user, model, session, trace ID, token counts, duration, and cost for each request, with pagination.
-- **Request history** lets you search by trace ID. Select a row to open **Request details** and inspect model mappings, upstream routing, retries, and timing.
+- **Request history** lets you search by trace ID. Select a row to open **Request details** and inspect model mappings, upstream routing, retries, and timing. For a gateway-run Safeguard review, the total already includes the review time. Select **View Safeguard request** to open the reviewer’s own trace when retained.
 - **Subscription Quotas**: Provider subscription allowances are available in the adjacent **Subscriptions** tab.
 
 ## Read-only usage

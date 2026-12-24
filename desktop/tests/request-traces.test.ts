@@ -29,6 +29,9 @@ const trace: RequestTrace = {
     client: 'Claude Code',
     protocol: 'messages',
     stream: true,
+    safeguardStartMs: 2900,
+    safeguardMs: 1100,
+    safeguardRequestId: '22222222-2222-4333-8444-555555555555',
     mapping: { source: 'team', targets: ['primary', 'fallback'] },
     attempts: [
       {
@@ -152,6 +155,7 @@ test('trace history, pagination, search, details, usage and export', async () =>
           apiKeyId: 'abc',
           t,
           onClose: close,
+          onSelect: select,
         }),
       )
     })
@@ -167,6 +171,13 @@ test('trace history, pagination, search, details, usage and export', async () =>
     ]) {
       expect(container.textContent).toContain(value)
     }
+    expect(container.textContent).toContain('Safeguard review1.10 s')
+    expect(container.textContent).toContain('Generation2.70 s')
+    expect(container.textContent).toContain(
+      t('dashboard.tokenUsageDuration') + '5.20 s',
+    )
+    await click(t('dashboard.traceOpenSafeguard'))
+    expect(select).toHaveBeenCalledWith(trace.detail.safeguardRequestId!)
     await click(t('dashboard.traceExport'))
     expect(fetchRequestTraces.mock.calls.at(-1)?.[0]).toMatchObject({
       requestId: id,
@@ -184,6 +195,7 @@ test('trace history, pagination, search, details, usage and export', async () =>
           key: 'expired',
           t,
           onClose: close,
+          onSelect: select,
         }),
       )
     })
@@ -209,7 +221,7 @@ test('trace history, pagination, search, details, usage and export', async () =>
       )
     })
     await click('test-trace')
-    expect(select).toHaveBeenCalledTimes(2)
+    expect(select).toHaveBeenCalledTimes(3)
   } finally {
     await act(async () => {
       root.unmount()
@@ -217,3 +229,50 @@ test('trace history, pagination, search, details, usage and export', async () =>
     await cleanup()
   }
 })
+
+test.each([
+  [null, undefined, '—'],
+  [1000, 500, '3.60 s'],
+  [1000, undefined, '3.10 s'],
+] as const)(
+  'review timing with first token %s and start %s',
+  async (first, start, generation) => {
+    const { root, container, cleanup } = await createTestDom()
+    Object.assign(window, {
+      electronAPI: {
+        fetchRequestTraces: async () => ({
+          ...trace,
+          first_token_ms: first,
+          detail: {
+            ...trace.detail,
+            stream: first !== null,
+            safeguardStartMs: start,
+            safeguardRequestId: undefined,
+          },
+        }),
+      },
+    })
+    try {
+      await act(async () => {
+        root.render(
+          createElement(TraceDrawer, {
+            requestId: id,
+            onClose: () => {},
+            onSelect: () => {},
+            t,
+          }),
+        )
+      })
+      expect(container.textContent).toContain('Generation' + generation)
+      expect(container.textContent).toContain('Safeguard review1.10 s')
+      expect(container.textContent).not.toContain(
+        t('dashboard.traceOpenSafeguard'),
+      )
+    } finally {
+      await act(async () => {
+        root.unmount()
+      })
+      await cleanup()
+    }
+  },
+)

@@ -739,6 +739,8 @@ const zh: Locale = {
     traceMapping: '模型映射',
     traceTimeline: '执行时间线',
     traceFirst: '首 Token',
+    traceSafeguard: 'Safeguard 审核',
+    traceOpenSafeguard: '查看 Safeguard 请求',
     traceGeneration: '生成耗时',
     traceAttempts: '尝试次数',
     traceRetryKey: '切换账号',

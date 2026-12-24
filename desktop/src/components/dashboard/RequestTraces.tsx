@@ -214,15 +214,29 @@ export function TraceList({
 
 function TraceBody({
   trace,
+  onSelect,
   t,
 }: {
   trace: RequestTrace
+  onSelect: (id: string) => void
   t: DashboardTranslateFn
 }) {
   const { detail, duration_ms: duration, first_token_ms: first } = trace
+  const { safeguardMs, safeguardStartMs, safeguardRequestId } = detail
+  const safeguardEnd =
+    safeguardStartMs === undefined || safeguardMs === undefined ?
+      undefined
+    : Math.min(duration, safeguardStartMs + safeguardMs)
   const generation =
     first === null ? null : (
-      Math.max(0, duration - first - (detail.safeguardMs ?? 0))
+      Math.max(
+        0,
+        duration
+          - first
+          - (safeguardEnd === undefined ?
+            (safeguardMs ?? 0)
+          : Math.max(0, safeguardEnd - Math.max(first, safeguardStartMs ?? 0))),
+      )
     )
   const percent = (ms: number) =>
     Math.min(100, Math.max(0, (ms / Math.max(duration, 1)) * 100)) + '%'
@@ -239,10 +253,15 @@ function TraceBody({
         <br />
         {new Date(trace.created_at_ms).toLocaleString()}
       </div>
-      <div className="grid grid-cols-3 gap-2 rounded-lg bg-sunken p-3">
+      <div
+        className={`grid gap-2 rounded-lg bg-sunken p-3 ${safeguardMs === undefined ? 'grid-cols-3' : 'grid-cols-2 sm:grid-cols-4'}`}
+      >
         {[
           [t('dashboard.traceFirst'), first],
           [t('dashboard.traceGeneration'), generation],
+          ...(safeguardMs === undefined ?
+            []
+          : [[t('dashboard.traceSafeguard'), safeguardMs]]),
           [t('dashboard.tokenUsageDuration'), duration],
         ].map(([label, ms]) => (
           <div key={String(label)}>
@@ -319,15 +338,40 @@ function TraceBody({
             </div>
           </div>
         ))}
-        {first !== null && (
-          <div className="h-2 overflow-hidden rounded-full bg-sunken">
-            <div
-              className="h-full bg-sky-500"
-              style={{
-                marginLeft: percent(first),
-                width: percent(generation ?? 0),
-              }}
-            />
+        {safeguardRequestId && (
+          <button
+            type="button"
+            className={button}
+            onClick={() => onSelect(safeguardRequestId)}
+          >
+            {t('dashboard.traceOpenSafeguard')}
+          </button>
+        )}
+        {(first !== null || safeguardEnd !== undefined) && (
+          <div className="relative h-2 overflow-hidden rounded-full bg-sunken">
+            {first !== null && (
+              <div
+                className="h-full bg-sky-500"
+                style={{
+                  marginLeft: percent(first),
+                  width: percent(
+                    safeguardEnd === undefined ?
+                      (generation ?? 0)
+                    : duration - first,
+                  ),
+                }}
+              />
+            )}
+            {safeguardStartMs !== undefined && safeguardEnd !== undefined && (
+              <div
+                className="absolute inset-y-0 bg-violet-500"
+                title={t('dashboard.traceSafeguard')}
+                style={{
+                  left: percent(safeguardStartMs),
+                  width: percent(safeguardEnd - safeguardStartMs),
+                }}
+              />
+            )}
           </div>
         )}
         <div className="flex justify-between text-xs">
@@ -383,8 +427,13 @@ export function TraceDrawer({
   requestId,
   apiKeyId,
   onClose,
+  onSelect,
   t,
-}: CommonProps & { requestId: string; onClose: () => void }) {
+}: CommonProps & {
+  requestId: string
+  onClose: () => void
+  onSelect: (id: string) => void
+}) {
   const dialog = useRef<HTMLDialogElement>(null)
   const [trace, setTrace] = useState<RequestTrace | null>()
   const [failed, setFailed] = useState(false)
@@ -466,7 +515,7 @@ export function TraceDrawer({
           </div>
         )}
         {trace ?
-          <TraceBody trace={trace} t={t} />
+          <TraceBody trace={trace} onSelect={onSelect} t={t} />
         : <p className="p-5">
             {t(trace === null ? 'dashboard.traceMissing' : 'dashboard.loading')}
           </p>

@@ -305,9 +305,10 @@ async function requestReview(
   const aborted = Promise.withResolvers<never>()
   const onAbort = () => aborted.reject(signal.reason)
   signal.addEventListener("abort", onAbort, { once: true })
-  const endSafeguard = requestContext
-    .getStore()
-    ?.requestTiming?.startSafeguard()
+  const store = requestContext.getStore()
+  const endSafeguard = store?.requestTiming?.startSafeguard()
+  if (store?.trace && store.traceStarted !== undefined)
+    store.trace.safeguardStartMs = performance.now() - store.traceStarted
   try {
     return await Promise.race([
       aborted.promise,
