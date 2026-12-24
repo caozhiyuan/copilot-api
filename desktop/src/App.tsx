@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef } from 'react'
+import { lazy, Suspense, useState, useEffect, useRef } from 'react'
 import WebConsoleLogin from './components/WebConsoleLogin'
 import AuthPage from './pages/AuthPage'
 import DashboardPage from './pages/DashboardPage'
@@ -42,7 +42,24 @@ function BootScreen({ loadingText }: { loadingText: string }) {
   )
 }
 
+const UsageConsole = lazy(() => import('./pages/UsageConsole'))
+
 export default function App() {
+  const { t } = useLanguage()
+  if (
+    isWebConsoleMode()
+    && /^\/console\/usage\/?$/u.test(window.location.pathname)
+  ) {
+    return (
+      <Suspense fallback={<BootScreen loadingText={t('dashboard.loading')} />}>
+        <UsageConsole />
+      </Suspense>
+    )
+  }
+  return <ManagementApp />
+}
+
+function ManagementApp() {
   const [page, setPage] = useState<Page | null>(null)
   const [authMode, setAuthMode] = useState<DesktopAuthMode>('none')
   const [canReturnFromAuth, setCanReturnFromAuth] = useState(false)

@@ -8,45 +8,37 @@
 
 ## Web 管理台的 Token 使用面板
 
-构建了前端资源后（npm 发布包与 Docker 镜像已预构建；从源码运行可使用 `bun run start:web` 或先执行 `bun run build:web`），服务启动时会优先打印 Web 管理台地址：
+打开 [Web 管理台](http://localhost:4141/console)，使用 `auth.adminApiKey` 登录，在 **看板 → 用量概览** 点击 **Token 使用**。管理员通过 `/admin/token-usage` 系列接口查看全网关统计，也可以按 API Key 筛选。只想查用量时，可直接打开[只读用量页](http://localhost:4141/console/usage)。
 
-`http://localhost:4141/console`
+npm 发布包、Docker 镜像和桌面安装包已包含 Web 管理台。源码启动可运行 `bun run start:web`，或先用 `bun run build:web` 构建前端，再启动网关。
 
-使用 `auth.adminApiKey` 登录后，切换到 **Token 使用** 标签页（与桌面端同款分析面板）即可查看整个网关的用量统计：
-
-- **用量概览与时间范围**：**看板** 首页提供 **用量概览** 摘要并可一键跳转到 **Token 使用**；支持切换 `今天`、`本周`、`近 7 天`、`本月`、`近 30 天` 和 `全部` 六个周期。
-- **全局统计指标**：通过 Admin Key 访问 `/admin/token-usage*` 接口，汇总全网关的总计、输入、输出、缓存读、缓存写、请求数与预估费用，不受普通 API Key 用量隔离限制。
-- **按天趋势图**：支持按模型和指标筛选的交互式折线图。
+- **时间范围**可选今天、本周、近 7 天、本月、近 30 天和全部。选择今天以外的周期后，可在按天趋势图中筛选模型和指标。
 - **模型明细与 Session 明细**：可在 **模型明细**（展示请求数、输入/输出/缓存 Token、缓存命中率、平均首 token、输出速度与预估费用）与分页的 **Session 明细** 之间切换。
-- **事件明细**：分页查看逐条请求的时间、用户、模型、Session、Trace、各维度 Token、总耗时与费用。
-- **订阅额度**：各服务商的订阅额度可在相邻的 **订阅额度** 标签页查看；如果只需要不登录 Admin Key 的只读看板，可继续使用下方的 `/usage-viewer`。
+- **事件明细**按页列出请求时间、用户、模型、Session、Trace ID、Token 用量、耗时与费用。
+- **请求记录**支持按 Trace ID 搜索。点击记录打开 **请求详情**，可查看模型映射、上游路由、重试过程和耗时。
+- **订阅额度**：各服务商的订阅额度可在相邻的 **订阅额度** 标签页查看。
 
-<a id="using-the-usage-viewer"></a>
+## 仅查看用量
 
-## 打开用量看板
+在 Web 管理台登录页选择 **仅查看用量**，或直接打开 [只读用量页](http://localhost:4141/console/usage)。桌面端启动网关后，可在 **看板 → 服务地址** 旁点击 **打开 Web 管理台**。
 
-服务启动后，终端会显示用量看板地址。在浏览器中打开，即可查看请求用量、预估费用和各服务的订阅额度。
+- 网关要求认证时，输入普通 API Key，也可粘贴 `x-api-key: <key>` 或 `Authorization: Bearer <key>`。未启用认证时会自动加载。密钥仅在当前浏览器标签页的会话中保存，点击 **切换 API Key** 即可清除。
+- 页面只连接当前网关。查看其他网关时，请打开该网关的 `/console/usage`。远程访问请使用 HTTPS。
+- 只读模式使用 `/token-usage` 系列接口，支持用量汇总、趋势、模型、Session 和请求明细。开启 `auth.isolateApiKeyUsage` 后，只显示当前 Key 的用量，并隐藏 **订阅额度**。未开启时，可在该标签页查看 Copilot、Codex、xAI 和 OpenCode Go 的额度、余额和重置时间，支持单独或全部刷新。
+- **事件明细**保留 Trace ID，方便向管理员反馈问题。只读页不提供完整的请求记录、路由详情和诊断导出。
+- 可收藏[本周用量](http://localhost:4141/console/usage?period=this_week)或[订阅额度](http://localhost:4141/console/usage?tab=subscriptions)。`period` 支持 `today`（默认）、`this_week`、`last_7_days`、`this_month`、`last_30_days` 和 `lifetime`。请勿将密钥放入链接。
 
-1. 启动服务。例如使用 Bun（推荐）：
-   ```sh
-   bunx --bun @jeffreycao/copilot-api start
-   ```
-2. 将终端显示的看板地址复制到浏览器中，通常是：
-   `http://localhost:4141/usage-viewer`
+### 可用模型和模型明细有什么区别？
 
-### 看板里可以查看什么
+[可用模型](http://localhost:4141/console/usage?tab=models)列出当前 API Key 调用 `/models` 返回的模型。可以按模型 ID、名称或厂商搜索，复制模型 ID，或展开查看原始 JSON。即使开启了用量隔离，也能查看这个列表。
 
-- **服务地址（API Endpoint URL）**：通过网关的 `/usage-viewer` 打开时默认连接当前网关的 `/usage` 接口，也可通过 `endpoint` 查询参数或输入框切换到其他兼容的网关地址。
-- **连接密钥（API Key）**：如果启用了 API Key 认证，可填入原始 API key（默认通过 `x-api-key` 请求头发送）或 `Authorization: Bearer <key>`。密钥保存在当前浏览器中，按服务的协议、主机和端口分别记住。切换到不同地址时，不会自动发送其他地址的密钥。
-- **时间范围（Period）**：按时间范围查看数据：`today`（当前本地日历日至今）、`this_week`（本周一 00:00 至现在）、`last_7_days`（滚动 7 个日历日至现在）、`this_month`（本月 1 日 00:00 至现在）、`last_30_days`（滚动 30 个日历日至现在）和 `lifetime`（从最早记录事件至现在）。默认选择 Today，选择器旁会显示具体日期范围；切换时 URL 参数会自动同步，方便收藏和分享。旧版取值 `day`、`week`、`month` 仍被兼容，会自动映射到对应的新值。
-- **刷新数据（Refresh）**：点击 "Refresh" 按钮加载或刷新使用数据。页面加载时也会自动拉取数据。
-- **订阅额度标签页**：集中查看 Copilot、Codex、xAI 和 OpenCode Go 的额度卡片，包含 models.dev 标识、剩余额度、余额及本地重置时间。打开此标签页时按需加载，支持单独刷新和全部刷新，并兼容 Codex Business 工作区 Credits、成员上限及 OpenCode Go 的滚动 5 小时 / 每周 / 每月额度。可用 `&tab=subscriptions` 收藏此标签页。
-- **用量汇总（Token Usage）**：汇总当前周期的 Total、Input、Output、Cache Read、Cache Write、Requests 和预估费用。
-- **趋势图**：提供按所选周期、模型和指标筛选的折线趋势图，点击数据点可查看用量明细；Lifetime 图表数据从每日数据桶中采样，最多显示 180 个点，以便查看长期趋势。
-- **模型明细（Model Breakdown）**：按模型列出当前时间范围的请求数、输入/输出/缓存 token 和预计费用。
-- **请求记录（Request Events）**：逐条查看请求的时间、模型、请求 ID 和 Token 用量，支持翻页。
-- **通过链接指定设置**：也可通过 `endpoint` 和 `period` 查询参数直接指定 API 端点与时间范围。例如：
-  `http://localhost:4141/usage-viewer?endpoint=http://your-api-server/usage&period=this_week`
+**Token 使用 → 模型明细** 只列出所选时间范围内有用量记录的模型。比如今天还没用过某个模型，它可以出现在 **可用模型** 中，但不会出现在今天的 **模型明细** 中。
+
+## 用量与费用
+
+桌面端、Web 管理台和只读页共用同一套用量卡片。总计、输入、输出、缓存读、缓存写、缓存命中率和请求数占 7 张卡片，每种计费货币再单独显示一张费用卡片。没有费用记录时，费用显示为 `—`。
+
+卡片按窗口宽度每行显示 2、4 或 8 张，超出后自动换行。例如，同时有美元、人民币和欧元费用时，全部 10 张卡片都会显示。
 
 ### 图片用量与费用
 
@@ -62,17 +54,11 @@ xAI 使用上游 `usage.cost_in_usd_ticks` 报告的费用（`10^10` ticks = 1 U
 
 SQLite 按 provider、端点和上游任务 ID 去重，同一任务重复查询或重启后查询都只记录一次。未完成、失败或缺少有效费用的任务不新增费用记录。开启 `--verbose` 后，查询响应的完整 body 写入 `videos-handler-YYYY-MM-DD.log` 中的 `videos.result.response.body`。
 
-### 看板截图
-
-<p align="center">
-  <img src="../../screenshots/usage-viewer.png" alt="Copilot API Usage Viewer 页面" width="900" />
-</p>
-
 <a id="request-timing"></a>
 
 ### 请求计时
 
-桌面端与 Web 管理台的 **Token 使用 → 模型明细** 以及 Usage Viewer 的 **Model Breakdown** 显示所选时间范围的平均首 Token 延迟与输出速度。请求记录显示主请求耗时。网关执行 Safeguard 审核时，第二行用 🛡 标出额外等待时间，悬停可查看两项耗时及总耗时。`—` 表示没有可用的测量数据。
+桌面端与 Web 管理台的 **Token 使用 → 模型明细** 显示所选时间范围的平均首 Token 延迟与输出速度。请求记录显示主请求耗时。网关执行 Safeguard 审核时，第二行用 🛡 标出额外等待时间，悬停可查看两项耗时及总耗时。`—` 表示没有可用的测量数据。
 
 - **首 Token 延迟（TTFT）**：网关通过认证后开始计时，直到收到模型开始思考的标记或第一段有效输出。它包含上传请求、解压和等待上游的时间；不一定等到答案文字出现才结束。
 - **总耗时**：从同一个起点算起，直到响应接收完毕。

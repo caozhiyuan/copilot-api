@@ -4,7 +4,6 @@ on:
   push:
     branches: [dev]
     paths:
-      - "pages/**"
       - "website/**"
       - "docs/screenshots/**"
       - "desktop/assets/tray-icon-colored.svg"
@@ -39,7 +38,7 @@ jobs:
 
       - uses: ./.github/actions/setup-workspace
 
-      - name: Build website alongside the existing dashboard
+      - name: Build website
         env:
           GH_TOKEN: ${{ github.token }}
           ASTRO_TELEMETRY_DISABLED: "1"
@@ -48,7 +47,8 @@ jobs:
           DESKTOP_RELEASES="$releases" bun run build:website
           bun run --cwd website typecheck
           WEBSITE_TEST_PREBUILT=1 bun test --isolate website/tests
-          cp -R pages "$RUNNER_TEMP/site"
+          mkdir -p "$RUNNER_TEMP/site"
+          echo '<!doctype html><meta charset="utf-8"><meta http-equiv="refresh" content="0;url=./home/"><a href="./home/">Copilot API</a>' > "$RUNNER_TEMP/site/index.html"
           cp -R website/dist "$RUNNER_TEMP/site/home"
 
       - name: Setup Pages

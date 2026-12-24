@@ -106,7 +106,7 @@ https://github.com/user-attachments/assets/f8698a67-6a53-4446-934d-cd5748daf0b6
 
 ### Built-in Web Console
 
-On the gateway machine, open <http://localhost:4141/console> and sign in with `auth.adminApiKey` from `config.json` (`/data/config.json` in Docker). For read-only usage reports, open `/usage-viewer`.
+On the gateway machine, open <http://localhost:4141/console> and sign in with `auth.adminApiKey` from `config.json` (`/data/config.json` in Docker). Choose **View usage only** or open [read-only usage](http://localhost:4141/console/usage) with a regular API key if required. Desktop users can open the Web Console next to the service addresses on the dashboard while the server is running.
 
 - **Remote access** — Use an HTTPS reverse proxy such as `https://gateway.example.com/console`. Remote HTTP sends the Admin Key in plaintext.
 - **Coding agent setup** — Copy or download configs and terminal commands for Codex, Claude Code, OpenCode, DeepSeek Harness, and AGY CLI. To use Agent Skills, run the generated environment commands before launching Codex or Claude Code.
@@ -146,7 +146,7 @@ Every client talks to the same local endpoint. The gateway routes each request t
 | [Plugins and Tool Search](docs/guides/en/integrations.md) | The Responses `tool_search` MCP bridge (not needed on opencode v2, which already defers tools through Code Mode), Claude Code `agent-inject` and `tool-search` marketplace plugins, and the OpenCode session context plugin |
 | [Agent Skills](docs/guides/en/integrations.md#install-agent-skills) | Install web search, image, and video skills in your user directory |
 | [Gateway event plugins](docs/guides/en/gateway-plugins.md) | Observe request state, timing, and usage with server-side plugins |
-| [Usage Monitoring](docs/guides/en/usage.md) | The usage viewer URL and query parameters, period selectors, Copilot quota progress, token and cost metric cards, trend charts, and paginated request events |
+| [Usage Monitoring](docs/guides/en/usage.md) | Read-only Console access and query parameters, period selectors, Copilot quota progress, token and cost metric cards, trend charts, and paginated request events |
 | [CLI Reference](docs/guides/en/cli.md) | Command structure, global options, and the full option sets for the `start`, `auth`, and `debug` subcommands with example usage |
 | [Configuration Reference](docs/guides/en/configuration.md) | Every `config.json` field: gateway and admin API keys, provider definitions, model mappings, WebSocket and HTTP transport, timeouts, and context management |
 | [API and Authentication](docs/guides/en/api.md) | Allowed auth headers and CORS rules, OpenAI, Codex backend, and Anthropic endpoints, usage monitoring routes, and admin configuration endpoints |

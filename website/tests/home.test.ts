@@ -51,7 +51,7 @@ test("recommend only a supported desktop OS", () => {
 for (const lang of ["en", "zh-CN"] as const) {
   const path = lang === "en" ? "" : "zh/"
   const t = copy[lang]
-  test(`${lang} keeps Pages links under home and the dashboard at the root`, async () => {
+  test(`${lang} links to the localized usage guide from the footer`, async () => {
     const win = new Window({
       url: base + path,
       settings: {
@@ -89,7 +89,7 @@ for (const lang of ["en", "zh-CN"] as const) {
       ).toBe(base + path)
       expect(
         doc.querySelector<HTMLAnchorElement>("footer a:nth-child(2)")?.href,
-      ).toBe(new URL("../", base).href)
+      ).toBe(`${repository}/blob/dev/docs/guides/${lang}/usage.md`)
       expect(
         doc.querySelector<HTMLAnchorElement>("header a[aria-label]")?.href,
       ).toBe(base + (path ? "" : "zh/"))

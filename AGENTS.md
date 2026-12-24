@@ -3,7 +3,7 @@
 ## Project Layout
 
 - `src/`: Bun/TypeScript API gateway; `routes/` handles HTTP endpoints, `services/` integrates providers, `lib/` holds shared logic, and `lib/types/` defines OpenAI Chat Completions, OpenAI Responses, and Anthropic Messages contracts.
-- `tests/`: gateway tests named after the features they cover; `pages/`: static web assets; `docs/`: documentation and screenshots; `plugin/`: plugin scripts.
+- `tests/`: gateway tests named after the features they cover; `desktop/src/`: shared desktop and Web Console UI; `docs/`: documentation and screenshots; `plugin/`: plugin scripts.
 - `packages/core/`: private `@copilot-api/core` workspace package holding browser-safe contract types, config validation, and client presets shared by the gateway and desktop app, with its own `tsconfig.json` and `tests/`.
 - `packages/cluster/`: private Node/Bun adapters for PostgreSQL and Redis. Import through package subpaths. Keep backend selection in the host and use shared contracts from core; cluster must not depend on runtime or the gateway. Only the `-native-cluster` Docker image and explicit `bun run build:native:cluster` binary enable shared backends in distributions. Source checkouts retain cluster support for development and migration tooling.
 - `packages/runtime/`: private `@copilot-api/runtime` workspace package holding Node-side config, auth/OAuth, catalog, storage, and host utilities shared by the gateway and Electron main process, with its own `tsconfig.json` and `tests/`.

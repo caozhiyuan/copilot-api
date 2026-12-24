@@ -87,7 +87,7 @@ export const copy = {
         "Yes. Run the CLI or Docker image and use the built-in web console to manage providers, API keys and usage.",
       ],
     ],
-    dashboard: "Dashboard",
+    usageGuide: "Usage monitoring",
   },
   "zh-CN": {
     title: "Copilot API — 为 Claude Code、Codex 和 OpenCode 打造的本地 AI 网关",
@@ -171,6 +171,6 @@ export const copy = {
         "可以。用命令行或 Docker 镜像启动网关，然后通过内置的 Web 管理台管理模型服务、密钥和用量。",
       ],
     ],
-    dashboard: "用量面板",
+    usageGuide: "用量监控",
   },
 } as const

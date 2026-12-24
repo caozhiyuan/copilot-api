@@ -91,6 +91,311 @@ afterEach(async () => {
   await cleanupDom()
 })
 
+describe('read-only Console', () => {
+  const calls: { path: string; headers: Headers }[] = []
+  let isolated = false
+  let offline = false
+  let allowAnonymous = false
+  let hasQuota = true
+  let models: unknown
+
+  beforeEach(() => {
+    calls.length = 0
+    isolated = false
+    offline = false
+    allowAnonymous = false
+    hasQuota = true
+    models = [
+      {
+        id: 'alpha-1',
+        display_name: 'Alpha',
+        owned_by: 'Acme',
+        limits: { context: 8192 },
+      },
+      { id: 'beta-2', name: 'Second', vendor: 'Example' },
+      { id: 'other-3' },
+      null,
+      { id: 5 },
+    ]
+    setStoredAdminKey('admin-fixture')
+    globalThis.fetch = mock(
+      async (input: string | URL | Request, init?: RequestInit) => {
+        const path = requestUrl(input)
+        const headers = new Headers(init?.headers)
+        calls.push({ path, headers })
+        if (offline) throw new Error('offline')
+        if (
+          !allowAnonymous
+          && headers.get('x-api-key') !== 'regular'
+          && headers.get('authorization') !== 'Bearer regular'
+        )
+          return jsonResponse({}, 401)
+        if (path === '/models') {
+          const response = jsonResponse({ data: models })
+          response.headers.set('x-api-key-usage-isolated', String(isolated))
+          return response
+        }
+        if (path.startsWith('/usage/')) {
+          return hasQuota && path === '/usage/codex' ?
+              jsonResponse({
+                provider: 'codex',
+                planType: 'Business',
+                windows: [],
+              })
+            : jsonResponse({}, 404)
+        }
+        const result = jsonResponse({
+          totals: {
+            input_tokens: 10,
+            output_tokens: 15,
+            total_tokens: 25,
+            request_count: 2,
+            cache_read_input_tokens: 0,
+            cache_creation_input_tokens: 0,
+            costs: ['USD', 'CNY', 'EUR'].map((currency) => ({
+              currency,
+              amount: 1,
+              total_cost_nanos: 1_000_000_000,
+            })),
+          },
+          byModel: [],
+          items: [],
+          days: [],
+          page: 1,
+          total: 11,
+          total_pages: 2,
+        })
+        result.headers.set('x-api-key-usage-isolated', String(isolated))
+        return result
+      },
+    ) as unknown as typeof fetch
+  })
+
+  async function openReport(query = '') {
+    win.happyDOM.setURL('http://127.0.0.1:4141/console/usage' + query)
+    await act(async () => {
+      root.render(
+        createElement(ThemeProvider, {
+          children: createElement(LanguageProvider, {
+            children: createElement(App),
+          }),
+        }),
+      )
+    })
+    const deadline = Date.now() + 3000
+    while (!container.querySelector('main') && Date.now() < deadline)
+      await flush()
+    await flush()
+  }
+  async function submitKey(value: string) {
+    await act(async () =>
+      setInputValue(
+        container.querySelector<HTMLInputElement>(
+          'input[aria-label="API Key"]',
+        )!,
+        value,
+      ),
+    )
+    await act(async () => {
+      container
+        .querySelector('form')!
+        .dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }))
+    })
+    await flush()
+  }
+  async function click(label: string) {
+    const button = [...container.querySelectorAll('button')].find(
+      (item) => item.textContent === label,
+    )
+    if (!button) throw new Error('Button missing: ' + label)
+    await act(async () => button.click())
+    await flush()
+  }
+
+  test('keeps ordinary credentials separate and scopes isolated links to usage', async () => {
+    isolated = true
+    await openReport(
+      '?tab=subscriptions&period=week&endpoint=https://example.org',
+    )
+    expect(container.textContent).toContain('Use a regular API key')
+    await submitKey('wrong')
+    expect(container.querySelector('[role=alert]')?.textContent).toContain(
+      'valid regular',
+    )
+    await submitKey('x-api-key: regular')
+    expect(container.textContent).toContain(
+      'Showing usage for this API key only',
+    )
+    expect(container.textContent).toContain('Event details')
+    const metrics = container.querySelector('main .grid')!
+    expect(metrics.childElementCount).toBe(10)
+    expect(metrics.children[8].textContent).toContain('Cost (CNY)')
+    expect(metrics.children[9].textContent).toContain('Cost (EUR)')
+    expect(container.textContent).not.toContain('Request history')
+    expect(container.textContent).not.toContain('Subscriptions')
+    expect(
+      container.querySelectorAll('select[aria-label="Upstream credential"]'),
+    ).toHaveLength(0)
+    expect(win.location.search).toBe('?period=last_7_days')
+    expect(getStoredAdminKey()).toBe('admin-fixture')
+    expect(
+      calls.every(
+        ({ path, headers }) =>
+          path.startsWith('/token-usage')
+          && headers.get('x-api-key') !== 'admin-fixture',
+      ),
+    ).toBe(true)
+    expect(win.sessionStorage.getItem('copilot-api.console.usage-key')).toBe(
+      'x-api-key: regular',
+    )
+    await act(async () =>
+      setSelectValue(
+        container.querySelector<HTMLSelectElement>(
+          'select[aria-label="Time range"]',
+        )!,
+        'this_month',
+      ),
+    )
+    expect(win.location.search).toBe('?period=this_month')
+    await click('Next')
+    expect(calls.at(-1)?.path).toContain('/token-usage/events?page=2')
+    await click('Switch API key')
+    expect(container.textContent).not.toContain('Event details')
+    expect(
+      win.sessionStorage.getItem('copilot-api.console.usage-key'),
+    ).toBeNull()
+    await submitKey('Authorization: Bearer regular')
+    expect(calls.at(-1)?.headers.get('authorization')).toBe('Bearer regular')
+    expect(calls.at(-1)?.headers.has('x-api-key')).toBe(false)
+    expect(win.location.href).not.toContain('regular')
+  })
+
+  test('opens a bookmarked quota tab, refreshes and returns to token usage', async () => {
+    win.sessionStorage.setItem('copilot-api.console.usage-key', 'regular')
+    await openReport('/?period=month&tab=subscriptions')
+    expect(win.location.search).toBe('?period=last_30_days&tab=subscriptions')
+    expect(container.textContent).toContain('Business')
+    expect(calls.filter(({ path }) => path.startsWith('/usage/'))).toHaveLength(
+      4,
+    )
+    expect(container.querySelectorAll('.quota-provider-card')).toHaveLength(1)
+    await click('Refresh all')
+    expect(calls.filter(({ path }) => path.startsWith('/usage/'))).toHaveLength(
+      8,
+    )
+    expect(
+      calls.every(
+        ({ path, headers }) =>
+          !path.startsWith('/admin') && headers.get('x-api-key') === 'regular',
+      ),
+    ).toBe(true)
+    await click('Token usage')
+    expect(win.location.search).toBe('?period=last_30_days')
+    await click('Subscriptions')
+    expect(container.textContent).toContain('Business')
+  })
+
+  test('offers a refresh without management controls when all accounts are unavailable', async () => {
+    allowAnonymous = true
+    hasQuota = false
+    await openReport('?tab=subscriptions')
+    expect(container.textContent).toContain(
+      'No subscription account available.',
+    )
+    expect(container.querySelector('.subscriptions-action')).toBeNull()
+    hasQuota = true
+    await click('Refresh all')
+    expect(container.textContent).toContain('Business')
+  })
+
+  test('opens the model list with an isolated key, filters, copies, and inspects the original JSON', async () => {
+    isolated = true
+    const writeText = mock((_value: string) => Promise.resolve())
+    Object.defineProperty(navigator, 'clipboard', {
+      configurable: true,
+      value: { writeText },
+    })
+    await openReport('?period=this_week&tab=models')
+    await submitKey('regular')
+    expect(calls.map(({ path }) => path)).toEqual(['/models', '/models'])
+    expect(calls.at(-1)?.headers.get('x-api-key')).toBe('regular')
+    expect(container.textContent).not.toContain('Subscriptions')
+    expect(container.textContent).toContain('3 models')
+    expect(container.textContent).toContain('Second')
+    expect(container.textContent).toContain('Example')
+    const search = container.querySelector<HTMLInputElement>(
+      'input[type="search"]',
+    )!
+    for (const term of [' ALPHA-1 ', 'Alpha', 'acME']) {
+      await act(async () => setInputValue(search, term))
+      expect(container.textContent).toContain('1 of 3 models')
+      expect(container.textContent).not.toContain('beta-2')
+    }
+    await click('Copy')
+    expect(writeText).toHaveBeenCalledWith('alpha-1')
+    await click('View JSON')
+    expect(container.querySelector('pre')?.textContent).toContain(
+      '"context": 8192',
+    )
+    await click('Hide JSON')
+    expect(container.querySelector('pre')).toBeNull()
+    await act(async () => setInputValue(search, 'missing'))
+    expect(container.textContent).toContain('No matching models')
+    await click('Token usage')
+    expect(win.location.search).toBe('?period=this_week')
+    expect(container.textContent).toContain('Event details')
+    expect(calls.some(({ path }) => path.startsWith('/admin/'))).toBe(false)
+  })
+
+  test('loads models on demand, handles invalid and empty results, and refreshes usage after isolation changes', async () => {
+    win.sessionStorage.setItem('copilot-api.console.usage-key', 'regular')
+    await openReport()
+    expect(calls.some(({ path }) => path === '/models')).toBe(false)
+    expect(container.textContent).toContain('Subscriptions')
+    isolated = true
+    models = {}
+    await click('Available models')
+    expect(win.location.search).toBe('?period=today&tab=models')
+    expect(container.textContent).toContain('Could not load models')
+    expect(container.textContent).not.toContain('Subscriptions')
+    models = []
+    await click('Refresh')
+    expect(container.textContent).toContain('No models available')
+    models = [{ id: 'new-model' }]
+    await click('Refresh')
+    expect(container.textContent).toContain('new-model')
+    await click('Token usage')
+    expect(
+      calls.filter(({ path }) => path.startsWith('/token-usage?')),
+    ).toHaveLength(2)
+    expect(container.textContent).toContain(
+      'Showing usage for this API key only',
+    )
+  })
+
+  test('supports anonymous gateways, retries and Chinese dark mode', async () => {
+    allowAnonymous = true
+    offline = true
+    win.localStorage.setItem('copilot-api-lang-pref', 'zh')
+    win.localStorage.setItem('copilot-api-theme-pref', 'dark')
+    await openReport('?period=invalid')
+    expect(container.querySelector('[role=alert]')?.textContent).toContain(
+      '用量加载失败',
+    )
+    expect(win.document.documentElement.classList.contains('dark')).toBe(true)
+    offline = false
+    await click('刷新')
+    expect(container.textContent).toContain('订阅额度')
+    expect(win.location.search).toBe('?period=today')
+    expect(
+      calls.every(
+        ({ path, headers }) =>
+          path.startsWith('/token-usage') && !headers.has('x-api-key'),
+      ),
+    ).toBe(true)
+  })
+})
+
 describe('WebConsoleLogin and Web Console shell', () => {
   for (const lostAcknowledgment of [false, true]) {
     test(`rotates the shared admin key and signs out (lost acknowledgment: ${lostAcknowledgment})`, async () => {
@@ -303,6 +608,9 @@ describe('WebConsoleLogin and Web Console shell', () => {
     expect(container.textContent).toContain('PostgreSQL')
     expect(container.textContent).toContain('/data/config.json')
 
+    expect(
+      container.querySelector('a[href="/console/usage"]')?.textContent,
+    ).toBe('View usage only')
     // Toggle theme and switch language via dropdown on login page.
     const topButtons = Array.from(container.querySelectorAll('button'))
     const themeBtn = topButtons.find((btn) =>

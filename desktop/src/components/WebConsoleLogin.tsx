@@ -12,6 +12,27 @@ import {
 import LanguageSelect from './LanguageSelect'
 import { CheckboxSwitch } from './ui/FormControls'
 
+export function ConsolePreferences() {
+  const { t } = useLanguage()
+  const { resolvedTheme, setThemePref } = useTheme()
+  return (
+    <div className="flex items-center justify-end gap-2 px-4 py-3">
+      <button
+        type="button"
+        onClick={() =>
+          setThemePref(resolvedTheme === 'dark' ? 'light' : 'dark')
+        }
+        className="rounded-md border border-line bg-surface px-2.5 py-1 text-xs text-ink-soft hover:bg-sunken hover:text-ink transition-colors"
+      >
+        {resolvedTheme === 'dark' ?
+          t('settings.themeLight')
+        : t('settings.themeDark')}
+      </button>
+      <LanguageSelect className="pl-2.5 pr-5 py-1 text-xs" />
+    </div>
+  )
+}
+
 interface WebConsoleLoginProps {
   initialError?: string
   adminKeyRotated?: boolean
@@ -24,7 +45,6 @@ export default function WebConsoleLogin({
   onAuthenticated,
 }: WebConsoleLoginProps) {
   const { t } = useLanguage()
-  const { resolvedTheme, setThemePref } = useTheme()
   const [adminKey, setAdminKey] = useState('')
   const [showKey, setShowKey] = useState(false)
   const [remember, setRemember] = useState(false)
@@ -57,20 +77,7 @@ export default function WebConsoleLogin({
 
   return (
     <div className="flex min-h-screen flex-col bg-canvas">
-      <div className="flex items-center justify-end gap-2 px-4 py-3">
-        <button
-          type="button"
-          onClick={() =>
-            setThemePref(resolvedTheme === 'dark' ? 'light' : 'dark')
-          }
-          className="rounded-md border border-line bg-surface px-2.5 py-1 text-xs text-ink-soft hover:bg-sunken hover:text-ink transition-colors"
-        >
-          {resolvedTheme === 'dark' ?
-            t('settings.themeLight')
-          : t('settings.themeDark')}
-        </button>
-        <LanguageSelect className="pl-2.5 pr-5 py-1 text-xs" />
-      </div>
+      <ConsolePreferences />
 
       <div className="flex flex-1 items-center justify-center px-4 pb-12">
         <div className="w-full max-w-md rounded-2xl border border-line bg-surface p-6 shadow-sm">
@@ -165,6 +172,12 @@ export default function WebConsoleLogin({
             </button>
           </form>
 
+          <a
+            href="/console/usage"
+            className="mt-3 block rounded-lg border border-line py-2 text-center text-[13px] font-medium text-ink-soft hover:bg-sunken"
+          >
+            {t('webConsole.readOnlyUsage')}
+          </a>
           {!adminKeyRotated && (
             <p className="mt-4 text-xs leading-relaxed text-ink-faint">
               {t('webConsole.setupHint')}

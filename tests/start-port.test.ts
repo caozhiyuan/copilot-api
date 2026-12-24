@@ -64,13 +64,13 @@ const captureStderr = (): void => {
 test("formatStartupLinks omits endpoint query and aligns box columns", () => {
   const serverUrl = "http://127.0.0.1:4141"
   expect(formatStartupLinks(serverUrl, false)).toEqual([
-    "🌐 Dashboard Viewer: http://127.0.0.1:4141/usage-viewer",
+    "🌐 Gateway: http://127.0.0.1:4141",
   ])
 
   const links = formatStartupLinks(serverUrl, true)
   expect(links).toEqual([
-    "💻 Web Console:      http://127.0.0.1:4141/console",
-    "🌐 Dashboard Viewer: http://127.0.0.1:4141/usage-viewer",
+    "💻 Web Console:     http://127.0.0.1:4141/console",
+    "📊 Read-only usage: http://127.0.0.1:4141/console/usage",
   ])
 
   for (const line of links) {

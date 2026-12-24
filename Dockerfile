@@ -67,7 +67,6 @@ COPY website/package.json ./website/
 RUN bun install --filter "@jeffreycao/copilot-api" --frozen-lockfile --production --ignore-scripts --no-cache
 
 COPY --from=builder /app/dist ./dist
-COPY --from=builder /app/pages ./pages
 COPY entrypoint.sh /entrypoint.sh
 
 RUN chmod +x /entrypoint.sh && \

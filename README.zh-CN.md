@@ -116,7 +116,7 @@ https://github.com/user-attachments/assets/f8698a67-6a53-4446-934d-cd5748daf0b6
 
 ### 内置 Web 管理台
 
-在网关所在的机器上打开 <http://localhost:4141/console>，使用 `config.json` 中的 `auth.adminApiKey` 登录。Docker 部署的配置文件位于 `/data/config.json`。如果只需查看用量，可以打开 `/usage-viewer`。
+在网关所在的机器上打开 <http://localhost:4141/console>，使用 `config.json` 中的 `auth.adminApiKey` 登录。Docker 部署的配置文件位于 `/data/config.json`。只需查看用量时，在登录页选择「仅查看用量」或打开 [只读用量页](http://localhost:4141/console/usage)，按需填写普通 API Key。桌面端启动服务后，可在看板的「服务地址」旁打开 Web 管理台。
 
 - **远程访问**时，请使用 HTTPS 反向代理，例如 `https://gateway.example.com/console`。通过 HTTP 远程登录会明文传输 Admin Key。
 - **接入编程助手**时，可复制或下载 Codex、Claude Code、OpenCode、DeepSeek Harness 和 AGY CLI 的配置及终端命令。使用 Agent Skills 前，请先运行生成的环境变量命令，再启动 Codex 或 Claude Code。

@@ -387,9 +387,10 @@ export function formatStartupLinks(
   serverUrl: string,
   includeWebConsole: boolean,
 ): Array<string> {
+  if (!includeWebConsole) return [`🌐 Gateway: ${serverUrl}`]
   return [
-    ...(includeWebConsole ? [`💻 Web Console:      ${serverUrl}/console`] : []),
-    `🌐 Dashboard Viewer: ${serverUrl}/usage-viewer`,
+    `💻 Web Console:     ${serverUrl}/console`,
+    `📊 Read-only usage: ${serverUrl}/console/usage`,
   ]
 }
 

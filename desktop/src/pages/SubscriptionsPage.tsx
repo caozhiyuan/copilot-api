@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import SubscriptionQuotaCard from '../components/SubscriptionQuotaCard'
 import { PageLoadingSkeleton } from '../components/ui/LoadingState'
 import { useLanguage } from '../contexts/LanguageContext'
@@ -14,9 +14,11 @@ const providerOrder: SubscriptionProvider[] = [
 export default function SubscriptionsPage({
   refreshKey,
   onManageProviders,
+  fetchUsage,
 }: {
+  fetchUsage?: Window['electronAPI']['fetchSubscriptionUsage']
   refreshKey: number
-  onManageProviders: () => void
+  onManageProviders?: () => void
 }) {
   const { t } = useLanguage()
   const [providers, setProviders] = useState<SubscriptionProvider[]>([])
@@ -24,7 +26,17 @@ export default function SubscriptionsPage({
   const [failed, setFailed] = useState(false)
   const [revision, setRevision] = useState(0)
   const [cardRefreshKey, setCardRefreshKey] = useState(0)
+  // Read-only users discover available accounts without accessing provider config.
+  const hideUnavailable = useCallback((provider: SubscriptionProvider) => {
+    setProviders((current) => current.filter((item) => item !== provider))
+  }, [])
   useEffect(() => {
+    if (fetchUsage) {
+      setProviders(providerOrder)
+      setLoading(false)
+      setCardRefreshKey(refreshKey)
+      return
+    }
     let active = true
     setLoading(true)
     setFailed(false)
@@ -50,7 +62,7 @@ export default function SubscriptionsPage({
     return () => {
       active = false
     }
-  }, [refreshKey, revision])
+  }, [refreshKey, revision, fetchUsage])
   return (
     <div className="subscriptions-page">
       <div className="subscriptions-page-heading">
@@ -63,7 +75,7 @@ export default function SubscriptionsPage({
             {t('dashboard.quotaPageDescription')}
           </p>
         </div>
-        {!loading && providers.length > 0 && !failed && (
+        {!fetchUsage && !loading && providers.length > 0 && !failed && (
           <span className="subscriptions-count">
             <span />
             {t('dashboard.quotaProviderCount', { n: providers.length })}
@@ -86,15 +98,24 @@ export default function SubscriptionsPage({
       : providers.length === 0 ?
         <div className="subscriptions-empty">
           <h3>{t('dashboard.quotaEmptyTitle')}</h3>
-          <p>{t('dashboard.quotaEmptyDescription')}</p>
-          <button className="subscriptions-action" onClick={onManageProviders}>
-            {t('dashboard.providerOverviewManage')}
-          </button>
+          {onManageProviders ?
+            <>
+              <p>{t('dashboard.quotaEmptyDescription')}</p>
+              <button
+                className="subscriptions-action"
+                onClick={onManageProviders}
+              >
+                {t('dashboard.providerOverviewManage')}
+              </button>
+            </>
+          : <p>{t('dashboard.quotaAccountUnavailable')}</p>}
         </div>
       : <div className="subscriptions-grid">
           {providers.map((provider) => (
             <SubscriptionQuotaCard
               key={provider}
+              fetchUsage={fetchUsage}
+              onUnavailable={fetchUsage ? hideUnavailable : undefined}
               provider={provider}
               refreshKey={cardRefreshKey}
             />

@@ -13,6 +13,7 @@ import {
   tracePath,
   type TraceQuery,
 } from '../../../shared/token-usage-filters'
+import type { DashboardModel } from '../../components/dashboard/dashboard-format'
 import { adminFetch, adminNullableJson } from './client'
 
 const TOKEN_USAGE_PERIODS = new Set([
@@ -28,23 +29,90 @@ function normalizePeriod(period: TokenUsagePeriod): string {
   return TOKEN_USAGE_PERIODS.has(period) ? period : 'today'
 }
 
+function subscriptionReader(
+  read: (path: string) => Promise<Response>,
+  prefix = '',
+) {
+  return async (
+    provider: SubscriptionProvider,
+  ): Promise<SubscriptionUsage | null> => {
+    const response = await read(`${prefix}/usage/${provider}`)
+    if (response.status === 404) return null
+    if (!response.ok) throw new Error('Failed to fetch subscription usage')
+    return (await response.json()) as SubscriptionUsage
+  }
+}
+
+export function createReadOnlyUsageAPI(
+  key: string,
+  onUnauthorized: () => void,
+  onIsolation: (isolated: boolean) => void,
+  onFailure: () => void,
+) {
+  const read = async (path: string) => {
+    const headers = new Headers()
+    const bearer = /^(?:authorization\s*:\s*)?bearer\s+(.+)$/iu.exec(key)
+    if (bearer) headers.set('Authorization', `Bearer ${bearer[1]}`)
+    else if (key)
+      headers.set('x-api-key', key.replace(/^x-api-key\s*:\s*/iu, ''))
+    const response = await fetch(path, {
+      headers,
+      cache: 'no-store',
+      redirect: 'error',
+    })
+    if (response.status === 401) onUnauthorized()
+    const isolated = response.headers.get('x-api-key-usage-isolated')
+    if (response.ok || isolated === 'true') onIsolation(isolated === 'true')
+    return response
+  }
+  return {
+    fetchModels: async (): Promise<DashboardModel[]> => {
+      const response = await read('/models')
+      if (!response.ok) throw new Error('Failed to load models')
+      const payload = (await response.json()) as { data?: unknown }
+      if (!Array.isArray(payload?.data)) throw new Error('Invalid model list')
+      return payload.data.filter(
+        (item: unknown): item is DashboardModel =>
+          typeof item === 'object'
+          && item !== null
+          && 'id' in item
+          && typeof item.id === 'string'
+          && item.id.trim().length > 0,
+      )
+    },
+    fetchSubscriptionUsage: subscriptionReader(read),
+    ...createTokenUsageAPI(async (path) => {
+      try {
+        const response = await read(path)
+        if (response.ok) return (await response.json()) as unknown
+        if (response.status === 401) return null
+      } catch {
+        // A failed request must not look like an empty report.
+      }
+      onFailure()
+      return null
+    }),
+  }
+}
+
 export function createWebUsageAPI() {
   return {
     fetchUsage: () => adminNullableJson('/admin/usage'),
-    fetchSubscriptionUsage: async (
-      provider: SubscriptionProvider,
-    ): Promise<SubscriptionUsage | null> => {
-      const response = await adminFetch(`/admin/usage/${provider}`)
-      if (response.status === 404) return null
-      if (!response.ok) throw new Error('Failed to fetch subscription usage')
-      return (await response.json()) as SubscriptionUsage
-    },
+    fetchSubscriptionUsage: subscriptionReader(adminFetch, '/admin'),
     fetchModels: () => adminNullableJson('/admin/models'),
     fetchDiagnostics: async (): Promise<AdminDiagnosticsResponse | null> => {
       const result = await adminNullableJson('/admin/diagnostics')
       return isAdminDiagnosticsResponse(result) ? result : null
     },
 
+    fetchRequestTraces: (query: TraceQuery) =>
+      adminNullableJson(tracePath(query)),
+    ...createTokenUsageAPI((path) => adminNullableJson(`/admin${path}`)),
+  }
+}
+
+function createTokenUsageAPI(read: (path: string) => Promise<unknown>) {
+  return {
     fetchTokenUsage: (
       period: TokenUsagePeriod,
       apiKeyId?: string,
@@ -52,7 +120,7 @@ export function createWebUsageAPI() {
     ) => {
       const params = new URLSearchParams({ period: normalizePeriod(period) })
       setTokenUsageQueryFilters(params, apiKeyId, upstreamCredential)
-      return adminNullableJson(`/admin/token-usage?${params.toString()}`)
+      return read(`/token-usage?${params.toString()}`)
     },
     fetchTokenUsageDaily: (
       period: TokenUsagePeriod,
@@ -61,10 +129,8 @@ export function createWebUsageAPI() {
     ) => {
       const params = new URLSearchParams({ period: normalizePeriod(period) })
       setTokenUsageQueryFilters(params, apiKeyId, upstreamCredential)
-      return adminNullableJson(`/admin/token-usage/daily?${params.toString()}`)
+      return read(`/token-usage/daily?${params.toString()}`)
     },
-    fetchRequestTraces: (query: TraceQuery) =>
-      adminNullableJson(tracePath(query)),
     fetchTokenUsageEvents: (
       period: TokenUsagePeriod,
       page: number,
@@ -80,7 +146,7 @@ export function createWebUsageAPI() {
         period: normalizePeriod(period),
       })
       setTokenUsageQueryFilters(params, apiKeyId, upstreamCredential)
-      return adminNullableJson(`/admin/token-usage/events?${params.toString()}`)
+      return read(`/token-usage/events?${params.toString()}`)
     },
     fetchTokenUsageSessions: (
       period: TokenUsagePeriod,
@@ -97,9 +163,7 @@ export function createWebUsageAPI() {
         period: normalizePeriod(period),
       })
       setTokenUsageQueryFilters(params, apiKeyId, upstreamCredential)
-      return adminNullableJson(
-        `/admin/token-usage/sessions?${params.toString()}`,
-      )
+      return read(`/token-usage/sessions?${params.toString()}`)
     },
   }
 }

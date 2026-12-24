@@ -500,7 +500,7 @@ export default function DashboardPage({
           {server.started && tab === 'tokenUsage' && (
             <div className="p-4">
               <TokenUsagePanel
-                apiKeyId={usage.apiKeyFilter.id}
+                usage={usage}
                 keyFilterControl={
                   <ClientKeySelect
                     label={t('apiKeys.keyFilter')}
@@ -516,23 +516,6 @@ export default function DashboardPage({
                     onChange={usage.handleApiKeyFilterChange}
                   />
                 }
-                dailyUsage={usage.tokenUsageDaily}
-                eventsPage={usage.tokenUsageEvents}
-                eventsLoading={usage.tokenUsageEventsLoading}
-                loading={usage.tokenUsageLoading}
-                onEventsPageChange={usage.handleTokenUsageEventsPageChange}
-                onSessionsPageChange={usage.handleTokenUsageSessionsPageChange}
-                onUpstreamCredentialChange={
-                  usage.handleUpstreamCredentialChange
-                }
-                period={usage.tokenUsagePeriod}
-                sessionsError={usage.tokenUsageSessionsError}
-                sessionsLoading={usage.tokenUsageSessionsLoading}
-                sessionsPage={usage.tokenUsageSessions}
-                tokenUsage={usage.tokenUsage}
-                upstreamCredential={usage.upstreamCredential}
-                upstreamCredentials={usage.upstreamCredentials}
-                onPeriodChange={usage.handleTokenUsagePeriodChange}
                 t={t}
               />
             </div>

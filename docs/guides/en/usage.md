@@ -6,43 +6,37 @@
 
 ## Token Usage in Web Console
 
-When Web Console assets are built (pre-built in npm packages and Docker images; from source run `bun run start:web` or `bun run build:web`), the server prints the Web Console URL first at startup:
+Open the [Web Console](http://localhost:4141/console), sign in with `auth.adminApiKey`, and choose **Token usage** from **Dashboard → Usage snapshot**. Administrators can view gateway-wide statistics from the `/admin/token-usage` endpoints or filter by API key. To check usage without an administrator key, open the [read-only report](http://localhost:4141/console/usage).
 
-`http://localhost:4141/console`
+The npm package, Docker images, and Desktop installers include the Web Console. From source, run `bun run start:web` or build the frontend with `bun run build:web` before starting the gateway.
 
-Sign in with `auth.adminApiKey` and open the **Token usage** tab (shared with the Desktop app) to view gateway-wide analytics:
-
-- **Usage Snapshot & Period Selector**: The **Dashboard** tab shows a **Usage snapshot** summary that jumps straight into **Token usage**. Switch across six time ranges: `Today`, `This week`, `7 days`, `This month`, `30 days`, and `Lifetime`.
-- **Gateway-wide Metrics**: Reads from `/admin/token-usage*` using Admin Key authentication, displaying Total, Input, Output, Cache read, Cache write, Requests, and estimated Cost across all API keys regardless of per-key usage isolation.
-- **Daily Trend Chart**: Interactive trend chart with model and metric filters.
+- **Time range** offers Today, This week, 7 days, This month, 30 days, and Lifetime. For any period except Today, the daily trend chart lets you filter by model and metric.
 - **Model & Session Breakdown**: Switch between **Model breakdown** (requests, input/output/cache tokens, cache hit rate, Avg. TTFT, Output speed, and estimated cost) and paginated **Session breakdown**.
-- **Event Details**: Paginated request list showing Time, User, Model, Session, Trace, token counts, Duration, and Total Cost.
-- **Subscription Quotas**: Provider subscription allowances are available in the adjacent **Subscriptions** tab. For read-only usage viewing without Admin Key login, use `/usage-viewer` below.
+- **Event details** lists the time, user, model, session, trace ID, token counts, duration, and cost for each request, with pagination.
+- **Request history** lets you search by trace ID. Select a row to open **Request details** and inspect model mappings, upstream routing, retries, and timing.
+- **Subscription Quotas**: Provider subscription allowances are available in the adjacent **Subscriptions** tab.
 
-## Using the Usage Viewer
+## Read-only usage
 
-Open the usage viewer URL printed by the server to inspect request usage, estimated costs, and provider subscription allowances.
+Select **View usage only** on the Web Console sign-in page or open [read-only usage](http://localhost:4141/console/usage). With the Desktop server running, select **Open Web Console** beside the service addresses on the dashboard.
 
-1.  Start the server. For example, using Bun (recommended):
-    ```sh
-    bunx --bun @jeffreycao/copilot-api start
-    ```
-2.  The server will output a URL to the usage viewer. Copy and paste this URL into your browser. It will look something like this:
-    `http://localhost:4141/usage-viewer`
+- If authentication is enabled, enter a regular API key, `x-api-key: <key>`, or `Authorization: Bearer <key>`. Otherwise the report loads automatically. The key stays in this tab’s session storage until you select **Switch API key** or close the tab.
+- Reports connect only to the current gateway. To view another gateway, open its `/console/usage` page. Use HTTPS for remote access.
+- The report uses the `/token-usage` endpoints for totals, trends, models, sessions, and events. With `auth.isolateApiKeyUsage` enabled, it shows only the current key’s usage and hides **Subscriptions**. Otherwise that tab displays quotas, balances, and reset times for Copilot, Codex, xAI, and OpenCode Go. Refresh one provider or all at once.
+- **Event details** includes trace IDs you can share with an administrator when reporting an issue. The read-only report omits full request history, routing details, and diagnostic exports.
+- Bookmark [this week’s usage](http://localhost:4141/console/usage?period=this_week) or [subscriptions](http://localhost:4141/console/usage?tab=subscriptions). The `period` parameter accepts `today` (default), `this_week`, `last_7_days`, `this_month`, `last_30_days`, and `lifetime`. Keep keys out of URLs.
 
-### What the dashboard shows
+### How do available models differ from the model breakdown?
 
-- **API Endpoint URL**: When opened from the gateway's `/usage-viewer` route, the dashboard automatically connects to that gateway's `/usage` endpoint. You can also override it with the `endpoint` query parameter or manually switch to any other compatible API endpoint.
-- **API Key Authentication**: If API Key authentication is enabled, enter a raw API key (sent as the `x-api-key` header) or `Authorization: Bearer <key>`. Credentials are remembered in the browser's local storage per endpoint origin, and switching to a different endpoint origin does not automatically send the previous credential.
-- **Period Selector**: Choose from six time ranges: `today` (the current local calendar day so far), `this_week` (Monday at 00:00 through now), `last_7_days` (the rolling seven calendar days through now), `this_month` (the first day of the current month at 00:00 through now), `last_30_days` (the rolling 30 calendar days through now), and `lifetime` (the earliest recorded event through now). Today is selected by default, and the exact date range appears next to the selector. The URL query parameter updates automatically when you switch, making it easy to bookmark and share. The legacy values `day`, `week`, and `month` are still accepted and mapped to their new equivalents.
-- **Fetch Data**: Click the "Refresh" button to load or refresh the usage data. The dashboard also fetches data automatically on page load.
-- **Subscriptions tab**: View Copilot, Codex, xAI, and OpenCode Go quota cards with models.dev logos, remaining allowance, balances, and local reset times. Load quotas only when this tab opens; use per-provider refresh or Refresh all. Codex Business workspace credits/member limits and OpenCode Go rolling 5-hour/weekly/monthly allowances are supported. Bookmark the tab with `&tab=subscriptions`.
-- **Token Usage Metric Cards**: See a summary of Total, Input, Output, Cache Read, Cache Write, Requests, and estimated cost for the current period.
-- **Trend Chart**: An interactive line chart with model and metric filters for the selected period. Click a data point to inspect the usage breakdown for a day; Lifetime chart data is sampled from the daily buckets and capped at 180 points for readability.
-- **Model Breakdown Table**: A per-model summary of requests, input/output/cache tokens, and estimated cost for the selected period.
-- **Request Events (Paginated)**: A time-sorted list of request event records with pagination support, showing timestamps, models, request IDs, and token counts.
-- **URL-based Configuration**: You can also specify the API endpoint and period directly via `endpoint` and `period` query parameters. For example:
-  `http://localhost:4141/usage-viewer?endpoint=http://your-api-server/usage&period=this_week`
+[Available models](http://localhost:4141/console/usage?tab=models) lists the models returned by `/models` for the current API key. Search by ID, name, or vendor, copy a model ID, or expand the original JSON. This list remains available when usage isolation is enabled.
+
+**Token usage → Model breakdown** only lists models with usage recorded during the selected period. A model you haven’t used today can appear in **Available models** while staying absent from today’s breakdown.
+
+## Usage and costs
+
+Desktop, Web Console, and the read-only report share seven metric cards for total tokens, input, output, cache reads, cache writes, cache hit rate, and requests. Each billing currency gets its own cost card. When no costs are recorded, the cost card shows `—`.
+
+Depending on window width, cards wrap after 2, 4, or 8 columns. For example, a report with USD, CNY, and EUR costs displays all 10 cards.
 
 ### Image usage and costs
 
@@ -58,17 +52,11 @@ When an xAI video result query returns `status: "done"` with valid `usage.cost_i
 
 SQLite deduplicates by provider, endpoint, and upstream task ID, so repeated queries and queries after a restart record the same task only once. Unfinished or failed jobs and results without a valid cost do not create cost events. With `--verbose`, the complete query response body is logged as `videos.result.response.body` in `videos-handler-YYYY-MM-DD.log`.
 
-### Usage Viewer Screenshot
-
-<p align="center">
-  <img src="../../screenshots/usage-viewer.png" alt="Copilot API usage viewer" width="900" />
-</p>
-
 <a id="request-timing"></a>
 
 ### Request timing
 
-Desktop and Web Console **Token usage → Model breakdown** and Usage Viewer **Model Breakdown** display
+The **Token usage → Model breakdown** tab in Desktop and Web Console displays
 average TTFT and output speed immediately before Total Tokens for the selected
 period. Request Events display the main request duration. When the gateway waits
 for a Safeguard review, 🛡 shows the extra wait. Hover for the breakdown and total. Missing

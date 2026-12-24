@@ -1208,6 +1208,24 @@ const en = {
     reload: 'Reload window',
   },
   webConsole: {
+    modelSearch: 'Search by ID, name or vendor',
+    modelVendor: 'Vendor',
+    modelDetails: 'Details',
+    modelJson: 'View JSON',
+    hideJson: 'Hide JSON',
+    modelsFailed: 'Could not load models. Refresh to try again.',
+    modelCopyFailed: 'Could not copy the ID. Select it to copy manually.',
+    modelMatches: '{{count}} of {{total}} models',
+    openConsole: 'Open Web Console',
+    readOnlyUsage: 'View usage only',
+    usageAccess:
+      'Use a regular API key. Leave it blank if authentication is disabled.',
+    usageAuthError: 'Enter a valid regular API key.',
+    usageError: 'Unable to load usage. Refresh to try again.',
+    usageInsecure:
+      'HTTP sends your API key in plaintext. Use HTTPS for remote access.',
+    changeKey: 'Switch API key',
+    isolatedUsage: 'Showing usage for this API key only',
     title: 'Copilot API Web Console',
     subtitle: 'Sign in with your gateway Admin API Key to manage this server.',
     insecureOrigin:

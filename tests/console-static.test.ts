@@ -105,11 +105,20 @@ describe("console static hosting", () => {
     expect((await app.request("/admin/status")).status).toBe(401)
     expect((await app.request("/v1/models")).status).toBe(401)
 
-    // Legacy /usage-viewer remains intact.
-    const usageViewer = await app.request("/usage-viewer")
-    expect(usageViewer.status).toBe(200)
-    expect(usageViewer.headers.get("x-content-type-options")).toBe("nosniff")
-    expect(usageViewer.headers.get("x-frame-options")).toBe("DENY")
+    const report = await app.request("/console/usage?period=this_week")
+    expect(report.status).toBe(200)
+    expect(await report.text()).toContain("<title>Console</title>")
+    expect(report.headers.get("content-security-policy")).toContain(
+      "connect-src 'self'",
+    )
+    for (const path of [
+      "/usage-viewer",
+      "/usage-viewer/",
+      "/token-usage",
+      "/usage/codex",
+    ]) {
+      expect((await app.request(path)).status).toBe(401)
+    }
   })
 
   test("requires auth and blocks non-GET requests under /console from reaching provider routes", async () => {

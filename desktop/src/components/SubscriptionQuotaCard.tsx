@@ -224,7 +224,11 @@ export function SubscriptionQuotaDetails({
 export default function SubscriptionQuotaCard({
   provider,
   refreshKey,
+  fetchUsage = window.electronAPI.fetchSubscriptionUsage,
+  onUnavailable,
 }: {
+  onUnavailable?: (provider: SubscriptionProvider) => void
+  fetchUsage?: Window['electronAPI']['fetchSubscriptionUsage']
   provider: SubscriptionProvider
   refreshKey: unknown
 }) {
@@ -238,10 +242,11 @@ export default function SubscriptionQuotaCard({
     setLoading(true)
     setFailed(false)
     setUsage(null)
-    void window.electronAPI
-      .fetchSubscriptionUsage(provider)
+    void fetchUsage(provider)
       .then((result) => {
-        if (active) setUsage(result)
+        if (!active) return
+        setUsage(result)
+        if (!result) onUnavailable?.(provider)
       })
       .catch(() => {
         if (active) setFailed(true)
@@ -252,7 +257,7 @@ export default function SubscriptionQuotaCard({
     return () => {
       active = false
     }
-  }, [provider, refreshKey, revision])
+  }, [provider, refreshKey, revision, fetchUsage, onUnavailable])
 
   const meta = subscriptionProviders[provider]
   const status =

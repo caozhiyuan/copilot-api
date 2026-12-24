@@ -495,6 +495,17 @@ export function DashboardOverviewTab({
               <h3 className="text-[13px] font-semibold text-ink-faint uppercase tracking-wide">
                 {t('dashboard.serviceAddress')}
               </h3>
+              {capabilities.isDesktop && (
+                <button
+                  type="button"
+                  onClick={() =>
+                    void window.electronAPI.openUrl(`${anthropicUrl}/console`)
+                  }
+                  className="shrink-0 text-[13px] text-accent hover:underline"
+                >
+                  {t('webConsole.openConsole')} ↗
+                </button>
+              )}
               {!capabilities.isDesktop && serverAuthHeader && (
                 <button
                   type="button"

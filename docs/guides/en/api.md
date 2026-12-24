@@ -4,7 +4,7 @@
 
 ## API Authentication
 
-- **Protected non-admin routes:** All routes except `/`, `/usage-viewer`, and `/usage-viewer/` require authentication when `auth.apiKeyConfigs` is non-empty. Non-loopback listeners require a non-empty key configuration at startup and continue failing closed if the keys are later cleared.
+- **Protected non-admin routes:** When `auth.apiKeyConfigs` is non-empty, ordinary routes require authentication. `/`, `/health`, and GET/HEAD requests for the `/console` shell and static assets are public. Read-only reports use a regular API key for the `/token-usage` and `/usage` endpoints when authentication is enabled. Non-loopback listeners require a non-empty key configuration at startup and continue failing closed if the keys are later cleared.
 - **Admin routes:** All `/admin/*` routes require `auth.adminApiKey`. If it is missing, the server generates one at startup and persists it to `config.json` before serving requests.
 - **Allowed auth headers:**
   - `x-api-key: <your_key>`

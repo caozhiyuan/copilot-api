@@ -421,6 +421,14 @@ describe('dashboard overview', () => {
     expect(container.textContent).not.toContain('Quota reset')
   })
 
+  test('opens the running desktop gateway console without embedding credentials', async () => {
+    const openUrl = mock(async (_url: string) => {})
+    window.electronAPI.openUrl = openUrl
+    await render()
+    await clickButton('Open Web Console ↗')
+    expect(openUrl).toHaveBeenCalledWith('http://127.0.0.1:4141/console')
+  })
+
   test('places a usage snapshot above providers and service addresses', async () => {
     fetchUsageSummary.mockResolvedValue({
       ...summary,

@@ -50,7 +50,7 @@
 
 ## Screenshots
 
-<!-- Required for desktop or pages/ UI changes; delete this section otherwise. -->
+<!-- Required for desktop or Web Console UI changes; delete this section otherwise. -->
 
 ## Notes
 

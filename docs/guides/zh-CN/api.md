@@ -6,7 +6,7 @@
 
 ## API 认证
 
-- **受保护的普通路由：** 当 `auth.apiKeyConfigs` 非空时，除 `/`、`/usage-viewer` 和 `/usage-viewer/` 以外的普通路由都需要认证。非回环监听要求启动时有非空的 Key 配置，运行期间清空 Key 后仍会拒绝请求。
+- **受保护的普通路由：** 当 `auth.apiKeyConfigs` 非空时，普通路由需要认证。`/`、`/health` 和 `/console` 下的静态页面与资源（GET、HEAD）可公开访问。只读用量页仍按网关配置使用普通 API Key 请求 `/token-usage` 和 `/usage` 系列接口。非回环监听要求启动时有非空的 Key 配置，运行期间清空 Key 后仍会拒绝请求。
 - **Admin 路由：** 所有 `/admin/*` 路由都要求 `auth.adminApiKey`。如果缺失，服务会在启动时自动生成并在开始提供服务前写回 `config.json`。
 - **允许的认证头：**
   - `x-api-key: <your_key>`

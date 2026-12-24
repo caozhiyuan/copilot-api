@@ -59,11 +59,7 @@
       {
         "from": "../dist",
         "to": "server",
-        "filter": ["**/*.js"]
-      },
-      {
-        "from": "../pages",
-        "to": "pages"
+        "filter": ["**/*.js", "web/**/*"]
       },
       {
         "from": "build/server-package.json",
