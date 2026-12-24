@@ -52,13 +52,13 @@ bun install --frozen-lockfile
 bun scripts/cluster-postgres/migrate.ts
 ```
 
-[集群建表 SQL](../../../scripts/cluster-postgres/schema.sql) 在一个事务中创建 `copilot_usage`、`copilot_config` 两个 schema 下的全部八张业务表、约束、索引及单独的版本记录表。相同版本重复运行不会改动数据。网关和 seed 命令都不建表。
+[集群建表 SQL](../../../scripts/cluster-postgres/schema.sql) 和[请求链路 SQL](../../../scripts/cluster-postgres/request-traces.sql) 在一个事务中创建两个 schema 下的九张业务表、约束、索引及单独的版本记录表。已有版本 4 的集群重新运行迁移即可补建请求链路表，原有数据保留。网关和 seed 命令都不建表。
 
 **不支持旧实验版 PostgreSQL 结构原地升级。** 命令会拒绝修改旧结构。保留旧库和加密密钥的备份，用独立空库初始化新版。切流前核对需要保留的历史用量、额度、配置及凭据；不要混用不同版本的网关。
 
-八张业务表都有 `created_by`、`created_at`、`updated_by`、`updated_at`、`deleted`，迁移版本表除外。审计时间用 `timestamptz` 保存绝对时刻，不改变按本地时区划分的额度周期。
+九张业务表都有 `created_by`、`created_at`、`updated_by`、`updated_at`、`deleted`，迁移版本表除外。审计时间用 `timestamptz` 保存绝对时刻，不改变按本地时区划分的额度周期。
 
-吊销客户端密钥、清理过期用量事件和附件均为软删除，正常查询不再返回这些行。吊销不会删除密钥的用量记录，也不会重置额度；主动复用相同 ID 会继承原有用量和余额。保留期**不是物理删除策略或磁盘上限**：历史行及其中的加密密钥、附件链接仍保存在数据库和备份中。请限制数据库访问并监控磁盘空间；此版本不会自动物理清理。单机 SQLite 的保留策略不变。
+吊销客户端密钥、清理过期用量事件和附件均为软删除，正常查询不再返回这些行。吊销不会删除密钥的用量记录，也不会重置额度；主动复用相同 ID 会继承原有用量和余额。保留期**不是物理删除策略或磁盘上限**：历史行及其中的加密密钥、附件链接仍保存在数据库和备份中。请限制数据库访问并监控磁盘空间；上述数据不会自动物理清理。请求链路表 `copilot_usage.request_traces` 单独按 `requestTrace.retentionDays` 删除过期记录，网关需要这张表的 SELECT、INSERT、DELETE 权限。单机 SQLite 的保留策略不变。
 
 没有历史用量的新部署可跳过导入。如果要迁移已有数据：
 

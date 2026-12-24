@@ -22,9 +22,40 @@ import {
   queryTokenUsageSessionsPage,
   queryTokenUsageSummary,
 } from "./queries"
+import { getRequestTrace, listRequestTraces } from "./trace-queries"
 import type { UsageStore } from "./usage-store"
 
 export const sqliteUsageStore: UsageStore = {
+  getRequestTrace,
+  listRequestTraces,
+  async writeRequestTrace(t) {
+    const db = await getUsageDb()
+    db.prepare(
+      `INSERT INTO request_traces (request_id, trace_id, created_at_ms, api_key_id,
+      requested_model, actual_model, provider_name, outcome, status, duration_ms, first_token_ms, attempt_count, detail)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(request_id) DO NOTHING`,
+    ).run(
+      t.request_id,
+      t.trace_id,
+      t.created_at_ms,
+      t.api_key_id,
+      t.requested_model,
+      t.actual_model,
+      t.provider_name,
+      t.outcome,
+      t.status,
+      t.duration_ms,
+      t.first_token_ms,
+      t.attempt_count,
+      JSON.stringify(t.detail),
+    )
+  },
+  async pruneRequestTraces(cutoffMs) {
+    const db = await getUsageDb()
+    db.prepare("DELETE FROM request_traces WHERE created_at_ms < ?").run(
+      cutoffMs,
+    )
+  },
   writeTokenUsageEvent,
   writeTokenUsageTiming,
   getTokenUsageSummary: queryTokenUsageSummary,

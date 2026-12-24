@@ -34,7 +34,7 @@ export async function forwardGoogleGenerateContent(
   )
   if (options.stream) url.searchParams.set("alt", "sse")
   const transport = getUpstreamTransportConfig()
-  prepareUpstreamAttempt(upstreamModel, provider)
+  prepareUpstreamAttempt(upstreamModel, provider, "generate_content")
   const body = JSON.stringify(payload)
   return await executeWithProviderKeyFailover(
     provider,

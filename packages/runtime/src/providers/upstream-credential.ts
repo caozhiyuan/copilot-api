@@ -73,6 +73,9 @@ export function rememberUpstreamCredential(
   } else {
     context.upstreamCredentials ??= new Map()
     context.upstreamCredentials.set(provider, credential)
+    const attempt = context.trace?.attempts.at(-1)
+    if (attempt?.provider === provider)
+      attempt.account = getCredentialSlotId(credential)
   }
 }
 

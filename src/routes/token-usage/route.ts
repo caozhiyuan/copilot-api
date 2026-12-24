@@ -1,3 +1,9 @@
+import { getPeriodRange } from "~/lib/token-usage/period"
+import {
+  getUsageWorker,
+  isTokenUsageStorageEnabled,
+} from "~/lib/token-usage/runtime"
+import { exportTrace } from "./export-trace"
 import { getIsolatedApiKeyId } from "~/lib/auth/request-auth"
 import { Hono, type Context } from "hono"
 import type { TokenUsageQuery } from "@copilot-api/core/types/token-usage"
@@ -95,3 +101,45 @@ function usageQuery(c: Context): TokenUsageQuery {
     : {}),
   }
 }
+
+// Trace details contain routing information and are only mounted under /admin.
+export const requestTraceRoute = new Hono()
+requestTraceRoute.get("/", async (c) => {
+  c.header("Cache-Control", "no-store")
+  const { apiKeyId, page, pageSize, period } = parsePageQuery(c)
+  const outcome = c.req.query("outcome")
+  const traceId = c.req.query("trace_id")?.trim()
+  if (traceId && !/^\w[\w.-]{0,63}$/u.test(traceId))
+    return c.json({ error: "Invalid trace ID" }, 400)
+  if (!isTokenUsageStorageEnabled()) return c.json({ items: [], total: 0 })
+  const result = await getUsageWorker().execute("listRequestTraces", {
+    apiKeyId,
+    page: Math.min(1_000_000, page),
+    pageSize: Math.min(100, pageSize),
+    traceId,
+    startMs: period === "lifetime" ? 0 : getPeriodRange(period).startMs,
+    outcome:
+      (
+        outcome === "error"
+        || outcome === "completed"
+        || outcome === "cancelled"
+      ) ?
+        outcome
+      : undefined,
+  })
+  return c.json(result)
+})
+
+requestTraceRoute.get("/:id", async (c) => {
+  const id = c.req.param("id")
+  if (!isTokenUsageStorageEnabled() || !/^[\da-f-]{36}$/iu.test(id))
+    return c.notFound()
+  const trace = await getUsageWorker().execute(
+    "getRequestTrace",
+    id,
+    usageQuery(c).apiKeyId,
+  )
+  if (!trace) return c.notFound()
+  c.header("Cache-Control", "no-store")
+  return c.json(c.req.query("export") === "1" ? exportTrace(trace) : trace)
+})

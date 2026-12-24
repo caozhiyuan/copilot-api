@@ -52,7 +52,7 @@ import { providerMessageRoutes } from "./routes/provider/messages/route"
 import { providerModelRoutes } from "./routes/provider/models/route"
 import { providerResponsesRoutes } from "./routes/provider/responses/route"
 import { responsesRoutes } from "./routes/responses/route"
-import { tokenUsageRoute } from "./routes/token-usage/route"
+import { requestTraceRoute, tokenUsageRoute } from "./routes/token-usage/route"
 import { usageRoute } from "./routes/usage/route"
 import { videoRoutes } from "./routes/videos/route"
 import {
@@ -275,6 +275,7 @@ export function createServer(options: CreateServerOptions = {}): Hono {
   server.route("/admin/usage", usageRoute)
   server.route("/token-usage", tokenUsageRoute)
   server.route("/admin/token-usage", tokenUsageRoute)
+  server.route("/admin/token-usage/traces", requestTraceRoute)
   server.route("/admin/api-keys", apiKeyAdminRoutes)
   server.route("/admin/clients", clientsAdminRoutes)
   server.route("/responses", responsesRoutes)

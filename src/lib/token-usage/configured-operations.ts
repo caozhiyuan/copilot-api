@@ -16,10 +16,13 @@ import {
   queryTokenUsageSessionsPage,
   queryTokenUsageSummary,
 } from "./queries"
+import { getRequestTrace, listRequestTraces } from "./trace-queries"
 import { InlineUsageWorker } from "./worker-client"
 
 export const postgresUsageQueryOptions: PostgresUsageQueryOptions = {
   tokenUsageProviderColumn,
+  getRequestTrace,
+  listRequestTraces,
   queryTokenUsageDailySummary,
   queryTokenUsageEventsPage,
   queryTokenUsageSessionsPage,

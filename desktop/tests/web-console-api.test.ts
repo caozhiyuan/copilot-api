@@ -465,6 +465,10 @@ describe('runtime-mode and web-api bridge', () => {
     } as unknown as Awaited<ReturnType<typeof api.fetchSubscriptionUsage>>)
     expect(await api.fetchSubscriptionUsage('xai')).toBeNull()
 
+    await api.fetchRequestTraces({ traceId: 'example', apiKeyId: 'k1' })
+    expect(calls.at(-1)?.url).toBe(
+      '/admin/token-usage/traces?api_key_id=k1&period=today&page=1&trace_id=example',
+    )
     await api.fetchTokenUsage('today', 'k1')
     await api.fetchTokenUsageDaily('last_7_days', 'k1')
     await api.fetchTokenUsageEvents('this_month', 2, 10, 'k1')

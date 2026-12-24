@@ -1,3 +1,4 @@
+import { traceLabel } from "~/lib/http/request-trace"
 import { withModelContext } from "~/lib/http/attempt"
 import { runAttempts } from "./execution/attempts"
 export { DEFAULT_MAX_FAILOVER_ATTEMPTS } from "./execution/attempts"
@@ -510,6 +511,12 @@ export async function executeWithModelTargetFailover(
   } & FailoverOptions,
 ): Promise<{ response: Response; targetModel: string }> {
   const { requestedModel, targets, execute } = options
+  const trace = requestContext.getStore()?.trace
+  if (trace)
+    trace.mapping = {
+      source: traceLabel(options.mappingSource ?? requestedModel),
+      targets: targets.slice(0, 32).map(traceLabel),
+    }
   const serviceTier = options.quotaTarget?.serviceTier
   const executeTarget = (target: string) => {
     setRequestUpstreamQuotaTarget(

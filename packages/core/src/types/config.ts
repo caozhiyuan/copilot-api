@@ -171,5 +171,9 @@ export interface AppConfig {
   // Custom currency exchange rates expressed per 1 USD (default includes CNY: 6.7).
   exchangeRates?: Record<string, number>
   // Days of token_usage_events to keep. Unset means keep every row.
+  requestTrace?: {
+    mode?: "all" | "errors" | "off"
+    retentionDays?: number
+  }
   tokenUsageRetentionDays?: number
 }

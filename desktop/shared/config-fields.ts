@@ -65,6 +65,12 @@ export const configFields = [
     type: 'json',
   },
   {
+    id: 'requestTrace',
+    path: 'requestTrace',
+    section: 'general',
+    type: 'json',
+  },
+  {
     id: 'tokenUsageRetentionDays',
     path: 'tokenUsageRetentionDays',
     section: 'general',

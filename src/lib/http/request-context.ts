@@ -1,3 +1,4 @@
+import { traceDispatch } from "./request-trace"
 import { getExchangeRates } from "@copilot-api/runtime/config"
 import { isApiKeyModelAllowed } from "@copilot-api/runtime/config/api-key-config"
 import { HTTPError } from "@copilot-api/runtime/http/http-error"
@@ -114,9 +115,11 @@ export function prepareUpstreamAttempt(
   model: string,
   provider?: string | ResolvedProviderConfig,
   endpoint?: TokenUsageEndpoint,
+  transport?: "http" | "websocket",
 ): void {
   assertModelAccess(model, provider, endpoint)
   const name = typeof provider === "string" ? provider : provider?.name
+  traceDispatch(model, name ?? "github-copilot", endpoint, transport)
   getRequestModelObserver()?.setActualModel(
     formatPluginActualModel(model, name),
   )

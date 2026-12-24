@@ -1,6 +1,7 @@
 import consola from "consola"
 
 import {
+  getConfig,
   getTokenUsageRetentionDays,
   resolveTokenUsageRetentionDays,
 } from "@copilot-api/runtime/config/config-store"
@@ -42,16 +43,27 @@ export async function pruneTokenUsageEvents(options?: {
   return getUsageWorker().execute("pruneTokenUsageEvents", cutoffMs)
 }
 
+export async function pruneRequestTraces(now = Date.now()) {
+  if (!isTokenUsageStorageEnabled()) return
+  const days = getConfig().requestTrace?.retentionDays
+  const retention = days && Number.isSafeInteger(days) && days > 0 ? days : 7
+  await getUsageWorker().execute("pruneRequestTraces", now - retention * DAY_MS)
+}
+
+async function pruneHistory() {
+  await Promise.all([pruneTokenUsageEvents(), pruneRequestTraces()])
+}
+
 export async function startTokenUsageRetention(): Promise<void> {
   if (retentionStarted) return
   retentionStarted = true
   try {
-    await pruneTokenUsageEvents()
+    await pruneHistory()
   } catch (error) {
     consola.warn("Failed to prune token usage", error)
   }
   retentionTimer = setInterval(() => {
-    void pruneTokenUsageEvents().catch((error: unknown) => {
+    void pruneHistory().catch((error: unknown) => {
       consola.warn("Failed to prune token usage", error)
     })
   }, TOKEN_USAGE_RETENTION_INTERVAL_MS)

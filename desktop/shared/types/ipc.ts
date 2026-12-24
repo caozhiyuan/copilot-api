@@ -1,3 +1,4 @@
+import type { TraceQuery } from '../token-usage-filters'
 import type { ConfigEditorReply } from '@copilot-api/core/config-editor-errors'
 import type {
   AdminAuthMode,
@@ -464,6 +465,7 @@ declare global {
         apiKeyId?: string,
         upstreamCredential?: TokenUsageUpstreamCredential,
       ) => Promise<unknown>
+      fetchRequestTraces: (query: TraceQuery) => Promise<unknown>
       fetchTokenUsageEvents: (
         period: TokenUsagePeriod,
         page: number,

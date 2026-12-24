@@ -69,7 +69,7 @@ export async function handleProviderMessages(
 ): Promise<Response> {
   const provider = c.req.param("provider")
   const payload = await c.req.json<AnthropicMessagesPayload>()
-  setPluginRequestModel(payload.model)
+  setPluginRequestModel(payload.model, payload.stream)
   payload.model = fromClaudeDiscoveryModelId(payload.model)
   const userAgent = c.req.header("user-agent")
   applyClaudeNoToolsEffort(payload, userAgent)

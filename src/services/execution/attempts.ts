@@ -1,5 +1,9 @@
 import consola from "consola"
-import { HTTPError } from "@copilot-api/runtime/http/http-error"
+import {
+  HTTPError,
+  UpstreamHeadersTimeoutError,
+  UpstreamStreamInactivityTimeoutError,
+} from "@copilot-api/runtime/http/http-error"
 import {
   classifyUpstreamError,
   classifyUpstreamResponse,
@@ -12,6 +16,7 @@ import {
   withModelContext,
 } from "~/lib/http/attempt"
 import { requestContext } from "~/lib/http/request-context"
+import { beginTraceAttempt, endTraceAttempt } from "~/lib/http/request-trace"
 import { debugExecution } from "~/lib/logger"
 import {
   observeHttpQuota,
@@ -55,6 +60,20 @@ async function tryAttempt(
   }
 }
 
+function traceFailure(result: Awaited<ReturnType<typeof tryAttempt>>) {
+  if (
+    !result.ok
+    && (result.error instanceof UpstreamHeadersTimeoutError
+      || result.error instanceof UpstreamStreamInactivityTimeoutError)
+  )
+    return "timeout"
+  const status = result.response?.status
+  if (status === 408 || status === 504) return "timeout"
+  if (status === 402) return "quota_exhausted"
+  if (!status && result.failure?.kind === "transient") return "network_error"
+  return result.failure?.kind
+}
+
 // Model and credential failover share classification, cancellation, cleanup
 // and the same request budget, while keeping independent cooldown scopes.
 export async function runAttempts(options: AttemptOptions) {
@@ -82,6 +101,7 @@ export async function runAttempts(options: AttemptOptions) {
     }
     const attemptNumber = attempt.number
     const start = performance.now()
+    beginTraceAttempt(candidate.id, Boolean(credential), index)
     const execute = () => options.execute(candidate)
     const result = await currentAttempt.run(attempt, () =>
       tryAttempt(
@@ -115,6 +135,16 @@ export async function runAttempts(options: AttemptOptions) {
       && !clientSignal?.aborted
       && index + 1 < count
       && remaining > (parent?.reserveBackup ? 1 : 0)
+    endTraceAttempt({
+      status: response?.status,
+      failure: traceFailure(result),
+      retry:
+        retry ?
+          credential ? "credential"
+          : "model"
+        : undefined,
+      cooldownMs,
+    })
     debugExecution("execution.attempt", {
       traceId: requestContext.getStore()?.traceId,
       attempt: attemptNumber,

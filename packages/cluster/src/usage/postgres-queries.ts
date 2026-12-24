@@ -5,6 +5,9 @@ import type {
   UsageQueryReader,
   UsageQueryRow,
   UsageStore,
+  RequestTrace,
+  TracePage,
+  TraceFilter,
   TokenUsagePeriod,
   TokenUsageQuery,
   TokenUsagePageInput,
@@ -38,6 +41,8 @@ export function createPostgresUsageQueryReader(
         values.set(":usage_credential", upstreamCredential.credential)
       }
       return {
+        traceTable:
+          "(SELECT * FROM request_traces WHERE NOT deleted) AS traces",
         table: (alias = "token_usage_events") =>
           `(SELECT * FROM token_usage_events WHERE ${predicates.join(" AND ")}) AS ${alias}`,
         all: async (statement, ...parameters) => {
@@ -81,6 +86,15 @@ export function createPostgresUsageQueryReader(
 }
 
 export interface PostgresUsageQueryOptions {
+  getRequestTrace: (
+    id: string,
+    apiKeyId: string | null | undefined,
+    reader: UsageQueryReader,
+  ) => Promise<RequestTrace | null>
+  listRequestTraces: (
+    filter: TraceFilter,
+    reader: UsageQueryReader,
+  ) => Promise<TracePage>
   tokenUsageProviderColumn: string
   queryTokenUsageSummary: (
     period: TokenUsagePeriod,
@@ -129,6 +143,10 @@ export function makePostgresUsageQueries(
     )
 
   return {
+    getRequestTrace: (id: string, apiKeyId?: string | null) =>
+      snapshot((reader) => options.getRequestTrace(id, apiKeyId, reader)),
+    listRequestTraces: (filter: TraceFilter) =>
+      snapshot((reader) => options.listRequestTraces(filter, reader)),
     getTokenUsageSummary: (
       ...[period, nowMs, query]: Parameters<UsageStore["getTokenUsageSummary"]>
     ) =>

@@ -428,7 +428,13 @@ export async function forwardCodexResponses(
 ): Promise<CreateResponsesReturn> {
   consola.log(`<-- model: ${payload.model}`)
   options.clientSignal?.throwIfAborted()
-  prepareUpstreamAttempt(payload.model, "codex")
+  const transport = resolveCodexResponsesTransport(options.transport)
+  prepareUpstreamAttempt(
+    payload.model,
+    "codex",
+    "responses",
+    payload.stream ? transport : "http",
+  )
   const auth = options.auth ?? (await getCodexRequestAuth())
   const forwarding = {
     ...options,
@@ -438,7 +444,6 @@ export async function forwardCodexResponses(
       serviceTier: payload.service_tier ?? undefined,
     }),
   }
-  const transport = resolveCodexResponsesTransport(options.transport)
 
   if (payload.stream && transport === "websocket") {
     const stream = forwardCodexResponsesOverWebSocket(

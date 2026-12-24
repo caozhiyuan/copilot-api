@@ -500,6 +500,7 @@ export default function DashboardPage({
           {server.started && tab === 'tokenUsage' && (
             <div className="p-4">
               <TokenUsagePanel
+                apiKeyId={usage.apiKeyFilter.id}
                 keyFilterControl={
                   <ClientKeySelect
                     label={t('apiKeys.keyFilter')}

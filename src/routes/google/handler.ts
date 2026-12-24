@@ -316,7 +316,7 @@ export async function handleGoogleGenerateContent(
     const stream = parsedPath.action === "streamGenerateContent"
     const useSSE = c.req.query("alt")?.toLowerCase() === "sse"
     applyAntigravitySessionLabels(requestBody?.labels)
-    setPluginRequestModel(parsedPath.model)
+    setPluginRequestModel(parsedPath.model, stream)
 
     let mappingSource = parsedPath.model
     let mappedTargets = resolveMappedModelTargets(mappingSource)

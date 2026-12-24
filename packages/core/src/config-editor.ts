@@ -276,6 +276,12 @@ export const appConfigSchema = z
         }
       })
       .optional(),
+    requestTrace: z
+      .strictObject({
+        mode: z.enum(["off", "errors", "all"]).optional(),
+        retentionDays: positiveInteger.optional(),
+      })
+      .optional(),
     tokenUsageRetentionDays: positiveInteger.optional(),
   })
   .superRefine((config, ctx) => {

@@ -2,7 +2,11 @@ import { ipcMain } from 'electron'
 
 import { invalidateConfigCache } from '@copilot-api/runtime/config/config-store'
 import { isAdminDiagnosticsResponse } from '../../shared/diagnostics'
-import { setTokenUsageQueryFilters } from '../../shared/token-usage-filters'
+import {
+  setTokenUsageQueryFilters,
+  tracePath,
+  type TraceQuery,
+} from '../../shared/token-usage-filters'
 import { readToken } from '../auth'
 import { tMain } from '../i18n'
 import {
@@ -227,6 +231,10 @@ export function registerServerAndUsageIpcHandlers({
         `${getServerBaseUrl()}/admin/token-usage/daily?${params.toString()}`,
       )
     },
+  )
+
+  ipcMain.handle('server:fetch-request-traces', (_event, query: TraceQuery) =>
+    fetchAdminTokenUsageJson(getServerBaseUrl() + tracePath(query)),
   )
 
   ipcMain.handle(

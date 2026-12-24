@@ -21,6 +21,7 @@ import {
   TokenUsageModelRow,
   TokenUsageSessionRow,
 } from './TokenUsageRows'
+import { TraceDrawer, TraceList } from './RequestTraces'
 import { TokenUsageSummaryMetrics } from './TokenUsageSummaryMetrics'
 import { TokenUsageTrendChart } from './TokenUsageTrendChart'
 import { CompactSelect } from '../ui/FormControls'
@@ -80,6 +81,7 @@ function UpstreamCredentialFilter({
 }
 
 export function TokenUsagePanel({
+  apiKeyId,
   keyFilterControl,
   dailyUsage,
   eventsPage,
@@ -98,6 +100,7 @@ export function TokenUsagePanel({
   upstreamCredential,
   upstreamCredentials,
 }: {
+  apiKeyId?: string
   keyFilterControl?: ReactNode
   dailyUsage: TokenUsageDailySummary | null
   eventsPage: TokenUsageEventsPage | null
@@ -116,6 +119,8 @@ export function TokenUsagePanel({
   upstreamCredential?: TokenUsageUpstreamCredential
   upstreamCredentials: TokenUsageUpstreamCredential[]
 }) {
+  const [traceId, setTraceId] = useState<string>()
+  const [showTraces, setShowTraces] = useState(false)
   const [trendModel, setTrendModel] = useState(ALL_MODELS_VALUE)
   const [breakdownTab, setBreakdownTab] = useState<'models' | 'sessions'>(
     'models',
@@ -416,10 +421,22 @@ export function TokenUsagePanel({
       </div>
       <div className="mt-3 overflow-hidden rounded-lg border border-line-soft">
         <div className="flex flex-col gap-1.5 bg-sunken px-2.5 py-1.5 sm:flex-row sm:items-center sm:justify-between">
-          <span className="text-[13px] font-semibold text-ink-soft">
-            {t('dashboard.tokenUsageEvents')}
-          </span>
-          {eventsPage && (
+          <div className="flex gap-1 text-[13px] text-ink-soft">
+            {[false, true].map((active) => (
+              <button
+                type="button"
+                key={String(active)}
+                aria-pressed={active === showTraces}
+                className={`rounded-md px-2 py-1 ${active === showTraces ? 'bg-surface font-semibold shadow-sm' : 'text-ink-faint'}`}
+                onClick={() => setShowTraces(active)}
+              >
+                {t(
+                  active ? 'dashboard.traceList' : 'dashboard.tokenUsageEvents',
+                )}
+              </button>
+            ))}
+          </div>
+          {!showTraces && eventsPage && (
             <div className="flex items-center gap-2 text-[13px] text-ink-faint">
               <span>
                 {t('dashboard.tokenUsagePage', {
@@ -456,7 +473,15 @@ export function TokenUsagePanel({
           )}
         </div>
         <div className="min-h-64">
-          {eventsLoading && !eventsPage ?
+          {showTraces ?
+            <TraceList
+              key={JSON.stringify([period, apiKeyId])}
+              apiKeyId={apiKeyId}
+              period={period}
+              onSelect={setTraceId}
+              t={t}
+            />
+          : eventsLoading && !eventsPage ?
             <TableSkeleton
               heightClass="h-64"
               rows={5}
@@ -509,7 +534,12 @@ export function TokenUsagePanel({
                 </thead>
                 <tbody>
                   {eventsPage.items.map((event) => (
-                    <TokenUsageEventRow key={event.id} event={event} t={t} />
+                    <TokenUsageEventRow
+                      key={event.id}
+                      event={event}
+                      t={t}
+                      onTrace={setTraceId}
+                    />
                   ))}
                 </tbody>
               </table>
@@ -520,6 +550,15 @@ export function TokenUsagePanel({
           }
         </div>
       </div>
+      {traceId && (
+        <TraceDrawer
+          key={traceId}
+          requestId={traceId}
+          apiKeyId={apiKeyId}
+          onClose={() => setTraceId(undefined)}
+          t={t}
+        />
+      )}
     </div>
   )
 }

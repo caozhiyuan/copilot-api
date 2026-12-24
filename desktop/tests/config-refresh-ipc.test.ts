@@ -1430,6 +1430,10 @@ describe('desktop token usage sessions', () => {
   test('exposes session usage through the preload bridge', async () => {
     await import('../electron/preload')
     if (!preloadApi) throw new Error('Preload bridge was not exposed')
+    await preloadApi.fetchRequestTraces({ traceId: 'example' })
+    expect(rendererInvoke).toHaveBeenCalledWith('server:fetch-request-traces', {
+      traceId: 'example',
+    })
     await preloadApi.fetchTokenUsageSessions('today', 2, 5)
     expect(rendererInvoke).toHaveBeenCalledWith(
       'server:fetch-token-usage-sessions',
@@ -1865,6 +1869,13 @@ describe('IPC submodules: shared, server-usage and window-shell', () => {
       ok: true,
       url: 'http://127.0.0.1:4141/models',
     })
+    await invoke('server:fetch-request-traces', {
+      traceId: 'example',
+      apiKeyId: 'k/1',
+    })
+    expect(requestedUrls).toContain(
+      'http://127.0.0.1:4141/admin/token-usage/traces?api_key_id=k%2F1&period=today&page=1&trace_id=example',
+    )
     await invoke('server:fetch-token-usage', 'invalid_period', 'k/1')
     await invoke('server:fetch-token-usage-daily', 'last_7_days', 'k1')
     await invoke('server:fetch-token-usage-events', 'today', 0, -5, 'k1')

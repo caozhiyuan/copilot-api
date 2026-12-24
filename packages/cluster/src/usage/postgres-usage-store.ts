@@ -132,6 +132,13 @@ export function createPostgresUsageStore(
         return inserted
       })
     },
+    async writeRequestTrace(trace) {
+      const row = { ...trace, detail: sql.json(trace.detail) }
+      await sql`INSERT INTO request_traces ${sql(row)} ON CONFLICT(request_id) DO NOTHING`
+    },
+    async pruneRequestTraces(cutoffMs) {
+      await sql`DELETE FROM request_traces WHERE created_at_ms < ${cutoffMs}`
+    },
     async writeTokenUsageTiming(timing) {
       await sql`UPDATE token_usage_events SET first_token_ms = ${timing.firstTokenMs},
         duration_ms = ${timing.durationMs}, safeguard_duration_ms = ${timing.safeguardDurationMs}, request_outcome = ${timing.outcome},

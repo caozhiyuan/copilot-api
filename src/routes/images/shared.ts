@@ -1,4 +1,5 @@
 import consola from "consola"
+import { setPluginRequestModel } from "~/lib/http/request-events"
 
 import { resolveMappedModel } from "@copilot-api/runtime/config"
 import { HTTPError } from "~/lib/http/error"
@@ -47,6 +48,7 @@ export async function routeImagesRequest(
   operation: CodexImagesOperation,
   parsed: ParsedImagesRequest,
 ): Promise<Response> {
+  if (parsed.model) setPluginRequestModel(parsed.model)
   let alias: ProviderModelAlias
   try {
     alias = await resolveImageRequestModel(

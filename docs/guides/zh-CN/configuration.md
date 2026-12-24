@@ -224,6 +224,8 @@
 
 - **tokenUsageRetentionDays：** 用量历史保留多少天。不填写时一直保留。设为正整数后，网关会在启动时以及之后每天删除早于该天数的记录。零、负数和非整数会被忽略，不会删除任何记录。
 
+- **requestTrace** 默认 {"mode":"all","retentionDays":7}。errors 仅记录失败、取消和重试，off 关闭记录。 在「用量」中点击事件或打开「请求记录」，可按完整 Trace ID 查找请求并导出脱敏 JSON。链路只记录路由、账号指纹、耗时和错误分类，不保存提示词、回答或原始错误。 保留天数必须是正整数。启动时和之后每天清理，独立于用量记录。已有 PostgreSQL 集群需重新运行 `bun scripts/cluster-postgres/migrate.ts`，并授予网关账号对 `copilot_usage.request_traces` 的 SELECT、INSERT、DELETE 权限。
+
 ### 模型列表与服务管理
 
 **Codex 目录响应** 对低于 `0.166.0` 或无法识别版本的客户端应用 1 MiB JSON 上限，此时优先保留显式选择的模型。候选超过 20 个时，未配置 `agentsModels` 的来源应用默认排除名单。使用 `x-full-model-catalog: true` 导出完整目录时，跳过大小和默认排除限制，并遵守启停状态、显式名单及仅输出图片模型的过滤规则。

@@ -8,6 +8,6 @@ export { responsesHandlerDependencies } from "~/services/execution/responses/exe
 
 export async function handleResponses(c: Context) {
   const payload = await c.req.json<ResponsesPayload>()
-  setPluginRequestModel(payload.model)
+  setPluginRequestModel(payload.model, payload.stream)
   return executeResponses(bindResponsesExecution(c), payload)
 }

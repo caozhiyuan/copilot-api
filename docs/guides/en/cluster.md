@@ -52,13 +52,13 @@ bun install --frozen-lockfile
 bun scripts/cluster-postgres/migrate.ts
 ```
 
-The [cluster SQL baseline](../../../scripts/cluster-postgres/schema.sql) creates all eight business tables in `copilot_usage` and `copilot_config`, their constraints and indexes, and a migration ledger in one transaction. Re-running the command against the same baseline is a no-op. Gateways and seed commands never create tables.
+The [cluster SQL baseline](../../../scripts/cluster-postgres/schema.sql) and [request trace SQL](../../../scripts/cluster-postgres/request-traces.sql) create nine business tables across both schemas, their constraints and indexes, and a migration ledger in one transaction. Rerun the migration on existing version 4 clusters to add the trace table while preserving existing data. Gateways and seed commands never create tables.
 
 **Older experimental PostgreSQL schemas are not upgraded.** The command rejects existing layouts without modifying them. Keep the old database and encryption key backed up. Use a separate fresh database for this version; before switching traffic, verify any required usage history, balances, configuration and credentials. Do not mix gateway versions.
 
-All eight business tables carry `created_by`, `created_at`, `updated_by`, `updated_at` and `deleted`; the migration tracking table does not. Audit timestamps are `timestamptz` instants, independent of the time zone used for budget windows.
+All nine business tables carry `created_by`, `created_at`, `updated_by`, `updated_at` and `deleted`; the migration tracking table does not. Audit timestamps are `timestamptz` instants, independent of the time zone used for budget windows.
 
-Revoking a client key and pruning old events or attachments mark rows as deleted rather than erasing them. Normal reads exclude those rows. Revocation does not erase the key’s usage or reset its budget; deliberately reusing its ID inherits the same history and balance. Retention is **not** a physical deletion or storage cap: historical rows (including encrypted key material and attachment URLs) remain in the database and backups. Restrict database access and monitor disk usage; there is no automatic physical purge. Standalone SQLite retention is unchanged.
+Revoking a client key and pruning old events or attachments mark rows as deleted rather than erasing them. Normal reads exclude those rows. Revocation does not erase the key’s usage or reset its budget; deliberately reusing its ID inherits the same history and balance. Retention is **not** a physical deletion or storage cap: historical rows (including encrypted key material and attachment URLs) remain in the database and backups. Restrict database access and monitor disk usage; these records have no automatic physical purge. The gateway separately deletes expired rows from `copilot_usage.request_traces` according to `requestTrace.retentionDays` and needs SELECT, INSERT and DELETE on that table. Standalone SQLite retention is unchanged.
 
 For a new deployment without old usage history, skip import. To migrate existing history:
 

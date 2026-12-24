@@ -239,8 +239,91 @@ export interface VideoUsageJob {
   next_poll_at_ms: number | null
 }
 
-// Persistent usage accounting. Attachment caches and OAuth affinity are separate.
+export type TraceAttempt = {
+  target?: string
+  provider?: string
+  model?: string
+  account?: string
+  protocol?: TokenUsageEndpoint
+  transport?: "http" | "websocket"
+  startMs: number
+  durationMs?: number
+  status?: number
+  failure?: string
+  retry?: "model" | "credential"
+  cooldownMs?: number
+}
+
+export type TraceDetail = {
+  version: 1
+  client: string
+  protocol: TokenUsageEndpoint
+  stream: boolean
+  mapping?: { source: string; targets: string[] }
+  attempts: TraceAttempt[]
+  safeguardMs?: number
+  failure?: string
+}
+
+export interface TraceSummary {
+  request_id: string
+  trace_id: string
+  created_at_ms: number
+  requested_model: string | null
+  actual_model: string | null
+  provider_name: string | null
+  outcome: NonNullable<RequestOutcome>
+  status: number | null
+  duration_ms: number
+  first_token_ms: number | null
+  attempt_count: number
+}
+
+export interface PersistedTrace extends TraceSummary {
+  api_key_id: string | null
+  detail: TraceDetail
+}
+
+export type TraceUsage = Pick<
+  TokenUsageEventRecord,
+  | "model"
+  | "input_tokens"
+  | "output_tokens"
+  | "cache_read_input_tokens"
+  | "cache_creation_input_tokens"
+  | "cost"
+  | "total_tokens"
+  | "output_tokens_per_second"
+>
+
+export interface RequestTrace extends TraceSummary {
+  detail: TraceDetail
+  usage: TraceUsage[]
+}
+
+export interface TraceFilter {
+  apiKeyId?: string | null
+  traceId?: string
+  outcome?: TraceSummary["outcome"]
+  startMs: number
+  page: number
+  pageSize: number
+}
+
+export interface TracePage {
+  items: TraceSummary[]
+  total: number
+}
+
+// Persistent usage accounting and traces. Attachment caches and OAuth affinity are separate.
 export interface UsageStore {
+  writeRequestTrace: (trace: PersistedTrace) => Promise<void>
+  getRequestTrace: (
+    id: string,
+    apiKeyId?: string | null,
+  ) => Promise<RequestTrace | null>
+  listRequestTraces: (filter: TraceFilter) => Promise<TracePage>
+  pruneRequestTraces: (cutoffMs: number) => Promise<void>
   writeTokenUsageEvent: (event: PersistedTokenUsageEvent) => Promise<boolean>
   writeTokenUsageTiming: (timing: RequestTimingSnapshot) => Promise<void>
   getTokenUsageSummary: (
@@ -347,6 +430,7 @@ export type UsageQueryRow = Record<
 >
 
 export interface ScopedUsageQueryReader {
+  traceTable?: string
   table: (alias?: string) => string
   all: (
     statement: string,

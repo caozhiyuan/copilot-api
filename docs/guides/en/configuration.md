@@ -195,6 +195,8 @@ Most settings can keep their defaults. Change only the fields you need. A provid
 
 - **tokenUsageRetentionDays:** How many days of rows to keep in `token_usage_events`. Omit the field to keep every row. A positive integer deletes rows older than that many days when the gateway starts and once a day after that. Zero, negative, and non-integer values are ignored and nothing is deleted.
 
+- **requestTrace** Defaults to {"mode":"all","retentionDays":7}. Use errors for failures, cancellations and retries, or off to disable recording. Open an event or Request history in Token usage to search by exact Trace ID and export redacted JSON. Traces store routing, account fingerprints, timings and error categories without prompts, answers or raw errors. Retention requires a positive number of whole days. Cleanup runs at startup and daily, independently of usage. For existing PostgreSQL clusters, rerun `bun scripts/cluster-postgres/migrate.ts` and grant the gateway role SELECT, INSERT and DELETE on `copilot_usage.request_traces`.
+
 ### Model catalogs and provider management
 
 **Codex catalog responses** use a 1 MiB JSON budget for clients older than `0.166.0` and requests without a recognized version. Explicit provider selections take priority when the budget applies. Above 20 candidates, sources without `agentsModels` use the default exclusion list. Full export with `x-full-model-catalog: true` bypasses the size limit and default exclusions while respecting provider selections and the image-only model filter.

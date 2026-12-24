@@ -1,5 +1,8 @@
 import { contextBridge, ipcRenderer } from 'electron'
-import { tokenUsageFilterArgs } from '../shared/token-usage-filters'
+import {
+  tokenUsageFilterArgs,
+  type TraceQuery,
+} from '../shared/token-usage-filters'
 import type {
   AppUpdateStatus,
   ClientKeyOptionsQuery,
@@ -180,6 +183,8 @@ contextBridge.exposeInMainWorld('electronAPI', {
       period,
       ...tokenUsageFilterArgs(apiKeyId, upstreamCredential),
     ),
+  fetchRequestTraces: (query: TraceQuery) =>
+    ipcRenderer.invoke('server:fetch-request-traces', query),
   fetchTokenUsageEvents: (
     period: string,
     page: number,

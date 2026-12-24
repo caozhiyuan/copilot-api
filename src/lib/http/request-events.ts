@@ -12,6 +12,7 @@ import {
   requestContext,
   type RequestTiming,
 } from "./request-context"
+import { endTraceAttempt, saveTrace, startTrace } from "./request-trace"
 import { debugExecution } from "../logger"
 import { enqueueTokenUsageTiming } from "../token-usage/store"
 
@@ -20,7 +21,12 @@ const TRACKED =
 const IMAGE_REQUEST = /\/images\/(generations|edits)$/u
 
 // Called only where the handler already has a parsed payload.
-export function setPluginRequestModel(model: string): void {
+export function setPluginRequestModel(
+  model: string,
+  stream?: boolean | null,
+): void {
+  const trace = requestContext.getStore()?.trace
+  if (trace && stream === true) trace.stream = true
   getRequestModelObserver()?.setModel(model)
 }
 
@@ -68,7 +74,7 @@ export function startRequestTiming(
       outcome: timing.outcome,
     }
   }
-  return { timing, finish }
+  return { timing, finish, started }
 }
 
 export function requestEventsMiddleware(
@@ -87,12 +93,15 @@ export function requestEventsMiddleware(
     if (!store) return await next()
     // Images retain SQLite timing without publishing plugin events.
     const requestPlugins = isImageRequest ? undefined : plugins
-    const { timing, finish: finishTiming } = startRequestTiming(
-      (firstTokenMs) =>
-        requestPlugins?.publish("request.first_token", {
-          ...info,
-          firstTokenMs,
-        }),
+    const {
+      timing,
+      finish: finishTiming,
+      started,
+    } = startRequestTiming((firstTokenMs) =>
+      requestPlugins?.publish("request.first_token", {
+        ...info,
+        firstTokenMs,
+      }),
     )
     const info: PluginRequest = {
       id: timing.id,
@@ -107,10 +116,12 @@ export function requestEventsMiddleware(
     }
     const signal = c.req.raw.signal
     store.requestTiming = timing
+    const traceMode = startTrace(store, info.path, started)
     let status = 0
     const finish = (outcome: GatewayPluginEvents["request.end"]["outcome"]) => {
       const finished = finishTiming(outcome)
       if (!finished) return
+      void saveTrace(store, traceMode, info.startedAt, info.model, status)
       debugExecution("execution.end", {
         traceId: info.traceId,
         requestId: info.id,
@@ -182,6 +193,12 @@ export function requestEventsMiddleware(
       await next()
       const response = c.res
       status = response.status
+      endTraceAttempt({ status })
+      if (
+        store.trace
+        && response.headers.get("content-type")?.includes("text/event-stream")
+      )
+        store.trace.stream = true
       if (!response.body) {
         finish(status >= 400 ? "error" : "completed")
         return

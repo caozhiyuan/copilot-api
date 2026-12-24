@@ -37,7 +37,7 @@ export const chatCompletionsHandlerDependencies = {
 
 export async function handleCompletion(c: Context) {
   const originalPayload = await c.req.json<ChatCompletionsPayload>()
-  setPluginRequestModel(originalPayload.model)
+  setPluginRequestModel(originalPayload.model, originalPayload.stream)
   return dispatchGeneration({
     client: "chat",
     requestedModel: originalPayload.model,

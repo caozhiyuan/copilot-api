@@ -8,7 +8,11 @@ import type {
   TokenUsageUpstreamCredential,
 } from '@copilot-api/core/types/token-usage'
 import { isAdminDiagnosticsResponse } from '../../../shared/diagnostics'
-import { setTokenUsageQueryFilters } from '../../../shared/token-usage-filters'
+import {
+  setTokenUsageQueryFilters,
+  tracePath,
+  type TraceQuery,
+} from '../../../shared/token-usage-filters'
 import { adminFetch, adminNullableJson } from './client'
 
 const TOKEN_USAGE_PERIODS = new Set([
@@ -59,6 +63,8 @@ export function createWebUsageAPI() {
       setTokenUsageQueryFilters(params, apiKeyId, upstreamCredential)
       return adminNullableJson(`/admin/token-usage/daily?${params.toString()}`)
     },
+    fetchRequestTraces: (query: TraceQuery) =>
+      adminNullableJson(tracePath(query)),
     fetchTokenUsageEvents: (
       period: TokenUsagePeriod,
       page: number,

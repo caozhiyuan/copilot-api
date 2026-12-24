@@ -218,7 +218,7 @@ export async function forwardProviderMessages(
   const body = JSON.stringify(
     nativeSafeguards ? payload : withoutMessagesSafeguards(payload),
   )
-  prepareUpstreamAttempt(payload.model, providerConfig)
+  prepareUpstreamAttempt(payload.model, providerConfig, "messages")
   return await executeWithProviderKeyFailover(
     providerConfig,
     async (attemptConfig) => {
@@ -265,7 +265,7 @@ export async function forwardProviderChatCompletions(
   const transportConfig = getUpstreamTransportConfig()
   const url = resolveProviderEndpointUrl(providerConfig, "chat/completions")
   const body = JSON.stringify(payload)
-  prepareUpstreamAttempt(payload.model, providerConfig)
+  prepareUpstreamAttempt(payload.model, providerConfig, "chat_completions")
   return await executeWithProviderKeyFailover(
     providerConfig,
     async (attemptConfig) => {
@@ -307,7 +307,7 @@ export async function forwardProviderResponses(
   const session = payload.prompt_cache_key?.trim() || undefined
   const url = resolveProviderEndpointUrl(providerConfig, "responses")
   const body = JSON.stringify(payload)
-  prepareUpstreamAttempt(payload.model, providerConfig)
+  prepareUpstreamAttempt(payload.model, providerConfig, "responses")
   return await executeWithProviderKeyFailover(
     providerConfig,
     async (attemptConfig) => {

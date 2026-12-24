@@ -115,7 +115,7 @@ export const createChatCompletions = async (
 
   consola.log(`<-- model: ${payload.model}`)
 
-  prepareUpstreamAttempt(payload.model)
+  prepareUpstreamAttempt(payload.model, undefined, "chat_completions")
   const send = (requestBody: string) =>
     fetchUpstreamWithLifecycle(
       `${baseUrl}/chat/completions`,

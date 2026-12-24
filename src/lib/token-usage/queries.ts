@@ -153,7 +153,7 @@ function outputTokensPerSecond(row: UsageQueryRow): number | null {
   return Number.isFinite(rate) ? rate : null
 }
 
-function usageEventFromRow(row: UsageQueryRow): TokenUsageEventRecord {
+export function usageEventFromRow(row: UsageQueryRow): TokenUsageEventRecord {
   return {
     request_id: nullableStringFromRow(row, "request_id"),
     first_token_ms: nullableNumberFromRow(row, "first_token_ms"),

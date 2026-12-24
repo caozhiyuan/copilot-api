@@ -15,7 +15,7 @@ providerResponsesRoutes.post("/", async (c) => {
   try {
     const provider = c.req.param("provider") ?? ""
     const payload = await c.req.json<ResponsesPayload>()
-    setPluginRequestModel(payload.model)
+    setPluginRequestModel(payload.model, payload.stream)
     return await handleProviderResponsesForProvider(c, { payload, provider })
   } catch (error) {
     return await forwardError(c, error)

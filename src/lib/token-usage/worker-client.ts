@@ -148,6 +148,14 @@ function createUsageScheduler(postgres: boolean) {
             job ? "videos" : "",
           )
         }
+        case "writeRequestTrace":
+          return submit(run, "", "traces")
+        case "listRequestTraces":
+          return submit(run, "traces")
+        case "getRequestTrace":
+          return submit(run, ["traces", "events"])
+        case "pruneRequestTraces":
+          return submit(run, "traces", "traces")
         case "writeTokenUsageTiming":
           return submit(run, "request:" + task.args[0].id, "events")
         case "readQuotaBuckets":

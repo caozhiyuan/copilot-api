@@ -148,7 +148,7 @@ export const createMessages = async (
   consola.log(`<-- model: ${payload.model}`)
 
   const transportConfig = getUpstreamTransportConfig()
-  prepareUpstreamAttempt(payload.model)
+  prepareUpstreamAttempt(payload.model, undefined, "messages")
   const response = await fetchUpstreamWithLifecycle(
     `${copilotBaseUrl(runtime)}/v1/messages`,
     {

@@ -14,7 +14,7 @@ import { bindMessagesExecution } from "./http-execution"
 
 export async function handleCompletion(c: Context) {
   const anthropicPayload = await c.req.json<AnthropicMessagesPayload>()
-  setPluginRequestModel(anthropicPayload.model)
+  setPluginRequestModel(anthropicPayload.model, anthropicPayload.stream)
   anthropicPayload.model = fromClaudeDiscoveryModelId(anthropicPayload.model)
   const userAgent = c.req.header("user-agent")
   applyClaudeNoToolsEffort(anthropicPayload, userAgent)

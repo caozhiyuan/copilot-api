@@ -4,6 +4,7 @@ import { randomBytes } from "node:crypto"
 import { createPostgresConfigStore } from "@copilot-api/runtime/config/postgres-config-store"
 import postgres from "postgres"
 
+import { createPostgresUsageStore } from "~/lib/token-usage/configured-operations"
 import { migrateClusterDatabase } from "../scripts/cluster-postgres/migrate"
 
 const primary =
@@ -36,6 +37,7 @@ const usageTables = [
   "api_key_video_jobs",
   "copilot_chat_attachments",
   "oauth_session_accounts",
+  "request_traces",
   "token_usage_events",
 ]
 const configTables = ["client_api_keys", "document", "oauth_account"]
@@ -78,7 +80,7 @@ async function assertAuditColumns(
 }
 
 test.skipIf(!primary)(
-  "one cluster baseline creates all eight audited tables and reruns without changing data",
+  "one cluster baseline creates all nine audited tables and reruns without changing data",
   async () => {
     await withTestDatabase(async (sql, url) => {
       const config = createPostgresConfigStore(
@@ -193,6 +195,60 @@ test.skipIf(!primary)(
           await sql`SELECT to_regclass('copilot_config.oauth_account') IS NULL AS untouched`
         )[0].untouched,
       ).toBe(true)
+    })
+  },
+)
+
+test.skipIf(!primary)(
+  "persists, filters and expires trace JSON on the shared store",
+  async () => {
+    await withTestDatabase(async (sql, url) => {
+      await migrateClusterDatabase(sql)
+      const store = createPostgresUsageStore(url)
+      try {
+        const trace = {
+          request_id: "request-1",
+          trace_id: "test",
+          created_at_ms: 123,
+          api_key_id: "test-key",
+          requested_model: "team",
+          actual_model: "m",
+          provider_name: "p",
+          outcome: "error" as const,
+          status: 503,
+          duration_ms: 30.5,
+          first_token_ms: null,
+          attempt_count: 1,
+          detail: {
+            version: 1 as const,
+            client: "API",
+            protocol: "messages" as const,
+            stream: true,
+            attempts: [{ provider: "p", model: "m", startMs: 0, status: 503 }],
+          },
+        }
+        await store.writeRequestTrace(trace)
+        await store.writeRequestTrace(trace)
+        await migrateClusterDatabase(sql)
+        const filter = {
+          apiKeyId: "test-key",
+          traceId: "test",
+          startMs: 0,
+          page: 1,
+          pageSize: 20,
+        }
+        const page = await store.listRequestTraces(filter)
+        expect(page.total).toBe(1)
+        expect(page.items[0]).not.toHaveProperty("detail")
+        expect(await store.getRequestTrace("request-1", "other")).toBeNull()
+        const result = await store.getRequestTrace("request-1", "test-key")
+        expect(result?.detail).toEqual(trace.detail)
+        expect(result?.usage).toEqual([])
+        await store.pruneRequestTraces(124)
+        expect((await store.listRequestTraces(filter)).total).toBe(0)
+      } finally {
+        await store.close()
+      }
     })
   },
 )

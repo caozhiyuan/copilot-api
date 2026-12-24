@@ -23,3 +23,30 @@ export function setTokenUsageQueryFilters(
     params.set('upstream_credential', upstreamCredential.credential)
   }
 }
+
+export interface TraceQuery {
+  apiKeyId?: string
+  period?: string
+  page?: number
+  traceId?: string
+  outcome?: string
+  requestId?: string
+  export?: boolean
+}
+
+export function tracePath(query: TraceQuery) {
+  const params = new URLSearchParams()
+  setTokenUsageQueryFilters(params, query.apiKeyId)
+  const base = '/admin/token-usage/traces'
+  if (query.requestId !== undefined) {
+    if (!/^[\da-f-]{36}$/iu.test(query.requestId))
+      throw new Error('Invalid request ID')
+    if (query.export) params.set('export', '1')
+    return base + '/' + query.requestId + '?' + params.toString()
+  }
+  params.set('period', query.period ?? 'today')
+  params.set('page', String(query.page ?? 1))
+  if (query.traceId) params.set('trace_id', query.traceId)
+  if (query.outcome) params.set('outcome', query.outcome)
+  return base + '?' + params.toString()
+}

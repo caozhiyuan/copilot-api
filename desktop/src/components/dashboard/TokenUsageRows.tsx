@@ -113,7 +113,9 @@ export function TokenUsageSessionRow({
 export function TokenUsageEventRow({
   event,
   t,
+  onTrace,
 }: {
+  onTrace?: (id: string) => void
   event: TokenUsageEventRecord
   t: DashboardTranslateFn
 }) {
@@ -130,7 +132,12 @@ export function TokenUsageEventRow({
       })
     : undefined
   return (
-    <tr className="border-b border-line-soft last:border-b-0">
+    <tr
+      className={`border-b border-line-soft last:border-b-0 ${event.request_id && onTrace ? 'cursor-pointer hover:bg-sunken' : ''}`}
+      onClick={() => {
+        if (event.request_id) onTrace?.(event.request_id)
+      }}
+    >
       <td
         className="whitespace-nowrap px-2.5 py-1.5 text-ink-soft"
         title={event.created_at_utc}
@@ -166,7 +173,15 @@ export function TokenUsageEventRow({
         className="max-w-[110px] truncate px-2.5 py-1.5 font-mono text-ink-soft"
         title={event.trace_id}
       >
-        {event.trace_id}
+        {event.request_id && onTrace ?
+          <button
+            className="truncate max-w-full underline decoration-dotted underline-offset-2"
+            title={t('dashboard.traceDetails')}
+            type="button"
+          >
+            {event.trace_id}
+          </button>
+        : event.trace_id}
       </td>
       <td className="px-2.5 py-1.5 text-right text-ink-soft">
         {formatTokenCount(event.input_tokens)}

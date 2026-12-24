@@ -38,6 +38,8 @@ const formPaths = [
   "claudeTokenMultiplier",
   "exchangeRates",
   "tokenUsageRetentionDays",
+  "requestTrace.mode",
+  "requestTrace.retentionDays",
   "smallModels",
   "claudeAutoModel",
   "claudeSafeguardsModel",

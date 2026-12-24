@@ -59,6 +59,26 @@ export function initializeTokenUsageDb(db: SqliteDatabase): void {
   db.exec("PRAGMA busy_timeout = 5000")
   db.exec("PRAGMA journal_mode = WAL")
   db.exec(`
+    CREATE TABLE IF NOT EXISTS request_traces (
+      request_id TEXT PRIMARY KEY,
+      trace_id TEXT NOT NULL,
+      created_at_ms INTEGER NOT NULL,
+      api_key_id TEXT,
+      requested_model TEXT,
+      actual_model TEXT,
+      provider_name TEXT,
+      outcome TEXT NOT NULL,
+      status INTEGER,
+      duration_ms REAL NOT NULL,
+      first_token_ms REAL,
+      attempt_count INTEGER NOT NULL,
+      detail TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_traces_time ON request_traces(created_at_ms, request_id);
+    CREATE INDEX IF NOT EXISTS idx_traces_key ON request_traces(api_key_id, created_at_ms);
+    CREATE INDEX IF NOT EXISTS idx_traces_id ON request_traces(trace_id, created_at_ms);
+  `)
+  db.exec(`
     CREATE TABLE IF NOT EXISTS oauth_session_accounts (
       provider TEXT NOT NULL,
       api_key_id TEXT NOT NULL,
