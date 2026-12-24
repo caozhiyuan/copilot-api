@@ -1,5 +1,8 @@
 export const repository = "https://github.com/caozhiyuan/copilot-api"
-export const command = "npx @jeffreycao/copilot-api@latest start"
+export const commands = {
+  npx: "npx @jeffreycao/copilot-api@latest start",
+  bunx: "bunx --bun @jeffreycao/copilot-api start",
+}
 
 export const copy = {
   en: {
@@ -13,6 +16,7 @@ export const copy = {
     subtitle:
       "Use Claude Code, Codex and OpenCode with your favorite models. Bring your own subscriptions or API keys.",
     release: "Release notes",
+    run: "Run with npx / bunx",
     download: "Download desktop",
     platforms: "Choose a platform",
     other: "All releases",
@@ -49,18 +53,18 @@ export const copy = {
     steps: [
       [
         "Add a provider",
-        "Open the desktop app and sign in to GitHub Copilot, Codex or xAI, or enter a provider API key.",
+        "Follow the terminal prompts to sign in to GitHub Copilot, Codex or xAI, or enter a provider API key.",
       ],
       [
         "Connect your client",
-        "Start the gateway. In Client integrations, choose your installed coding tool, select a model and apply the settings.",
+        "Follow your coding tool’s setup guide to connect it to the local gateway at http://localhost:4141 and choose a model.",
       ],
       [
         "Try it out",
         "Restart your client and send a message. Check the dashboard for the model and token usage.",
       ],
     ],
-    terminal: "Prefer the terminal?",
+    terminal: "Run one of these commands",
     copy: "Copy command",
     copied: "Copied",
     failed: "Select the command to copy it manually",
@@ -96,6 +100,7 @@ export const copy = {
     subtitle:
       "用已有的订阅或 API Key，在 Claude Code、Codex 和 OpenCode 里使用你喜欢的模型。",
     release: "更新日志",
+    run: "用 npx / bunx 启动",
     download: "下载桌面端",
     platforms: "选择下载平台",
     other: "全部版本",
@@ -132,18 +137,18 @@ export const copy = {
     steps: [
       [
         "添加模型服务",
-        "打开桌面端，登录 GitHub Copilot、Codex 或 xAI，也可以填写其他模型服务的 API Key。",
+        "按终端提示登录 GitHub Copilot、Codex 或 xAI，也可以填写其他模型服务的 API Key。",
       ],
       [
         "连接编程助手",
-        "启动网关，在「客户端接入」中选中已安装的编程助手，选择模型并应用配置。",
+        "按照编程助手的接入指南，连接本地网关 http://localhost:4141 并选择模型。",
       ],
       [
         "试发一条消息",
         "重启编程助手，发送一条消息，然后在仪表盘查看实际使用的模型和 Token 用量。",
       ],
     ],
-    terminal: "更喜欢用终端？",
+    terminal: "在终端运行以下任一命令",
     copy: "复制命令",
     copied: "已复制",
     failed: "请选择命令后手动复制",

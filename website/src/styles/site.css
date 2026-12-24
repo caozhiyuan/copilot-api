@@ -78,14 +78,12 @@ h1 span { background: var(--spectrum); background-clip: text; color: transparent
 p { color: var(--muted); line-height: 1.65; }
 .hero p { font-size: clamp(16px, 1.5vw, 20px); max-width: min(620px, 90%); margin: auto; line-height: 1.55; text-wrap: balance; }
 .actions { display: flex; justify-content: center; gap: 14px; margin: 32px auto 0; font-weight: 580; font-size: 15px; }
-.split, .secondary { border-radius: 12px; }
-.split { color: var(--bg); background: var(--ink); box-shadow: 0 2px 24px #8eacff1c; z-index: 2; }
-.split a:hover { color: inherit; }
+.actions > * { height: 52px; border-radius: 12px; border: 1px solid var(--edge); background: var(--surface); }
+.actions > :hover, .repo:hover { background: var(--raised); }
+.split { z-index: 2; }
 .split summary { padding: 0 14px; height: 26px; border-left: 1px solid #8392ab66; }
-#download, .secondary { padding: 0 20px; height: 52px; display: flex; align-items: center; gap: 10px; }
-.secondary { border: 1px solid var(--edge); background: var(--surface); }
-.secondary:hover, .repo:hover { background: var(--raised); }
-.split:hover { background: color-mix(in srgb, var(--ink) 92%, var(--accent)); }
+#download, .actions > a { padding: 0 20px; display: flex; align-items: center; gap: 10px; }
+#download { height: 100%; }
 .popup {
   position: absolute;
   z-index: 5;
@@ -124,7 +122,7 @@ li span { display: block; margin-bottom: 16px; color: var(--accent); font-family
 .cli a { color: var(--accent); }
 .command { background: var(--surface); border: 1px solid var(--edge); border-radius: 12px; margin-top: 15px; padding: 14px 20px; }
 code { overflow-wrap: anywhere; user-select: all; }
-#copy { padding: 5px; }
+.command button { padding: 5px; }
 #status { margin-top: 6px; color: var(--accent); font-size: 14px; min-height: 21px; }
 #faq .wrap { max-width: 840px; }
 #faq h2 { margin-bottom: 32px; }
@@ -150,8 +148,8 @@ footer { padding: 30px 0; }
   h1 { font-size: 10.7vw; margin: 22px auto 18px; }
   :lang(zh-CN) h1 { font-size: 9.6vw; }
   .actions { align-items: center; flex-direction: column; gap: 10px; margin-top: 24px; }
-  .split, .secondary { width: min(284px, 90%); }
-  .secondary, #download { justify-content: center; height: 46px; padding: 0 6px; }
+  .actions > * { width: min(284px, 90%); height: 46px; }
+  .actions > a, #download { justify-content: center; padding: 0 6px; }
   #download { flex: 1; }
   .section { padding: 60px 0; }
   .gallery label { font-size: 14px; padding: 9px 10px; }

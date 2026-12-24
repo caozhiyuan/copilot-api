@@ -42,14 +42,18 @@ export function setupHome(doc: Document, browser: Navigator) {
     }
   })
 
-  const button = doc.querySelector<HTMLButtonElement>("#copy")!
   const status = doc.querySelector("#status")!
-  button.addEventListener("click", async () => {
-    try {
-      await browser.clipboard.writeText(doc.querySelector("code")!.textContent)
-      status.textContent = button.dataset.copied!
-    } catch {
-      status.textContent = button.dataset.failed!
-    }
-  })
+  for (const row of doc.querySelectorAll(".command")) {
+    const button = row.querySelector("button")!
+    button.addEventListener("click", async () => {
+      try {
+        await browser.clipboard.writeText(
+          row.querySelector("code")!.textContent,
+        )
+        status.textContent = button.dataset.copied!
+      } catch {
+        status.textContent = button.dataset.failed!
+      }
+    })
+  }
 }

@@ -1,12 +1,12 @@
 ---
-import { ArrowUpRight, ChevronDown, Download, Languages, Sun, Moon, Terminal, Copy, Plus, Menu } from "@lucide/astro"
+import { ArrowUpRight, ChevronDown, Container, Download, Languages, Sun, Moon, Terminal, Copy, Plus, Menu } from "@lucide/astro"
 import github from "@lobehub/icons-static-svg/icons/github.svg?url"
 import logo from "../../../desktop/assets/tray-icon-colored.svg?url"
 import clients from "../../../docs/screenshots/desktop-client-integrations.png"
 import providers from "../../../docs/screenshots/provider-management.png"
 import usage from "../../../docs/screenshots/desktop-token-usage.png"
 import { resolveDesktop } from "../desktop"
-import { repository, command, copy } from "../content"
+import { repository, commands, copy } from "../content"
 import Gateway from "./Gateway.astro"
 import "@fontsource-variable/geist"
 import "../styles/site.css"
@@ -72,6 +72,7 @@ const release = `${repository}/releases`
         <h1>{t.heading[0]}<br/><span>{t.heading[1]}</span></h1>
         <p>{t.subtitle}</p>
         <div class="actions">
+          <a href="#start"><Terminal size={20} />{t.run}</a>
           <div class="split relative flex items-center">
             <a id="download" href={release}><Download size={19}/><span>{t.download}</span></a>
             <details>
@@ -85,7 +86,7 @@ const release = `${repository}/releases`
               </div>
             </details>
           </div>
-          <a class="secondary" href="#start"><Terminal size={20} />{t.nav[1]}</a>
+          <a href={docs + "docker.md"}><Container size={20} />Docker</a>
         </div>
         <Gateway lang={lang} docs={docs} />
       </div>
@@ -111,23 +112,25 @@ const release = `${repository}/releases`
         <div class="wrap">
           <p class="eyebrow">{t.nav[1]}</p>
           <h2>{t.start}</h2>
-          <ol class="grid gap-8 md:grid-cols-3 mt-12">
-            {t.steps.map(([title, text], index) => (
-              <li><span>0{index + 1}</span><h3>{title}</h3><p>{text}</p></li>
-            ))}
-          </ol>
           <div class="cli">
             <div class="flex gap-4 items-center flex-wrap">
               <h3>{t.terminal}</h3>
               <a href={docs + "getting-started.md"}>{t.docs}<ArrowUpRight size={15}/></a>
               <a href={docs + "docker.md"}>Docker<ArrowUpRight size={15}/></a>
             </div>
-            <div class="command flex items-center justify-between gap-2">
-              <code>{command}</code>
-              <button id="copy" aria-label={t.copy} title={t.copy} data-copied={t.copied} data-failed={t.failed}><Copy size={18}/></button>
-            </div>
+            {Object.entries(commands).map(([runner, command]) => (
+              <div class="command flex items-center justify-between gap-2">
+                <code>{command}</code>
+                <button aria-label={`${t.copy} (${runner})`} title={t.copy} data-copied={`${t.copied} (${runner})`} data-failed={t.failed}><Copy size={18}/></button>
+              </div>
+            ))}
             <div id="status" role="status"></div>
           </div>
+          <ol class="grid gap-8 md:grid-cols-3 mt-6">
+            {t.steps.map(([title, text], index) => (
+              <li><span>0{index + 1}</span><h3>{title}</h3><p>{text}</p></li>
+            ))}
+          </ol>
         </div>
       </section>
       <section id="faq" class="section">

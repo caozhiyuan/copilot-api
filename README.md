@@ -5,17 +5,13 @@ Use **Claude Code, Codex, OpenCode and Antigravity CLI** with the AI subscriptio
 **You can start without a GitHub Copilot subscription.** For example, connect Claude Code to DeepSeek with your DeepSeek API key.
 
 <p align="center">
-  <strong><a href="https://github.com/caozhiyuan/copilot-api/releases">Download the desktop app</a></strong> &middot;
+  <a href="#cli">Run with npx / bunx</a> &middot;
+  <a href="https://github.com/caozhiyuan/copilot-api/releases">Download the desktop app</a> &middot;
+  <a href="docs/guides/en/docker.md#using-with-docker">Docker</a> &middot;
   <a href="https://caozhiyuan.github.io/copilot-api/home/">Website</a> &middot;
   <a href="#desktop-app">Watch the demo</a> &middot;
-  <a href="#cli">CLI</a> &middot;
-  <a href="docs/guides/en/docker.md#using-with-docker">Docker</a> &middot;
   <a href="docs/guides/en/README.md">Docs</a> &middot;
   <a href="README.zh-CN.md">简体中文</a>
-</p>
-
-<p align="center">
-  Windows x64 (.exe) &middot; macOS Apple Silicon (.dmg) &middot; Linux x64 (.AppImage)
 </p>
 
 <p align="center">
@@ -41,12 +37,6 @@ Use **Claude Code, Codex, OpenCode and Antigravity CLI** with the AI subscriptio
 
 ## Quick Start
 
-### Desktop
-
-1. [Download and install Copilot API](docs/guides/en/desktop.md#electron-desktop-app). The desktop app includes Node.js.
-2. Sign in or enter a provider API key, then start the gateway. Open **Client integrations**, choose your installed coding agent and model, and apply the settings.
-3. Restart your coding agent and send a message. Open **Dashboard** to check the request and token usage.
-
 ### CLI
 
 Use **Node.js 22.x, 24.x, or 26.x with the security updates below** (npx) or **Bun >= 1.4.4**. A Copilot subscription is needed only for the GitHub Copilot provider; other configured providers can run independently.
@@ -56,12 +46,6 @@ Use **Node.js 22.x, 24.x, or 26.x with the security updates below** (npx) or **B
 
 ```sh
 npx @jeffreycao/copilot-api@latest start
-```
-
-The server listens on `http://localhost:4141` by default. Optionally authenticate with GitHub Copilot or configure a third-party provider first:
-
-```sh
-npx @jeffreycao/copilot-api@latest auth login
 ```
 
 Alternatively, run with Bun >= 1.4.4, which can offer better performance:
@@ -75,13 +59,29 @@ Use `--bun` to select the Bun runtime and omit `@latest` for routine starts to r
 > [!NOTE]
 > Behind a corporate HTTPS proxy? `npx` trusts system CA certificates automatically. With Bun, set `NODE_USE_SYSTEM_CA=1` before `bunx --bun` (`export NODE_USE_SYSTEM_CA=1` in bash/zsh, or `$env:NODE_USE_SYSTEM_CA="1"` in PowerShell). Desktop sets it for you.
 
+The server listens on `http://localhost:4141` by default. Optionally authenticate with GitHub Copilot or configure a third-party provider first:
+
+```sh
+npx @jeffreycao/copilot-api@latest auth login
+```
+
 Verify the gateway is up:
 
 ```sh
 curl http://localhost:4141/v1/models
 ```
 
-Continue with [Claude Code](docs/guides/en/claude-code.md#using-with-claude-code), [OpenCode](docs/guides/en/opencode.md#using-with-opencode), [Codex](docs/guides/en/codex.md#using-with-codex), [Antigravity CLI](docs/guides/en/agy-cli.md#connect-to-copilot-api), [DeepSeek Harness](docs/guides/en/dsh.md#using-with-deepseek-harness), or [Docker](docs/guides/en/docker.md#using-with-docker).
+Continue with [Claude Code](docs/guides/en/claude-code.md#using-with-claude-code), [OpenCode](docs/guides/en/opencode.md#using-with-opencode), [Codex](docs/guides/en/codex.md#using-with-codex), [Antigravity CLI](docs/guides/en/agy-cli.md#connect-to-copilot-api), or [DeepSeek Harness](docs/guides/en/dsh.md#using-with-deepseek-harness).
+
+### Desktop
+
+1. [Download and install Copilot API](docs/guides/en/desktop.md#electron-desktop-app). The desktop app includes Node.js.
+2. Sign in or enter a provider API key, then start the gateway. Open **Client integrations**, choose your installed coding agent and model, and apply the settings.
+3. Restart your coding agent and send a message. Open **Dashboard** to check the request and token usage.
+
+### Docker
+
+Follow the [Docker guide](docs/guides/en/docker.md#using-with-docker) to start the gateway with Docker Compose.
 
 ## Desktop App and Built-in Web Console
 

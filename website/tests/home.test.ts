@@ -5,7 +5,7 @@ import { fileURLToPath } from "node:url"
 import { Window } from "happy-dom"
 
 import { platformFor, setupHome } from "../src/browser"
-import { command, copy, repository } from "../src/content"
+import { copy, repository } from "../src/content"
 import { resolveDesktop } from "../src/desktop"
 
 const base = "https://caozhiyuan.github.io/copilot-api/home/"
@@ -159,7 +159,15 @@ for (const lang of ["en", "zh-CN"] as const) {
         },
       }
       setupHome(doc, browser as unknown as Navigator)
+      const [firstAction, desktop, docker] =
+        doc.querySelectorAll(".actions > *")
+      expect(firstAction.getAttribute("href")).toBe("#start")
+      expect(firstAction.textContent).toContain("npx / bunx")
       const download = doc.querySelector<HTMLAnchorElement>("#download")!
+      expect(desktop.contains(download)).toBe(true)
+      expect(docker.getAttribute("href")).toBe(
+        `${repository}/blob/dev/docs/guides/${lang}/docker.md`,
+      )
       expect(download.href).toStartWith(repository + "/releases/download/v")
       expect(download.href).toEndWith(".exe")
       expect(download.textContent).toContain("Windows")
@@ -176,13 +184,25 @@ for (const lang of ["en", "zh-CN"] as const) {
       )
       expect(menu.open).toBe(false)
       menu.open = true
-      doc.getElementById("copy")!.click()
-      await Promise.resolve()
-      expect(menu.open).toBe(false)
-      expect(copied).toBe(command)
-      expect(doc.getElementById("status")?.textContent).toBe(
-        path ? t.failed : t.copied,
+      const buttons = doc.querySelectorAll<HTMLButtonElement>(
+        "#start .command button",
       )
+      expect(buttons).toHaveLength(2)
+      const expected = [
+        "npx @jeffreycao/copilot-api@latest start",
+        "bunx --bun @jeffreycao/copilot-api start",
+      ]
+      for (const [index, button] of buttons.entries()) {
+        const runner = expected[index].split(" ")[0]
+        expect(button.getAttribute("aria-label")).toContain(runner)
+        button.click()
+        await Promise.resolve()
+        expect(menu.open).toBe(false)
+        expect(copied).toBe(expected[index])
+        expect(doc.getElementById("status")?.textContent).toBe(
+          path ? t.failed : `${t.copied} (${runner})`,
+        )
+      }
     } finally {
       await win.happyDOM.close()
     }
