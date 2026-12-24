@@ -240,6 +240,7 @@ export function createServer(options: CreateServerOptions = {}): Hono {
   server.route("/admin/usage", usageRoute)
   server.route("/token-usage", tokenUsageRoute)
   server.route("/admin/token-usage", tokenUsageRoute)
+  server.route("/token-usage/traces", requestTraceRoute)
   server.route("/admin/token-usage/traces", requestTraceRoute)
   server.route("/admin/api-keys", apiKeyAdminRoutes)
   server.route("/admin/clients", clientsAdminRoutes)

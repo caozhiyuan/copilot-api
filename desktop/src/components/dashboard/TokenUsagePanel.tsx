@@ -81,11 +81,13 @@ export function TokenUsagePanel({
   usage,
   keyFilterControl,
   readOnly = false,
+  readOnlyFetch,
   t,
 }: {
   usage: ReturnType<typeof useTokenUsage>
   keyFilterControl?: ReactNode
   readOnly?: boolean
+  readOnlyFetch?: Window['electronAPI']['fetchRequestTraces']
   t: DashboardTranslateFn
 }) {
   const {
@@ -106,6 +108,7 @@ export function TokenUsagePanel({
     upstreamCredential,
     upstreamCredentials,
   } = usage
+  const canViewTraces = !readOnly || !!readOnlyFetch
   const [traceId, setTraceId] = useState<string>()
   const [showTraces, setShowTraces] = useState(false)
   const [trendModel, setTrendModel] = useState(ALL_MODELS_VALUE)
@@ -411,7 +414,7 @@ export function TokenUsagePanel({
       <div className="mt-3 overflow-hidden rounded-lg border border-line-soft">
         <div className="flex flex-col gap-1.5 bg-sunken px-2.5 py-1.5 sm:flex-row sm:items-center sm:justify-between">
           <div className="flex gap-1 text-[13px] text-ink-soft">
-            {readOnly ?
+            {!canViewTraces ?
               <span className="px-2 py-1 font-semibold">
                 {t('dashboard.tokenUsageEvents')}
               </span>
@@ -474,6 +477,7 @@ export function TokenUsagePanel({
               key={JSON.stringify([period, apiKeyId])}
               apiKeyId={apiKeyId}
               period={period}
+              readOnlyFetch={readOnlyFetch}
               onSelect={setTraceId}
               t={t}
             />
@@ -534,7 +538,7 @@ export function TokenUsagePanel({
                       key={event.id}
                       event={event}
                       t={t}
-                      onTrace={readOnly ? undefined : setTraceId}
+                      onTrace={canViewTraces ? setTraceId : undefined}
                     />
                   ))}
                 </tbody>
@@ -551,6 +555,7 @@ export function TokenUsagePanel({
           key={traceId}
           requestId={traceId}
           apiKeyId={apiKeyId}
+          readOnlyFetch={readOnlyFetch}
           onSelect={setTraceId}
           onClose={() => setTraceId(undefined)}
           t={t}

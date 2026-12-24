@@ -23,7 +23,11 @@ const outcomes = {
   cancelled: 'dashboard.traceCancelled',
 } as const
 
-type CommonProps = { apiKeyId?: string; t: DashboardTranslateFn }
+type CommonProps = {
+  apiKeyId?: string
+  readOnlyFetch?: Window['electronAPI']['fetchRequestTraces']
+  t: DashboardTranslateFn
+}
 
 function Outcome({ row, t }: { row: TraceSummary; t: DashboardTranslateFn }) {
   return (
@@ -43,6 +47,7 @@ function Outcome({ row, t }: { row: TraceSummary; t: DashboardTranslateFn }) {
 export function TraceList({
   period,
   apiKeyId,
+  readOnlyFetch,
   onSelect,
   t,
 }: CommonProps & {
@@ -54,11 +59,11 @@ export function TraceList({
   const [outcome, setOutcome] = useState('')
   const [refresh, setRefresh] = useState(0)
   const [result, setResult] = useState<TracePage | null>()
+  const fetchTraces = readOnlyFetch ?? window.electronAPI.fetchRequestTraces
   useEffect(() => {
     let current = true
     setResult(undefined)
-    void window.electronAPI
-      .fetchRequestTraces({ period, page, apiKeyId, traceId, outcome })
+    void fetchTraces({ period, page, apiKeyId, traceId, outcome })
       .then((data) => {
         if (current) setResult(data as TracePage | null)
       })
@@ -68,7 +73,7 @@ export function TraceList({
     return () => {
       current = false
     }
-  }, [period, apiKeyId, page, traceId, outcome, refresh])
+  }, [fetchTraces, period, apiKeyId, page, traceId, outcome, refresh])
   const pages = Math.max(1, Math.ceil((result?.total ?? 0) / 20))
   return (
     <div className="text-[13px] text-ink-soft">
@@ -133,7 +138,11 @@ export function TraceList({
         </button>
       </form>
       <p className="px-3 pb-1 text-xs text-ink-faint">
-        {t('dashboard.traceFilterHint')}
+        {t(
+          readOnlyFetch ?
+            'dashboard.traceKeyHint'
+          : 'dashboard.traceFilterHint',
+        )}
       </p>
       {!result?.items.length ?
         <div className="p-3">
@@ -150,9 +159,13 @@ export function TraceList({
                 {[
                   t('dashboard.tokenUsageTime'),
                   'Trace ID',
-                  t('dashboard.traceRequested'),
-                  t('dashboard.traceActual'),
-                  'Provider',
+                  ...(readOnlyFetch ?
+                    []
+                  : [
+                      t('dashboard.traceRequested'),
+                      t('dashboard.traceActual'),
+                      'Provider',
+                    ]),
                   t('dashboard.traceAttempts'),
                   t('dashboard.traceFirst'),
                   t('dashboard.tokenUsageDuration'),
@@ -184,9 +197,13 @@ export function TraceList({
                     </button>
                   </td>
                   {[
-                    row.requested_model,
-                    row.actual_model,
-                    row.provider_name,
+                    ...(readOnlyFetch ?
+                      []
+                    : [
+                        row.requested_model,
+                        row.actual_model,
+                        row.provider_name,
+                      ]),
                     row.attempt_count,
                     formatLatency(row.first_token_ms),
                     formatLatency(row.duration_ms),
@@ -214,10 +231,12 @@ export function TraceList({
 
 function TraceBody({
   trace,
+  readOnly,
   onSelect,
   t,
 }: {
   trace: RequestTrace
+  readOnly: boolean
   onSelect: (id: string) => void
   t: DashboardTranslateFn
 }) {
@@ -272,29 +291,31 @@ function TraceBody({
           </div>
         ))}
       </div>
-      <div className="space-y-2 break-all">
-        <div>
-          {t('dashboard.traceRequested')} ·{' '}
-          <strong>{trace.requested_model ?? '—'}</strong>
+      {!readOnly && (
+        <div className="space-y-2 break-all">
+          <div>
+            {t('dashboard.traceRequested')} ·{' '}
+            <strong>{trace.requested_model ?? '—'}</strong>
+          </div>
+          {detail.mapping
+            && (detail.mapping.source !== trace.requested_model
+              || detail.mapping.targets.length > 1
+              || detail.mapping.targets[0] !== trace.requested_model) && (
+              <div>
+                {t('dashboard.traceMapping')} · {detail.mapping.source} →{' '}
+                {detail.mapping.targets.join(' / ') || '—'}
+              </div>
+            )}
+          <div>
+            {t('dashboard.traceActual')} ·{' '}
+            <strong>
+              {[trace.provider_name, trace.actual_model]
+                .filter(Boolean)
+                .join(' / ') || '—'}
+            </strong>
+          </div>
         </div>
-        {detail.mapping
-          && (detail.mapping.source !== trace.requested_model
-            || detail.mapping.targets.length > 1
-            || detail.mapping.targets[0] !== trace.requested_model) && (
-            <div>
-              {t('dashboard.traceMapping')} · {detail.mapping.source} →{' '}
-              {detail.mapping.targets.join(' / ') || '—'}
-            </div>
-          )}
-        <div>
-          {t('dashboard.traceActual')} ·{' '}
-          <strong>
-            {[trace.provider_name, trace.actual_model]
-              .filter(Boolean)
-              .join(' / ') || '—'}
-          </strong>
-        </div>
-      </div>
+      )}
       <section className="space-y-3">
         <h3 className="font-semibold text-ink">
           {t('dashboard.traceTimeline')}
@@ -303,16 +324,26 @@ function TraceBody({
           <div key={i} className="space-y-1 rounded-lg border border-line p-3">
             <div className="flex justify-between gap-3">
               <strong className="break-all">
-                #{i + 1} ·{' '}
-                {[a.provider, a.model ?? a.target].filter(Boolean).join(' / ')}
+                #{i + 1}
+                {!readOnly
+                  && ' · '
+                    + [a.provider, a.model ?? a.target]
+                      .filter(Boolean)
+                      .join(' / ')}
               </strong>
               <span className="shrink-0 font-mono">
                 {a.status} · {formatLatency(a.durationMs)}
               </span>
             </div>
             <div className="text-xs text-ink-faint">
-              +{formatLatency(a.startMs)} · {detail.protocol} →{' '}
-              {a.protocol ?? '—'} · {a.transport?.toUpperCase()} {a.account}
+              +{formatLatency(a.startMs)}
+              {!readOnly && (
+                <>
+                  {' '}
+                  · {detail.protocol} → {a.protocol ?? '—'} ·{' '}
+                  {a.transport?.toUpperCase()} {a.account}
+                </>
+              )}
             </div>
             <div className="h-1.5 overflow-hidden rounded-full bg-sunken">
               <div
@@ -391,7 +422,9 @@ function TraceBody({
             key={i}
             className="grid grid-cols-2 gap-2 rounded-lg bg-sunken p-3"
           >
-            <strong className="break-all">{u.model}</strong>
+            <strong className="break-all">
+              {readOnly ? `#${i + 1}` : u.model}
+            </strong>
             <span>{formatOutputSpeed(u.output_tokens_per_second)}</span>
             <span>
               {t('dashboard.tokenUsageInput')} ·{' '}
@@ -426,6 +459,7 @@ function TraceBody({
 export function TraceDrawer({
   requestId,
   apiKeyId,
+  readOnlyFetch,
   onClose,
   onSelect,
   t,
@@ -437,13 +471,13 @@ export function TraceDrawer({
   const dialog = useRef<HTMLDialogElement>(null)
   const [trace, setTrace] = useState<RequestTrace | null>()
   const [failed, setFailed] = useState(false)
+  const fetchTraces = readOnlyFetch ?? window.electronAPI.fetchRequestTraces
   useEffect(() => {
     const element = dialog.current
     element?.showModal()
     setTrace(undefined)
     let current = true
-    void window.electronAPI
-      .fetchRequestTraces({ requestId, apiKeyId })
+    void fetchTraces({ requestId, apiKeyId })
       .then((data) => {
         if (current) setTrace(data as RequestTrace | null)
       })
@@ -454,7 +488,7 @@ export function TraceDrawer({
       current = false
       element?.close()
     }
-  }, [requestId, apiKeyId])
+  }, [fetchTraces, requestId, apiKeyId])
   async function download() {
     try {
       const data = await window.electronAPI.fetchRequestTraces({
@@ -491,7 +525,7 @@ export function TraceDrawer({
           <h2 className="mr-auto text-base font-semibold">
             {t('dashboard.traceDetails')}
           </h2>
-          {trace && (
+          {trace && !readOnlyFetch && (
             <button
               className={button}
               type="button"
@@ -515,7 +549,12 @@ export function TraceDrawer({
           </div>
         )}
         {trace ?
-          <TraceBody trace={trace} onSelect={onSelect} t={t} />
+          <TraceBody
+            trace={trace}
+            readOnly={!!readOnlyFetch}
+            onSelect={onSelect}
+            t={t}
+          />
         : <p className="p-5">
             {t(trace === null ? 'dashboard.traceMissing' : 'dashboard.loading')}
           </p>

@@ -231,7 +231,16 @@ describe('read-only Console', () => {
     expect(metrics.childElementCount).toBe(10)
     expect(metrics.children[8].textContent).toContain('Cost (CNY)')
     expect(metrics.children[9].textContent).toContain('Cost (EUR)')
-    expect(container.textContent).not.toContain('Request history')
+    expect(container.textContent).toContain('Request history')
+    await click('Request history')
+    expect(calls.at(-1)?.path).toBe(
+      '/token-usage/traces?period=last_7_days&page=1',
+    )
+    expect(calls.at(-1)?.headers.get('x-api-key')).toBe('regular')
+    expect(container.textContent).toContain(
+      'Only requests made with this API key',
+    )
+    await click('Event details')
     expect(container.textContent).not.toContain('Subscriptions')
     expect(
       container.querySelectorAll('select[aria-label="Upstream credential"]'),
@@ -386,6 +395,7 @@ describe('read-only Console', () => {
     offline = false
     await click('刷新')
     expect(container.textContent).toContain('订阅额度')
+    expect(container.textContent).not.toContain('请求记录')
     expect(win.location.search).toBe('?period=today')
     expect(
       calls.every(

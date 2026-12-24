@@ -796,6 +796,7 @@ const en = {
     traceNonStream: 'Non-streaming',
     traceReload: 'Refresh',
     traceClose: 'Close',
+    traceKeyHint: 'Only requests made with this API key are shown.',
     traceFilterHint: 'Request history includes all upstream accounts.',
     tokenUsageEvents: 'Event details',
     tokenUsageInput: 'Input',

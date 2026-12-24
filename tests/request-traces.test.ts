@@ -37,6 +37,7 @@ const previous = process.env.COPILOT_API_SQLITE_DB_PATH
 const config = getConfig()
 const original = config.requestTrace
 const path = "/admin/token-usage/traces"
+const viewer = "/token-usage/traces"
 beforeEach(async () => {
   await closeUsageStore()
   process.env.COPILOT_API_SQLITE_DB_PATH = ":memory:"
@@ -60,6 +61,7 @@ function app() {
   })
   server.use(requestEventsMiddleware(undefined, 0))
   server.route(path, requestTraceRoute)
+  server.route(viewer, requestTraceRoute)
   server.route("/token-usage", tokenUsageRoute)
   return server
 }
@@ -198,7 +200,25 @@ test("nested account and model retries are single attempts, with usage and a red
     (await server.request(path + "/" + id + "?api_key_id=other&export=1"))
       .status,
   ).toBe(404)
-  expect((await server.request("/token-usage/traces")).status).toBe(404)
+  expect((await server.request(viewer)).status).toBe(404)
+  const headers = { "x-client": "client-a" }
+  const request = viewer + "/" + id
+  const response = await server.request(request, { headers })
+  expect(response.headers.get("cache-control")).toBe("no-store")
+  const safe = (await response.json()) as RequestTrace
+  expect(safe.detail.attempts).toHaveLength(3)
+  expect(safe.detail.attempts[0]).toMatchObject({
+    status: 429,
+    failure: "rate_limit",
+  })
+  expect(safe.usage[0].input_tokens).toBe(8)
+  expect(JSON.stringify(safe)).not.toMatch(
+    /private|team|model-[ab]|provider-[ab]|secret|key:|client-a|account|mapping|websocket|credential/u,
+  )
+  expect(
+    (await server.request(request + "?export=1", { headers })).status,
+  ).toBe(404)
+  expect((await server.request(request)).status).toBe(404)
   await pruneRequestTraces(Date.now() + 8 * 86400000)
   expect((await list(server)).total).toBe(0)
   expect(
@@ -237,6 +257,35 @@ test("keeps failed requests without usage, exact trace search, pagination and ke
   expect((await server.request(path + "/" + crypto.randomUUID())).status).toBe(
     404,
   )
+})
+
+test("read-only traces ignore key overrides even when aggregate usage is shared", async () => {
+  const server = app()
+  server.post("/responses", (c) => {
+    setPluginRequestModel("internal-model")
+    prepareUpstreamAttempt("actual", "internal-provider", "responses")
+    return c.text("hidden", 429)
+  })
+  await post(server, "/responses", "a")
+  await post(server, "/responses", "b")
+  const headers = { "x-client": "a" }
+  const query = "?api_key_id=b&outcome=error&trace_id=shared"
+  const page = (await (
+    await server.request(viewer + query, { headers })
+  ).json()) as TracePage
+  expect(page.total).toBe(1)
+  expect(page.items[0].request_id).toBe(
+    (await list(server, "?api_key_id=a")).items[0].request_id,
+  )
+  expect(page.items[0]).toMatchObject({
+    requested_model: null,
+    actual_model: null,
+    provider_name: null,
+  })
+  const other = (await list(server, "?api_key_id=b")).items[0].request_id
+  expect(
+    (await server.request(viewer + "/" + other + query, { headers })).status,
+  ).toBe(404)
 })
 
 test("off, errors, HTTP success with a failed stream, cancellation and retention", async () => {
@@ -478,6 +527,26 @@ test.each([
     expect(parent.detail.safeguardStartMs).toBeGreaterThanOrEqual(0)
     const child = await detail(server, reviewerId!)
     expect(child.trace_id).not.toBe(parent.trace_id)
+    const headers = { "x-client": "test-key" }
+    const read = async (id: string) =>
+      (
+        await server.request(viewer + "/" + id, { headers })
+      ).json() as Promise<RequestTrace>
+    const safe = await read(parent.request_id)
+    expect(safe.detail.safeguardMs).toBe(parent.detail.safeguardMs)
+    expect(safe.detail.safeguardRequestId).toBe(reviewerId)
+    const review = await read(safe.detail.safeguardRequestId!)
+    expect(review.detail.client).toBe("Safeguard")
+    expect(JSON.stringify(review)).not.toMatch(
+      /review-alias|review-model|test-provider/u,
+    )
+    expect(
+      (
+        await server.request(viewer + "/" + reviewerId, {
+          headers: { "x-client": "other" },
+        })
+      ).status,
+    ).toBe(404)
     expect(child).toMatchObject({
       outcome,
       requested_model: "review-alias",

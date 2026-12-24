@@ -254,7 +254,13 @@ function UsageReport({
         <p role="alert" className="text-red-600 dark:text-red-400">
           {t('webConsole.usageError')}
         </p>
-      : <TokenUsagePanel usage={usage} readOnly t={t} />}
+      : <TokenUsagePanel
+          usage={usage}
+          readOnly
+          readOnlyFetch={credential ? api.fetchRequestTraces : undefined}
+          t={t}
+        />
+      }
     </>
   )
 }
