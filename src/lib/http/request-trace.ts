@@ -27,6 +27,7 @@ function protocol(path: string): TokenUsageEndpoint {
 }
 
 function client(store: RequestContext) {
+  if (store.safeguardsReview) return "Safeguard"
   if (store.isClaudeCode || /claude[- ](?:cli|code)/iu.test(store.userAgent))
     return "Claude Code"
   if (/codex/iu.test(store.userAgent)) return "Codex"
@@ -157,15 +158,21 @@ export async function saveTrace(
   startedAt: number,
   model: string | null,
   status: number,
+  parentTrace?: TraceDetail,
 ) {
   const { trace, requestTiming: timing } = store
   if (!trace || !timing?.outcome || timing.durationMs === null || !mode) return
   if (
     mode === "errors"
     && timing.outcome === "completed"
+    && !trace.safeguardRequestId
     && !trace.attempts.some((a) => a.retry || a.failure)
-  )
+  ) {
+    // In errors mode a successful reviewer has no independently readable row.
+    if (parentTrace?.safeguardRequestId === timing.id)
+      delete parentTrace.safeguardRequestId
     return
+  }
   const last = trace.attempts.at(-1)
   const reason = failure(timing.outcome, status, trace.stream)
   if (last && last.durationMs === undefined) {

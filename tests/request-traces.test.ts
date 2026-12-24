@@ -1,4 +1,8 @@
 import { afterEach, beforeEach, expect, test } from "bun:test"
+import {
+  handleMessagesWithSafeguards,
+  safeguardsRouteDependencies,
+} from "~/routes/messages/safeguards-route"
 import { Hono } from "hono"
 import { UpstreamHeadersTimeoutError } from "@copilot-api/runtime/http/http-error"
 import { InlineUsageWorker } from "~/lib/token-usage/worker-client"
@@ -387,4 +391,114 @@ test("shared scheduling makes detail and list wait for pending trace writes", as
   expect(operations[0]).toBe("write")
   expect(operations).toHaveLength(4)
   await worker.terminate()
+})
+
+test.each([
+  ["all", "completed", 2],
+  ["errors", "completed", 0],
+  ["errors", "error", 2],
+  ["all", "cancelled", 2],
+  ["off", "error", 0],
+] as const)("Safeguard child traces: %s / %s", async (mode, outcome, count) => {
+  config.requestTrace = { mode }
+  const previousModel = config.claudeSafeguardsModel
+  const previousHandler = safeguardsRouteDependencies.handleCompletionPayload
+  config.claudeSafeguardsModel = "review-alias"
+  const controller = new AbortController()
+  let reviewerId: string | undefined
+  try {
+    safeguardsRouteDependencies.handleCompletionPayload = async (
+      _ctx,
+      _payload,
+      options,
+    ) => {
+      reviewerId = options?.requestId
+      expect(reviewerId).toBe(requestContext.getStore()?.requestTiming?.id)
+      prepareUpstreamAttempt("review-model", "test-provider", "messages")
+      await Bun.sleep(2)
+      if (outcome === "cancelled") controller.abort()
+      if (outcome === "error")
+        return new Response("private-error", { status: 429 })
+      return Response.json({
+        content: [
+          {
+            type: "text",
+            text: '{"verdicts":[{"id":"one","outcome":"not_flagged"}]}',
+          },
+        ],
+      })
+    }
+    const server = app()
+    server.post("/v1/messages", (c) =>
+      handleMessagesWithSafeguards(c, () => {
+        setPluginRequestModel("main")
+        return Promise.resolve(
+          Response.json({
+            content: [
+              { type: "tool_use", id: "one", name: "Write", input: {} },
+            ],
+          }),
+        )
+      }),
+    )
+    const res = await server.request("/v1/messages", {
+      method: "POST",
+      headers: {
+        "x-client": "test-key",
+        "content-type": "application/json",
+        "anthropic-beta": "dangerous-tool-use-2026-09-03",
+      },
+      signal: controller.signal,
+      body: JSON.stringify({
+        model: "main",
+        messages: [{ role: "user", content: "private-prompt" }],
+        safeguards: [
+          {
+            type: "dangerous_tool_use",
+            classifier_context: {
+              permission_mode: "auto",
+              live_cwd: "/work",
+              trusted_directories: ["/work"],
+            },
+          },
+        ],
+      }),
+    })
+    await res.text()
+    expect(reviewerId).toBeTruthy()
+    const rows = (await list(server, "?api_key_id=test-key")).items
+    expect(rows).toHaveLength(count)
+    if (!count) return
+    const parent = await detail(
+      server,
+      rows.find((r) => r.request_id !== reviewerId)!.request_id,
+    )
+    expect(parent.detail.safeguardRequestId).toBe(reviewerId)
+    expect(parent.detail.safeguardMs).toBeGreaterThan(0)
+    expect(parent.detail.safeguardStartMs).toBeGreaterThanOrEqual(0)
+    const child = await detail(server, reviewerId!)
+    expect(child.trace_id).not.toBe(parent.trace_id)
+    expect(child).toMatchObject({
+      outcome,
+      requested_model: "review-alias",
+      actual_model: "review-model",
+      provider_name: "test-provider",
+      status:
+        outcome === "cancelled" ? null
+        : outcome === "error" ? 429
+        : 200,
+      detail: { client: "Safeguard", protocol: "messages", stream: false },
+    })
+    expect(child.attempt_count).toBe(1)
+    expect(JSON.stringify(child)).not.toMatch(
+      /private-(?:prompt|error|value)|not_flagged/u,
+    )
+    expect(
+      (await server.request(path + "/" + reviewerId + "?api_key_id=other"))
+        .status,
+    ).toBe(404)
+  } finally {
+    config.claudeSafeguardsModel = previousModel
+    safeguardsRouteDependencies.handleCompletionPayload = previousHandler
+  }
 })

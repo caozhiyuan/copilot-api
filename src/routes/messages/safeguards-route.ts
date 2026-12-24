@@ -13,6 +13,7 @@ import {
   requestContext,
   type RequestContext,
 } from "~/lib/http/request-context"
+import { startTrace, saveTrace } from "~/lib/http/request-trace"
 import { startRequestTiming } from "~/lib/http/request-events"
 import { hasSafeguardsBeta } from "~/lib/http/messages-safeguards"
 import {
@@ -167,84 +168,94 @@ function createReviewer(
     }
     // Mark only the outgoing tail so past breakpoints never accumulate in history.
     applyLastMessageCacheControl(payload, undefined)
-    const { timing, finish } = startRequestTiming()
-    return await requestContext.run(
-      {
-        apiKey: parent?.apiKey,
-        rateLimitLease: parent?.rateLimitLease,
-        traceId: generateTraceId(),
-        startTime: Date.now(),
-        userAgent: parent?.userAgent ?? "",
-        safeguardsReview: true,
-        sessionAffinity: reviewSession,
-        rootSessionId: parent?.rootSessionId,
-        parentSessionId: parent?.parentSessionId,
-        requestTiming: timing,
-      },
-      async () => {
-        let reviewCompleted = false
-        const abort = () => finish("cancelled")
-        signal.addEventListener("abort", abort, { once: true })
-        try {
-          const response =
-            await safeguardsRouteDependencies.handleCompletionPayload(
-              context,
-              payload,
-              {
-                forwardStructuredOutput: true,
-                requestId: timing.id,
-              },
-            )
-          if (!response.ok)
-            throw new HTTPError(
-              "Safeguards reviewer returned an error",
-              response,
-            )
-          const body: unknown = await response.json()
-          const message = isRecord(body) ? body : undefined
-          logReviewUsage(response.status, message?.usage)
-          if (isTruncationStopReason(message?.stop_reason))
-            throw new Error("Incomplete safeguards reviewer response")
-          finish("completed")
-          if (!Array.isArray(message?.content)) return ""
-          const { text, history } = readReviewerResult(message.content)
-          if (
-            historyFile
-            && prefixes
-            && !signal.aborted
-            && hasCompleteSafeguardsVerdicts(text, data.actions)
-          ) {
-            reviewCompleted = true
-            const cursor = prefixes.length - 1
-            await writeSafeguardsHistory(
-              historyFile,
-              {
-                cursor,
-                prefix: prefixes[cursor],
-                messages: [
-                  ...messages,
-                  { role: "assistant", content: history },
-                ],
-              },
-              signal,
-            )
-          }
-          return text
-        } catch (error) {
-          finish("error")
-          if (error instanceof HTTPError) {
-            logReviewUsage(error.response.status)
-            void error.response.body?.cancel().catch(() => {})
-          }
-          throw error
-        } finally {
-          signal.removeEventListener("abort", abort)
-          if (historyFile && (!reviewCompleted || signal.aborted)) {
-            await discardSafeguardsHistory(historyFile)
-          }
+    const { timing, finish: finishTiming, started } = startRequestTiming()
+    const store: RequestContext = {
+      apiKey: parent?.apiKey,
+      rateLimitLease: parent?.rateLimitLease,
+      traceId: generateTraceId(),
+      startTime: Date.now(),
+      userAgent: parent?.userAgent ?? "",
+      safeguardsReview: true,
+      sessionAffinity: reviewSession,
+      rootSessionId: parent?.rootSessionId,
+      parentSessionId: parent?.parentSessionId,
+      requestTiming: timing,
+    }
+    const parentTrace = parent?.trace
+    const mode = parentTrace && startTrace(store, "/v1/messages", started)
+    if (mode && parentTrace) parentTrace.safeguardRequestId = timing.id
+    return await requestContext.run(store, async () => {
+      let status = 0
+      const finish = (outcome: NonNullable<typeof timing.outcome>) => {
+        if (finishTiming(outcome))
+          void saveTrace(
+            store,
+            mode,
+            store.startTime,
+            model,
+            status,
+            parentTrace,
+          )
+      }
+      let reviewCompleted = false
+      const abort = () => finish("cancelled")
+      signal.addEventListener("abort", abort, { once: true })
+      try {
+        signal.throwIfAborted()
+        const response =
+          await safeguardsRouteDependencies.handleCompletionPayload(
+            context,
+            payload,
+            {
+              forwardStructuredOutput: true,
+              requestId: timing.id,
+            },
+          )
+        status = response.status
+        if (!response.ok)
+          throw new HTTPError("Safeguards reviewer returned an error", response)
+        const body: unknown = await response.json()
+        const message = isRecord(body) ? body : undefined
+        logReviewUsage(response.status, message?.usage)
+        if (isTruncationStopReason(message?.stop_reason))
+          throw new Error("Incomplete safeguards reviewer response")
+        finish("completed")
+        if (!Array.isArray(message?.content)) return ""
+        const { text, history } = readReviewerResult(message.content)
+        if (
+          historyFile
+          && prefixes
+          && !signal.aborted
+          && hasCompleteSafeguardsVerdicts(text, data.actions)
+        ) {
+          reviewCompleted = true
+          const cursor = prefixes.length - 1
+          await writeSafeguardsHistory(
+            historyFile,
+            {
+              cursor,
+              prefix: prefixes[cursor],
+              messages: [...messages, { role: "assistant", content: history }],
+            },
+            signal,
+          )
         }
-      },
-    )
+        return text
+      } catch (error) {
+        if (error instanceof HTTPError) status = error.response.status
+        finish(signal.aborted ? "cancelled" : "error")
+        if (error instanceof HTTPError) {
+          logReviewUsage(error.response.status)
+          void error.response.body?.cancel().catch(() => {})
+        }
+        throw error
+      } finally {
+        signal.removeEventListener("abort", abort)
+        if (historyFile && (!reviewCompleted || signal.aborted)) {
+          await discardSafeguardsHistory(historyFile)
+        }
+      }
+    })
   }
   return historyFile ?
       (instructions, data, signal) =>

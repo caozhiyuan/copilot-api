@@ -551,6 +551,7 @@ export function TokenUsagePanel({
           key={traceId}
           requestId={traceId}
           apiKeyId={apiKeyId}
+          onSelect={setTraceId}
           onClose={() => setTraceId(undefined)}
           t={t}
         />

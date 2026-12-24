@@ -784,6 +784,8 @@ const en = {
     traceMapping: 'Model mapping',
     traceTimeline: 'Timeline',
     traceFirst: 'First token',
+    traceSafeguard: 'Safeguard review',
+    traceOpenSafeguard: 'View Safeguard request',
     traceGeneration: 'Generation',
     traceAttempts: 'Attempts',
     traceRetryKey: 'Switch account',
