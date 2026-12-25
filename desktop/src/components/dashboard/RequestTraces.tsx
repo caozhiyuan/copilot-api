@@ -260,7 +260,7 @@ function TraceBody({
   const percent = (ms: number) =>
     Math.min(100, Math.max(0, (ms / Math.max(duration, 1)) * 100)) + '%'
   return (
-    <div className="space-y-5 p-5 text-ink-soft">
+    <div className="flex flex-1 flex-col gap-5 p-5 text-ink-soft">
       <div className="flex flex-wrap gap-2 font-semibold">
         <Outcome row={trace} t={t} /> {detail.failure} · {detail.client} ·{' '}
         {t(
@@ -414,7 +414,7 @@ function TraceBody({
           </span>
         </div>
       </section>
-      <section className="space-y-2">
+      <section className="mt-auto space-y-2 border-t border-line-soft pt-4">
         <h3 className="font-semibold text-ink">{t('dashboard.tokenUsage')}</h3>
         {!trace.usage.length && <p>{t('dashboard.noTokenUsage')}</p>}
         {trace.usage.map((u, i) => (
@@ -520,7 +520,7 @@ export function TraceDrawer({
       }}
       className="fixed inset-y-0 right-0 left-auto m-0 h-full max-h-full w-full max-w-xl overflow-y-auto bg-surface p-0 text-[13px] text-ink shadow-xl backdrop:bg-black/30"
     >
-      <div className="min-h-full">
+      <div className="flex min-h-full flex-col">
         <header className="sticky top-0 flex items-center gap-2 border-b border-line bg-surface p-4">
           <h2 className="mr-auto text-base font-semibold">
             {t('dashboard.traceDetails')}
