@@ -170,8 +170,10 @@ for (const lang of ["en", "zh-CN"] as const) {
       )
       expect(tabs.filter((tab) => tab.checked)).toEqual([tabs[0]])
       expect(
-        Array.from(doc.querySelectorAll(".gallery figcaption h3"),
-          (heading) => heading.textContent),
+        Array.from(
+          doc.querySelectorAll(".gallery figcaption h3"),
+          (heading) => heading.textContent,
+        ),
       ).toEqual(t.tabs.map(([, title]) => title))
       const decodes = screenshots.map((image, index) => {
         expect(image.getAttribute("loading")).toBe("lazy")
@@ -213,12 +215,14 @@ for (const lang of ["en", "zh-CN"] as const) {
       const loading = () =>
         screenshots.map((img) => img.classList.contains("loading"))
       expect(loading()).toEqual([
-        lang === "en", ...screenshots.slice(1).map(() => true),
+        lang === "en",
+        ...screenshots.slice(1).map(() => true),
       ])
       decodes[0].resolve()
       await Promise.resolve()
       expect(loading()).toEqual([
-        false, ...screenshots.slice(1).map(() => true),
+        false,
+        ...screenshots.slice(1).map(() => true),
       ])
       for (const image of screenshots.slice(1))
         expect(image.loading).toBe("eager")
@@ -226,7 +230,11 @@ for (const lang of ["en", "zh-CN"] as const) {
       decodes[3].reject(new Error("Image unavailable"))
       await Promise.resolve()
       expect(loading()).toEqual([
-        false, true, false, false, ...screenshots.slice(4).map(() => true),
+        false,
+        true,
+        false,
+        false,
+        ...screenshots.slice(4).map(() => true),
       ])
       decodes[1].resolve()
       for (const pending of decodes.slice(4)) pending.resolve()
