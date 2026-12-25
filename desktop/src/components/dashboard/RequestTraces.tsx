@@ -17,6 +17,8 @@ import {
 
 const button =
   'rounded-md border border-line bg-surface px-2 py-1 text-ink-soft hover:bg-sunken disabled:opacity-40'
+const usageMetricClass =
+  'trace-tall:col-span-2 trace-tall:grid trace-tall:grid-cols-2 trace-tall:gap-x-3'
 const outcomes = {
   completed: 'dashboard.traceCompleted',
   error: 'dashboard.traceError',
@@ -260,8 +262,8 @@ function TraceBody({
   const percent = (ms: number) =>
     Math.min(100, Math.max(0, (ms / Math.max(duration, 1)) * 100)) + '%'
   return (
-    <div className="space-y-3 p-4 text-ink-soft trace-tall:space-y-6 trace-tall:p-6">
-      <div className="-mt-[5px]! mb-[17px]! trace-tall:mb-[29px]! flex flex-wrap gap-2 font-semibold">
+    <div className="space-y-5 p-5 text-ink-soft trace-tall:space-y-6 trace-tall:p-6">
+      <div className="-mt-[5px]! mb-[25px]! trace-tall:mb-[29px]! flex flex-wrap gap-2 font-semibold">
         <Outcome row={trace} t={t} /> {detail.failure} · {detail.client} ·{' '}
         {t(
           detail.stream ? 'dashboard.traceStream' : 'dashboard.traceNonStream',
@@ -273,7 +275,7 @@ function TraceBody({
         {new Date(trace.created_at_ms).toLocaleString()}
       </div>
       <div
-        className={`grid gap-2 rounded-lg bg-sunken p-2.5 trace-tall:gap-4 trace-tall:p-5 ${safeguardMs === undefined ? 'grid-cols-3' : 'grid-cols-2 sm:grid-cols-4'}`}
+        className={`grid gap-2 rounded-lg bg-sunken p-3 trace-tall:gap-4 trace-tall:p-5 ${safeguardMs === undefined ? 'grid-cols-3' : 'grid-cols-2 sm:grid-cols-4'}`}
       >
         {[
           [t('dashboard.traceFirst'), first],
@@ -292,7 +294,7 @@ function TraceBody({
         ))}
       </div>
       {!readOnly && (
-        <div className="space-y-1 break-all trace-tall:space-y-3">
+        <div className="space-y-2 break-all trace-tall:space-y-3">
           <div>
             {t('dashboard.traceRequested')} ·{' '}
             <strong>{trace.requested_model ?? '—'}</strong>
@@ -316,14 +318,14 @@ function TraceBody({
           </div>
         </div>
       )}
-      <section className="space-y-2 trace-tall:space-y-4">
+      <section className="space-y-3 trace-tall:space-y-4">
         <h3 className="font-semibold text-ink">
           {t('dashboard.traceTimeline')}
         </h3>
         {detail.attempts.map((a, i) => (
           <div
             key={i}
-            className="space-y-1 rounded-lg border border-line p-2.5 trace-tall:space-y-2 trace-tall:p-5"
+            className="space-y-1 rounded-lg border border-line p-3 trace-tall:space-y-2 trace-tall:p-5"
           >
             <div className="flex justify-between gap-3">
               <strong className="break-all">
@@ -423,38 +425,46 @@ function TraceBody({
         {trace.usage.map((u, i) => (
           <div
             key={i}
-            className="grid grid-cols-2 items-start gap-x-3 gap-y-[clamp(0.375rem,1.2dvh,0.875rem)] rounded-lg bg-sunken p-2.5 trace-tall:gap-y-[clamp(0.5rem,1.4dvh,1.75rem)] trace-tall:p-5"
+            className="grid grid-cols-2 gap-2 rounded-lg bg-sunken p-3 trace-tall:items-start trace-tall:gap-x-3 trace-tall:gap-y-[clamp(0.5rem,1.4dvh,1.75rem)] trace-tall:p-5"
           >
             <strong className="break-all">
               {readOnly ? `#${i + 1}` : u.model}
             </strong>
-            <span className="text-right">
+            <span className="trace-tall:text-right">
               {formatOutputSpeed(u.output_tokens_per_second)}
             </span>
-            <span>{t('dashboard.tokenUsageInput')}</span>
-            <span className="text-right break-words">
-              {formatTokenCount(u.input_tokens)}
-            </span>
-            <span>{t('dashboard.tokenUsageOutput')}</span>
-            <span className="text-right break-words">
-              {formatTokenCount(u.output_tokens)}
-            </span>
-            <span>{t('dashboard.tokenUsageCacheRead')}</span>
-            <span className="text-right break-words">
-              {formatTokenCount(u.cache_read_input_tokens)}
-            </span>
-            <span>{t('dashboard.tokenUsageCacheWrite')}</span>
-            <span className="text-right break-words">
-              {formatTokenCount(u.cache_creation_input_tokens)}
-            </span>
-            <strong>{t('dashboard.tokenUsageTotalTokens')}</strong>
-            <strong className="text-right break-words">
-              {formatTokenCount(u.total_tokens)}
+            {[
+              [t('dashboard.tokenUsageInput'), u.input_tokens],
+              [t('dashboard.tokenUsageOutput'), u.output_tokens],
+              [t('dashboard.tokenUsageCacheRead'), u.cache_read_input_tokens],
+              [
+                t('dashboard.tokenUsageCacheWrite'),
+                u.cache_creation_input_tokens,
+              ],
+            ].map(([label, tokens]) => (
+              <span key={String(label)} className={usageMetricClass}>
+                <span>{label}</span>
+                <span className="trace-tall:hidden"> · </span>
+                <span className="trace-tall:text-right trace-tall:break-words">
+                  {formatTokenCount(tokens as number)}
+                </span>
+              </span>
+            ))}
+            <strong className={usageMetricClass}>
+              <span>{t('dashboard.tokenUsageTotalTokens')}</span>
+              <span className="trace-tall:hidden"> · </span>
+              <span className="trace-tall:text-right trace-tall:break-words">
+                {formatTokenCount(u.total_tokens)}
+              </span>
             </strong>
-            <span>{t('dashboard.tokenUsageCost')}</span>
-            <strong className="text-right break-words">
-              {formatTokenCost(u.cost)} {u.cost?.source}
-            </strong>
+            <span className={usageMetricClass}>
+              <span className="hidden trace-tall:inline">
+                {t('dashboard.tokenUsageCost')}
+              </span>
+              <strong className="trace-tall:text-right trace-tall:break-words">
+                {formatTokenCost(u.cost)} {u.cost?.source}
+              </strong>
+            </span>
           </div>
         ))}
       </section>
@@ -527,7 +537,7 @@ export function TraceDrawer({
       className="fixed inset-y-0 right-0 left-auto m-0 h-full max-h-full w-full max-w-xl overflow-y-auto bg-surface p-0 text-[13px] text-ink shadow-xl trace-tall:text-[clamp(0.9375rem,1.05dvh,1.25rem)] backdrop:bg-black/30"
     >
       <div className="min-h-full">
-        <header className="sticky top-0 z-10 flex items-center gap-2 border-b border-line bg-surface p-3 trace-tall:p-5">
+        <header className="sticky top-0 z-10 flex items-center gap-2 border-b border-line bg-surface p-4 trace-tall:p-5">
           <h2 className="mr-auto text-base font-semibold trace-tall:text-[1.2em]">
             {t('dashboard.traceDetails')}
           </h2>
