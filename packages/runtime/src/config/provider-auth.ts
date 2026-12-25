@@ -1,3 +1,8 @@
+import {
+  AZURE_OPENAI_EXAMPLE,
+  AZURE_OPENAI_TYPES,
+  normalizeAzureEndpoint,
+} from "@copilot-api/core/azure-openai"
 import type {
   CustomProviderAuthType,
   ProviderAuthInput,
@@ -82,7 +87,14 @@ export function assertCustomProviderName(providerName: string): void {
 
 function resolveInputAuthType(
   authType: string | undefined,
+  azure: boolean,
 ): ProviderAuthType | undefined {
+  if (azure) {
+    if (authType && authType !== "__default__" && authType !== "azure-entra") {
+      throw new Error("Azure requires Microsoft Entra ID")
+    }
+    return "azure-entra"
+  }
   if (!authType || authType === "__default__") {
     return undefined
   }
@@ -94,7 +106,7 @@ function resolveInputAuthType(
   throw new Error("No provider auth type selected")
 }
 
-function normalizeRequiredApiKeys(apiKey: string): Array<string> {
+function normalizeRequiredApiKeys(apiKey: string | undefined): Array<string> {
   if (typeof apiKey !== "string") {
     throw new Error("apiKey must be a non-empty string")
   }
@@ -148,9 +160,9 @@ function buildProviderConfig(
     ...(options.modelsDevProviderId ?
       { modelsDevProviderId: options.modelsDevProviderId }
     : {}),
-    apiKey: options.apiKeys[0],
+    ...(options.apiKeys.length ? { apiKey: options.apiKeys[0] } : {}),
     ...(options.apiKeys.length > 1 ? { apiKeys: options.apiKeys } : {}),
-    ...(existingProviderConfig.apiKeyStrategy ?
+    ...(options.apiKeys.length && existingProviderConfig.apiKeyStrategy ?
       { apiKeyStrategy: existingProviderConfig.apiKeyStrategy }
     : {}),
     ...(options.authType ? { authType: options.authType } : {}),
@@ -183,7 +195,6 @@ export function configureProviderAuth(
     assertCustomProviderName(providerName)
 
     const type = normalizeProviderType(input.type)
-    const authType = resolveInputAuthType(input.authType)
     const existingProviderConfig = readProviderConfig(providerName) ?? {}
     const modelsDevProviderId =
       (
@@ -193,12 +204,28 @@ export function configureProviderAuth(
         input.modelsDevProviderId.trim()
       : undefined
 
+    const azure = modelsDevProviderId === "azure"
+    const authType = resolveInputAuthType(input.authType, azure)
+    const baseUrl = normalizeRequiredBaseUrl(input.baseUrl)
+    const endpoint =
+      azure ? normalizeAzureEndpoint(baseUrl, type === "anthropic") : baseUrl
+    if (!endpoint)
+      throw new Error(
+        `Expected an Azure OpenAI URL such as ${AZURE_OPENAI_EXAMPLE}`,
+      )
+    if (azure && !AZURE_OPENAI_TYPES.some((value) => value === type)) {
+      throw new Error("Unsupported Azure provider type")
+    }
+
     writeProviderConfig(
       providerName,
       buildProviderConfig(existingProviderConfig, {
-        apiKeys: normalizeRequiredApiKeys(input.apiKey),
+        apiKeys:
+          authType === "azure-entra" ?
+            []
+          : normalizeRequiredApiKeys(input.apiKey),
         authType,
-        baseUrl: normalizeRequiredBaseUrl(input.baseUrl),
+        baseUrl: endpoint,
         modelsDevProviderId,
         type,
       }),

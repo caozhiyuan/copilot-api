@@ -1,4 +1,5 @@
 import consola from "consola"
+import { normalizeAzureEndpoint } from "@copilot-api/core/azure-openai"
 import { randomUUID } from "node:crypto"
 import {
   fetch as undiciFetch,
@@ -64,6 +65,14 @@ export function resolveProviderEndpointUrl(
   providerConfig: ResolvedProviderConfig,
   endpoint: string,
 ): string {
+  if (providerConfig.modelsDevProviderId === "azure") {
+    const base = normalizeAzureEndpoint(
+      providerConfig.baseUrl,
+      providerConfig.type === "anthropic",
+    )
+    if (!base) throw new Error("Invalid Azure resource endpoint")
+    return `${base}/${endpoint}`
+  }
   if (
     endpoint === "alpha/search"
     && supportsNativeDeepSeekAlphaSearch(providerConfig)

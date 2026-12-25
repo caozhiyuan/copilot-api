@@ -625,6 +625,12 @@ const en = {
     providerApiKey: 'API key',
     providerAuthType: 'Auth type',
     providerAuthTypeDefault: 'Default',
+    azureProtocolHint:
+      'Models use the protocol from models.dev. Unrecognized deployment names use the selected provider type.',
+    azureEntraHint:
+      'Uses the Azure identity on the gateway host. Configure Azure CLI, a managed identity, or environment credentials there. No API key is needed.',
+    azureUrlError:
+      'Use the HTTPS endpoint of your Azure resource ending in .openai.azure.com or .services.ai.azure.com, optionally followed by /openai/v1.',
     providerBaseUrl: 'Base URL',
     providerDashscope: 'DashScope',
     providerDeepseek: 'DeepSeek',

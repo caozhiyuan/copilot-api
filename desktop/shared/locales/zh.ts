@@ -587,6 +587,12 @@ const zh: Locale = {
     providerApiKey: 'API Key',
     providerAuthType: '认证类型',
     providerAuthTypeDefault: '默认',
+    azureProtocolHint:
+      '已识别的模型自动使用 models.dev 中的协议。部署名无法识别时使用所选的 Provider 类型。',
+    azureEntraHint:
+      '使用网关所在机器的 Azure 身份，无需 API Key。请在该机器上通过 Azure CLI 登录，或配置托管身份、环境变量凭据。',
+    azureUrlError:
+      '请使用 Azure 资源的 HTTPS 地址，域名以 .openai.azure.com 或 .services.ai.azure.com 结尾，可附加 /openai/v1。',
     providerBaseUrl: 'Base URL',
     providerDashscope: 'DashScope',
     providerDeepseek: 'DeepSeek',

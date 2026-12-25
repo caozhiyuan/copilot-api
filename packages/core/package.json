@@ -8,6 +8,7 @@
     "typecheck": "bun check --noEmit -p tsconfig.json && bun check --noEmit -p tsconfig.test.json"
   },
   "exports": {
+    "./azure-openai": "./src/azure-openai.ts",
     "./client-presets": "./src/client-presets.ts",
     "./config-editor": "./src/config-editor.ts",
     "./config-editor-errors": "./src/config-editor-errors.ts",

@@ -275,6 +275,12 @@ describe('AuthPage provider input, manual token and GitHub device flow', () => {
     const getModelsDevProviders = mock(() =>
       Promise.resolve([
         {
+          id: 'azure',
+          name: 'Azure',
+          api: '',
+          type: 'openai-responses' as const,
+        },
+        {
           id: 'openrouter-dev',
           name: 'OpenRouter Dev',
           type: 'openai-compatible' as const,
@@ -403,10 +409,42 @@ describe('AuthPage provider input, manual token and GitHub device flow', () => {
       modelsDevProviderId: 'openrouter-dev',
     })
 
+    expect(authTypeSelect.querySelector('[value="azure-entra"]')).toBeNull()
+    await act(async () => setFieldValue(modelsDevSelect, 'azure'))
+    expect(authTypeSelect.value).toBe('azure-entra')
+    expect(authTypeSelect.disabled).toBe(true)
+    expect(authTypeSelect.options).toHaveLength(1)
+    expect(providerTypeSelect.previousElementSibling?.textContent).toBe(
+      'Provider type',
+    )
+    expect(
+      providerTypeSelect.querySelector('[value="anthropic"]')?.textContent,
+    ).toBe('anthropic')
+    expect(providerTypeSelect.value).toBe('openai-responses')
+    expect(container.querySelector('textarea')).toBeNull()
+    const confirm = findButton('Confirm')!
+    await act(async () => setFieldValue(customInputs[1], 'https://example.org'))
+    expect(confirm.disabled).toBe(true)
+    const baseUrl = 'https://demo.openai.azure.com/openai'
+    await act(async () => setFieldValue(customInputs[1], baseUrl))
+    await act(async () => confirm.click())
+    expect(configureProvider).toHaveBeenLastCalledWith({
+      provider: 'custom',
+      name: 'azure',
+      modelsDevProviderId: 'azure',
+      type: 'openai-responses',
+      authType: 'azure-entra',
+      baseUrl,
+    })
+
     // Clearing models.dev selection resets fields cleanly
     await act(async () => {
       setFieldValue(modelsDevSelect, '')
     })
+
+    expect(authTypeSelect.value).toBe('__default__')
+    expect(authTypeSelect.disabled).toBe(false)
+    expect(container.querySelector('textarea')?.value).toBe('')
 
     // 2. Back to default and test Manual Token card
     await act(async () => {

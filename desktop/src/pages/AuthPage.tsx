@@ -258,7 +258,11 @@ export default function AuthPage({
   }
 
   const handleModelsDevProviderSelect = (providerId: string) => {
+    if (providerId === 'azure') {
+      setProviderApiKey('')
+    }
     setSelectedModelsDevProviderId(providerId)
+    setProviderAuthType(providerId === 'azure' ? 'azure-entra' : '__default__')
     if (!providerId) {
       setProviderName('')
       setProviderType('openai-compatible')
@@ -269,8 +273,7 @@ export default function AuthPage({
     if (!provider) return
     setProviderName(provider.id)
     setProviderType(provider.type)
-    setProviderBaseUrl(provider.api)
-    setProviderAuthType('__default__')
+    setProviderBaseUrl(providerId === 'azure' ? '' : provider.api)
   }
 
   const handleSaveProvider = async () => {
@@ -285,7 +288,9 @@ export default function AuthPage({
             name: providerName.trim(),
             type: providerType,
             baseUrl: providerBaseUrl.trim(),
-            apiKey: providerApiKey.trim(),
+            ...(providerAuthType === 'azure-entra' ?
+              {}
+            : { apiKey: providerApiKey.trim() }),
             authType: providerAuthType,
             modelsDevProviderId: selectedModelsDevProviderId || undefined,
           }

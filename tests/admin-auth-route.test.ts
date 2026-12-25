@@ -27,7 +27,10 @@ import {
 } from "@copilot-api/runtime/config"
 import { withConfigMutation } from "@copilot-api/runtime/config/config-mutation"
 import { readXaiCredentials } from "@copilot-api/runtime/auth/xai-token"
-import { configureProviderAuth } from "@copilot-api/runtime/config/provider-auth"
+import {
+  configureProviderAuth,
+  type ProviderAuthInput,
+} from "@copilot-api/runtime/config/provider-auth"
 import { HTTPError } from "@copilot-api/runtime/http/http-error"
 import { state } from "@copilot-api/runtime/state"
 import { PATHS } from "@copilot-api/runtime/storage/paths"
@@ -108,6 +111,68 @@ afterEach(() => {
 })
 
 describe("shared provider-auth helper", () => {
+  test("restricts Azure auth to the Azure preset and replaces stored keys on Entra login", () => {
+    const input = {
+      provider: "custom",
+      name: "my-azure",
+      modelsDevProviderId: "azure",
+      type: "openai-responses",
+      baseUrl: "https://demo.openai.azure.com/openai",
+    } as const
+    let saved: ProviderConfig = {
+      apiKey: "old",
+      apiKeys: ["old", "old-2"],
+      apiKeyStrategy: "failover",
+      agentsModels: ["deployment"],
+    }
+    type CustomInput = Extract<ProviderAuthInput, { provider: "custom" }>
+    const save = (patch: Partial<CustomInput>) =>
+      configureProviderAuth(
+        { ...input, ...patch },
+        {
+          getEnabledProviders: () => [input.name],
+          getRawProviderConfig: () => saved,
+          setProviderConfig: (_name, config) => {
+            saved = config
+            return saved
+          },
+        },
+      )
+    save({ authType: "azure-entra", apiKey: "ignored" })
+    expect(saved).toMatchObject({
+      authType: "azure-entra",
+      baseUrl: input.baseUrl + "/v1",
+      agentsModels: ["deployment"],
+    })
+    for (const key of ["apiKey", "apiKeys", "apiKeyStrategy"])
+      expect(saved).not.toHaveProperty(key)
+    save({
+      baseUrl: "https://demo.services.ai.azure.com/openai/v1/",
+      type: "anthropic",
+    })
+    expect(saved.baseUrl).toBe(
+      "https://demo.services.ai.azure.com/anthropic/v1",
+    )
+    for (const baseUrl of [
+      "http://demo.openai.azure.com",
+      "https://demo.openai.azure.com.example.org",
+      "https://demo.openai.azure.com@other.test",
+      "https://demo.openai.azure.com/?q=key",
+    ]) {
+      expect(() => save({ baseUrl })).toThrow("Azure OpenAI URL")
+    }
+    expect(() => save({ type: "google" })).toThrow(
+      "Unsupported Azure provider type",
+    )
+    expect(() => save({ authType: "x-api-key", apiKey: "ignored" })).toThrow(
+      "Azure requires Microsoft Entra ID",
+    )
+    expect(() =>
+      save({ modelsDevProviderId: "openai", authType: "azure-entra" }),
+    ).toThrow("No provider auth type")
+    expect(saved.authType).toBe("azure-entra")
+  })
+
   test("configures quick and custom providers and validates bad inputs", () => {
     const written: Record<string, ProviderConfig> = {}
     const deps = {

@@ -1,4 +1,8 @@
-import type { ModelMappingTarget, ProviderType } from "./config"
+import type {
+  ModelMappingTarget,
+  ProviderAuthType,
+  ProviderType,
+} from "./config"
 import type { OAuthAccountSummary, XaiAuthInfo } from "./oauth"
 
 export type AdminAuthMode = "copilot" | "provider" | "none"
@@ -68,8 +72,7 @@ export interface OAuthLoginSessionSnapshot {
 export type QuickProviderName =
   "opencode-go" | "kimi" | "deepseek" | "dashscope" | "openrouter"
 
-export type CustomProviderAuthType =
-  "authorization" | "x-api-key" | "x-goog-api-key"
+export type CustomProviderAuthType = Exclude<ProviderAuthType, "oauth2">
 
 export type ProviderAuthTypeInput = CustomProviderAuthType | "__default__"
 
@@ -81,7 +84,7 @@ export type ProviderAuthInput =
       type?: ProviderType
     }
   | {
-      apiKey: string
+      apiKey?: string
       authType?: ProviderAuthTypeInput
       baseUrl: string
       name: string

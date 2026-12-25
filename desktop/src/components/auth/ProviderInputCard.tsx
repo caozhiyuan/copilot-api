@@ -1,3 +1,8 @@
+import {
+  AZURE_OPENAI_EXAMPLE,
+  AZURE_OPENAI_TYPES,
+  normalizeAzureEndpoint,
+} from '@copilot-api/core/azure-openai'
 import type {
   ModelsDevProviderOption,
   ProviderAuthTypeInput,
@@ -103,6 +108,8 @@ export function ProviderInputCard({
   t,
 }: ProviderInputCardProps) {
   const isCustomProvider = providerChoice === 'custom'
+  const azure = isCustomProvider && selectedModelsDevProviderId === 'azure'
+  const invalidAzureUrl = azure && !normalizeAzureEndpoint(providerBaseUrl)
   const selectedQuickProvider =
     isCustomProvider ? null : QUICK_PROVIDER_DEFAULTS[providerChoice]
   const selectedProviderLabel =
@@ -188,7 +195,7 @@ export function ProviderInputCard({
               }
               className="w-full px-3 py-2.5 border border-line rounded-lg bg-surface text-ink text-[13px] focus:outline-none focus:ring-2 focus:ring-accent/40"
             >
-              {PROVIDER_TYPES.map((type) => (
+              {(azure ? AZURE_OPENAI_TYPES : PROVIDER_TYPES).map((type) => (
                 <option key={type} value={type}>
                   {type}
                 </option>
@@ -197,6 +204,11 @@ export function ProviderInputCard({
           </label>
         )}
 
+        {azure && (
+          <p className="text-[12px] text-ink-faint sm:col-span-2">
+            {t('auth.azureProtocolHint')}
+          </p>
+        )}
         <label
           className={`flex flex-col gap-1.5 ${isCustomProvider ? 'sm:col-span-2' : ''}`}
         >
@@ -206,24 +218,17 @@ export function ProviderInputCard({
           <input
             value={providerBaseUrl}
             onChange={(e) => onProviderBaseUrlChange(e.target.value)}
-            placeholder="https://api.example.com"
+            placeholder={
+              azure ? AZURE_OPENAI_EXAMPLE : 'https://api.example.com'
+            }
+            aria-invalid={invalidAzureUrl && Boolean(providerBaseUrl.trim())}
             className="w-full px-3 py-2.5 border border-line rounded-lg text-[13px] bg-surface text-ink placeholder-ink-faint focus:outline-none focus:ring-2 focus:ring-accent/40"
           />
-        </label>
-
-        <label
-          className={`flex flex-col gap-1.5 ${isCustomProvider ? 'sm:col-span-2' : ''}`}
-        >
-          <span className="text-[13px] text-ink-faint">
-            {t('auth.providerApiKey')}
-          </span>
-          <textarea
-            value={providerApiKey}
-            onChange={(e) => onProviderApiKeyChange(e.target.value)}
-            placeholder="sk-..."
-            rows={isCustomProvider ? 2 : 3}
-            className="w-full px-3 py-2.5 border border-line rounded-lg text-[13px] resize-none focus:outline-none focus:ring-2 focus:ring-accent/40 font-mono bg-surface text-ink placeholder-ink-faint"
-          />
+          {invalidAzureUrl && providerBaseUrl.trim() && (
+            <span className="text-[12px] text-red-600 dark:text-red-400">
+              {t('auth.azureUrlError')}
+            </span>
+          )}
         </label>
 
         {isCustomProvider && (
@@ -233,6 +238,7 @@ export function ProviderInputCard({
             </span>
             <select
               value={providerAuthType}
+              disabled={azure}
               onChange={(e) =>
                 onProviderAuthTypeChange(
                   e.target.value as ProviderAuthTypeInput,
@@ -240,21 +246,44 @@ export function ProviderInputCard({
               }
               className="w-full px-3 py-2.5 border border-line rounded-lg bg-surface text-ink text-[13px] focus:outline-none focus:ring-2 focus:ring-accent/40"
             >
-              {PROVIDER_AUTH_TYPES.map((authType) => (
-                <option key={authType} value={authType}>
-                  {authType === '__default__' ?
-                    t('auth.providerAuthTypeDefault')
-                  : authType}
-                </option>
-              ))}
+              {(azure ? ['azure-entra'] : PROVIDER_AUTH_TYPES).map(
+                (authType) => (
+                  <option key={authType} value={authType}>
+                    {authType === '__default__' ?
+                      t('auth.providerAuthTypeDefault')
+                    : authType}
+                  </option>
+                ),
+              )}
             </select>
           </label>
         )}
+        {azure ?
+          <p className="text-[12px] text-ink-faint sm:col-span-2">
+            {t('auth.azureEntraHint')}
+          </p>
+        : <label
+            className={`flex flex-col gap-1.5 ${isCustomProvider ? 'sm:col-span-2' : ''}`}
+          >
+            <span className="text-[13px] text-ink-faint">
+              {t('auth.providerApiKey')}
+            </span>
+            <textarea
+              value={providerApiKey}
+              onChange={(e) => onProviderApiKeyChange(e.target.value)}
+              placeholder="sk-..."
+              rows={isCustomProvider ? 2 : 3}
+              className="w-full px-3 py-2.5 border border-line rounded-lg text-[13px] resize-none focus:outline-none focus:ring-2 focus:ring-accent/40 font-mono bg-surface text-ink placeholder-ink-faint"
+            />
+          </label>
+        }
       </div>
 
       <button
         onClick={onSave}
-        disabled={loading || !providerApiKey.trim()}
+        disabled={
+          loading || invalidAzureUrl || (!azure && !providerApiKey.trim())
+        }
         className="w-full py-2.5 bg-accent-strong text-white text-[13px] font-semibold rounded-lg hover:bg-accent-strong/90 disabled:opacity-50 transition-colors"
       >
         {loading ? t('auth.verifying') : t('auth.confirmAdd')}

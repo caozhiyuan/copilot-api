@@ -319,7 +319,9 @@ async function promptModelsDevProvider(): Promise<
   if (source === "manual") return undefined
   if (source !== "models-dev") throw new Error("No provider source selected")
 
-  const providers = await loadModelsDevProviderOptions()
+  const providers = (await loadModelsDevProviderOptions()).filter(
+    (provider) => provider.api,
+  )
   const query = (
     (await prompt("Search models.dev providers (blank to list all)", {
       type: "text",

@@ -24,11 +24,13 @@ import {
 } from "~/lib/providers/upstream-quota-cooldown"
 
 const AZURE_OPENAI_SCOPE = "https://cognitiveservices.azure.com/.default"
+const AZURE_FOUNDRY_SCOPE = "https://ai.azure.com/.default"
 
 type AzureAccessTokenProvider = () => Promise<string>
 
-let cachedAzureAccessTokenProvider: Promise<AzureAccessTokenProvider> | null =
-  null
+let azureCredential:
+  import("@azure/identity").DefaultAzureCredential | undefined
+const azureTokenProviders = new Map<string, AzureAccessTokenProvider>()
 
 /**
  * Lazily creates the Entra token provider on first use and reuses it
@@ -36,25 +38,16 @@ let cachedAzureAccessTokenProvider: Promise<AzureAccessTokenProvider> | null =
  * startup, and constructing a new DefaultAzureCredential per call would drop
  * the token cache, so both the import and the credential are singletons.
  */
-async function getAzureAccessTokenProvider(): Promise<AzureAccessTokenProvider> {
-  cachedAzureAccessTokenProvider ??= (async () => {
-    try {
-      const { DefaultAzureCredential, getBearerTokenProvider } =
-        await import("@azure/identity")
-      return getBearerTokenProvider(
-        new DefaultAzureCredential(),
-        AZURE_OPENAI_SCOPE,
-      )
-    } catch (error) {
-      cachedAzureAccessTokenProvider = null
-      throw error
-    }
-  })()
-  return cachedAzureAccessTokenProvider
-}
-
-async function getDefaultAzureAccessToken(): Promise<string> {
-  return (await getAzureAccessTokenProvider())()
+async function getDefaultAzureAccessToken(scope: string): Promise<string> {
+  const { DefaultAzureCredential, getBearerTokenProvider } =
+    await import("@azure/identity")
+  let provider = azureTokenProviders.get(scope)
+  if (!provider) {
+    azureCredential ??= new DefaultAzureCredential()
+    provider = getBearerTokenProvider(azureCredential, scope)
+    azureTokenProviders.set(scope, provider)
+  }
+  return provider()
 }
 
 function isMissingCodexCredentialsError(error: unknown): boolean {
@@ -93,7 +86,9 @@ function toCodexRefreshHttpError(error: unknown): HTTPError | null {
 
 export async function resolveProviderConfig(
   providerName: string,
-  getAzureAccessToken: () => Promise<string> = getDefaultAzureAccessToken,
+  getAzureAccessToken: (
+    scope: string,
+  ) => Promise<string> = getDefaultAzureAccessToken,
   options?: { oauthAccountId?: string; skipOAuthSession?: boolean },
 ): Promise<ResolvedProviderConfig | null> {
   const normalizedProviderName = providerName.trim()
@@ -175,7 +170,11 @@ export async function resolveProviderConfig(
   }
 
   try {
-    return { ...providerConfig, apiKey: await getAzureAccessToken() }
+    const scope =
+      providerConfig.modelsDevProviderId === "azure" ?
+        AZURE_FOUNDRY_SCOPE
+      : AZURE_OPENAI_SCOPE
+    return { ...providerConfig, apiKey: await getAzureAccessToken(scope) }
   } catch (error) {
     throw new Error(
       `Failed to acquire Azure Entra token for provider '${normalizedProviderName}': ${

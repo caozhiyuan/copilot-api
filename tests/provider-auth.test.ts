@@ -1,6 +1,9 @@
 import { describe, expect, test } from "bun:test"
 
-import { installModelsDevCatalog } from "@copilot-api/runtime/catalog/models-dev-cache"
+import {
+  getModelsDevProviderOptions,
+  installModelsDevCatalog,
+} from "@copilot-api/runtime/catalog/models-dev-cache"
 import {
   isReservedProviderName,
   normalizeProviderBaseUrl,
@@ -30,6 +33,80 @@ function createProviderConfig(
 }
 
 describe("buildProviderUpstreamHeaders", () => {
+  test("routes Azure models by protocol and keeps the configured resource", () => {
+    installModelsDevCatalog({
+      ...modelsDevProviderCatalogFixture,
+      azure: {
+        npm: "@ai-sdk/azure",
+        api: "https://wrong.example",
+        models: {
+          claude: {
+            id: "claude",
+            provider: {
+              npm: "@ai-sdk/anthropic",
+              api: "https://wrong.example/anthropic/v1",
+            },
+          },
+          chat: { id: "chat", provider: { shape: "completions" } },
+          gpt: { id: "gpt" },
+        },
+      },
+      "azure-cognitive-services": { npm: "@ai-sdk/azure" },
+    })
+    expect(
+      getModelsDevProviderOptions().filter(({ id }) => id.startsWith("azure")),
+    ).toEqual([
+      { id: "azure", name: "Azure", type: "openai-responses", api: "" },
+    ])
+    const provider = createProviderConfig({
+      type: "openai-compatible",
+      modelsDevProviderId: "azure",
+      baseUrl: "https://demo.openai.azure.com/openai/v1",
+      authType: "azure-entra",
+      authTypeExplicit: true,
+    })
+    const messages = resolveProviderConfigForModel(provider, "claude")
+    expect(messages.type).toBe("anthropic")
+    expect(resolveProviderEndpointUrl(messages, "messages")).toBe(
+      "https://demo.services.ai.azure.com/anthropic/v1/messages",
+    )
+    const headers = buildProviderUpstreamHeaders(messages, new Headers())
+    expect(headers["x-api-key"]).toBeUndefined()
+    expect(headers["api-key"]).toBeUndefined()
+    expect(headers["anthropic-version"]).toBe("2023-06-01")
+    expect(headers.authorization).toBe("Bearer provider-key")
+    expect(resolveProviderConfigForModel(provider, "gpt").type).toBe(
+      "openai-responses",
+    )
+    expect(
+      resolveProviderConfigForModel({ ...provider, type: "anthropic" }, "chat")
+        .type,
+    ).toBe("openai-compatible")
+    expect(resolveProviderConfigForModel(provider, "my-deployment").type).toBe(
+      "openai-compatible",
+    )
+    expect(
+      resolveProviderConfigForModel(
+        { ...provider, models: { gpt: { type: "anthropic" } } },
+        "gpt",
+      ).type,
+    ).toBe("anthropic")
+    expect(() =>
+      resolveProviderEndpointUrl(
+        { ...messages, baseUrl: "https://example.org" },
+        "messages",
+      ),
+    ).toThrow("Invalid Azure")
+    const openaiHeaders = buildProviderUpstreamHeaders(provider, new Headers())
+    expect(openaiHeaders["api-key"]).toBeUndefined()
+    expect(openaiHeaders.authorization).toBe("Bearer provider-key")
+    for (const endpoint of ["responses", "chat/completions"]) {
+      expect(resolveProviderEndpointUrl(provider, endpoint)).toBe(
+        `https://demo.openai.azure.com/openai/v1/${endpoint}`,
+      )
+    }
+  })
+
   test("uses x-api-key auth by default", () => {
     const headers = buildProviderUpstreamHeaders(
       createProviderConfig(),

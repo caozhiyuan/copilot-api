@@ -7,6 +7,7 @@ const actualConfigModule = await import("@copilot-api/runtime/config")
 let azureModuleImports = 0
 let credentialInstances = 0
 let tokenProviderFactories = 0
+const tokenScopes: Array<string> = []
 let entraToken = "entra-access-token"
 let entraFailure: Error | null = null
 
@@ -32,6 +33,9 @@ await mock.module("@copilot-api/runtime/config", () => ({
     if (name === "foundry") {
       return entraProviderConfig
     }
+    if (name === "azure") {
+      return { ...entraProviderConfig, name, modelsDevProviderId: "azure" }
+    }
     if (name === "basic") {
       return basicProviderConfig
     }
@@ -47,7 +51,8 @@ await mock.module("@azure/identity", () => {
         credentialInstances += 1
       }
     },
-    getBearerTokenProvider: (_credential: unknown, _scope: unknown) => {
+    getBearerTokenProvider: (_credential: unknown, scope: string) => {
+      tokenScopes.push(scope)
       tokenProviderFactories += 1
       return () => {
         if (entraFailure) {
@@ -115,5 +120,16 @@ describe("provider resolver azure-entra", () => {
       "Failed to acquire Azure Entra token for provider 'foundry': az login session expired",
     )
     expect((error as Error).cause).toBe(failure)
+  })
+
+  test("uses a separate Foundry token scope for the Azure catalog preset", async () => {
+    await resolveProviderConfig("foundry")
+    await resolveProviderConfig("azure")
+    await resolveProviderConfig("azure")
+    expect(tokenScopes).toEqual([
+      "https://cognitiveservices.azure.com/.default",
+      "https://ai.azure.com/.default",
+    ])
+    expect(credentialInstances).toBe(1)
   })
 })
