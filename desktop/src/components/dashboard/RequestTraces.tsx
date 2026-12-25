@@ -260,7 +260,7 @@ function TraceBody({
   const percent = (ms: number) =>
     Math.min(100, Math.max(0, (ms / Math.max(duration, 1)) * 100)) + '%'
   return (
-    <div className="flex flex-1 flex-col gap-5 p-5 text-ink-soft">
+    <div className="space-y-5 p-5 text-ink-soft">
       <div className="flex flex-wrap gap-2 font-semibold">
         <Outcome row={trace} t={t} /> {detail.failure} · {detail.client} ·{' '}
         {t(
@@ -414,39 +414,42 @@ function TraceBody({
           </span>
         </div>
       </section>
-      <section className="mt-auto space-y-2 border-t border-line-soft pt-4">
+      <section className="space-y-2">
         <h3 className="font-semibold text-ink">{t('dashboard.tokenUsage')}</h3>
         {!trace.usage.length && <p>{t('dashboard.noTokenUsage')}</p>}
         {trace.usage.map((u, i) => (
           <div
             key={i}
-            className="grid grid-cols-2 gap-2 rounded-lg bg-sunken p-3"
+            className="grid grid-cols-2 items-start gap-x-3 gap-y-3 rounded-lg bg-sunken p-3"
           >
             <strong className="break-all">
               {readOnly ? `#${i + 1}` : u.model}
             </strong>
-            <span>{formatOutputSpeed(u.output_tokens_per_second)}</span>
-            <span>
-              {t('dashboard.tokenUsageInput')} ·{' '}
+            <span className="text-right">
+              {formatOutputSpeed(u.output_tokens_per_second)}
+            </span>
+            <span>{t('dashboard.tokenUsageInput')}</span>
+            <span className="text-right break-words">
               {formatTokenCount(u.input_tokens)}
             </span>
-            <span>
-              {t('dashboard.tokenUsageOutput')} ·{' '}
+            <span>{t('dashboard.tokenUsageOutput')}</span>
+            <span className="text-right break-words">
               {formatTokenCount(u.output_tokens)}
             </span>
-            <span>
-              {t('dashboard.tokenUsageCacheRead')} ·{' '}
+            <span>{t('dashboard.tokenUsageCacheRead')}</span>
+            <span className="text-right break-words">
               {formatTokenCount(u.cache_read_input_tokens)}
             </span>
-            <span>
-              {t('dashboard.tokenUsageCacheWrite')} ·{' '}
+            <span>{t('dashboard.tokenUsageCacheWrite')}</span>
+            <span className="text-right break-words">
               {formatTokenCount(u.cache_creation_input_tokens)}
             </span>
-            <strong>
-              {t('dashboard.tokenUsageTotalTokens')} ·{' '}
+            <strong>{t('dashboard.tokenUsageTotalTokens')}</strong>
+            <strong className="text-right break-words">
               {formatTokenCount(u.total_tokens)}
             </strong>
-            <strong>
+            <span>{t('dashboard.tokenUsageCost')}</span>
+            <strong className="text-right break-words">
               {formatTokenCost(u.cost)} {u.cost?.source}
             </strong>
           </div>
@@ -520,7 +523,7 @@ export function TraceDrawer({
       }}
       className="fixed inset-y-0 right-0 left-auto m-0 h-full max-h-full w-full max-w-xl overflow-y-auto bg-surface p-0 text-[13px] text-ink shadow-xl backdrop:bg-black/30"
     >
-      <div className="flex min-h-full flex-col">
+      <div className="min-h-full">
         <header className="sticky top-0 flex items-center gap-2 border-b border-line bg-surface p-4">
           <h2 className="mr-auto text-base font-semibold">
             {t('dashboard.traceDetails')}
