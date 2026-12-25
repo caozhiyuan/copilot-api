@@ -534,7 +534,7 @@ export function TraceDrawer({
       onClick={(event) => {
         if (event.target === event.currentTarget) onClose()
       }}
-      className="fixed inset-y-0 right-0 left-auto m-0 h-full max-h-full w-full max-w-xl overflow-y-auto bg-surface p-0 text-[13px] text-ink shadow-xl trace-tall:text-[clamp(0.9375rem,1.05dvh,1.25rem)] backdrop:bg-black/30"
+      className="fixed inset-y-0 right-0 left-auto m-0 h-full max-h-full w-full max-w-xl overflow-y-auto bg-surface p-0 text-[13px] text-ink shadow-xl outline-none trace-tall:text-[clamp(0.9375rem,1.05dvh,1.25rem)] backdrop:bg-black/30"
     >
       <div className="min-h-full">
         <header className="sticky top-0 z-10 flex items-center gap-2 border-b border-line bg-surface p-4 trace-tall:p-5">

@@ -162,6 +162,9 @@ test('trace history, pagination, search, details, usage and export', async () =>
         }),
       )
     })
+    expect(container.querySelector('dialog')?.className).toContain(
+      'outline-none',
+    )
     for (const value of [
       'rate_limit',
       'WEBSOCKET',
