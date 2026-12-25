@@ -3,6 +3,7 @@ import { isPricingManagedProvider } from '@copilot-api/core/pricing'
 import type { TokenUsagePricingConfig } from '@copilot-api/core/types/pricing'
 import { useLanguage } from '../contexts/LanguageContext'
 import { primaryButtonClass } from '../lib/button-styles'
+import { getProviderLogo } from '../lib/provider-logo'
 import type {
   ModelsDevPricingTemplateModel,
   ProviderManagementConfig,
@@ -44,6 +45,13 @@ interface Props {
   serverRunning?: boolean
   onOpenAuthConfig?: () => void
   onSavingChange?: (saving: boolean) => void
+}
+
+function ProviderIcon({ name }: { name: string }) {
+  const logo = getProviderLogo(name)
+  return logo ?
+      <img src={logo} alt="" className="h-6 w-6 object-contain dark:invert" />
+    : name.slice(0, 1).toUpperCase()
 }
 
 function getDefaultProviderName(
@@ -596,7 +604,7 @@ export default function ProviderManagementPanel({
                 <span
                   className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border text-sm font-semibold ${draft.name === activeName ? 'border-blue-200 bg-blue-50 text-blue-600 dark:border-blue-500/20 dark:bg-blue-500/10 dark:text-blue-400' : 'border-line bg-canvas text-ink-faint'}`}
                 >
-                  {draft.name.slice(0, 1).toUpperCase()}
+                  <ProviderIcon name={draft.name} />
                 </span>
                 <span className="min-w-0 flex-1">
                   <span className="block truncate text-[13px] font-semibold">
