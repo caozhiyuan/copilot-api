@@ -420,33 +420,36 @@ function TraceBody({
         {trace.usage.map((u, i) => (
           <div
             key={i}
-            className="grid grid-cols-2 gap-2 rounded-lg bg-sunken p-3"
+            className="grid grid-cols-2 items-start gap-x-3 gap-y-3 rounded-lg bg-sunken p-3"
           >
             <strong className="break-all">
               {readOnly ? `#${i + 1}` : u.model}
             </strong>
-            <span>{formatOutputSpeed(u.output_tokens_per_second)}</span>
-            <span>
-              {t('dashboard.tokenUsageInput')} ·{' '}
+            <span className="text-right">
+              {formatOutputSpeed(u.output_tokens_per_second)}
+            </span>
+            <span>{t('dashboard.tokenUsageInput')}</span>
+            <span className="text-right break-words">
               {formatTokenCount(u.input_tokens)}
             </span>
-            <span>
-              {t('dashboard.tokenUsageOutput')} ·{' '}
+            <span>{t('dashboard.tokenUsageOutput')}</span>
+            <span className="text-right break-words">
               {formatTokenCount(u.output_tokens)}
             </span>
-            <span>
-              {t('dashboard.tokenUsageCacheRead')} ·{' '}
+            <span>{t('dashboard.tokenUsageCacheRead')}</span>
+            <span className="text-right break-words">
               {formatTokenCount(u.cache_read_input_tokens)}
             </span>
-            <span>
-              {t('dashboard.tokenUsageCacheWrite')} ·{' '}
+            <span>{t('dashboard.tokenUsageCacheWrite')}</span>
+            <span className="text-right break-words">
               {formatTokenCount(u.cache_creation_input_tokens)}
             </span>
-            <strong>
-              {t('dashboard.tokenUsageTotalTokens')} ·{' '}
+            <strong>{t('dashboard.tokenUsageTotalTokens')}</strong>
+            <strong className="text-right break-words">
               {formatTokenCount(u.total_tokens)}
             </strong>
-            <strong>
+            <span>{t('dashboard.tokenUsageCost')}</span>
+            <strong className="text-right break-words">
               {formatTokenCost(u.cost)} {u.cost?.source}
             </strong>
           </div>
