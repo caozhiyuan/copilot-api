@@ -4,6 +4,7 @@ import { existsSync, readFileSync } from "node:fs"
 import { fileURLToPath } from "node:url"
 import { Window } from "happy-dom"
 
+import { locales } from "../../desktop/shared/locales"
 import config from "../astro.config"
 import { platformFor, setupHome } from "../src/browser"
 import { copy, repository } from "../src/content"
@@ -87,6 +88,16 @@ for (const lang of ["en", "zh-CN"] as const) {
     expect(html).toContain(
       `${repository}/blob/dev/docs/guides/${lang}/usage.md`,
     )
+    const ui = locales[lang === "en" ? "en" : "zh"]
+    const { tabDashboard, usageSnapshot, tabTokenUsage, traceList } =
+      ui.dashboard
+    expect(html).toContain(ui.providers.title)
+    expect(html).toContain(ui.clients.title + " → Codex")
+    expect(html).toContain(
+      [tabDashboard, usageSnapshot, tabTokenUsage].join(" → "),
+    )
+    expect(html).toContain(traceList)
+    expect(html).toContain("requestTrace.mode")
     expect(html).toContain("GITHUB_COPILOT_API_KEY")
     expect(html).toContain("supports_websockets = false")
     const image = /<img[^>]+src="([^"]*guide-codex-trace[^"]+)"/u.exec(
