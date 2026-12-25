@@ -268,6 +268,8 @@ describe('WebClientConfigPage UI', () => {
       expect(container.textContent).toContain('sk-active-key')
       expect(container.textContent).not.toContain('sk-disabled')
 
+      expect(container.textContent).toContain('approval_policy = "on-request"')
+
       // Change Codex model -> auto-picks highest supported effort ('high').
       const modelSelect = container.querySelector<HTMLSelectElement>(
         'select[aria-label="Default model"]',
@@ -278,6 +280,14 @@ describe('WebClientConfigPage UI', () => {
       expect(container.textContent).toContain('model = "gpt-5.4-mini"')
       expect(container.textContent).toContain('model_reasoning_effort = "high"')
 
+      expect(container.textContent).toContain('daemon_auto_start = true')
+      const codexWindow = container.querySelector<HTMLInputElement>(
+        'input[aria-label="Context window (tokens)"]',
+      )!
+      expect(codexWindow.value).toBe('400000')
+      await act(async () => setInputValue(codexWindow, '0'))
+      expect(findButton(/^Copy$/i)).toBeUndefined()
+      await act(async () => setInputValue(codexWindow, '540000'))
       // Update Codex options (sandbox, approval reviewer, web search, feature switches).
       await act(async () => {
         setSelectValue(
@@ -285,6 +295,12 @@ describe('WebClientConfigPage UI', () => {
             'select[aria-label="Sandbox mode"]',
           )!,
           'workspace-write',
+        )
+        setSelectValue(
+          container.querySelector<HTMLSelectElement>(
+            'select[aria-label="Approval policy"]',
+          )!,
+          'never',
         )
         setSelectValue(
           container.querySelector<HTMLSelectElement>(
@@ -323,7 +339,7 @@ describe('WebClientConfigPage UI', () => {
       expect(container.textContent).toContain(
         'sandbox_mode = "workspace-write"',
       )
-      expect(container.textContent).toContain('daemon_auto_start = true')
+      expect(container.textContent).toContain('daemon_auto_start = false')
 
       // Switch to custom API key and edit Gateway URL.
       await chooseKey('Custom key…')
@@ -360,6 +376,9 @@ describe('WebClientConfigPage UI', () => {
       })
       await flush()
       expect(copiedTexts.length).toBeGreaterThan(0)
+      expect(copiedTexts[0]).toContain('model_context_window = 540000')
+      expect(copiedTexts[0]).toContain('approval_policy = "never"')
+      expect(copiedTexts[0]).toContain('approvals_reviewer = "user"')
       expect(copiedTexts[0]).toContain('model = "gpt-5.4-mini"')
 
       await act(async () => {
@@ -374,6 +393,16 @@ describe('WebClientConfigPage UI', () => {
       await flush()
       expect(container.textContent).toContain('ANTHROPIC_BASE_URL')
       expect(container.textContent).toContain('claude-sonnet-4-6')
+      const autoCompactWindow = container.querySelector<HTMLInputElement>(
+        'input[aria-label="Auto compact window (tokens)"]',
+      )!
+      expect(autoCompactWindow.value).toBe('400000')
+      await act(async () => setInputValue(autoCompactWindow, '99999'))
+      expect(findButton(/^Copy$/i)).toBeUndefined()
+      await act(async () => setInputValue(autoCompactWindow, '250000'))
+      expect(container.textContent).toContain(
+        '"CLAUDE_CODE_AUTO_COMPACT_WINDOW": "250000"',
+      )
       const reviewSelect = container.querySelector<HTMLSelectElement>(
         'select[aria-label="Review model"]',
       )!

@@ -45,6 +45,9 @@ function savedStatus(input: ClientSetupInput): ClientIntegrationStatus {
   return {
     ...previous,
     ...input,
+    claudeAutoCompactWindow:
+      input.claudeAutoCompactWindow?.toString()
+      ?? previous.claudeAutoCompactWindow,
     codex:
       input.client === 'codex' ?
         {
@@ -332,6 +335,7 @@ describe('client integration page', () => {
         ['danger-full-access', 'workspace-write', 'read-only'],
         'danger-full-access',
       ],
+      ['Approval policy', ['on-request', 'never'], 'on-request'],
       ['Approval reviewer', ['auto_review', 'user'], 'auto_review'],
       ['Web search', ['live', 'indexed', 'cached', 'disabled'], 'live'],
     ] as const) {
@@ -342,19 +346,23 @@ describe('client integration page', () => {
     }
     const features = featuresGroup().querySelectorAll<HTMLInputElement>('input')
     expect([...features].map((element) => element.checked)).toEqual([
-      false,
+      true,
       true,
       true,
     ])
     await selectCodex('Default model', 'codex/gpt')
     expect(codexField('Reasoning effort').value).toBe('max')
     await click(card('codex'), 'Configure client')
-    expect(setup.mock.calls[0][0].codex).toEqual(CODEX_CLIENT_DEFAULTS)
+    expect(setup.mock.calls[0][0].codex).toEqual({
+      ...CODEX_CLIENT_DEFAULTS,
+      modelContextWindow: undefined,
+    })
   })
   test('loads existing Codex choices, saves changed switches, and refreshes or restores their values', async () => {
     const original: CodexClientSettings = {
       ...CODEX_CLIENT_DEFAULTS,
       sandboxMode: 'read-only',
+      approvalPolicy: 'never',
       approvalsReviewer: 'user',
       webSearch: 'cached',
       reasoningEffort: 'low',
@@ -370,6 +378,7 @@ describe('client integration page', () => {
     })
     await render()
     expect(codexField('Sandbox mode').value).toBe('read-only')
+    expect(codexField('Approval policy').value).toBe('never')
     expect(codexField('Approval reviewer').value).toBe('user')
     expect(codexField('Web search').value).toBe('cached')
     expect(codexField('Reasoning effort').value).toBe('low')
@@ -379,6 +388,8 @@ describe('client integration page', () => {
       ),
     ).toEqual([true, false, false])
     await selectCodex('Sandbox mode', 'workspace-write')
+    expect(codexField('Approval policy').value).toBe('never')
+    await selectCodex('Approval policy', 'on-request')
     await selectCodex('Approval reviewer', 'auto_review')
     await selectCodex('Web search', 'indexed')
     await selectCodex('Reasoning effort', 'high')
@@ -394,6 +405,8 @@ describe('client integration page', () => {
       sandboxMode: 'workspace-write',
       webSearch: 'indexed',
       reasoningEffort: 'high',
+      daemonAutoStart: false,
+      modelContextWindow: undefined,
     })
     await click(dom.container, 'Refresh')
     expect(codexField('Sandbox mode').value).toBe('read-only')
@@ -418,7 +431,47 @@ describe('client integration page', () => {
       [...featuresGroup().querySelectorAll<HTMLInputElement>('input')].map(
         (element) => element.checked,
       ),
-    ).toEqual([false, true, true])
+    ).toEqual([true, true, true])
+  })
+  test('opens saved context settings, rejects invalid edits and sends only the selected client window', async () => {
+    state.clients[2].codex = {
+      ...CODEX_CLIENT_DEFAULTS,
+      modelContextWindow: 275000,
+    }
+    state.clients[0].claudeAutoCompactWindow = '200k'
+    state.clients[2].model = 'codex/gpt'
+    state.clients[0].model = 'codex/my-claude-gpt[1m]'
+    await render()
+    async function edit(element: HTMLInputElement, value: string) {
+      await act(async () => {
+        Object.getOwnPropertyDescriptor(
+          dom.win.HTMLInputElement.prototype,
+          'value',
+        )!.set!.call(element, value)
+        element.dispatchEvent(new Event('input', { bubbles: true }))
+      })
+    }
+    const codexWindow = card('codex').querySelector<HTMLInputElement>(
+      'input[aria-label="Codex: Context window (tokens)"]',
+    )!
+    expect(codexWindow.value).toBe('275000')
+    await edit(codexWindow, '0')
+    expect(button(card('codex'), 'Configure client').disabled).toBe(true)
+    await edit(codexWindow, '500000')
+    await click(card('codex'), 'Configure client')
+    expect(setup.mock.calls.at(-1)?.[0].codex?.modelContextWindow).toBe(500000)
+    await click(dom.container, 'Claude Code')
+    const claudeWindow = card('claude').querySelector<HTMLInputElement>(
+      'input[aria-label="Claude Code: Auto compact window (tokens)"]',
+    )!
+    expect(claudeWindow.value).toBe('200k')
+    await click(card('claude'), 'Configure client')
+    expect(setup.mock.calls.at(-1)?.[0].claudeAutoCompactWindow).toBeUndefined()
+    await edit(claudeWindow, '99999')
+    expect(button(card('claude'), 'Update configuration').disabled).toBe(true)
+    await edit(claudeWindow, '100000')
+    await click(card('claude'), 'Update configuration')
+    expect(setup.mock.calls.at(-1)?.[0].claudeAutoCompactWindow).toBe(100000)
   })
   test('links reasoning levels to model changes and keeps manual effort choices while the model stays selected', async () => {
     getModels.mockResolvedValueOnce({
@@ -500,6 +553,7 @@ describe('client integration page', () => {
     state.clients[2].codex = {
       ...CODEX_CLIENT_DEFAULTS,
       sandboxMode: 'future-sandbox',
+      approvalPolicy: 'future-policy',
       approvalsReviewer: 'guardian_subagent',
       webSearch: 'future-search',
     }
@@ -511,9 +565,22 @@ describe('client integration page', () => {
     await click(card('codex'), 'Configure client')
     expect(setup.mock.calls[0][0].codex).toMatchObject({
       sandboxMode: undefined,
+      approvalPolicy: undefined,
       approvalsReviewer: undefined,
       webSearch: 'live',
     })
+  })
+  test('preserves an existing structured approval policy when applying other settings', async () => {
+    state.clients[2].model = 'codex/gpt'
+    state.clients[2].codex = { ...CODEX_CLIENT_DEFAULTS, approvalPolicy: null }
+    await render(false)
+    expect(codexField('Approval policy').disabled).toBe(true)
+    expect(
+      codexField('Approval policy').selectedOptions[0]?.textContent,
+    ).toContain('config.toml')
+    await selectCodex('Sandbox mode', 'workspace-write')
+    await click(card('codex'), 'Configure client')
+    expect(setup.mock.calls[0][0].codex?.approvalPolicy).toBeUndefined()
   })
   test('switches away from slow Codex checks and ignores late configuration and catalog replies', async () => {
     let completeState!: (

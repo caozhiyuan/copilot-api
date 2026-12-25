@@ -15,6 +15,7 @@ const order: Record<string, string[]> = {
     'plan_mode_reasoning_effort',
     'model_context_window',
     'sandbox_mode',
+    'approval_policy',
     'approvals_reviewer',
     'suppress_unstable_features_warning',
     'web_search',

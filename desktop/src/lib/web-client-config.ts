@@ -4,6 +4,8 @@ import {
   CODEX_STATIC_DEFAULTS,
 } from '@copilot-api/core/client-presets'
 import {
+  CLAUDE_AUTO_COMPACT_WINDOW_DEFAULT,
+  CLAUDE_AUTO_COMPACT_WINDOW_MIN,
   CODEX_CLIENT_DEFAULTS,
   type ClientPlugin,
   type CodexClientOptions,
@@ -64,6 +66,7 @@ export interface WebClientConfigInput {
   reviewModel: string
   nativeToolSearch: boolean
   claudePlugins: ClientPlugin[]
+  claudeAutoCompactWindow: number
   codex: CodexClientOptions
   opencodeAgentContext: boolean
   harnessProfile: string
@@ -161,6 +164,7 @@ export function createDefaultWebClientInput(
     reviewModel: '',
     nativeToolSearch: false,
     claudePlugins: [],
+    claudeAutoCompactWindow: CLAUDE_AUTO_COMPACT_WINDOW_DEFAULT,
     codex: { ...CODEX_CLIENT_DEFAULTS },
     opencodeAgentContext: true,
     harnessProfile: DEFAULT_HARNESS_PROFILE,
@@ -201,6 +205,11 @@ function buildCodexConfig(
   baseUrl: string,
   apiKey: string,
 ): GeneratedAgentConfig {
+  if (
+    !Number.isSafeInteger(input.codex.modelContextWindow)
+    || input.codex.modelContextWindow < 1
+  )
+    throw new Error('invalidInput')
   const model = sanitizeSingleLine(input.model) || DEFAULT_CODEX_MODEL
   const reasoningEffort =
     sanitizeSingleLine(input.codex.reasoningEffort)
@@ -213,8 +222,9 @@ function buildCodexConfig(
     'model_provider = "copilot_api"',
     `model_reasoning_summary = ${quoteTomlString(CODEX_STATIC_DEFAULTS.modelReasoningSummary)}`,
     `plan_mode_reasoning_effort = ${quoteTomlString(CODEX_STATIC_DEFAULTS.planModeReasoningEffort)}`,
-    `model_context_window = ${CODEX_STATIC_DEFAULTS.modelContextWindow}`,
+    `model_context_window = ${input.codex.modelContextWindow}`,
     `sandbox_mode = ${quoteTomlString(input.codex.sandboxMode)}`,
+    `approval_policy = ${quoteTomlString(input.codex.approvalPolicy)}`,
     `approvals_reviewer = ${quoteTomlString(input.codex.approvalsReviewer)}`,
     `suppress_unstable_features_warning = ${String(CODEX_STATIC_DEFAULTS.suppressUnstableFeaturesWarning)}`,
     `web_search = ${quoteTomlString(input.codex.webSearch)}`,
@@ -282,6 +292,11 @@ function buildClaudeConfig(
   baseUrl: string,
   apiKey: string,
 ): GeneratedAgentConfig {
+  if (
+    !Number.isSafeInteger(input.claudeAutoCompactWindow)
+    || input.claudeAutoCompactWindow < CLAUDE_AUTO_COMPACT_WINDOW_MIN
+  )
+    throw new Error('invalidInput')
   const main = sanitizeSingleLine(input.model) || DEFAULT_CLAUDE_MODEL
   const fable = sanitizeSingleLine(input.fableModel) || main
   const opus = sanitizeSingleLine(input.opusModel) || main
@@ -303,6 +318,7 @@ function buildClaudeConfig(
     CLAUDE_CODE_USE_BEDROCK: '0',
     CLAUDE_CODE_USE_FOUNDRY: '0',
     ...CLAUDE_ENV_DEFAULTS,
+    CLAUDE_CODE_AUTO_COMPACT_WINDOW: String(input.claudeAutoCompactWindow),
   }
 
   const settingsJson = `${JSON.stringify({ model: main, env }, null, 2)}\n`

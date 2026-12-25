@@ -15,6 +15,7 @@ export interface LocaleTree {
 type RequiredLocaleSections = {
   clients: {
     sandboxModes: Record<CodexClientOptions['sandboxMode'], string>
+    approvalPolicies: Record<CodexClientOptions['approvalPolicy'], string>
     approvalReviewers: Record<CodexClientOptions['approvalsReviewer'], string>
     webSearchModes: Record<CodexClientOptions['webSearch'], string>
     errors: Record<ClientErrorCode, string>

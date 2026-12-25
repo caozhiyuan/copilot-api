@@ -132,6 +132,12 @@ const zh: Locale = {
       'workspace-write': '工作区可写',
       'read-only': '只读',
     },
+    approvalPolicy: '审批策略',
+    customApprovalPolicy: '自定义策略（在 config.toml 中修改）',
+    approvalPolicies: {
+      'on-request': '按需审批',
+      never: '不请求审批',
+    },
     approvalsReviewer: '审批审核者',
     approvalReviewers: {
       auto_review: '自动审核',
@@ -144,6 +150,13 @@ const zh: Locale = {
       cached: '缓存搜索',
       disabled: '禁用',
     },
+    modelContextWindow: '上下文窗口（Token）',
+    modelContextWindowHint: '设置 config.toml 中的 model_context_window。',
+    autoCompactWindow: '自动压缩窗口（Token）',
+    autoCompactWindowHint:
+      '仅用于 Claude Code 内置自动压缩（最小 100,000 Token）。',
+    modelContextWindowInvalid: '请输入正整数。',
+    autoCompactWindowInvalid: '请输入不小于 100,000 的整数。',
     reasoningEffort: '思考程度',
     reasoningEffortHint: '切换模型时默认选择该模型支持的最高思考程度。',
     daemonAutoStart: '自动启动 Codex 守护进程',

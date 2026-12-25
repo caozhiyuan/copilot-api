@@ -29,7 +29,9 @@ import {
   writeClientEnvironment,
 } from './client-environment'
 import {
+  CLAUDE_AUTO_COMPACT_WINDOW_MIN,
   CLIENT_ERROR_CODES,
+  CODEX_APPROVAL_POLICIES,
   CODEX_APPROVAL_REVIEWERS,
   CODEX_CLIENT_DEFAULTS,
   CODEX_SANDBOX_MODES,
@@ -82,12 +84,25 @@ const setupSchema = z
     nativeToolSearch: z.boolean(),
     agentContext: z.boolean(),
     plugins: z.array(z.enum(['agent-inject', 'tool-search'])),
+    claudeAutoCompactWindow: z
+      .number()
+      .int()
+      .min(CLAUDE_AUTO_COMPACT_WINDOW_MIN)
+      .max(Number.MAX_SAFE_INTEGER)
+      .optional(),
     codex: z
       .object({
         sandboxMode: z.enum(CODEX_SANDBOX_MODES).optional(),
+        approvalPolicy: z.enum(CODEX_APPROVAL_POLICIES).optional(),
         approvalsReviewer: z.enum(CODEX_APPROVAL_REVIEWERS).optional(),
         webSearch: z.enum(CODEX_WEB_SEARCH_MODES).optional(),
         reasoningEffort: reasoningEffortSchema.optional(),
+        modelContextWindow: z
+          .number()
+          .int()
+          .min(1)
+          .max(Number.MAX_SAFE_INTEGER)
+          .optional(),
         daemonAutoStart: z.boolean().optional(),
         defaultModeRequestUserInput: z.boolean().optional(),
         preventIdleSleep: z.boolean().optional(),
@@ -137,6 +152,7 @@ const CODEX_DEFAULTS: Array<[string[], CodexDefault]> = [
   ],
   [['model_context_window'], CODEX_STATIC_DEFAULTS.modelContextWindow],
   [['sandbox_mode'], CODEX_CLIENT_DEFAULTS.sandboxMode],
+  [['approval_policy'], CODEX_CLIENT_DEFAULTS.approvalPolicy],
   [['approvals_reviewer'], CODEX_CLIENT_DEFAULTS.approvalsReviewer],
   [
     ['suppress_unstable_features_warning'],
@@ -356,6 +372,14 @@ export function createClientIntegrations(options: ClientIntegrationOptions) {
       if (client === 'claude') {
         const settings = record(config.env)
         result.model = string(config.model)
+        const autoCompactWindow = settings.CLAUDE_CODE_AUTO_COMPACT_WINDOW
+        result.claudeAutoCompactWindow =
+          (
+            typeof autoCompactWindow === 'string'
+            || typeof autoCompactWindow === 'number'
+          ) ?
+            String(autoCompactWindow)
+          : CLAUDE_ENV_DEFAULTS.CLAUDE_CODE_AUTO_COMPACT_WINDOW
         result.fableModel = string(settings.ANTHROPIC_DEFAULT_FABLE_MODEL)
         result.opusModel = string(settings.ANTHROPIC_DEFAULT_OPUS_MODEL)
         result.sonnetModel = string(settings.ANTHROPIC_DEFAULT_SONNET_MODEL)
@@ -384,12 +408,25 @@ export function createClientIntegrations(options: ClientIntegrationOptions) {
             config.sandbox_mode,
             CODEX_CLIENT_DEFAULTS.sandboxMode,
           ),
+          approvalPolicy:
+            config.approval_policy === undefined ?
+              CODEX_CLIENT_DEFAULTS.approvalPolicy
+            : typeof config.approval_policy === 'string' ?
+              config.approval_policy
+            : null,
           approvalsReviewer: option(
             config.approvals_reviewer,
             CODEX_CLIENT_DEFAULTS.approvalsReviewer,
           ),
           webSearch: option(config.web_search, CODEX_CLIENT_DEFAULTS.webSearch),
           reasoningEffort: string(config.model_reasoning_effort).trim(),
+          modelContextWindow:
+            (
+              typeof config.model_context_window === 'number'
+              || string(config.model_context_window).trim()
+            ) ?
+              (config.model_context_window as number | string)
+            : CODEX_CLIENT_DEFAULTS.modelContextWindow,
           daemonAutoStart: feature(
             'daemon_auto_start',
             CODEX_CLIENT_DEFAULTS.daemonAutoStart,
@@ -504,6 +541,14 @@ export function createClientIntegrations(options: ClientIntegrationOptions) {
           ...Object.entries(CLAUDE_ENV_DEFAULTS)
             .filter(([key]) => environment[key] === undefined)
             .map(([key, value]): [string[], unknown] => [['env', key], value]),
+          ...(input.claudeAutoCompactWindow === undefined ?
+            []
+          : [
+              [
+                ['env', 'CLAUDE_CODE_AUTO_COMPACT_WINDOW'],
+                String(input.claudeAutoCompactWindow),
+              ] as [string[], unknown],
+            ]),
           ...PLUGINS.filter(
             (plugin) =>
               !input.plugins.includes(plugin)
@@ -527,9 +572,11 @@ export function createClientIntegrations(options: ClientIntegrationOptions) {
         throw new Error('invalidConfig')
       const codexChanges: Array<[string[], CodexDefault | undefined]> = [
         [['sandbox_mode'], input.codex?.sandboxMode],
+        [['approval_policy'], input.codex?.approvalPolicy],
         [['approvals_reviewer'], input.codex?.approvalsReviewer],
         [['web_search'], input.codex?.webSearch],
         [['model_reasoning_effort'], input.codex?.reasoningEffort],
+        [['model_context_window'], input.codex?.modelContextWindow],
         [['features', 'daemon_auto_start'], input.codex?.daemonAutoStart],
         [
           ['features', 'default_mode_request_user_input'],
