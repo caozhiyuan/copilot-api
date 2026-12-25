@@ -117,7 +117,35 @@ figure { display: none; }
 .gallery:has([value="3"]:checked) figure:nth-of-type(4) { display: block; }
 figcaption { max-width: 700px; margin: 28px auto; text-wrap: balance; }
 figcaption p, li p { margin-top: 8px; }
-figure img { border: 6px solid var(--raised); border-radius: 16px; box-shadow: 0 16px 55px #0003; width: 100%; }
+figure a {
+  display: block;
+  position: relative;
+  overflow: hidden;
+  border: 6px solid var(--raised);
+  border-radius: 16px;
+  box-shadow: 0 16px 55px #0003;
+  background: var(--surface);
+}
+figure a::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  mask: url("../screenshot-placeholder.svg?inline") center / 100% 100% no-repeat;
+  background: var(--edge);
+  opacity: 0;
+  pointer-events: none;
+}
+figure a:has(.loading)::before { opacity: 1; }
+figure img { width: 100%; }
+figure img.loading { opacity: 0; }
+@media (prefers-reduced-motion: no-preference) {
+  figure a::before, figure img:not(.loading) { transition: opacity .24s ease-out; }
+  figure a:has(.loading)::before {
+    background: linear-gradient(105deg, var(--edge) 40%, var(--muted) 50%, var(--edge) 60%) 100% 0 / 250% 100%;
+    animation: shimmer 2s ease-in-out infinite;
+  }
+}
+@keyframes shimmer { to { background-position: 0 0; } }
 li span { display: block; margin-bottom: 16px; color: var(--accent); font-family: monospace; }
 .cli { margin-top: 50px; }
 .cli a { color: var(--accent); }

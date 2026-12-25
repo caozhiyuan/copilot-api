@@ -157,7 +157,22 @@ for (const lang of ["en", "zh-CN"] as const) {
         doc.querySelectorAll(".wires path[stroke-dasharray]"),
       ).toHaveLength(2)
       expect(doc.querySelectorAll("#faq details")).toHaveLength(t.faq.length)
-      expect(doc.querySelectorAll("figure img")).toHaveLength(t.tabs.length)
+      const screenshots = Array.from(
+        doc.querySelectorAll<HTMLImageElement>(".gallery img"),
+      )
+      expect(screenshots).toHaveLength(t.tabs.length)
+      const decodes = screenshots.map((image, index) => {
+        expect(image.getAttribute("loading")).toBe("lazy")
+        expect(image.getAttribute("fetchpriority")).toBe(index ? "low" : "auto")
+        expect(image.closest("a")?.href).toBe(image.src)
+        // Simulate a cached first screenshot on the Chinese page.
+        Object.defineProperty(image, "complete", {
+          value: lang === "zh-CN" && index === 0,
+        })
+        const pending = Promise.withResolvers<void>()
+        image.decode = () => pending.promise
+        return pending
+      })
       for (const asset of doc.querySelectorAll(
         'figure img, script[src], link[rel="stylesheet"]',
       )) {
@@ -183,6 +198,22 @@ for (const lang of ["en", "zh-CN"] as const) {
         },
       }
       setupHome(doc, browser as unknown as Navigator)
+      const loading = () =>
+        screenshots.map((img) => img.classList.contains("loading"))
+      expect(loading()).toEqual([lang === "en", true, true, true])
+      decodes[0].resolve()
+      await Promise.resolve()
+      expect(loading()).toEqual([false, true, true, true])
+      for (const image of screenshots.slice(1))
+        expect(image.loading).toBe("eager")
+      decodes[2].resolve()
+      decodes[3].reject(new Error("Image unavailable"))
+      await Promise.resolve()
+      expect(loading()).toEqual([false, true, false, false])
+      decodes[1].resolve()
+      await Promise.resolve()
+      expect(loading()).toEqual([false, false, false, false])
+
       const [firstAction, desktop, docker] =
         doc.querySelectorAll(".actions > *")
       expect(firstAction.getAttribute("href")).toBe("#start")

@@ -103,7 +103,9 @@ const release = `${repository}/releases`
             {t.tabs.map(([, title, text], i) => (
               <figure>
                 <figcaption><h3>{title}</h3><p>{text}</p></figcaption>
-                <a href={screenshots[i].src} aria-label={title}><img {...screenshots[i]} alt={title} loading="lazy" /></a>
+                <a href={screenshots[i].src} aria-label={title}>
+                  <img {...screenshots[i]} alt={title} loading="lazy" fetchpriority={i === 0 ? "auto" : "low"} />
+                </a>
               </figure>
             ))}
           </fieldset>
