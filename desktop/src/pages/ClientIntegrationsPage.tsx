@@ -887,9 +887,6 @@ function ClientCard({
                   value={contextWindow}
                   onChange={(event) => setContextWindow(event.target.value)}
                 />
-                <span className="mt-1 block text-[11px] text-ink-faint">
-                  {t('clients.modelContextWindowHint')}
-                </span>
                 {contextWindowInvalid && (
                   <span role="alert" className="mt-1 block text-red-500">
                     {t('clients.modelContextWindowInvalid')}
@@ -906,9 +903,6 @@ function ClientCard({
                   value={autoCompactWindow}
                   onChange={(event) => setAutoCompactWindow(event.target.value)}
                 />
-                <span className="mt-1 block text-[11px] text-ink-faint">
-                  {t('clients.autoCompactWindowHint')}
-                </span>
                 {autoCompactWindowInvalid && (
                   <span role="alert" className="mt-1 block text-red-500">
                     {t('clients.autoCompactWindowInvalid')}
@@ -916,14 +910,6 @@ function ClientCard({
                 )}
               </label>
             }
-            <p className="text-[11px] leading-5 text-ink-faint">
-              {t('clients.modelHint')}
-            </p>
-            {status.client === 'codex' && (
-              <p className="text-[11px] leading-5 text-ink-faint">
-                {t('clients.reasoningEffortHint')}
-              </p>
-            )}
           </fieldset>
         )}
         {status.client === 'codex' && (

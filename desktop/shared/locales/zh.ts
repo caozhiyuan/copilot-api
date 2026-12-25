@@ -119,7 +119,6 @@ const zh: Locale = {
     clientDefault: '使用客户端默认值',
     sameModel: '跟随默认主模型',
     chooseModel: '请选择模型',
-    modelHint: '列表遵循 Provider 启用状态及 Coding Agent 展示模型设置。',
     claudeDescription:
       '接入 Claude Code，分别选择默认主模型、Fable、Opus、Sonnet、Haiku 和 Review 模型。',
     opencodeDescription:
@@ -151,14 +150,10 @@ const zh: Locale = {
       disabled: '禁用',
     },
     modelContextWindow: '上下文窗口（Token）',
-    modelContextWindowHint: '设置 config.toml 中的 model_context_window。',
     autoCompactWindow: '自动压缩窗口（Token）',
-    autoCompactWindowHint:
-      '仅用于 Claude Code 内置自动压缩（最小 100,000 Token）。',
     modelContextWindowInvalid: '请输入正整数。',
     autoCompactWindowInvalid: '请输入不小于 100,000 的整数。',
     reasoningEffort: '思考程度',
-    reasoningEffortHint: '切换模型时默认选择该模型支持的最高思考程度。',
     daemonAutoStart: '自动启动 Codex 守护进程',
     defaultModeRequestUserInput: '允许默认模式向用户提问',
     preventIdleSleep: '执行任务时阻止系统休眠',

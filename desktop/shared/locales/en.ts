@@ -125,8 +125,6 @@ const en = {
     clientDefault: 'Use client default',
     sameModel: 'Use the default model',
     chooseModel: 'Choose a model',
-    modelHint:
-      'The model list follows enabled providers and their Coding Agent model selections.',
     claudeDescription:
       'Connect Claude Code and choose its default, Fable, Opus, Sonnet, Haiku and review models separately.',
     opencodeDescription:
@@ -158,15 +156,10 @@ const en = {
       disabled: 'Disabled',
     },
     modelContextWindow: 'Context window (tokens)',
-    modelContextWindowHint: 'Sets model_context_window in config.toml.',
     autoCompactWindow: 'Auto compact window (tokens)',
-    autoCompactWindowHint:
-      'Sets the window for Claude Code’s built-in auto compaction (minimum 100,000 tokens).',
     modelContextWindowInvalid: 'Enter a positive whole number.',
     autoCompactWindowInvalid: 'Enter a whole number of at least 100,000.',
     reasoningEffort: 'Reasoning effort',
-    reasoningEffortHint:
-      'Changing models selects the highest supported reasoning effort.',
     daemonAutoStart: 'Automatically start the Codex daemon',
     defaultModeRequestUserInput: 'Allow questions in default mode',
     preventIdleSleep: 'Prevent sleep while a turn is running',

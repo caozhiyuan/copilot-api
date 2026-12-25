@@ -556,9 +556,6 @@ export default function WebClientConfigPage({
                       </option>
                     ))}
                   </select>
-                  <span className="mt-1 block text-[11px] text-ink-faint">
-                    {t('clients.reasoningEffortHint')}
-                  </span>
                 </label>
                 <label className="block text-xs text-ink-soft">
                   {t('clients.modelContextWindow')}
@@ -570,9 +567,6 @@ export default function WebClientConfigPage({
                     value={contextWindow}
                     onChange={(event) => setContextWindow(event.target.value)}
                   />
-                  <span className="mt-1 block text-[11px] text-ink-faint">
-                    {t('clients.modelContextWindowHint')}
-                  </span>
                   {contextWindowInvalid && (
                     <span role="alert" className="mt-1 block text-red-500">
                       {t('clients.modelContextWindowInvalid')}
@@ -831,9 +825,6 @@ export default function WebClientConfigPage({
                       setAutoCompactWindow(event.target.value)
                     }
                   />
-                  <span className="mt-1 block text-[11px] text-ink-faint">
-                    {t('clients.autoCompactWindowHint')}
-                  </span>
                   {autoCompactWindowInvalid && (
                     <span role="alert" className="mt-1 block text-red-500">
                       {t('clients.autoCompactWindowInvalid')}
