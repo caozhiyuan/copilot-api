@@ -81,6 +81,10 @@ export function createReadOnlyUsageAPI(
       )
     },
     fetchSubscriptionUsage: subscriptionReader(read),
+    fetchRequestTraces: async (query: TraceQuery) => {
+      const response = await read(tracePath(query, true))
+      return response.ok ? ((await response.json()) as unknown) : null
+    },
     ...createTokenUsageAPI(async (path) => {
       try {
         const response = await read(path)

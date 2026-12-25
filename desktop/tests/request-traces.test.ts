@@ -94,6 +94,9 @@ test('trace URLs keep key filters encoded and accept only request IDs', () => {
   )
   expect(() => tracePath({ requestId: '../auth' })).toThrow()
   expect(tracePath({})).toContain('period=today&page=1')
+  expect(
+    tracePath({ requestId: id, apiKeyId: 'other', export: true }, true),
+  ).toBe('/token-usage/traces/' + id + '?')
 })
 
 test('trace history, pagination, search, details, usage and export', async () => {
@@ -276,3 +279,48 @@ test.each([
     }
   },
 )
+
+test('read-only drawer uses the client reader and omits routing and export', async () => {
+  const { root, container, cleanup } = await createTestDom()
+  const readOnlyFetch = mock(async (_query: TraceQuery) => ({
+    ...trace,
+    requested_model: null,
+    actual_model: null,
+    provider_name: null,
+    detail: {
+      ...trace.detail,
+      mapping: undefined,
+      attempts: [{ startMs: 5, durationMs: 20, status: 200 }],
+    },
+    usage: trace.usage.map((u) => ({ ...u, model: '' })),
+  }))
+  const select = mock((_id: string) => {})
+  try {
+    await act(async () => {
+      root.render(
+        createElement(TraceDrawer, {
+          requestId: id,
+          onClose: () => {},
+          onSelect: select,
+          readOnlyFetch,
+          t,
+        }),
+      )
+    })
+    expect(readOnlyFetch).toHaveBeenCalledWith({
+      requestId: id,
+      apiKeyId: undefined,
+    })
+    expect(container.textContent).not.toContain(t('dashboard.traceExport'))
+    expect(container.textContent).not.toContain(t('dashboard.traceActual'))
+    expect(container.textContent).toContain('Safeguard review1.10 s')
+    const open = [...container.querySelectorAll('button')].find(
+      (b) => b.textContent === t('dashboard.traceOpenSafeguard'),
+    )
+    await act(async () => open!.click())
+    expect(select).toHaveBeenCalledWith(trace.detail.safeguardRequestId!)
+  } finally {
+    await act(async () => root.unmount())
+    await cleanup()
+  }
+})

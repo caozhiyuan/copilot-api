@@ -34,14 +34,14 @@ export interface TraceQuery {
   export?: boolean
 }
 
-export function tracePath(query: TraceQuery) {
+export function tracePath(query: TraceQuery, readOnly = false) {
   const params = new URLSearchParams()
-  setTokenUsageQueryFilters(params, query.apiKeyId)
-  const base = '/admin/token-usage/traces'
+  if (!readOnly) setTokenUsageQueryFilters(params, query.apiKeyId)
+  const base = readOnly ? '/token-usage/traces' : '/admin/token-usage/traces'
   if (query.requestId !== undefined) {
     if (!/^[\da-f-]{36}$/iu.test(query.requestId))
       throw new Error('Invalid request ID')
-    if (query.export) params.set('export', '1')
+    if (!readOnly && query.export) params.set('export', '1')
     return base + '/' + query.requestId + '?' + params.toString()
   }
   params.set('period', query.period ?? 'today')

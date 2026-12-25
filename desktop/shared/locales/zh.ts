@@ -751,6 +751,7 @@ const zh: Locale = {
     traceNonStream: '非流式',
     traceReload: '刷新',
     traceClose: '关闭',
+    traceKeyHint: '仅显示当前 API Key 的请求。',
     traceFilterHint: '请求记录包含所有上游账号。',
     tokenUsageEvents: '事件明细',
     tokenUsageInput: '输入',

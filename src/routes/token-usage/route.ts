@@ -3,6 +3,8 @@ import {
   getUsageWorker,
   isTokenUsageStorageEnabled,
 } from "~/lib/token-usage/runtime"
+import { requestContext } from "~/lib/http/request-context"
+import { readOnlySummary, readOnlyTrace } from "./read-only-trace"
 import { exportTrace } from "./export-trace"
 import { getIsolatedApiKeyId } from "~/lib/auth/request-auth"
 import { Hono, type Context } from "hono"
@@ -102,18 +104,28 @@ function usageQuery(c: Context): TokenUsageQuery {
   }
 }
 
-// Trace details contain routing information and are only mounted under /admin.
+// Trace access is always key-scoped, even when aggregate usage is shared.
+function traceScope(c: Context) {
+  if (c.req.path.startsWith("/admin/"))
+    return { apiKeyId: usageQuery(c).apiKeyId, readOnly: false }
+  const apiKeyId = requestContext.getStore()?.apiKey?.id
+  if (!apiKeyId || c.req.query("export") !== undefined) return
+  return { apiKeyId, readOnly: true }
+}
+
 export const requestTraceRoute = new Hono()
 requestTraceRoute.get("/", async (c) => {
   c.header("Cache-Control", "no-store")
-  const { apiKeyId, page, pageSize, period } = parsePageQuery(c)
+  const scope = traceScope(c)
+  if (!scope) return c.notFound()
+  const { page, pageSize, period } = parsePageQuery(c)
   const outcome = c.req.query("outcome")
   const traceId = c.req.query("trace_id")?.trim()
   if (traceId && !/^\w[\w.-]{0,63}$/u.test(traceId))
     return c.json({ error: "Invalid trace ID" }, 400)
   if (!isTokenUsageStorageEnabled()) return c.json({ items: [], total: 0 })
   const result = await getUsageWorker().execute("listRequestTraces", {
-    apiKeyId,
+    apiKeyId: scope.apiKeyId,
     page: Math.min(1_000_000, page),
     pageSize: Math.min(100, pageSize),
     traceId,
@@ -127,19 +139,26 @@ requestTraceRoute.get("/", async (c) => {
         outcome
       : undefined,
   })
-  return c.json(result)
+  return c.json(
+    scope.readOnly ?
+      { items: result.items.map(readOnlySummary), total: result.total }
+    : result,
+  )
 })
 
 requestTraceRoute.get("/:id", async (c) => {
+  c.header("Cache-Control", "no-store")
+  const scope = traceScope(c)
+  if (!scope) return c.notFound()
   const id = c.req.param("id")
   if (!isTokenUsageStorageEnabled() || !/^[\da-f-]{36}$/iu.test(id))
     return c.notFound()
   const trace = await getUsageWorker().execute(
     "getRequestTrace",
     id,
-    usageQuery(c).apiKeyId,
+    scope.apiKeyId,
   )
   if (!trace) return c.notFound()
-  c.header("Cache-Control", "no-store")
+  if (scope.readOnly) return c.json(readOnlyTrace(trace))
   return c.json(c.req.query("export") === "1" ? exportTrace(trace) : trace)
 })
