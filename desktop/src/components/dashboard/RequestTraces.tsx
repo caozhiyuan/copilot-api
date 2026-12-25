@@ -261,7 +261,7 @@ function TraceBody({
     Math.min(100, Math.max(0, (ms / Math.max(duration, 1)) * 100)) + '%'
   return (
     <div className="space-y-5 p-5 text-ink-soft">
-      <div className="-mt-[3px]! mb-[23px]! flex flex-wrap gap-2 font-semibold">
+      <div className="-mt-[5px]! mb-[25px]! flex flex-wrap gap-2 font-semibold">
         <Outcome row={trace} t={t} /> {detail.failure} · {detail.client} ·{' '}
         {t(
           detail.stream ? 'dashboard.traceStream' : 'dashboard.traceNonStream',
