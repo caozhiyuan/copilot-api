@@ -1,6 +1,7 @@
 @import "tailwindcss";
 
 @custom-variant dark (&:where(.dark, .dark *));
+@custom-variant trace-tall (@media (min-width: 1024px) and (min-height: 1200px));
 
 @theme {
   --color-canvas: #fafafa;
