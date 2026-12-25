@@ -61,7 +61,7 @@ export const copy = {
       [
         "Model Mappings",
         "Route familiar model names",
-        "Map model names to the Codex provider, route review requests through GitHub Copilot, or map one name to multiple targets with failover or session-balanced routing.",
+        "Map Codex models and GitHub Copilot review requests. Route compatible models such as DeepSeek V4.1 Flash across providers with failover or session-balanced routing.",
       ],
       [
         "Advanced Settings",
@@ -169,7 +169,7 @@ export const copy = {
       [
         "模型映射",
         "灵活路由模型请求",
-        "将模型名称映射到 Codex Provider，或通过 GitHub Copilot 处理审核请求。一个模型名也可映射到多个目标，支持故障转移和会话均衡。",
+        "快速配置 Codex 模型和 GitHub Copilot 审核请求的映射。DeepSeek V4.1 Flash 等兼容模型可跨服务故障转移或会话均衡。",
       ],
       [
         "高级设置",
