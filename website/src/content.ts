@@ -41,7 +41,7 @@ export const copy = {
       [
         "Providers",
         "Switch models without changing tools",
-        "Sign in to a subscription or add an API key. Choose which models appear in your client and map familiar names to a different provider.",
+        "Sign in to a subscription or add an API key. Choose which models appear in your client.",
       ],
       [
         "Clients",
@@ -52,6 +52,16 @@ export const copy = {
         "Usage",
         "See where your tokens go",
         "Compare request counts, cache hits and estimated costs across models.",
+      ],
+      [
+        "Model Mappings",
+        "Route familiar model names",
+        "Map model names to the Codex provider, route review requests through GitHub Copilot, or map one name to multiple targets with failover or session-balanced routing.",
+      ],
+      [
+        "Advanced Settings",
+        "Fine-tune your gateway",
+        "Configure request handling, image limits, search and upstream transport with the Desktop visual or JSON editor.",
       ],
     ],
     start: "Send your first request",
@@ -134,7 +144,7 @@ export const copy = {
       [
         "模型服务",
         "更换模型，保留使用习惯",
-        "登录订阅账号或添加 API Key。选择在客户端显示的模型，也可以把熟悉的模型名称映射到其他服务。",
+        "登录订阅账号或添加 API Key，选择在客户端显示的模型。",
       ],
       [
         "客户端接入",
@@ -145,6 +155,16 @@ export const copy = {
         "用量分析",
         "看清每个模型的用量",
         "按模型查看请求数、缓存命中和预估费用。",
+      ],
+      [
+        "模型映射",
+        "灵活路由模型请求",
+        "将模型名称映射到 Codex Provider，或通过 GitHub Copilot 处理审核请求。一个模型名也可映射到多个目标，支持故障转移和会话均衡。",
+      ],
+      [
+        "高级设置",
+        "按需调整网关行为",
+        "通过桌面端的可视化表单或 JSON 编辑器，配置请求行为、图片限制、搜索和上游传输。",
       ],
     ],
     start: "发出第一条请求",

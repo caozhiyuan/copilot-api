@@ -6,6 +6,8 @@ import keys from "../../../docs/screenshots/desktop-api-keys.png"
 import clients from "../../../docs/screenshots/desktop-client-integrations.png"
 import providers from "../../../docs/screenshots/provider-management.png"
 import usage from "../../../docs/screenshots/desktop-token-usage.png"
+import mappings from "../../../docs/screenshots/website-model-mappings.png"
+import advanced from "../../../docs/screenshots/website-advanced-settings.png"
 import { resolveDesktop } from "../desktop"
 import { repository, commands, copy } from "../content"
 import Gateway from "./Gateway.astro"
@@ -20,7 +22,7 @@ const english = new URL(base, Astro.site)
 const chinese = new URL("zh/", english)
 const docs = `${repository}/blob/dev/docs/guides/${lang}/`
 const nav = ["features", "start", "faq"]
-const screenshots = [keys, providers, clients, usage]
+const screenshots = [keys, providers, clients, usage, mappings, advanced]
 const { version, installers } = resolveDesktop(process.env.DESKTOP_RELEASES)
 const release = `${repository}/releases`
 ---

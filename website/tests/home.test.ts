@@ -161,6 +161,18 @@ for (const lang of ["en", "zh-CN"] as const) {
         doc.querySelectorAll<HTMLImageElement>(".gallery img"),
       )
       expect(screenshots).toHaveLength(t.tabs.length)
+      expect(t.tabs).toHaveLength(6)
+      const tabs = Array.from(
+        doc.querySelectorAll<HTMLInputElement>(".gallery input"),
+      )
+      expect(tabs.map((tab) => tab.value)).toEqual(
+        t.tabs.map((_, index) => String(index)),
+      )
+      expect(tabs.filter((tab) => tab.checked)).toEqual([tabs[0]])
+      expect(
+        Array.from(doc.querySelectorAll(".gallery figcaption h3"),
+          (heading) => heading.textContent),
+      ).toEqual(t.tabs.map(([, title]) => title))
       const decodes = screenshots.map((image, index) => {
         expect(image.getAttribute("loading")).toBe("lazy")
         expect(image.getAttribute("fetchpriority")).toBe(index ? "low" : "auto")
@@ -200,19 +212,26 @@ for (const lang of ["en", "zh-CN"] as const) {
       setupHome(doc, browser as unknown as Navigator)
       const loading = () =>
         screenshots.map((img) => img.classList.contains("loading"))
-      expect(loading()).toEqual([lang === "en", true, true, true])
+      expect(loading()).toEqual([
+        lang === "en", ...screenshots.slice(1).map(() => true),
+      ])
       decodes[0].resolve()
       await Promise.resolve()
-      expect(loading()).toEqual([false, true, true, true])
+      expect(loading()).toEqual([
+        false, ...screenshots.slice(1).map(() => true),
+      ])
       for (const image of screenshots.slice(1))
         expect(image.loading).toBe("eager")
       decodes[2].resolve()
       decodes[3].reject(new Error("Image unavailable"))
       await Promise.resolve()
-      expect(loading()).toEqual([false, true, false, false])
+      expect(loading()).toEqual([
+        false, true, false, false, ...screenshots.slice(4).map(() => true),
+      ])
       decodes[1].resolve()
+      for (const pending of decodes.slice(4)) pending.resolve()
       await Promise.resolve()
-      expect(loading()).toEqual([false, false, false, false])
+      expect(loading()).toEqual(screenshots.map(() => false))
 
       const [firstAction, desktop, docker] =
         doc.querySelectorAll(".actions > *")
