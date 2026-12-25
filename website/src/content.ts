@@ -41,7 +41,7 @@ export const copy = {
       [
         "Providers",
         "Switch models without changing tools",
-        "Sign in to a subscription or add an API key. Choose which models appear in your client and map familiar names to a different provider.",
+        "Manage multiple subscription accounts and API keys, choose routing strategies, and control which models appear in your client.",
       ],
       [
         "Clients",
@@ -52,6 +52,21 @@ export const copy = {
         "Usage",
         "See where your tokens go",
         "Compare request counts, cache hits and estimated costs across models.",
+      ],
+      [
+        "Request Trace",
+        "Understand every request",
+        "Inspect request timelines, retries, first-token latency, safeguard review time and token usage in the request history.",
+      ],
+      [
+        "Model Mappings",
+        "Route familiar model names",
+        "Map Codex models or route Codex auto-review requests to GitHub Copilot. Route compatible models such as DeepSeek V4.1 Flash across providers with failover or session-balanced routing.",
+      ],
+      [
+        "Advanced Settings",
+        "Fine-tune your gateway",
+        "Configure request handling, image limits, search and upstream transport with the Desktop visual or JSON editor.",
       ],
     ],
     start: "Send your first request",
@@ -134,7 +149,7 @@ export const copy = {
       [
         "模型服务",
         "更换模型，保留使用习惯",
-        "登录订阅账号或添加 API Key。选择在客户端显示的模型，也可以把熟悉的模型名称映射到其他服务。",
+        "管理多个订阅账号和 API Key，选择路由策略，并控制在客户端显示的模型。",
       ],
       [
         "客户端接入",
@@ -145,6 +160,21 @@ export const copy = {
         "用量分析",
         "看清每个模型的用量",
         "按模型查看请求数、缓存命中和预估费用。",
+      ],
+      [
+        "请求追踪",
+        "看清每一次请求的过程",
+        "在请求历史中查看请求时间线、重试、首 Token 延迟、Safeguard 审核耗时和 Token 用量。",
+      ],
+      [
+        "模型映射",
+        "灵活路由模型请求",
+        "快速配置 Codex 模型映射，或将 Codex 自动审核请求路由到 GitHub Copilot。DeepSeek V4.1 Flash 等兼容模型可跨服务故障转移或会话均衡。",
+      ],
+      [
+        "高级设置",
+        "按需调整网关行为",
+        "通过桌面端的可视化表单或 JSON 编辑器，配置请求行为、图片限制、搜索和上游传输。",
       ],
     ],
     start: "发出第一条请求",
