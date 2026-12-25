@@ -62,7 +62,9 @@ describe('web-client-config helpers and escaping', () => {
       agent: 'codex' as const,
       model: 'gpt-5.4',
       codex: {
+        modelContextWindow: 540000,
         sandboxMode: 'workspace-write' as const,
+        approvalPolicy: 'never' as const,
         approvalsReviewer: 'user' as const,
         webSearch: 'cached' as const,
         reasoningEffort: 'xhigh',
@@ -78,8 +80,10 @@ describe('web-client-config helpers and escaping', () => {
     expect(toml.filename).toBe('config.toml')
     expect(toml.targetPath).toBe('~/.codex/config.toml')
     expect(toml.content).toContain('model = "gpt-5.4"')
+    expect(toml.content).toContain('model_context_window = 540000')
     expect(toml.content).toContain('model_reasoning_effort = "xhigh"')
     expect(toml.content).toContain('sandbox_mode = "workspace-write"')
+    expect(toml.content).toContain('approval_policy = "never"')
     expect(toml.content).toContain('approvals_reviewer = "user"')
     expect(toml.content).toContain('web_search = "cached"')
     expect(toml.content).toContain('base_url = "http://nas.local:4141"')
@@ -113,6 +117,7 @@ describe('web-client-config helpers and escaping', () => {
       ...createDefaultWebClientInput('http://10.0.0.2:4141', 'sk-claude'),
       agent: 'claude' as const,
       model: 'claude-sonnet-4-6',
+      claudeAutoCompactWindow: 320000,
       fableModel: 'claude-opus-4-6',
       opusModel: '',
       sonnetModel: '',
@@ -130,6 +135,7 @@ describe('web-client-config helpers and escaping', () => {
       model: string
       env: Record<string, string>
     }
+    expect(parsed.env.CLAUDE_CODE_AUTO_COMPACT_WINDOW).toBe('320000')
     expect(parsed.model).toBe('claude-sonnet-4-6')
     expect(parsed.env.ANTHROPIC_BASE_URL).toBe('http://10.0.0.2:4141')
     expect(parsed.env.ANTHROPIC_AUTH_TOKEN).toBe('sk-claude')

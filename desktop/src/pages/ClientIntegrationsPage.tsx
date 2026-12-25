@@ -19,12 +19,16 @@ import {
 import type { LocaleKey } from '../../shared/locales'
 import type { ClientIntegrationReply } from '../../shared/types/ipc'
 import {
+  CLAUDE_AUTO_COMPACT_WINDOW_DEFAULT,
+  CLAUDE_AUTO_COMPACT_WINDOW_MIN,
   CLIENT_ERROR_CODES,
+  CODEX_APPROVAL_POLICIES,
   CODEX_APPROVAL_REVIEWERS,
   CODEX_CLIENT_DEFAULTS,
   CODEX_REASONING_EFFORTS,
   CODEX_SANDBOX_MODES,
   CODEX_WEB_SEARCH_MODES,
+  parseContextWindow,
   type ClientAgent,
   type ClientCommandFailure,
   type ClientId,
@@ -525,6 +529,12 @@ function ClientCard({
   const [sandboxMode, setSandboxMode] = useState(
     status.codex?.sandboxMode ?? CODEX_CLIENT_DEFAULTS.sandboxMode,
   )
+  const storedPolicy = status.codex?.approvalPolicy
+  const initialPolicy =
+    storedPolicy === undefined ?
+      CODEX_CLIENT_DEFAULTS.approvalPolicy
+    : (storedPolicy ?? '')
+  const [approvalPolicy, setApprovalPolicy] = useState(initialPolicy)
   const [approvalsReviewer, setApprovalsReviewer] = useState(
     status.codex?.approvalsReviewer ?? CODEX_CLIENT_DEFAULTS.approvalsReviewer,
   )
@@ -534,6 +544,29 @@ function ClientCard({
   const [reasoningEffort, setReasoningEffort] = useState(
     status.codex?.reasoningEffort ?? '',
   )
+  const initialContextWindow = String(
+    status.codex?.modelContextWindow
+      ?? CODEX_CLIENT_DEFAULTS.modelContextWindow,
+  )
+  const initialAutoCompactWindow =
+    status.claudeAutoCompactWindow ?? String(CLAUDE_AUTO_COMPACT_WINDOW_DEFAULT)
+  const [contextWindow, setContextWindow] = useState(initialContextWindow)
+  const [autoCompactWindow, setAutoCompactWindow] = useState(
+    initialAutoCompactWindow,
+  )
+  const contextWindowValue = parseContextWindow(contextWindow)
+  const autoCompactWindowValue = parseContextWindow(
+    autoCompactWindow,
+    CLAUDE_AUTO_COMPACT_WINDOW_MIN,
+  )
+  const contextWindowInvalid =
+    status.client === 'codex'
+    && contextWindow !== initialContextWindow
+    && contextWindowValue === undefined
+  const autoCompactWindowInvalid =
+    status.client === 'claude'
+    && autoCompactWindow !== initialAutoCompactWindow
+    && autoCompactWindowValue === undefined
   const [daemonAutoStart, setDaemonAutoStart] = useState(
     status.codex?.daemonAutoStart ?? CODEX_CLIENT_DEFAULTS.daemonAutoStart,
   )
@@ -601,12 +634,15 @@ function ClientCard({
     setSandboxMode(
       status.codex?.sandboxMode ?? CODEX_CLIENT_DEFAULTS.sandboxMode,
     )
+    setApprovalPolicy(initialPolicy)
     setApprovalsReviewer(
       status.codex?.approvalsReviewer
         ?? CODEX_CLIENT_DEFAULTS.approvalsReviewer,
     )
     setWebSearch(status.codex?.webSearch ?? CODEX_CLIENT_DEFAULTS.webSearch)
     setReasoningEffort(status.codex?.reasoningEffort ?? '')
+    setContextWindow(initialContextWindow)
+    setAutoCompactWindow(initialAutoCompactWindow)
     setDaemonAutoStart(
       status.codex?.daemonAutoStart ?? CODEX_CLIENT_DEFAULTS.daemonAutoStart,
     )
@@ -620,7 +656,7 @@ function ClientCard({
     setNativeToolSearch(status.nativeToolSearch)
     setAgentContext(status.state === 'unconfigured' || status.agentContext)
     setPlugins(status.plugins)
-  }, [status])
+  }, [status, initialPolicy, initialContextWindow, initialAutoCompactWindow])
   const descriptions = {
     claude: 'clients.claudeDescription',
     opencode: 'clients.opencodeDescription',
@@ -663,11 +699,20 @@ function ClientCard({
             nativeToolSearch,
             agentContext,
             plugins,
+            ...((
+              status.client === 'claude'
+              && autoCompactWindow !== initialAutoCompactWindow
+            ) ?
+              { claudeAutoCompactWindow: autoCompactWindowValue }
+            : {}),
             ...(status.client === 'codex' ?
               {
                 codex: {
                   sandboxMode: CODEX_SANDBOX_MODES.find(
                     (value) => value === sandboxMode,
+                  ),
+                  approvalPolicy: CODEX_APPROVAL_POLICIES.find(
+                    (value) => value === approvalPolicy,
                   ),
                   approvalsReviewer: CODEX_APPROVAL_REVIEWERS.find(
                     (value) => value === approvalsReviewer,
@@ -676,6 +721,9 @@ function ClientCard({
                     (value) => value === webSearch,
                   ),
                   reasoningEffort: selectedEffort,
+                  ...(contextWindow !== initialContextWindow ?
+                    { modelContextWindow: contextWindowValue }
+                  : {}),
                   daemonAutoStart,
                   defaultModeRequestUserInput,
                   preventIdleSleep,
@@ -708,6 +756,7 @@ function ClientCard({
     onChange: (value: string) => void,
     placeholder: string | null = t('clients.chooseModel'),
     choices = models,
+    disabled = false,
   ) => {
     const available = [...choices]
     if (value && !available.some((item) => item.id === value))
@@ -720,7 +769,7 @@ function ClientCard({
           className={fieldClass}
           value={value}
           onChange={(event) => onChange(event.target.value)}
-          disabled={busy}
+          disabled={busy || disabled}
         >
           {placeholder !== null && <option value="">{placeholder}</option>}
           {available.map((item) => (
@@ -827,6 +876,46 @@ function ClientCard({
                 )}
               </>
             )}
+            {status.client === 'codex' ?
+              <label className="block text-xs text-ink-soft">
+                {t('clients.modelContextWindow')}
+                <input
+                  aria-label={`Codex: ${t('clients.modelContextWindow')}`}
+                  aria-invalid={contextWindowInvalid}
+                  inputMode="numeric"
+                  className={fieldClass}
+                  value={contextWindow}
+                  onChange={(event) => setContextWindow(event.target.value)}
+                />
+                <span className="mt-1 block text-[11px] text-ink-faint">
+                  {t('clients.modelContextWindowHint')}
+                </span>
+                {contextWindowInvalid && (
+                  <span role="alert" className="mt-1 block text-red-500">
+                    {t('clients.modelContextWindowInvalid')}
+                  </span>
+                )}
+              </label>
+            : <label className="block text-xs text-ink-soft">
+                {t('clients.autoCompactWindow')}
+                <input
+                  aria-label={`Claude Code: ${t('clients.autoCompactWindow')}`}
+                  aria-invalid={autoCompactWindowInvalid}
+                  inputMode="numeric"
+                  className={fieldClass}
+                  value={autoCompactWindow}
+                  onChange={(event) => setAutoCompactWindow(event.target.value)}
+                />
+                <span className="mt-1 block text-[11px] text-ink-faint">
+                  {t('clients.autoCompactWindowHint')}
+                </span>
+                {autoCompactWindowInvalid && (
+                  <span role="alert" className="mt-1 block text-red-500">
+                    {t('clients.autoCompactWindowInvalid')}
+                  </span>
+                )}
+              </label>
+            }
             <p className="text-[11px] leading-5 text-ink-faint">
               {t('clients.modelHint')}
             </p>
@@ -853,6 +942,19 @@ function ClientCard({
                     id,
                     name: t(`clients.sandboxModes.${id}`),
                   })),
+                )}
+                {chooseOption(
+                  t('clients.approvalPolicy'),
+                  approvalPolicy,
+                  setApprovalPolicy,
+                  storedPolicy === null ?
+                    t('clients.customApprovalPolicy')
+                  : null,
+                  CODEX_APPROVAL_POLICIES.map((id) => ({
+                    id,
+                    name: t(`clients.approvalPolicies.${id}`),
+                  })),
+                  storedPolicy === null,
                 )}
                 {chooseOption(
                   t('clients.approvalsReviewer'),
@@ -1007,6 +1109,8 @@ function ClientCard({
             || ((status.client === 'claude' || status.client === 'codex')
               && !selectedModel)
             || (status.client === 'harness' && !/^[\w-]{1,80}$/.test(profile))
+            || contextWindowInvalid
+            || autoCompactWindowInvalid
             || status.state === 'error'
           }
           onClick={() => void action('setup')}

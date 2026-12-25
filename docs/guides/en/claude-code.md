@@ -74,6 +74,8 @@ Example `.claude/settings.json`; adjust the models and optional settings as need
 
 ### Context compaction and caching
 
+In Desktop or Web Console, set **Auto-compact window** to at least 100,000 tokens (integration default: `400000`). This changes when Claude Code compacts a conversation, not how many tokens the upstream model accepts. See [Claude Code environment variables](https://code.claude.com/docs/en/env-vars).
+
 - `CLAUDE_CODE_AUTO_COMPACT_WINDOW`: Set the context capacity in tokens used for auto-compaction calculations. Defaults to the model's context window: 200K for standard models or 1M for extended context models. Use a lower value like `500000` on a 1M model (e.g., `claude-opus-4-6[1m]`) to treat the window as 500K for compaction purposes. The value is capped at the model's actual context window. `CLAUDE_AUTOCOMPACT_PCT_OVERRIDE` is applied as a percentage of this value. Setting this variable decouples the compaction threshold from the status line's `used_percentage`, which always uses the model's full context window.
 
 - `CLAUDE_CODE_PROMPT_CACHE_TTL`: In Claude Code v2.1.242+, set this to `1h` to request a one-hour prompt cache for Claude models; API key sessions default to five minutes. The gateway forwards the client-requested `extended-cache-ttl-2025-04-11` beta and `cache_control.ttl` on content blocks to Copilot Messages without adding a one-hour TTL itself. This setting does not apply to GPT models. Configure other requests, including subagents, separately with `subagentPromptCacheTtl` or `CLAUDE_CODE_SUBAGENT_PROMPT_CACHE_TTL`. See [Claude Code's prompt caching docs](https://code.claude.com/docs/en/prompt-caching#choose-the-ttl-yourself) for precedence rules.

@@ -1,11 +1,15 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 
 import {
+  CLAUDE_AUTO_COMPACT_WINDOW_DEFAULT,
+  CLAUDE_AUTO_COMPACT_WINDOW_MIN,
+  CODEX_APPROVAL_POLICIES,
   CODEX_APPROVAL_REVIEWERS,
   CODEX_CLIENT_DEFAULTS,
   CODEX_REASONING_EFFORTS,
   CODEX_SANDBOX_MODES,
   CODEX_WEB_SEARCH_MODES,
+  parseContextWindow,
   type ClientModelOption,
   type ClientPlugin,
 } from '../../shared/client-integrations'
@@ -224,12 +228,54 @@ export default function WebClientConfigPage({
   const effectiveApiKey =
     usingCustomKey ? customApiKey : (selectedKey?.key ?? 'dummy')
 
+  const [contextWindow, setContextWindow] = useState(
+    String(CODEX_CLIENT_DEFAULTS.modelContextWindow),
+  )
+  const [autoCompactWindow, setAutoCompactWindow] = useState(
+    String(CLAUDE_AUTO_COMPACT_WINDOW_DEFAULT),
+  )
+  const contextWindowValue = parseContextWindow(contextWindow)
+  const autoCompactWindowValue = parseContextWindow(
+    autoCompactWindow,
+    CLAUDE_AUTO_COMPACT_WINDOW_MIN,
+  )
+  const contextWindowInvalid =
+    input.agent === 'codex' && contextWindowValue === undefined
+  const autoCompactWindowInvalid =
+    input.agent === 'claude' && autoCompactWindowValue === undefined
+
   const generated = useMemo(
     () =>
-      keysLoading || keyError || modelSelectionUnavailable ?
+      (
+        keysLoading
+        || keyError
+        || modelSelectionUnavailable
+        || contextWindowInvalid
+        || autoCompactWindowInvalid
+      ) ?
         null
-      : generateWebClientConfig({ ...input, apiKey: effectiveApiKey }),
-    [effectiveApiKey, input, keyError, keysLoading, modelSelectionUnavailable],
+      : generateWebClientConfig({
+          ...input,
+          apiKey: effectiveApiKey,
+          codex: {
+            ...input.codex,
+            modelContextWindow:
+              contextWindowValue ?? CODEX_CLIENT_DEFAULTS.modelContextWindow,
+          },
+          claudeAutoCompactWindow:
+            autoCompactWindowValue ?? CLAUDE_AUTO_COMPACT_WINDOW_DEFAULT,
+        }),
+    [
+      effectiveApiKey,
+      input,
+      keyError,
+      keysLoading,
+      modelSelectionUnavailable,
+      contextWindowInvalid,
+      autoCompactWindowInvalid,
+      contextWindowValue,
+      autoCompactWindowValue,
+    ],
   )
 
   const selectAgent = (next: WebClientAgent) => {
@@ -514,6 +560,25 @@ export default function WebClientConfigPage({
                     {t('clients.reasoningEffortHint')}
                   </span>
                 </label>
+                <label className="block text-xs text-ink-soft">
+                  {t('clients.modelContextWindow')}
+                  <input
+                    aria-label={t('clients.modelContextWindow')}
+                    aria-invalid={contextWindowInvalid}
+                    inputMode="numeric"
+                    className={fieldClass}
+                    value={contextWindow}
+                    onChange={(event) => setContextWindow(event.target.value)}
+                  />
+                  <span className="mt-1 block text-[11px] text-ink-faint">
+                    {t('clients.modelContextWindowHint')}
+                  </span>
+                  {contextWindowInvalid && (
+                    <span role="alert" className="mt-1 block text-red-500">
+                      {t('clients.modelContextWindowInvalid')}
+                    </span>
+                  )}
+                </label>
               </fieldset>
 
               <fieldset className={groupClass}>
@@ -540,6 +605,31 @@ export default function WebClientConfigPage({
                     {CODEX_SANDBOX_MODES.map((mode) => (
                       <option key={mode} value={mode}>
                         {t(`clients.sandboxModes.${mode}`)}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+
+                <label className="block text-xs text-ink-soft">
+                  {t('clients.approvalPolicy')}
+                  <select
+                    aria-label={t('clients.approvalPolicy')}
+                    className={fieldClass}
+                    value={input.codex.approvalPolicy}
+                    onChange={(event) =>
+                      setInput((current) => ({
+                        ...current,
+                        codex: {
+                          ...current.codex,
+                          approvalPolicy: event.target
+                            .value as WebClientConfigInput['codex']['approvalPolicy'],
+                        },
+                      }))
+                    }
+                  >
+                    {CODEX_APPROVAL_POLICIES.map((policy) => (
+                      <option key={policy} value={policy}>
+                        {t(`clients.approvalPolicies.${policy}`)}
                       </option>
                     ))}
                   </select>
@@ -729,6 +819,27 @@ export default function WebClientConfigPage({
                     </label>
                   )
                 })}
+                <label className="block text-xs text-ink-soft">
+                  {t('clients.autoCompactWindow')}
+                  <input
+                    aria-label={t('clients.autoCompactWindow')}
+                    aria-invalid={autoCompactWindowInvalid}
+                    inputMode="numeric"
+                    className={fieldClass}
+                    value={autoCompactWindow}
+                    onChange={(event) =>
+                      setAutoCompactWindow(event.target.value)
+                    }
+                  />
+                  <span className="mt-1 block text-[11px] text-ink-faint">
+                    {t('clients.autoCompactWindowHint')}
+                  </span>
+                  {autoCompactWindowInvalid && (
+                    <span role="alert" className="mt-1 block text-red-500">
+                      {t('clients.autoCompactWindowInvalid')}
+                    </span>
+                  )}
+                </label>
               </fieldset>
 
               <fieldset className={groupClass}>

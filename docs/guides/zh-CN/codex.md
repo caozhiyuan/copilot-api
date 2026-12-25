@@ -10,7 +10,11 @@
 
 推荐使用 Codex `0.160.0` 或更高版本：这些客户端会从 `model_catalog_url` 加载模型目录，因此本地 `model_catalog_json` 文件是可选的。
 
-桌面端 **客户端接入 → Codex** 按 **模型**、**沙箱与审批**、**搜索** 和 **Features** 分组。选择模型后会联动更新可选思考程度，默认使用该模型支持的最高思考档位（支持时为 `max`）；`ultra` 作为独立执行模式保留为可选项。已有配置会从 `config.toml` 回显，保存前可自行修改。Features 开关在未配置时默认为 `daemon_auto_start = false`、`default_mode_request_user_input = true`、`prevent_idle_sleep = true`。
+桌面端 **客户端接入 → Codex** 按 **模型**、**沙箱与审批**、**搜索** 和 **Features** 分组。选择模型后会联动更新可选思考程度，默认使用该模型支持的最高思考档位（支持时为 `max`）；`ultra` 作为独立执行模式保留为可选项。已有配置会从 `config.toml` 回显，保存前可自行修改。Features 开关在未配置时默认为 `daemon_auto_start = true`、`default_mode_request_user_input = true`、`prevent_idle_sleep = true`。
+
+桌面端和 Web Console 都可以填写 Codex 上下文窗口，单位为 token，接入模板默认 `400000`。请按所选模型和网关实际支持的大小填写；改大不会提高上游模型的容量。
+
+本项目的一键接入独立设置沙箱与审批策略。Codex Desktop 的 **Full access** 预设会同时选中 `danger-full-access` 和 `never`；使用 `never` 时，不会发起审批请求，`auto_review` 也就不会被调用。
 
 ### Codex `config.toml` 参考配置
 
@@ -28,6 +32,9 @@ plan_mode_reasoning_effort = "max"
 model_context_window = 400000
 # 沙箱选项："read-only"、"workspace-write"、"danger-full-access"。
 sandbox_mode = "danger-full-access"
+# 审批策略选项："on-request"、"never"。
+approval_policy = "on-request"
+# 审核者仅处理符合条件的审批请求；"never" 不会发起审批。
 # 审批审核者选项："user"、"auto_review"。
 approvals_reviewer = "auto_review"
 suppress_unstable_features_warning = true
@@ -56,7 +63,7 @@ remote_compaction_v2 = true
 api_key_model_discovery = true
 default_mode_request_user_input = true
 standalone_web_search = true
-daemon_auto_start = false
+daemon_auto_start = true
 prevent_idle_sleep = true
 defer_mailbox_preemption = true
 instant_interrupt = false

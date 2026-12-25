@@ -139,6 +139,12 @@ const en = {
       'workspace-write': 'Workspace write',
       'read-only': 'Read only',
     },
+    approvalPolicy: 'Approval policy',
+    customApprovalPolicy: 'Custom policy (edit in config.toml)',
+    approvalPolicies: {
+      'on-request': 'On request',
+      never: 'Never prompt',
+    },
     approvalsReviewer: 'Approval reviewer',
     approvalReviewers: {
       auto_review: 'Automatic review',
@@ -151,6 +157,13 @@ const en = {
       cached: 'Cached',
       disabled: 'Disabled',
     },
+    modelContextWindow: 'Context window (tokens)',
+    modelContextWindowHint: 'Sets model_context_window in config.toml.',
+    autoCompactWindow: 'Auto compact window (tokens)',
+    autoCompactWindowHint:
+      'Sets the window for Claude Code’s built-in auto compaction (minimum 100,000 tokens).',
+    modelContextWindowInvalid: 'Enter a positive whole number.',
+    autoCompactWindowInvalid: 'Enter a whole number of at least 100,000.',
     reasoningEffort: 'Reasoning effort',
     reasoningEffortHint:
       'Changing models selects the highest supported reasoning effort.',
