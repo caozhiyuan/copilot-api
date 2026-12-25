@@ -1,0 +1,167 @@
+import { useEffect, useRef, useState } from 'react'
+import type { TokenUsageSummary } from '../../../shared/types/ipc'
+import type { DashboardTranslateFn } from './dashboard-format'
+import { drawUsageCard, usageCardData } from './usage-share-card'
+
+const button =
+  'rounded-md border border-line bg-surface px-2.5 py-1 text-[13px] text-ink-soft hover:bg-sunken disabled:opacity-40'
+
+export function UsageShareButton({
+  summary,
+  t,
+}: {
+  summary: TokenUsageSummary | null
+  t: DashboardTranslateFn
+}) {
+  const trigger = useRef<HTMLButtonElement>(null)
+  const [card, setCard] = useState<ReturnType<typeof usageCardData> | null>(
+    null,
+  )
+  return (
+    <>
+      <button
+        ref={trigger}
+        type="button"
+        className={button}
+        disabled={!summary?.totals.request_count}
+        onClick={() => summary && setCard(usageCardData(summary, t))}
+      >
+        {t('dashboard.shareImage')}
+      </button>
+      {card && (
+        <UsageShareDialog
+          card={card}
+          t={t}
+          onClose={() => {
+            setCard(null)
+            trigger.current?.focus()
+          }}
+        />
+      )}
+    </>
+  )
+}
+
+function UsageShareDialog({
+  card,
+  t,
+  onClose,
+}: {
+  card: ReturnType<typeof usageCardData>
+  t: DashboardTranslateFn
+  onClose: () => void
+}) {
+  const dialog = useRef<HTMLDialogElement>(null)
+  const canvas = useRef<HTMLCanvasElement>(null)
+  const [png, setPng] = useState<Blob | null>(null)
+  const [message, setMessage] = useState('')
+  useEffect(() => {
+    const el = dialog.current
+    el?.showModal()
+    return () => el?.close()
+  }, [])
+  useEffect(() => {
+    let active = true
+    setPng(null)
+    setMessage('')
+    const failed = () => setMessage(t('dashboard.shareFailed'))
+    try {
+      const image = canvas.current
+      if (image) {
+        drawUsageCard(
+          image,
+          card,
+          document.documentElement.classList.contains('dark'),
+        )
+        image.toBlob((blob) => {
+          if (!active) return
+          if (blob) setPng(blob)
+          else failed()
+        }, 'image/png')
+      }
+    } catch {
+      failed()
+    }
+    return () => {
+      active = false
+    }
+  }, [card, t])
+
+  function close() {
+    dialog.current?.close()
+    onClose()
+  }
+  async function copy() {
+    if (!png) return
+    try {
+      await navigator.clipboard.write([new ClipboardItem({ 'image/png': png })])
+      setMessage(t('dashboard.shareCopied'))
+    } catch {
+      setMessage(t('dashboard.shareCopyFailed'))
+    }
+  }
+  function download() {
+    if (!png) return
+    const url = URL.createObjectURL(png)
+    const link = document.createElement('a')
+    link.href = url
+    link.download = 'copilot-api-usage.png'
+    link.click()
+    setTimeout(() => URL.revokeObjectURL(url), 1000)
+  }
+  return (
+    <dialog
+      ref={dialog}
+      onCancel={(event) => {
+        event.preventDefault()
+        close()
+      }}
+      aria-label={t('dashboard.shareImage')}
+      className="m-auto max-h-[92dvh] w-[min(94vw,650px)] overflow-auto rounded-xl border border-line bg-surface p-4 text-ink shadow-xl backdrop:bg-black/45"
+    >
+      <header className="mb-3 flex items-center justify-between gap-3">
+        <h2 className="text-base font-semibold">{t('dashboard.shareImage')}</h2>
+        <button type="button" className={button} onClick={close}>
+          {t('configEditor.close')}
+        </button>
+      </header>
+      <canvas
+        ref={canvas}
+        role="img"
+        aria-label={[
+          card.title,
+          card.period,
+          ...card.hero,
+          ...card.requests,
+          ...card.metrics.flat(),
+          card.costLabel,
+          ...card.costs,
+          card.modelLabel,
+          ...card.models.flat(),
+        ].join(', ')}
+        className="block h-auto w-full rounded-lg"
+      />
+      <footer className="mt-3 flex flex-wrap items-center justify-end gap-2">
+        <span role="status" className="mr-auto text-xs text-ink-soft">
+          {message}
+        </span>
+        <button
+          type="button"
+          disabled={!png}
+          className={button}
+          onClick={() => void copy()}
+        >
+          {t('dashboard.shareCopy')}
+        </button>
+        <button
+          type="button"
+          disabled={!png}
+          className={button}
+          onClick={download}
+        >
+          {t('dashboard.shareDownload')}
+        </button>
+      </footer>
+    </dialog>
+  )
+}
