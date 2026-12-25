@@ -420,7 +420,7 @@ function TraceBody({
         {trace.usage.map((u, i) => (
           <div
             key={i}
-            className="grid grid-cols-2 items-start gap-x-3 gap-y-3 rounded-lg bg-sunken p-3"
+            className="grid grid-cols-2 items-start gap-x-3 gap-y-[clamp(0.5rem,1.4dvh,1.75rem)] rounded-lg bg-sunken p-3"
           >
             <strong className="break-all">
               {readOnly ? `#${i + 1}` : u.model}
