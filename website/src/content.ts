@@ -34,9 +34,9 @@ export const copy = {
     featureTitle: "Your AI setup in one place",
     tabs: [
       [
-        "Clients",
-        "Connect your coding tools",
-        "Choose a model and apply the connection settings to your client. Restore your previous configuration whenever you need it.",
+        "Client API Keys",
+        "Control access to your gateway",
+        "Create a key for each client, choose which models it can use and set a spending limit.",
       ],
       [
         "Providers",
@@ -44,27 +44,36 @@ export const copy = {
         "Sign in to a subscription or add an API key. Choose which models appear in your client and map familiar names to a different provider.",
       ],
       [
+        "Clients",
+        "Connect your coding tools",
+        "Choose a model and apply the connection settings to your client. Restore your previous configuration whenever you need it.",
+      ],
+      [
         "Usage",
         "See where your tokens go",
-        "Compare requests, cached tokens and estimated costs by model. Set spending limits for individual gateway keys.",
+        "Compare request counts, cache hits and estimated costs across models.",
       ],
     ],
     start: "Send your first request",
     steps: [
       [
+        "Set a client API key",
+        "You can skip this for local use. To set a key, run either command above with “start” replaced by “auth keys --add <key>”.",
+      ],
+      [
         "Add a provider",
-        "Follow the terminal prompts to sign in to GitHub Copilot, Codex or xAI, or enter a provider API key.",
+        "Run the start command above. Sign in to GitHub Copilot, Codex or xAI, or enter a provider API key.",
       ],
       [
         "Connect your client",
-        "Follow your coding tool’s setup guide to connect it to the local gateway at http://localhost:4141 and choose a model.",
+        "Point your client to http://localhost:4141, enter the gateway key if you set one and choose a model.",
       ],
       [
-        "Try it out",
-        "Restart your client and send a message. Check the dashboard for the model and token usage.",
+        "Check usage",
+        "Restart your client and send a message. Open Token usage to check the model, token count and estimated cost.",
       ],
     ],
-    terminal: "Run one of these commands",
+    terminal: "Gateway start commands",
     copy: "Copy command",
     copied: "Copied",
     failed: "Select the command to copy it manually",
@@ -118,9 +127,9 @@ export const copy = {
     featureTitle: "在一处管理你的 AI 工具",
     tabs: [
       [
-        "客户端接入",
-        "把模型接入常用的编程助手",
-        "选好模型，将连接设置写入客户端。需要时，可以从备份恢复原有配置。",
+        "客户端密钥",
+        "管理客户端对网关的访问",
+        "为每个客户端创建网关密钥，指定可用模型，并设置消费上限。",
       ],
       [
         "模型服务",
@@ -128,27 +137,36 @@ export const copy = {
         "登录订阅账号或添加 API Key。选择在客户端显示的模型，也可以把熟悉的模型名称映射到其他服务。",
       ],
       [
+        "客户端接入",
+        "把模型接入常用的编程助手",
+        "选好模型，将连接设置写入客户端。需要时，可以从备份恢复原有配置。",
+      ],
+      [
         "用量分析",
         "看清每个模型的用量",
-        "按模型查看请求数、缓存命中和预估费用，还可以给每个网关密钥单独设置消费上限。",
+        "按模型查看请求数、缓存命中和预估费用。",
       ],
     ],
     start: "发出第一条请求",
     steps: [
       [
-        "添加模型服务",
-        "按终端提示登录 GitHub Copilot、Codex 或 xAI，也可以填写其他模型服务的 API Key。",
+        "设置客户端密钥",
+        "仅在本机使用时可跳过。如需设置网关密钥，先将上方命令中的 start 换成 auth keys --add <key> 并执行。",
+      ],
+      [
+        "接入模型服务",
+        "运行上方的 start 命令，按提示登录 GitHub Copilot、Codex 或 xAI，或填写模型服务的 API Key。",
       ],
       [
         "连接编程助手",
-        "按照编程助手的接入指南，连接本地网关 http://localhost:4141 并选择模型。",
+        "将服务地址设为 http://localhost:4141，填入网关密钥（如已设置），然后选择模型。",
       ],
       [
-        "试发一条消息",
-        "重启编程助手，发送一条消息，然后在仪表盘查看实际使用的模型和 Token 用量。",
+        "查看用量",
+        "重启编程助手并发送一条消息。在「Token 用量」中查看实际使用的模型、Token 数和预估费用。",
       ],
     ],
-    terminal: "在终端运行以下任一命令",
+    terminal: "网关启动命令（二选一）",
     copy: "复制命令",
     copied: "已复制",
     failed: "请选择命令后手动复制",

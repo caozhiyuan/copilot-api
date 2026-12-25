@@ -2,6 +2,7 @@
 import { ArrowUpRight, ChevronDown, Container, Download, Languages, Sun, Moon, Terminal, Copy, Plus, Menu } from "@lucide/astro"
 import github from "@lobehub/icons-static-svg/icons/github.svg?url"
 import logo from "../../../desktop/assets/tray-icon-colored.svg?url"
+import keys from "../../../docs/screenshots/desktop-api-keys.png"
 import clients from "../../../docs/screenshots/desktop-client-integrations.png"
 import providers from "../../../docs/screenshots/provider-management.png"
 import usage from "../../../docs/screenshots/desktop-token-usage.png"
@@ -19,7 +20,7 @@ const english = new URL(base, Astro.site)
 const chinese = new URL("zh/", english)
 const docs = `${repository}/blob/dev/docs/guides/${lang}/`
 const nav = ["features", "start", "faq"]
-const screenshots = [clients, providers, usage]
+const screenshots = [keys, providers, clients, usage]
 const { version, installers } = resolveDesktop(process.env.DESKTOP_RELEASES)
 const release = `${repository}/releases`
 ---
@@ -126,7 +127,7 @@ const release = `${repository}/releases`
             ))}
             <div id="status" role="status"></div>
           </div>
-          <ol class="grid gap-8 md:grid-cols-3 mt-6">
+          <ol class="grid gap-8 sm:grid-cols-2 lg:grid-cols-4 mt-6">
             {t.steps.map(([title, text], index) => (
               <li><span>0{index + 1}</span><h3>{title}</h3><p>{text}</p></li>
             ))}
