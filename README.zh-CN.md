@@ -4,6 +4,8 @@
 
 **没有 GitHub Copilot 订阅也能用。** 比如，你可以用自己的 DeepSeek API Key 把 Claude Code 接到 DeepSeek。
 
+[第一条请求：确认 Codex 通过 GitHub Copilot 实际使用的模型](https://caozhiyuan.github.io/copilot-api/zh/guides/codex-copilot/)
+
 <p align="center">
   <a href="#cli">用 npx / bunx 启动</a> &middot;
   <a href="https://github.com/caozhiyuan/copilot-api/releases">下载桌面端</a> &middot;

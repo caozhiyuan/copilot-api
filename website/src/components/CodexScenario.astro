@@ -1,0 +1,105 @@
+---
+import { repository } from "../content"
+import logo from "../../../desktop/assets/tray-icon-colored.svg?url"
+import tour from "../media/codex-route-tour.mp4?url"
+import shot from "../../../docs/screenshots/guide-codex-trace.png"
+import "@fontsource-variable/geist"
+import "../styles/site.css"
+
+interface Props { lang: "en" | "zh-CN" }
+const { lang } = Astro.props
+const zh = lang === "zh-CN"
+const home = import.meta.env.BASE_URL
+const path = "guides/codex-copilot/"
+const canonical = (locale: string) => new URL(home + (locale === "en" ? "" : "zh/") + path, Astro.site)
+const docs = repository + "/blob/dev/docs/guides/" + lang + "/"
+const t = (en: string, cn: string) => zh ? cn : en
+const title = t("Which model served my Codex request through GitHub Copilot?", "Codex 接入 GitHub Copilot 后，怎么确认实际用了哪个模型？")
+const description = t("Send a Codex request through your local gateway, then read the model, upstream attempt, first-token time and estimated cost in Request details.", "通过本地网关发送一条 Codex 请求，在请求详情中核对模型、上游尝试、首 Token 耗时和估算费用。")
+const snippet = `model = "gpt-6.1-sol"
+model_provider = "copilot_api"
+
+[model_providers.copilot_api]
+name = "OpenAI"
+base_url = "http://localhost:4141"
+model_catalog_url = "http://localhost:4141/models"
+env_key = "GITHUB_COPILOT_API_KEY"
+requires_openai_auth = true
+supports_websockets = false
+wire_api = "responses"
+
+[features]
+api_key_model_discovery = true
+instant_interrupt = false
+defer_mailbox_preemption = true`
+---
+<!doctype html>
+<html lang={lang}>
+<head>
+  <meta charset="utf-8" /><meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>{title} | Copilot API</title><meta name="description" content={description} />
+  <link rel="canonical" href={canonical(lang)} />
+  <link rel="alternate" hreflang="en" href={canonical("en")} /><link rel="alternate" hreflang="zh-CN" href={canonical("zh-CN")} />
+  <link rel="icon" type="image/svg+xml" href={logo} />
+</head>
+<body>
+  <header><nav aria-label={t("Navigation", "导航")}><a class="brand" href={home + (zh ? "zh/" : "")}><img src={logo} alt="" width="28" height="28" />Copilot API</a><a href={canonical(zh ? "en" : "zh-CN")} lang={zh ? "en" : "zh-CN"}>{zh ? "English" : "简体中文"}</a></nav></header>
+  <main>
+    <p class="kicker">{t("FIELD GUIDE  /  FIRST REQUEST", "实操指南  /  第一条请求")}</p>
+    <h1>{title}</h1>
+    <p class="lead">{t("Codex shows the model you selected. To see where the gateway actually sent a request, open that request’s trace instead of asking the model to identify itself.", "Codex 显示的是你选的模型。想知道网关实际上把请求发到了哪里，不要问模型它是谁，直接看这条请求的 Trace。")}</p>
+    <figure><a href={shot.src}><img src={shot.src} alt={t("Example completed Codex trace showing the requested model and upstream attempt", "Codex 请求详情示例：请求已完成，显示请求模型和上游尝试")} width={shot.width} height={shot.height} /></a><figcaption>{t("Local demonstration, 26 Dec 2026 (UTC+8): Copilot API 2.11.6 / dev, simulated Codex Responses request, offline example-lab upstream. These are the real gateway and administrator UI, not a live Copilot response or a benchmark.", "本地演示：2026-12-26（UTC+8），Copilot API 2.11.6 / dev。模拟 Codex Responses 请求经真实网关发往离线 example-lab 上游，截图来自真实管理界面，不代表在线 Copilot 实测或性能基准。")}</figcaption></figure>
+    <details><summary>{t("Watch: the route in 30 seconds", "观看 30 秒流程演示")}</summary>
+      <video controls playsinline preload="none" width="1280" height="850" aria-label={t("Silent offline walkthrough of keys, provider, Codex integration and the recorded route", "无声离线演示：客户端密钥、服务商、Codex 集成和请求详情")}><source src={tour} type="video/mp4" /></video>
+      <p>{t("Transcript: open a completed request; select a gateway key, connect an upstream, and generate the Codex configuration. Return to Request details and compare Requested model with Actual model. The local fixture reports no charge; a dash means cost is unavailable, not zero.", "文字版：先看一条已完成的请求；选择网关 Key、接入服务商、生成 Codex 配置。回到请求详情，对照请求模型与实际模型。本地模拟服务没有返回费用，横线表示费用未知，不是零元。")}</p>
+    </details>
+    <h2>{t("1. Connect the two sides of the gateway", "1. 分清网关两侧的凭据")}</h2>
+    <p>{t("Start Copilot API locally. In API Keys, select or create a client key for Codex. In Providers, sign in to GitHub Copilot with an account that has Copilot access; note one model ID available to that account. The first key admits Codex to your gateway. The second login gives the gateway access to GitHub. Never put your GitHub token in Codex’s config.", "本地启动 Copilot API。在「API Keys」选择或创建一个给 Codex 的客户端密钥；在「Providers」用有 Copilot 使用权限的账号登录 GitHub Copilot，记下该账号可用的一个模型 ID。前者让 Codex 能访问网关，后者让网关能访问 GitHub。不要把 GitHub Token 塞进 Codex 配置。")}</p>
+    <p>{t("GitHub Copilot access is needed only for this particular upstream. The gateway also works with other supported subscriptions and API keys.", "只有这个教程选用的上游需要 GitHub Copilot 使用权限。网关本身也可以使用其他受支持的订阅或 API Key。")} <a href={docs + "getting-started.md"}>{t("Install and start the gateway", "安装并启动网关")}</a></p>
+    <h2>{t("2. Point Codex at the local gateway", "2. 让 Codex 连接本地网关")}</h2>
+    <p>{t("In Desktop → Client integrations → Codex, choose the gateway key and the model from GitHub Copilot, then apply the configuration. Using Web Console? Copy the generated settings onto the machine running Codex; your browser cannot apply them there. Fully quit and reopen Codex and your terminal.", "在 Desktop → 客户端集成 → Codex 里选择网关 Key 和 GitHub Copilot 提供的模型，然后应用配置。用 Web Console 时，把生成的配置复制到运行 Codex 的机器；浏览器不能代写本地配置。完全退出并重新打开 Codex 和终端。")}</p>
+    <details><summary>{t("Manual alternative: minimal config.toml", "手动方式：最小 config.toml")}</summary>
+      <p>{t("Merge these settings into ~/.codex/config.toml; do not replace unrelated settings. Replace the example model with the exact ID from your account. Set GITHUB_COPILOT_API_KEY in Codex’s environment to the gateway client key (use a nonempty placeholder only if gateway key authentication is off).", "合并到 ~/.codex/config.toml，不要覆盖无关设置。示例模型名要替换成你账号实际提供的 ID。将 Codex 环境里的 GITHUB_COPILOT_API_KEY 设为网关客户端 Key；仅当网关未启用 Key 鉴权时，才可使用非空占位值。")}</p>
+      <button id="copy-config" data-done={t("Copied", "已复制")} data-failed={t("Select and copy the snippet below", "请选择并复制下方配置")}>{t("Copy TOML", "复制 TOML")}</button>
+      <span id="copy-result" role="status"></span><pre><code id="config-snippet">{snippet}</code></pre>
+      <a href={docs + "codex.md"}>{t("OS-specific environment setup and full Codex reference", "各操作系统的环境变量设置与完整 Codex 配置")}</a>
+    </details>
+    <h2>{t("3. Send one request you can find again", "3. 发一条容易找到的请求")}</h2>
+    <p>{t("Sign in to Codex as usual. Open a new Codex CLI session and ask: “Write a one-line JavaScript function that doubles a number. Do not change any files.” Wait for the answer and note the time. A normal ChatGPT chat does not go through this gateway.", "照常登录 Codex 后，新开一个 Codex CLI 会话，输入：「用一行 JavaScript 写一个将数字翻倍的函数，不要修改文件。」等到回复，记下时间。普通 ChatGPT 聊天不会经过这个网关。")}</p>
+    <h2>{t("4. Check the route, not just the model name", "4. 核对实际路由，而不只看模型名")}</h2>
+    <p>{t("In the administrator’s Dashboard → Usage snapshot → Token usage, open Request history and select the completed Codex request at that time. If you start in Event details, use its Trace ID to find the exact request.", "在管理员界面打开「仪表盘 → 用量快照 → Token 用量」，进入「请求历史」，点开刚才对应时间已完成的 Codex 请求。也可以从「事件明细」取得 Trace ID，精确找到该条请求。")}</p>
+    <ul>
+      <li><strong>{t("Requested vs. actual model.", "请求模型与实际模型。")}</strong> {t("Requested model is what Codex sent. Read Actual model and the successful timeline attempt to see which provider/model the gateway used, including after mapping or retry. This is gateway routing evidence, not proof of the provider’s internal model deployment.", "请求模型是 Codex 发来的名称；实际模型和时间线上成功的尝试，才说明映射或重试后网关用了哪个服务商和模型。这能说明网关路由，不代表能识别服务商内部部署。")}</li>
+      <li><strong>{t("Time and cost.", "时间和费用。")}</strong> {t("First token measures the start of streamed output, not necessarily the first visible word. Duration covers the full request. If cost is marked as an estimate, it is not your Copilot subscription bill.", "首 Token 表示流式输出开始，不一定是第一个可见文字。总耗时覆盖整条请求。标记为估算的费用不是 Copilot 订阅账单。")}</li>
+    </ul>
+    <aside><strong>{t("Got a reply but can’t see the provider?", "有回复，但看不到上游？")}</strong> {t("The read-only /console/usage page deliberately omits upstream routing. Open the administrator’s /console instead. If there is no successful trace, check the trace recording mode: Errors-only won’t save successes. Enable recording for all requests, then send a fresh one.", "只读的 /console/usage 不展示上游路由，请改用管理员 /console。如果找不到成功请求的 Trace，检查记录模式：「仅错误」不会保存成功请求。改为记录所有请求，再发一条新请求。")} <a href={docs + "usage.md"}>{t("Usage and permissions", "用量与权限")}</a></aside>
+  </main>
+<script>
+  const copyButton = document.querySelector<HTMLButtonElement>("#copy-config")
+  copyButton?.addEventListener("click", async () => {
+    const result = document.querySelector("#copy-result")
+    if (!result) return
+    try {
+      await navigator.clipboard.writeText(document.querySelector("#config-snippet")!.textContent!)
+      result.textContent = copyButton.dataset.done ?? ""
+    } catch {
+      result.textContent = copyButton.dataset.failed ?? ""
+    }
+  })
+</script>
+</body></html>
+<style>
+nav, main { width: min(46rem, calc(100% - 2.5rem)); margin: auto; }
+nav { display:flex; align-items:center; justify-content:space-between; min-height:4rem; }
+main { margin-block:3rem 5rem; line-height:1.65; }
+.kicker { color:var(--accent); font-size:.75rem; letter-spacing:.1em; font-weight:650; }
+h1 { font-size:clamp(2rem,5vw,3.2rem); line-height:1.12; margin:1rem 0; }
+h2 { font-size:clamp(1.3rem,3vw,1.65rem); margin:2.2rem 0 .5rem; line-height:1.3; }
+p, li { margin:.65rem 0; } .lead, figcaption { color:var(--muted); }
+figure { margin:1.5rem 0; } figure img { width:auto; max-width:100%; height:auto; max-height:32rem; border:1px solid var(--edge); border-radius:.65rem; }
+figcaption { margin-top:.4rem; font-size:.85rem; } main a { color:var(--accent); text-decoration:underline; }
+details, aside { background:var(--surface); border:1px solid var(--edge); padding:1rem; border-radius:.65rem; margin:1rem 0; }
+summary { display:list-item; list-style:revert; color:var(--accent); font-weight:600; } aside strong { display:block; }
+button { color:var(--accent); padding:.3rem .75rem; border:1px solid var(--edge); border-radius:.4rem; margin-right:.5rem; }
+pre { overflow:auto; margin:1rem 0; padding:.8rem; background:var(--bg); font-size:.83rem; } ul { padding-inline-start:1.2rem; list-style:disc; }
+</style>

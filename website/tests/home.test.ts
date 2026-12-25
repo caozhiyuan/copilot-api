@@ -66,6 +66,38 @@ test("recommend only a supported desktop OS", () => {
 for (const lang of ["en", "zh-CN"] as const) {
   const path = lang === "en" ? "" : "zh/"
   const t = copy[lang]
+  test(`${lang} links the first-request guide and serves the matching setup and screenshot`, () => {
+    const guide = path + "guides/codex-copilot/"
+    const home = readFileSync(new URL(path + "index.html", dist), "utf8")
+    const html = readFileSync(new URL(guide + "index.html", dist), "utf8")
+    const readme = readFileSync(
+      new URL(
+        `../../${lang === "en" ? "README" : "README.zh-CN"}.md`,
+        import.meta.url,
+      ),
+      "utf8",
+    )
+    expect(home).toContain(`href="/copilot-api/${guide}"`)
+    expect(readme).toContain(base + guide)
+    expect(html).toContain(`lang="${lang}"`)
+    expect(html).toContain(base + guide)
+    expect(html).toContain(
+      `${repository}/blob/dev/docs/guides/${lang}/codex.md`,
+    )
+    expect(html).toContain(
+      `${repository}/blob/dev/docs/guides/${lang}/usage.md`,
+    )
+    expect(html).toContain("GITHUB_COPILOT_API_KEY")
+    expect(html).toContain("supports_websockets = false")
+    const image = /<img[^>]+src="([^"]*guide-codex-trace[^"]+)"/u.exec(
+      html,
+    )?.[1]
+    expect(image).toStartWith("/copilot-api/")
+    expect(
+      existsSync(new URL(image!.slice("/copilot-api/".length), dist)),
+    ).toBe(true)
+  })
+
   test(`${lang} redirects old bookmarks to the corresponding project page`, () => {
     const legacy = readFileSync(new URL(`home/${path}index.html`, dist), "utf8")
     expect(legacy).toContain(`content="0;url=/copilot-api/${path}"`)

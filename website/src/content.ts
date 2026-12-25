@@ -14,8 +14,9 @@ export const copy = {
     docs: "Docs",
     heading: ["One gateway.", "Any coding agent."],
     subtitle:
-      "Use Claude Code, Codex and OpenCode with your favorite models. Bring your own subscriptions or API keys.",
+      "Use Claude Code, Codex and OpenCode with your favorite models. Bring your own subscriptions or API keys; GitHub Copilot is optional.",
     release: "Release notes",
+    scenario: "First request: verify your Codex model with GitHub Copilot",
     run: "Run with npx / bunx",
     download: "Download desktop",
     platforms: "Choose a platform",
@@ -122,8 +123,9 @@ export const copy = {
     docs: "文档",
     heading: ["一个网关，", "连接你的编程助手"],
     subtitle:
-      "用已有的订阅或 API Key，在 Claude Code、Codex 和 OpenCode 里使用你喜欢的模型。",
+      "用已有的订阅或 API Key，在 Claude Code、Codex 和 OpenCode 里使用你喜欢的模型，无需订阅 GitHub Copilot。",
     release: "更新日志",
+    scenario: "第一条请求：确认 Codex 通过 GitHub Copilot 实际使用的模型",
     run: "用 npx / bunx 启动",
     download: "下载桌面端",
     platforms: "选择下载平台",
