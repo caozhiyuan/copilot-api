@@ -40,14 +40,14 @@ const summary: TokenUsageSummary = {
 test('exports only scoped totals and three most requested models without sorting the source', () => {
   const card = usageCardData(summary, t)
   expect(card.models).toEqual([
-    ['D', '9'],
-    ['C', '8'],
-    ['A', '3'],
+    ['D', 9],
+    ['C', 8],
+    ['A', 3],
   ])
   expect(summary.byModel[0].model).toBe('C')
   expect(card.costs).toEqual(['$0.500000', '¥1.000000'])
-  expect(card.metrics.map((x) => x[1])).toEqual(['20', '15', '10', '5'])
-  expect(card.hero[1]).toBe('50')
+  expect(card.metrics.map((x) => x[1])).toEqual([20, 15, 10, 5])
+  expect(card.hero[1]).toBe(50)
   expect(card.period).toBe(t('dashboard.tokenUsagePeriodLast7Days'))
   expect(JSON.stringify(card)).not.toContain('not-for-export')
   expect(
@@ -58,18 +58,27 @@ test('exports only scoped totals and three most requested models without sorting
   ).toEqual(['—'])
 })
 
-test('renders long model IDs within their column and handles missing canvas', () => {
+test('compacts only overflowing counts and truncates long model IDs', () => {
   const drawn: string[] = []
   const context = {
     fillRect: () => {},
     fillText: (text: string) => drawn.push(text),
-    measureText: (text: string) => ({ width: text.length * 12 }),
+    measureText: (text: string) => ({ width: text.length * 22 }),
   }
   const canvas = { getContext: () => context } as unknown as HTMLCanvasElement
   const card = usageCardData(summary, t)
-  card.models[0][0] = 'long-model-name-'.repeat(70)
+  card.requests[1] = 10_000_000
+  card.metrics[0][1] = 120_000_000_000
+  card.hero[1] = 120_000_000_000
+  card.models[0] = ['long-model-name-'.repeat(70), 9_000_000]
   drawUsageCard(canvas, card, true)
-  expect(drawn.some((x) => x.endsWith('…'))).toBe(true)
+  expect(drawn).toContain('10M')
+  expect(drawn).toContain('120B')
+  expect(drawn).toContain('9M')
+  expect(drawn).toContain((120_000_000_000).toLocaleString())
+  const truncated = drawn.filter((x) => x.endsWith('…'))
+  expect(truncated).toHaveLength(1)
+  expect(truncated[0]).toStartWith('long-model-name-')
   expect(drawn).toContain('caozhiyuan.github.io/copilot-api')
   expect(() =>
     drawUsageCard(

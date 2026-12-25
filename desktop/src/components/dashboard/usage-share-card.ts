@@ -1,10 +1,15 @@
 import type { TokenUsageSummary } from '../../../shared/types/ipc'
 import { formatTokenCosts } from '../../lib/token-usage-format'
 import {
+  formatCompactTokenCount,
   formatTokenCount,
   getTokenUsagePeriodLabel,
   type DashboardTranslateFn,
 } from './dashboard-format'
+
+function count(label: string, value: number): [string, number] {
+  return [label, value]
+}
 
 // Export an allowlist of aggregate display values, never the filter or source records.
 export function usageCardData(
@@ -15,25 +20,16 @@ export function usageCardData(
   return {
     title: t('dashboard.shareTitle'),
     period: getTokenUsagePeriodLabel(t, summary.period),
-    hero: [
-      t('dashboard.tokenUsageTotalTokens'),
-      formatTokenCount(totals.total_tokens),
-    ],
-    requests: [
-      t('dashboard.tokenUsageRequests'),
-      formatTokenCount(totals.request_count),
-    ],
+    hero: count(t('dashboard.tokenUsageTotalTokens'), totals.total_tokens),
+    requests: count(t('dashboard.tokenUsageRequests'), totals.request_count),
     metrics: [
-      [t('dashboard.tokenUsageInput'), formatTokenCount(totals.input_tokens)],
-      [t('dashboard.tokenUsageOutput'), formatTokenCount(totals.output_tokens)],
-      [
-        t('dashboard.tokenUsageCacheRead'),
-        formatTokenCount(totals.cache_read_input_tokens),
-      ],
-      [
+      count(t('dashboard.tokenUsageInput'), totals.input_tokens),
+      count(t('dashboard.tokenUsageOutput'), totals.output_tokens),
+      count(t('dashboard.tokenUsageCacheRead'), totals.cache_read_input_tokens),
+      count(
         t('dashboard.tokenUsageCacheWrite'),
-        formatTokenCount(totals.cache_creation_input_tokens),
-      ],
+        totals.cache_creation_input_tokens,
+      ),
     ],
     costs: formatTokenCosts(totals.costs),
     costLabel: t('dashboard.shareEstimatedCost'),
@@ -45,7 +41,7 @@ export function usageCardData(
           b.request_count - a.request_count || a.model.localeCompare(b.model),
       )
       .slice(0, 3)
-      .map((item) => [item.model, formatTokenCount(item.request_count)]),
+      .map((item) => count(item.model, item.request_count)),
   }
 }
 
@@ -68,20 +64,22 @@ export function drawUsageCard(
   ctx.fillStyle = dark ? '#142520' : '#f2f8f4'
   ctx.fillRect(0, 0, canvas.width, canvas.height)
   function text(
-    value: string,
+    value: string | number,
     x: number,
     y: number,
     size: number,
     color = ink,
     weight = 500,
     width = 770,
+    ellipsize = false,
   ) {
     if (!ctx) return
     ctx.fillStyle = color
     ctx.font = `${weight} ${size}px system-ui, sans-serif`
-    // Custom model aliases may be long; crop with an ellipsis rather than squashing the text.
-    let label = value
-    if (ctx.measureText(label).width > width) {
+    let label = typeof value === 'number' ? formatTokenCount(value) : value
+    if (typeof value === 'number' && ctx.measureText(label).width > width) {
+      label = formatCompactTokenCount(value)
+    } else if (ellipsize && ctx.measureText(label).width > width) {
       let low = 0
       let high = label.length
       while (low < high) {
@@ -91,7 +89,7 @@ export function drawUsageCard(
       }
       label = label.slice(0, low) + '…'
     }
-    ctx.fillText(label, x, y)
+    ctx.fillText(label, x, y, width)
   }
   function divider(y: number) {
     if (!ctx) return
@@ -125,7 +123,7 @@ export function drawUsageCard(
   text(data.modelLabel, 42, modelsY + 10, 22, muted)
   data.models.forEach(([name, count], i) => {
     const y = modelsY + 50 + 44 * i
-    text(name, 42, y, 25, ink, 600, 600)
+    text(name, 42, y, 25, ink, 600, 600, true)
     ctx.textAlign = 'right'
     text(count, 858, y, 24, accent, 650, 176)
     ctx.textAlign = 'left'
