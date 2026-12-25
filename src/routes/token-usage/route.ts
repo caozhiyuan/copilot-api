@@ -104,13 +104,16 @@ function usageQuery(c: Context): TokenUsageQuery {
   }
 }
 
-// Trace access is always key-scoped, even when aggregate usage is shared.
+// Use the same key filter as events, but never allow anonymous traces or client exports.
 function traceScope(c: Context) {
-  if (c.req.path.startsWith("/admin/"))
-    return { apiKeyId: usageQuery(c).apiKeyId, readOnly: false }
-  const apiKeyId = requestContext.getStore()?.apiKey?.id
-  if (!apiKeyId || c.req.query("export") !== undefined) return
-  return { apiKeyId, readOnly: true }
+  const readOnly = !c.req.path.startsWith("/admin/")
+  if (
+    readOnly
+    && (!requestContext.getStore()?.apiKey?.id
+      || c.req.query("export") !== undefined)
+  )
+    return
+  return { apiKeyId: usageQuery(c).apiKeyId, readOnly }
 }
 
 export const requestTraceRoute = new Hono()

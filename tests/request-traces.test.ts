@@ -36,6 +36,7 @@ import { executeWithModelTargetFailover } from "~/services/upstream-failover"
 const previous = process.env.COPILOT_API_SQLITE_DB_PATH
 const config = getConfig()
 const original = config.requestTrace
+const originalAuth = config.auth
 const path = "/admin/token-usage/traces"
 const viewer = "/token-usage/traces"
 beforeEach(async () => {
@@ -46,6 +47,7 @@ beforeEach(async () => {
 afterEach(async () => {
   await closeUsageStore()
   config.requestTrace = original
+  config.auth = originalAuth
   if (previous === undefined) delete process.env.COPILOT_API_SQLITE_DB_PATH
   else process.env.COPILOT_API_SQLITE_DB_PATH = previous
 })
@@ -259,7 +261,8 @@ test("keeps failed requests without usage, exact trace search, pagination and ke
   )
 })
 
-test("read-only traces ignore key overrides even when aggregate usage is shared", async () => {
+test("read-only traces follow usage isolation and ignore key overrides", async () => {
+  config.auth = { ...originalAuth, isolateApiKeyUsage: true }
   const server = app()
   server.post("/responses", (c) => {
     setPluginRequestModel("internal-model")
@@ -286,6 +289,18 @@ test("read-only traces ignore key overrides even when aggregate usage is shared"
   expect(
     (await server.request(viewer + "/" + other + query, { headers })).status,
   ).toBe(404)
+
+  config.auth.isolateApiKeyUsage = false
+  const shared = await server.request(viewer + query, { headers })
+  expect(await shared.json()).toMatchObject({ total: 2 })
+  const response = await server.request(viewer + "/" + other, { headers })
+  expect(response.status).toBe(200)
+  const trace = (await response.json()) as RequestTrace
+  expect(trace.request_id).toBe(other)
+  expect(trace.detail.failure).toBe("rate_limit")
+  expect(JSON.stringify(trace)).not.toMatch(
+    /internal-model|internal-provider|"actual"/u,
+  )
 })
 
 test("off, errors, HTTP success with a failed stream, cancellation and retention", async () => {
@@ -540,13 +555,14 @@ test.each([
     expect(JSON.stringify(review)).not.toMatch(
       /review-alias|review-model|test-provider/u,
     )
-    expect(
-      (
-        await server.request(viewer + "/" + reviewerId, {
-          headers: { "x-client": "other" },
-        })
-      ).status,
-    ).toBe(404)
+    const otherKey = () =>
+      server.request(viewer + "/" + reviewerId, {
+        headers: { "x-client": "other" },
+      })
+    config.auth = { ...originalAuth, isolateApiKeyUsage: true }
+    expect((await otherKey()).status).toBe(404)
+    config.auth.isolateApiKeyUsage = false
+    expect(await (await otherKey()).json()).toEqual(review)
     expect(child).toMatchObject({
       outcome,
       requested_model: "review-alias",

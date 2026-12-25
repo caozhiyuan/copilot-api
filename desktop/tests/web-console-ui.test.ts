@@ -238,7 +238,7 @@ describe('read-only Console', () => {
     )
     expect(calls.at(-1)?.headers.get('x-api-key')).toBe('regular')
     expect(container.textContent).toContain(
-      'Only requests made with this API key',
+      'Request history follows the same API key settings as event details.',
     )
     await click('Event details')
     expect(container.textContent).not.toContain('Subscriptions')
