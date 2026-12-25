@@ -261,7 +261,7 @@ function TraceBody({
     Math.min(100, Math.max(0, (ms / Math.max(duration, 1)) * 100)) + '%'
   return (
     <div className="space-y-5 p-5 text-ink-soft">
-      <div className="flex flex-wrap gap-2 font-semibold">
+      <div className="-mt-[5px]! mb-[25px]! flex flex-wrap gap-2 font-semibold">
         <Outcome row={trace} t={t} /> {detail.failure} · {detail.client} ·{' '}
         {t(
           detail.stream ? 'dashboard.traceStream' : 'dashboard.traceNonStream',
@@ -420,7 +420,7 @@ function TraceBody({
         {trace.usage.map((u, i) => (
           <div
             key={i}
-            className="grid grid-cols-2 items-start gap-x-3 gap-y-3 rounded-lg bg-sunken p-3"
+            className="grid grid-cols-2 items-start gap-x-3 gap-y-[clamp(0.5rem,1.4dvh,1.75rem)] rounded-lg bg-sunken p-3"
           >
             <strong className="break-all">
               {readOnly ? `#${i + 1}` : u.model}
