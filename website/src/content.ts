@@ -41,7 +41,7 @@ export const copy = {
       [
         "Providers",
         "Switch models without changing tools",
-        "Sign in to a subscription or add an API key. Choose which models appear in your client.",
+        "Manage multiple subscription accounts and API keys, choose routing strategies, and control which models appear in your client.",
       ],
       [
         "Clients",
@@ -52,6 +52,11 @@ export const copy = {
         "Usage",
         "See where your tokens go",
         "Compare request counts, cache hits and estimated costs across models.",
+      ],
+      [
+        "Request Trace",
+        "Understand every request",
+        "Inspect request timelines, retries, first-token latency, safeguard review time and token usage in the request history.",
       ],
       [
         "Model Mappings",
@@ -144,7 +149,7 @@ export const copy = {
       [
         "模型服务",
         "更换模型，保留使用习惯",
-        "登录订阅账号或添加 API Key，选择在客户端显示的模型。",
+        "管理多个订阅账号和 API Key，选择路由策略，并控制在客户端显示的模型。",
       ],
       [
         "客户端接入",
@@ -155,6 +160,11 @@ export const copy = {
         "用量分析",
         "看清每个模型的用量",
         "按模型查看请求数、缓存命中和预估费用。",
+      ],
+      [
+        "请求追踪",
+        "看清每一次请求的过程",
+        "在请求历史中查看请求时间线、重试、首 Token 延迟、Safeguard 审核耗时和 Token 用量。",
       ],
       [
         "模型映射",

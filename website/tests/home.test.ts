@@ -161,7 +161,7 @@ for (const lang of ["en", "zh-CN"] as const) {
         doc.querySelectorAll<HTMLImageElement>(".gallery img"),
       )
       expect(screenshots).toHaveLength(t.tabs.length)
-      expect(t.tabs).toHaveLength(6)
+      expect(t.tabs).toHaveLength(7)
       const tabs = Array.from(
         doc.querySelectorAll<HTMLInputElement>(".gallery input"),
       )

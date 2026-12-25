@@ -116,7 +116,8 @@ figure { display: none; }
 .gallery:has([value="2"]:checked) figure:nth-of-type(3),
 .gallery:has([value="3"]:checked) figure:nth-of-type(4),
 .gallery:has([value="4"]:checked) figure:nth-of-type(5),
-.gallery:has([value="5"]:checked) figure:nth-of-type(6) { display: block; }
+.gallery:has([value="5"]:checked) figure:nth-of-type(6),
+.gallery:has([value="6"]:checked) figure:nth-of-type(7) { display: block; }
 figcaption { max-width: 700px; margin: 28px auto; text-wrap: balance; }
 figcaption p, li p { margin-top: 8px; }
 figure a {
