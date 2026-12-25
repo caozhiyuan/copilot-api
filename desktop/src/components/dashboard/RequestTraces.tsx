@@ -518,9 +518,9 @@ export function TraceDrawer({
       onClick={(event) => {
         if (event.target === event.currentTarget) onClose()
       }}
-      className="fixed inset-y-0 right-0 left-auto m-0 h-full max-h-full w-full max-w-xl overflow-y-auto bg-surface p-0 text-[13px] text-ink shadow-xl backdrop:bg-black/30"
+      className="fixed top-0 right-0 bottom-auto left-auto m-0 max-h-dvh w-full max-w-xl overflow-y-auto bg-surface p-0 text-[13px] text-ink shadow-xl backdrop:bg-black/30"
     >
-      <div className="min-h-full">
+      <div>
         <header className="sticky top-0 flex items-center gap-2 border-b border-line bg-surface p-4">
           <h2 className="mr-auto text-base font-semibold">
             {t('dashboard.traceDetails')}

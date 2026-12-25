@@ -57,7 +57,7 @@ export default function UsageConsole() {
         </div>
         <ConsolePreferences />
       </header>
-      <main className="mx-auto max-w-[1440px] p-4">
+      <main className="p-4">
         {credential === null ?
           <form
             className="mx-auto mt-16 max-w-md space-y-4 rounded-2xl border border-line bg-surface p-6 shadow-sm"
