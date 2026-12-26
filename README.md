@@ -4,7 +4,9 @@ Use **Claude Code, Codex, OpenCode and Antigravity CLI** with the AI subscriptio
 
 **You can start without a GitHub Copilot subscription.** For example, connect Claude Code to DeepSeek with your DeepSeek API key.
 
-[First request: verify which model served Codex through GitHub Copilot](https://caozhiyuan.github.io/copilot-api/guides/codex-copilot/)
+<p align="center">
+  <a href="https://caozhiyuan.github.io/copilot-api/guides/codex-copilot/">First request: verify which model served Codex through GitHub Copilot</a>
+</p>
 
 <p align="center">
   <a href="#cli">Run with npx / bunx</a> &middot;
