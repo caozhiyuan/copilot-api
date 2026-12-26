@@ -2,7 +2,7 @@
 
 Use **Claude Code, Codex, OpenCode and Antigravity CLI** with the AI subscriptions and API keys you already have. Copilot API runs locally and connects your coding tools to multiple model providers through one address.
 
-**You can start without a GitHub Copilot subscription.** For example, connect Claude Code to DeepSeek with your DeepSeek API key.
+**You can start without a GitHub Copilot subscription.** For example, use OpenCode Go models in Claude Code with your OpenCode Go API key.
 
 <p align="center">
   <a href="https://caozhiyuan.github.io/copilot-api/guides/codex-copilot/">First request: verify which model served Codex through GitHub Copilot</a>

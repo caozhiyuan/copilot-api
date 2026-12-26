@@ -2,7 +2,7 @@
 
 用已有的订阅和 API Key，在 **Claude Code、Codex、OpenCode 和 Antigravity CLI** 里使用你喜欢的模型。Copilot API 在本地运行，让这些编程助手通过同一个地址连接多家模型服务。
 
-**没有 GitHub Copilot 订阅也能用。** 比如，你可以用自己的 DeepSeek API Key 把 Claude Code 接到 DeepSeek。
+**没有 GitHub Copilot 订阅也能用。** 比如，你可以用自己的 OpenCode Go API Key 在 Claude Code 中使用 OpenCode Go 模型。
 
 <p align="center">
   <a href="https://caozhiyuan.github.io/copilot-api/zh/guides/codex-copilot/">第一条请求：确认 Codex 通过 GitHub Copilot 实际使用的模型</a>
