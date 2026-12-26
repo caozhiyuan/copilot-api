@@ -210,6 +210,21 @@ describe("GET /admin/clients/models", () => {
         expect(await fetchModels("codex", key)).toEqual([])
       }
       expect(codexSpy).toHaveBeenCalledTimes(3)
+
+      for (const client of ["codex", "claude"] as const) {
+        const path = `/clients/models?client=${client}&apiKeyId=all`
+        expect((await app.request(path)).status).toBe(401)
+        const response = await app.request(path, {
+          headers: { authorization: "Bearer team-key" },
+        })
+        expect(response.status).toBe(200)
+        expect(response.headers.get("cache-control")).toBe("no-store")
+        expect(await response.json()).toEqual(await fetchModels(client, "team"))
+        const denied = await app.request(path, {
+          headers: { "x-api-key": "no-models-key" },
+        })
+        expect(await denied.json()).toEqual([])
+      }
     } finally {
       codexSpy.mockRestore()
       claudeSpy.mockRestore()

@@ -214,6 +214,9 @@ const en = {
       gatewayHint:
         'Adjust this URL if your coding agent reaches the gateway via a different LAN IP, VPN, or domain.',
       customKeyOption: 'Custom key…',
+      includeKey: 'Include the current API key in files and commands',
+      includeKeyHint:
+        'On by default. Previews, copies and downloads include your key in plain text. Keep them private. Turn this off to use YOUR_API_KEY instead.',
       managedKeyHint:
         'For a managed key, select it by name to see its allowed models.',
       customKeyPlaceholder: 'Enter a gateway API key or dummy',
@@ -851,6 +854,7 @@ const en = {
     tokenUsageTrace: 'Trace',
     tokenUsageUser: 'User',
     availableModels: 'Available models',
+    viewModels: 'View details',
     modelsCount: '{{n}} models',
     next: 'Next',
     loading: 'Loading…',

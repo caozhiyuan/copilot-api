@@ -421,6 +421,36 @@ describe('dashboard overview', () => {
     expect(container.textContent).not.toContain('Quota reset')
   })
 
+  test('shows the loaded model catalog and its JSON from the dashboard card', async () => {
+    const fetchModels = mock(async () => ({
+      data: [
+        {
+          id: 'qwen-plus',
+          display_name: 'Qwen Plus',
+          owned_by: 'Example',
+          limits: { context: 8192 },
+        },
+        { id: 'second' },
+      ],
+    }))
+    window.electronAPI.fetchModels = fetchModels
+    await render()
+    const card = cardByTitle('Available models')
+    expect(card.textContent).toContain('2 models')
+    await clickButton('View details')
+    const dialog = card.querySelector<HTMLDialogElement>('dialog[open]')!
+    expect(dialog.textContent).toContain('Qwen Plus')
+    expect(dialog.textContent).toContain('Example')
+    expect(dialog.textContent).toContain('second')
+    await clickButton('View JSON')
+    expect(dialog.querySelector('pre')?.textContent).toContain(
+      '"context": 8192',
+    )
+    await clickButton('Close')
+    expect(dialog.open).toBe(false)
+    expect(fetchModels).toHaveBeenCalledTimes(1)
+  })
+
   test('opens the running desktop gateway console without embedding credentials', async () => {
     const openUrl = mock(async (_url: string) => {})
     window.electronAPI.openUrl = openUrl

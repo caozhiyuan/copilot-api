@@ -9,6 +9,7 @@ import { isRemoteHttpConsole } from '../lib/web-api/client'
 import { createReadOnlyUsageAPI } from '../lib/web-api/usage'
 import AvailableModels from '../components/dashboard/AvailableModels'
 import SubscriptionsPage from './SubscriptionsPage'
+import WebClientConfigPage from './WebClientConfigPage'
 
 const storageKey = 'copilot-api.console.usage-key'
 
@@ -110,6 +111,7 @@ const tabs = [
   { key: 'usage', label: 'dashboard.tabTokenUsage' },
   { key: 'subscriptions', label: 'dashboard.tabSubscriptions' },
   { key: 'models', label: 'dashboard.availableModels' },
+  { key: 'clients', label: 'clients.title' },
 ] as const
 
 function UsageReport({
@@ -145,6 +147,7 @@ function UsageReport({
     api,
   })
   const showSubscriptions = tab === 'subscriptions' && isolated === false
+  const showClients = tab === 'clients' && isolated !== undefined
 
   useEffect(() => {
     if (isolated && tab === 'subscriptions') {
@@ -194,7 +197,7 @@ function UsageReport({
                 onClick={() => {
                   if (tab === key) return
                   // A model response may reflect a changed key isolation policy.
-                  if (tab === 'models') {
+                  if (tab === 'models' || tab === 'clients') {
                     usage.resetTokenUsageState()
                     setFailed(false)
                   }
@@ -219,25 +222,27 @@ function UsageReport({
           >
             {t('webConsole.changeKey')}
           </button>
-          <button
-            type="button"
-            disabled={tab === 'usage' && usage.isRefreshing}
-            className="rounded-md border border-line bg-surface px-3 py-1.5 hover:bg-sunken disabled:opacity-50"
-            onClick={() => {
-              if (tab === 'models') setModelsRevision((value) => value + 1)
-              else if (showSubscriptions) setRevision((value) => value + 1)
-              else {
-                setFailed(false)
-                void usage.fetchTokenUsageData()
-              }
-            }}
-          >
-            {t(
-              showSubscriptions ?
-                'dashboard.quotaRefreshAll'
-              : 'dashboard.refresh',
-            )}
-          </button>
+          {!showClients && (
+            <button
+              type="button"
+              disabled={tab === 'usage' && usage.isRefreshing}
+              className="rounded-md border border-line bg-surface px-3 py-1.5 hover:bg-sunken disabled:opacity-50"
+              onClick={() => {
+                if (tab === 'models') setModelsRevision((value) => value + 1)
+                else if (showSubscriptions) setRevision((value) => value + 1)
+                else {
+                  setFailed(false)
+                  void usage.fetchTokenUsageData()
+                }
+              }}
+            >
+              {t(
+                showSubscriptions ?
+                  'dashboard.quotaRefreshAll'
+                : 'dashboard.refresh',
+              )}
+            </button>
+          )}
         </div>
       </div>
       {tab === 'models' ?
@@ -245,6 +250,8 @@ function UsageReport({
           fetchModels={api.fetchModels}
           revision={modelsRevision}
         />
+      : showClients ?
+        <WebClientConfigPage usageClient={api.clientConfig} />
       : showSubscriptions ?
         <SubscriptionsPage
           refreshKey={revision}

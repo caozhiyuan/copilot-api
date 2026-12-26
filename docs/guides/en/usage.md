@@ -26,9 +26,15 @@ Select **View usage only** on the Web Console sign-in page or open [read-only us
 - Sign in with a regular API key to search **Request history** by exact trace ID or open a request from **Event details**. Inspect first-token, generation and Safeguard timing, retries, tokens and costs. Open the separate Safeguard request when retained. Traces follow the same `auth.isolateApiKeyUsage` setting as events. When enabled, only traces for the current key are visible. When disabled, users can see traces for all keys. Anonymous sessions have no trace access. Read-only traces omit upstream accounts, providers, model routing and diagnostic exports.
 - Bookmark [this week’s usage](http://localhost:4141/console/usage?period=this_week) or [subscriptions](http://localhost:4141/console/usage?tab=subscriptions). The `period` parameter accepts `today` (default), `this_week`, `last_7_days`, `this_month`, `last_30_days`, and `lifetime`. Keep keys out of URLs.
 
+### How do I configure a client?
+
+Open [Client integrations](http://localhost:4141/console/usage?tab=clients), select a client and terminal, then copy the commands or download the files. Codex and Claude Code list only models allowed by your current API key. **Include the current API key in files and commands** is on by default. Keep previews, copies and downloads private because they contain your key in plain text. Turn the switch off to use `YOUR_API_KEY` instead. Gateways with authentication disabled use `dummy`.
+
 ### How do available models differ from the model breakdown?
 
 [Available models](http://localhost:4141/console/usage?tab=models) lists the models returned by `/models` for the current API key. Search by ID, name, or vendor, copy a model ID, or expand the original JSON. This list remains available when usage isolation is enabled.
+
+Select **View details** next to the model count to browse and search models in a dialog. The **Dashboard → Available models** card on Desktop and in the Web Console has the same button.
 
 **Token usage → Model breakdown** only lists models with usage recorded during the selected period. A model you haven’t used today can appear in **Available models** while staying absent from today’s breakdown.
 

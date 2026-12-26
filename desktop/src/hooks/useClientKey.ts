@@ -13,7 +13,7 @@ function isKeyActive(key: GatewayApiKeyConfig): boolean {
   return Date.parse(key.expiresAt) > Date.now()
 }
 
-export function useClientKey(customApiKey?: string) {
+export function useClientKey(customApiKey?: string, enabled = true) {
   const { t } = useLanguage()
   const [choice, setChoice] = useState<ClientKeyOption>()
   const [refreshTick, setRefreshTick] = useState(0)
@@ -26,7 +26,7 @@ export function useClientKey(customApiKey?: string) {
 
   const usingCustomKey = choice?.id === CUSTOM_KEY_SENTINEL
   useEffect(() => {
-    if (usingCustomKey) return
+    if (!enabled || usingCustomKey) return
     let active = true
     const load = async () => {
       try {
@@ -54,10 +54,11 @@ export function useClientKey(customApiKey?: string) {
     return () => {
       active = false
     }
-  }, [choice, refreshTick, usingCustomKey])
+  }, [choice, enabled, refreshTick, usingCustomKey])
 
   const keysLoading =
-    !usingCustomKey
+    enabled
+    && !usingCustomKey
     && (keyResult?.tick !== refreshTick || keyResult.choice !== choice)
   const keyError = !usingCustomKey && !keysLoading && keyResult?.error === true
   const loadedKey = keysLoading ? undefined : keyResult?.key

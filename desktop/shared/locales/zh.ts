@@ -203,6 +203,9 @@ const zh: Locale = {
       gatewayHint:
         '如果客户端通过其他局域网 IP、VPN 或域名访问网关，可直接修改此地址。',
       customKeyOption: '自定义密钥…',
+      includeKey: '在配置和命令中包含当前 API Key',
+      includeKeyHint:
+        '默认开启。预览、复制和下载的内容会包含明文密钥，请勿分享。关闭后使用 YOUR_API_KEY 占位符。',
       managedKeyHint: '如需按网关 Key 的白名单筛选模型，请从上方按名称选择。',
       customKeyPlaceholder: '输入网关 API Key 或 dummy',
       platformLabel: '终端环境',
@@ -806,6 +809,7 @@ const zh: Locale = {
     tokenUsageTrace: 'Trace',
     tokenUsageUser: '用户',
     availableModels: '可用模型',
+    viewModels: '查看详情',
     modelsCount: '{{n}} 个',
     next: '下一页',
     loading: '加载中…',

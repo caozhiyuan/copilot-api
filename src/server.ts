@@ -15,7 +15,7 @@ import {
 } from "./lib/logs/server-log-buffer"
 import { apiKeyAdminRoutes } from "./routes/admin/api-keys/route"
 import { authAdminRoutes } from "./routes/admin/auth/route"
-import { clientsAdminRoutes } from "./routes/admin/clients/route"
+import { clientRoutes, clientsAdminRoutes } from "./routes/admin/clients/route"
 import {
   createAdminDiagnosticsRoutes,
   createHealthRoute,
@@ -244,6 +244,7 @@ export function createServer(options: CreateServerOptions = {}): Hono {
   server.route("/admin/token-usage/traces", requestTraceRoute)
   server.route("/admin/api-keys", apiKeyAdminRoutes)
   server.route("/admin/clients", clientsAdminRoutes)
+  server.route("/clients", clientRoutes)
   server.route("/responses", responsesRoutes)
   server.route("/alpha/search", alphaSearchRoutes)
   server.route("/images", imageRoutes)

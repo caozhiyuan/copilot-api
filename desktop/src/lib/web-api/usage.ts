@@ -8,6 +8,7 @@ import type {
   TokenUsageUpstreamCredential,
 } from '@copilot-api/core/types/token-usage'
 import { isAdminDiagnosticsResponse } from '../../../shared/diagnostics'
+import type { ClientModelOption } from '../../../shared/client-integrations'
 import {
   setTokenUsageQueryFilters,
   tracePath,
@@ -15,6 +16,7 @@ import {
 } from '../../../shared/token-usage-filters'
 import type { DashboardModel } from '../../components/dashboard/dashboard-format'
 import { adminFetch, adminNullableJson } from './client'
+import { clientModelPath } from './clients-media'
 
 const TOKEN_USAGE_PERIODS = new Set([
   'today',
@@ -49,12 +51,12 @@ export function createReadOnlyUsageAPI(
   onIsolation: (isolated: boolean) => void,
   onFailure: () => void,
 ) {
+  const bearer = /^(?:authorization\s*:\s*)?bearer\s+(.+)$/iu.exec(key)
+  const apiKey = bearer?.[1] ?? key.replace(/^x-api-key\s*:\s*/iu, '')
   const read = async (path: string) => {
     const headers = new Headers()
-    const bearer = /^(?:authorization\s*:\s*)?bearer\s+(.+)$/iu.exec(key)
-    if (bearer) headers.set('Authorization', `Bearer ${bearer[1]}`)
-    else if (key)
-      headers.set('x-api-key', key.replace(/^x-api-key\s*:\s*/iu, ''))
+    if (bearer) headers.set('Authorization', `Bearer ${apiKey}`)
+    else if (key) headers.set('x-api-key', apiKey)
     const response = await fetch(path, {
       headers,
       cache: 'no-store',
@@ -66,6 +68,16 @@ export function createReadOnlyUsageAPI(
     return response
   }
   return {
+    clientConfig: {
+      apiKey,
+      getClientModels: async (client: 'claude' | 'codex') => {
+        const response = await read(clientModelPath(client))
+        if (!response.ok) throw new Error('Failed to load client models')
+        const data: unknown = await response.json()
+        if (!Array.isArray(data)) throw new Error('Invalid client model list')
+        return { data: data as ClientModelOption[] }
+      },
+    },
     fetchModels: async (): Promise<DashboardModel[]> => {
       const response = await read('/models')
       if (!response.ok) throw new Error('Failed to load models')

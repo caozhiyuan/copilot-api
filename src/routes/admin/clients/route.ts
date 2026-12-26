@@ -1,4 +1,4 @@
-import { Hono } from "hono"
+import { Hono, type Context } from "hono"
 
 import { fromClaudeDiscoveryModelId } from "~/lib/catalog/claude-models"
 import { findEndpointModel } from "~/lib/catalog/models"
@@ -18,6 +18,7 @@ import {
   usesSharedConfig,
 } from "@copilot-api/runtime/config/shared-config-context"
 import { forwardError } from "~/lib/http/error"
+import { requestContext } from "~/lib/http/request-context"
 import type { AdminClientModelOption } from "@copilot-api/core/types/admin"
 import type { GatewayApiKeyConfig } from "@copilot-api/core/types/api-key"
 import { handleClaudeModels } from "~/routes/models/claude-models"
@@ -169,8 +170,15 @@ export function extractAdminClientModels(
 }
 
 export const clientsAdminRoutes = new Hono()
+export const clientRoutes = new Hono()
 
-clientsAdminRoutes.get("/models", async (c) => {
+clientsAdminRoutes.get("/models", (c) => handleClientModels(c, "admin"))
+clientRoutes.get("/models", (c) => {
+  c.header("Cache-Control", "no-store")
+  return handleClientModels(c, "usage")
+})
+
+async function handleClientModels(c: Context, scope: "admin" | "usage") {
   const client = c.req.query("client")
   if (client !== "claude" && client !== "codex") {
     return c.json(
@@ -185,9 +193,12 @@ clientsAdminRoutes.get("/models", async (c) => {
   }
 
   try {
-    const apiKeyId = c.req.query("apiKeyId")?.trim()
+    const apiKeyId =
+      scope === "admin" ? c.req.query("apiKeyId")?.trim() : undefined
     const selectedApiKey =
-      apiKeyId ? await findActiveApiKeyById(apiKeyId) : null
+      scope === "usage" ? requestContext.getStore()?.apiKey
+      : apiKeyId ? await findActiveApiKeyById(apiKeyId)
+      : null
     if (apiKeyId && !selectedApiKey) return c.json([])
 
     // Dispatch through an isolated synthetic request so browser headers
@@ -226,4 +237,4 @@ clientsAdminRoutes.get("/models", async (c) => {
   } catch (error) {
     return await forwardError(c, error)
   }
-})
+}

@@ -28,9 +28,15 @@ npm 发布包、Docker 镜像和桌面安装包已包含 Web 管理台。源码�
 - 使用普通 API Key 登录后，可在 **请求记录** 按完整 Trace ID 搜索，或从 **事件明细** 打开请求，查看首 Token、生成和 Safeguard 审核耗时、重试、Token 用量与费用。若保留了审核请求，还可打开其独立详情。Trace 与事件明细共用 `auth.isolateApiKeyUsage` 设置。开启时只能查看当前 Key 的 Trace，关闭时可查看所有 Key 的 Trace。匿名访问不提供 Trace。只读 Trace 隐藏上游账号、服务商和模型路由，不支持诊断导出。
 - 可收藏[本周用量](http://localhost:4141/console/usage?period=this_week)或[订阅额度](http://localhost:4141/console/usage?tab=subscriptions)。`period` 支持 `today`（默认）、`this_week`、`last_7_days`、`this_month`、`last_30_days` 和 `lifetime`。请勿将密钥放入链接。
 
+### 如何配置客户端？
+
+打开[客户端接入](http://localhost:4141/console/usage?tab=clients)，选择客户端和终端环境，复制命令或下载配置文件。Codex 和 Claude Code 只列出当前 API Key 允许的模型。**在配置和命令中包含当前 API Key** 默认开启，预览、复制和下载的内容会包含明文密钥，请勿分享。关闭后使用 `YOUR_API_KEY` 占位符。未启用鉴权时使用 `dummy`。
+
 ### 可用模型和模型明细有什么区别？
 
 [可用模型](http://localhost:4141/console/usage?tab=models)列出当前 API Key 调用 `/models` 返回的模型。可以按模型 ID、名称或厂商搜索，复制模型 ID，或展开查看原始 JSON。即使开启了用量隔离，也能查看这个列表。
+
+点击模型数量旁的 **查看详情** 可在弹窗中浏览和搜索模型。桌面端和 Web 管理台的 **看板 → 可用模型** 卡片也有这个入口。
 
 **Token 使用 → 模型明细** 只列出所选时间范围内有用量记录的模型。比如今天还没用过某个模型，它可以出现在 **可用模型** 中，但不会出现在今天的 **模型明细** 中。
 

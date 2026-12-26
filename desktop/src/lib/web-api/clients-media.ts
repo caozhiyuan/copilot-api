@@ -4,6 +4,13 @@ import type { SaveMediaInput } from '../../../shared/types/media'
 import { adminJson } from './client'
 import { unsupportedInWeb } from './settings'
 
+export function clientModelPath(client: 'claude' | 'codex', apiKeyId?: string) {
+  const params = new URLSearchParams({ client })
+  if (client === 'codex') params.set('client_version', '0.166.0')
+  if (apiKeyId?.trim()) params.set('apiKeyId', apiKeyId.trim())
+  return `/clients/models?${params.toString()}`
+}
+
 export function createWebClientsAndMediaAPI() {
   return {
     getClientIntegrations: () =>
@@ -15,15 +22,8 @@ export function createWebClientsAndMediaAPI() {
       apiKeyId?: string,
     ): Promise<ClientIntegrationReply<AdminClientModelOption[]>> => {
       try {
-        const params = new URLSearchParams({ client })
-        if (client === 'codex') {
-          params.set('client_version', '0.166.0')
-        }
-        if (apiKeyId?.trim()) {
-          params.set('apiKeyId', apiKeyId.trim())
-        }
         const data = await adminJson<AdminClientModelOption[]>(
-          `/admin/clients/models?${params.toString()}`,
+          `/admin${clientModelPath(client, apiKeyId)}`,
         )
         return { data }
       } catch (error) {

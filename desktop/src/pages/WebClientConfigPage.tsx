@@ -92,8 +92,13 @@ function readInitialAgent(): WebClientAgent {
 
 export default function WebClientConfigPage({
   initialBaseUrl = '',
+  usageClient,
 }: {
   initialBaseUrl?: string
+  usageClient?: {
+    apiKey: string
+    getClientModels: (agent: 'codex' | 'claude') => Promise<ClientModelReply>
+  }
 }) {
   const { t } = useLanguage()
   const [input, setInput] = useState<WebClientConfigInput>(() => ({
@@ -101,6 +106,7 @@ export default function WebClientConfigPage({
     agent: readInitialAgent(),
   }))
   const [customApiKey, setCustomApiKey] = useState('')
+  const [includeKey, setIncludeKey] = useState(true)
   const [modelResult, setModelResult] = useState<{
     scope: string
     reply: ClientModelReply
@@ -125,9 +131,10 @@ export default function WebClientConfigPage({
     refreshTick,
     refreshKeys,
     keySelectProps,
-  } = useClientKey(customApiKey)
+  } = useClientKey(customApiKey, !usageClient)
   const selectedKeyId = selectedKey?.id
-  const keyRestrictsModels = selectedKey?.allowedModels !== undefined
+  const keyRestrictsModels =
+    Boolean(usageClient) || selectedKey?.allowedModels !== undefined
   const currentAgent = input.agent
   const modelClient = currentAgent === 'codex' || currentAgent === 'claude'
   const modelScope = `${currentAgent}:${selectedKeyId ?? ''}:${refreshTick}`
@@ -139,7 +146,7 @@ export default function WebClientConfigPage({
     modelClient && (keysLoading || (!keyError && catalog === null))
   const noModelsForKey =
     modelClient
-    && Boolean(selectedKeyId)
+    && Boolean(usageClient || selectedKeyId)
     && catalog !== null
     && !modelError
     && models.length === 0
@@ -156,8 +163,11 @@ export default function WebClientConfigPage({
     }
 
     let active = true
-    void window.electronAPI
-      .getClientModels(currentAgent, selectedKeyId)
+    const request =
+      usageClient ?
+        usageClient.getClientModels(currentAgent)
+      : window.electronAPI.getClientModels(currentAgent, selectedKeyId)
+    void request
       .then((reply) => {
         if (!active) return
         setModelResult({ scope: modelScope, reply })
@@ -223,10 +233,16 @@ export default function WebClientConfigPage({
     keysLoading,
     modelScope,
     selectedKeyId,
+    usageClient,
   ])
 
   const effectiveApiKey =
-    usingCustomKey ? customApiKey : (selectedKey?.key ?? 'dummy')
+    usageClient ?
+      usageClient.apiKey && !includeKey ?
+        'YOUR_API_KEY'
+      : usageClient.apiKey
+    : usingCustomKey ? customApiKey
+    : (selectedKey?.key ?? 'dummy')
 
   const [contextWindow, setContextWindow] = useState(
     String(CODEX_CLIENT_DEFAULTS.modelContextWindow),
@@ -342,7 +358,13 @@ export default function WebClientConfigPage({
     : t('clients.web.agyDescription')
 
   return (
-    <div className="w-full space-y-5 px-5 pb-6 pt-3 sm:px-6">
+    <div
+      className={
+        usageClient ? 'w-full space-y-5' : (
+          'w-full space-y-5 px-5 pb-6 pt-3 sm:px-6'
+        )
+      }
+    >
       <div className="flex flex-wrap items-start justify-between gap-4">
         <div>
           <h2 className="text-lg font-semibold text-ink">
@@ -417,10 +439,27 @@ export default function WebClientConfigPage({
           </label>
 
           <div className="space-y-2">
-            <div className="text-xs text-ink-soft">
-              {t('clients.apiKey')}
-              <ClientKeySelect {...keySelectProps} />
-            </div>
+            {usageClient ?
+              usageClient.apiKey ?
+                <label className="block cursor-pointer space-y-2 text-xs text-ink-soft">
+                  <span className="flex items-start justify-between gap-3">
+                    {t('clients.web.includeKey')}
+                    <CheckboxSwitch
+                      ariaLabel={t('clients.web.includeKey')}
+                      checked={includeKey}
+                      onChange={setIncludeKey}
+                    />
+                  </span>
+                  <span className="block leading-5 text-ink-faint">
+                    {t('clients.web.includeKeyHint')}
+                  </span>
+                </label>
+              : <p className="text-xs text-ink-soft">{t('clients.noAuth')}</p>
+            : <div className="text-xs text-ink-soft">
+                {t('clients.apiKey')}
+                <ClientKeySelect {...keySelectProps} />
+              </div>
+            }
             {keyError && (
               <p
                 role="alert"

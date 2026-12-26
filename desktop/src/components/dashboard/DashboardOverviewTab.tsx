@@ -29,6 +29,7 @@ import {
   type DashboardTranslateFn,
 } from './dashboard-format'
 import { IconLaunch } from './DashboardIcons'
+import { ModelDetailsButton } from './AvailableModels'
 import {
   formatCooldownRemaining,
   RuntimeDiagnosticsCard,
@@ -583,9 +584,12 @@ export function DashboardOverviewTab({
                 {t('dashboard.availableModels')}
               </h3>
               {!loading && (
-                <span className="text-[13px] text-ink-faint shrink-0">
+                <span className="ml-auto text-[13px] text-ink-faint shrink-0">
                   {t('dashboard.modelsCount', { n: models.length })}
                 </span>
+              )}
+              {!loading && models.length > 0 && (
+                <ModelDetailsButton models={models} />
               )}
             </div>
             {loading ?
