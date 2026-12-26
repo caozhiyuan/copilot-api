@@ -25,7 +25,7 @@ npm 发布包、Docker 镜像和桌面安装包已包含 Web 管理台。源码�
 - 网关要求认证时，输入普通 API Key，也可粘贴 `x-api-key: <key>` 或 `Authorization: Bearer <key>`。未启用认证时会自动加载。密钥仅在当前浏览器标签页的会话中保存，点击 **切换 API Key** 即可清除。
 - 页面只连接当前网关。查看其他网关时，请打开该网关的 `/console/usage`。远程访问请使用 HTTPS。
 - 只读模式使用 `/token-usage` 系列接口，支持用量汇总、趋势、模型、Session 和请求明细。开启 `auth.isolateApiKeyUsage` 后，只显示当前 Key 的用量，并隐藏 **订阅额度**。未开启时，可在该标签页查看 Copilot、Codex、xAI 和 OpenCode Go 的额度、余额和重置时间，支持单独或全部刷新。
-- 使用普通 API Key 登录后，可在 **请求记录** 按完整 Trace ID 搜索，或从 **事件明细** 打开请求，查看首 Token、生成和 Safeguard 审核耗时、重试、Token 用量与费用。若保留了审核请求，还可打开其独立详情。Trace 与事件明细共用 `auth.isolateApiKeyUsage` 设置。开启时只能查看当前 Key 的 Trace，关闭时可查看所有 Key 的 Trace。匿名访问不提供 Trace。只读 Trace 隐藏上游账号、服务商和模型路由，不支持诊断导出。
+- 使用普通 API Key 登录后，可在 **请求记录** 按完整 Trace ID 搜索，或从 **事件明细** 打开请求，查看首 Token、生成和 Safeguard 审核耗时、重试、Token 用量与费用。若保留了审核请求，还可打开其独立详情。Trace 与事件明细共用 `auth.isolateApiKeyUsage` 设置。开启时只能查看当前 Key 的 Trace，关闭时可查看所有 Key 的 Trace。匿名访问不提供 Trace。只读 Trace 会展示 usage 模型名称（包括 Safeguard 审核模型），隐藏上游账号、服务商、请求与实际模型映射和重试路由，也不支持诊断导出。
 - 可收藏[本周用量](http://localhost:4141/console/usage?period=this_week)或[订阅额度](http://localhost:4141/console/usage?tab=subscriptions)。`period` 支持 `today`（默认）、`this_week`、`last_7_days`、`this_month`、`last_30_days` 和 `lifetime`。请勿将密钥放入链接。
 
 ### 如何配置客户端？

@@ -605,13 +605,11 @@ test.each([
     expect(safe.detail.safeguardRequestId).toBe(reviewerId)
     const review = await read(safe.detail.safeguardRequestId!)
     expect(review.detail.client).toBe("Safeguard")
-    expect(review.usage[0].model).toBe("")
-    expect(
-      await (await server.request(viewer, { headers })).text(),
-    ).not.toContain("review-model")
-    expect(JSON.stringify(review)).not.toMatch(
-      /review-alias|review-model|test-provider/u,
+    expect(review.usage[0].model).toBe("review-model")
+    expect(await (await server.request(viewer, { headers })).text()).toContain(
+      "review-model",
     )
+    expect(JSON.stringify(review)).not.toMatch(/review-alias|test-provider/u)
     const otherKey = () =>
       server.request(viewer + "/" + reviewerId, {
         headers: { "x-client": "other" },

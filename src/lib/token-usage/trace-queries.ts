@@ -43,10 +43,8 @@ export async function listRequestTraces(
   }
   const from = `FROM ${db.traceTable ?? "request_traces"} WHERE ${where}`
   const [count] = await db.all(`SELECT COUNT(*) AS total ${from}`, ...args)
-  const client =
-    filter.includeUsageModels ? ", detail ->> 'client' AS client" : ""
   const rows = await db.all(
-    `SELECT ${fields}${client} ${from}
+    `SELECT ${fields} ${from}
     ORDER BY created_at_ms DESC, request_id DESC LIMIT ? OFFSET ?`,
     ...args,
     filter.pageSize,
@@ -54,12 +52,7 @@ export async function listRequestTraces(
   )
   const items = rows.map(summary)
   if (filter.includeUsageModels) {
-    // Only expose models from visible usage events, never internal reviewer routes.
-    const requests = new Map(
-      items
-        .filter((_, i) => rows[i].client !== "Safeguard")
-        .map((item) => [item.request_id, item]),
-    )
+    const requests = new Map(items.map((item) => [item.request_id, item]))
     if (requests.size) {
       const ids = [...requests.keys()]
       const models = await db.all(

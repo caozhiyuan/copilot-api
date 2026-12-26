@@ -3,7 +3,7 @@ import type {
   TraceSummary,
 } from "@copilot-api/core/types/token-usage"
 
-// Even the requested model can identify an internal Safeguard reviewer.
+// Read-only summaries omit requested/actual model mappings.
 export function readOnlySummary(row: TraceSummary): TraceSummary {
   return {
     request_id: row.request_id,
@@ -44,7 +44,7 @@ export function readOnlyTrace(trace: RequestTrace): RequestTrace {
       ),
     },
     usage: trace.usage.map((u) => ({
-      model: detail.client === "Safeguard" ? "" : u.model,
+      model: u.model,
       input_tokens: u.input_tokens,
       output_tokens: u.output_tokens,
       cache_read_input_tokens: u.cache_read_input_tokens,
