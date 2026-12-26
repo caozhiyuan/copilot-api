@@ -1,6 +1,7 @@
 import type { Model } from "@copilot-api/core/types/models"
 
 import { HTTPError } from "~/lib/http/error"
+import { isRecord } from "~/lib/type-guards"
 
 export type CopilotDecisionProtocol = "decisions" | "systemone"
 
@@ -16,10 +17,6 @@ const ALL_DECISION_ENDPOINTS = new Set<string>([
   ...DECISIONS_ENDPOINTS,
   ...SYSTEMONE_ENDPOINTS,
 ])
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value)
-}
 
 function getStringField(
   record: Record<string, unknown> | undefined,

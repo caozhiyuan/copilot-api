@@ -2,6 +2,7 @@ import {
   DANGEROUS_TOOL_USE,
   isDangerousToolUseSafeguard,
 } from "~/lib/http/messages-safeguards"
+import { isRecord } from "~/lib/type-guards"
 import { requestContext } from "~/lib/http/request-context"
 import type {
   AnthropicInputMessage,
@@ -112,10 +113,6 @@ export type SafeguardsReviewer = (
   data: SafeguardsReviewData,
   signal: AbortSignal,
 ) => Promise<string>
-
-export function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value)
-}
 
 export function parseJsonObject(text: string | undefined) {
   if (!text) return

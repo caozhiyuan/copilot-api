@@ -4,6 +4,7 @@ import type { Context } from "hono"
 import { streamSSE, type SSEMessage } from "hono/streaming"
 
 import { guardChatCompletionsStream } from "~/lib/http/chat-completions-stream"
+import { isRecord } from "~/lib/type-guards"
 import { recordChatCompletionFirstToken } from "~/lib/http/first-token"
 import { createHandlerLogger, debugJson } from "~/lib/logger"
 import { findEndpointModel } from "~/lib/catalog/models"
@@ -198,8 +199,4 @@ const normalizeToolParameters = (tool: Tool): Tool => {
       parameters: normalizeToolSchema(value.function.parameters),
     },
   }
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value)
 }

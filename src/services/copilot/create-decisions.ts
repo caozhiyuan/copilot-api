@@ -5,6 +5,7 @@ import {
   GITHUB_COPILOT_PROVIDER,
 } from "@copilot-api/runtime/providers/github-copilot-provider"
 import { resolveCopilotDecisionRoute } from "~/lib/catalog/decision-models"
+import { isRecord } from "~/lib/type-guards"
 import { parseProviderModelAlias } from "~/lib/catalog/provider-model"
 import { HTTPError } from "~/lib/http/error"
 import { prepareUpstreamAttempt } from "~/lib/http/request-context"
@@ -25,10 +26,6 @@ import {
   resolveCopilotRequestRuntime,
 } from "~/services/copilot/runtime"
 import { fetchUpstreamWithLifecycle } from "~/services/upstream-http"
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value)
-}
 
 export function normalizeCopilotDecisionModelId(model: string): string {
   const trimmed = model.trim()

@@ -2,6 +2,7 @@ import {
   createInvalidDecisionError as createInvalidRequestError,
   createUpstreamProtocolError,
 } from "~/lib/http/protocol-errors"
+import { isRecord } from "~/lib/type-guards"
 import type {
   DecisionAnswer,
   DecisionChoiceProbability,
@@ -13,10 +14,6 @@ import type {
   SystemOneQuestion,
   SystemOneRequest,
 } from "~/lib/types/decisions"
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value)
-}
 
 function isNonBlankString(value: unknown): value is string {
   return typeof value === "string" && value.trim().length > 0

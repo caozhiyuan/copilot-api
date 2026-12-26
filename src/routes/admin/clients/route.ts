@@ -1,6 +1,7 @@
 import { Hono, type Context } from "hono"
 
 import { fromClaudeDiscoveryModelId } from "~/lib/catalog/claude-models"
+import { isRecord } from "~/lib/type-guards"
 import { findEndpointModel } from "~/lib/catalog/models"
 import { parseProviderModelAlias } from "~/lib/catalog/provider-model"
 import {
@@ -39,10 +40,6 @@ const VALID_CODEX_REASONING_EFFORTS = new Set([
 
 const CLIENT_VERSION_PATTERN =
   /^\d+\.\d+\.\d+(?:-[\da-z.-]+)?(?:\+[\da-z.-]+)?$/iu
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value)
-}
 
 function readString(value: unknown): string {
   return typeof value === "string" ? value.trim() : ""

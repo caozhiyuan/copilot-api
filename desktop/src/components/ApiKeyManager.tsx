@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import {
   isValidCostAmount,
   listSupportedCurrencies,
@@ -67,6 +67,13 @@ export default function ApiKeyManager() {
   const pageCount = Math.max(1, Math.ceil(total / pageSize))
   const reload = () => setRevision((value) => value + 1)
   const [usage, setUsage] = useState<ApiKeyQuotaUsage[] | null>(null)
+  const usageById = useMemo(() => {
+    const byId = new Map<string, ApiKeyQuotaUsage>()
+    for (const item of usage ?? []) {
+      if (!byId.has(item.id)) byId.set(item.id, item)
+    }
+    return byId
+  }, [usage])
   const [draft, setDraft] = useState<GatewayApiKeyConfig | null>(null)
   const [showSecret, setShowSecret] = useState(false)
   const [secretAutofillLocked, setSecretAutofillLocked] = useState(true)
@@ -471,7 +478,7 @@ export default function ApiKeyManager() {
           </p>
         )}
         {keys.map((key) => {
-          const current = usage?.find((item) => item.id === key.id)
+          const current = usageById.get(key.id)
           const quotaCurrency = key.quota?.currency ?? 'USD'
           const usageCurrency = current?.currency ?? 'USD'
           const expired =

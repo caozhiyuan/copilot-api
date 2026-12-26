@@ -180,6 +180,17 @@ export function createOAuthLoginSessionManager(
     releaseActive(session)
   }
 
+  const cancelSession = (session: InternalSession) => {
+    if (isActiveStatus(session.status) && session.status !== "saving") {
+      markCancelled(session)
+      session.controller.abort(new Error("Login cancelled"))
+    }
+    return {
+      cancelled: session.status === "cancelled",
+      session: toSnapshot(session),
+    }
+  }
+
   const markFailed = (session: InternalSession, error: unknown) => {
     if (session.status === "cancelled") return
     const message = error instanceof Error ? error.message : String(error)
@@ -406,18 +417,7 @@ export function createOAuthLoginSessionManager(
       if (!session || session.provider !== provider) {
         return { cancelled: false, session: null }
       }
-      if (session.status === "saving") {
-        return { cancelled: false, session: toSnapshot(session) }
-      }
-      if (!isActiveStatus(session.status)) {
-        return {
-          cancelled: session.status === "cancelled",
-          session: toSnapshot(session),
-        }
-      }
-      markCancelled(session)
-      session.controller.abort(new Error("Login cancelled"))
-      return { cancelled: true, session: toSnapshot(session) }
+      return cancelSession(session)
     },
 
     get(
@@ -493,18 +493,7 @@ export function createOAuthLoginSessionManager(
           "Authorization session was not found.",
         )
       }
-      if (session.status === "saving") {
-        return { cancelled: false, session: toSnapshot(session) }
-      }
-      if (!isActiveStatus(session.status)) {
-        return {
-          cancelled: session.status === "cancelled",
-          session: toSnapshot(session),
-        }
-      }
-      markCancelled(session)
-      session.controller.abort(new Error("Login cancelled"))
-      return { cancelled: true, session: toSnapshot(session) }
+      return cancelSession(session)
     },
 
     async cancelAll(): Promise<void> {

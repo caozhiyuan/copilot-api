@@ -1,3 +1,4 @@
+import { isRecord } from "~/lib/type-guards"
 import { ResponsesMessagesTranslationError } from "./constants"
 
 export function parseFunctionArguments(
@@ -62,8 +63,4 @@ export function requireStringField(
 export function getArrayField(value: unknown, field: string): Array<unknown> {
   if (!isRecord(value)) return []
   return Array.isArray(value[field]) ? value[field] : []
-}
-
-export function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value)
 }

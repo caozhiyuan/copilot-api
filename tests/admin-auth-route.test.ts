@@ -613,6 +613,10 @@ describe("OAuth login session manager", () => {
     tokenGate.resolve("gho_secret_token")
     await Bun.sleep(10)
     expect(manager.get("copilot", started.id)?.status).toBe("saving")
+    expect(manager.cancelActive("copilot")).toMatchObject({
+      cancelled: false,
+      session: { id: started.id, status: "saving" },
+    })
     expect(manager.cancel("copilot", started.id).cancelled).toBe(false)
 
     // Finish saving -> succeeded + reload called, never exposes token.

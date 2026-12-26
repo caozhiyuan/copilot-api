@@ -15,6 +15,7 @@ import type {
   AnthropicUserContentBlock,
   AnthropicWebSearchToolResultBlock,
 } from "~/lib/types/anthropic"
+import { isRecord } from "~/lib/type-guards"
 import type {
   GoogleContent,
   GoogleGenerateContentRequest,
@@ -101,10 +102,6 @@ export function createGoogleErrorPayload(
       status: GOOGLE_STATUS_BY_HTTP_CODE[status] ?? "INTERNAL",
     },
   }
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value)
 }
 
 function isCanonicalBase64(value: string): boolean {

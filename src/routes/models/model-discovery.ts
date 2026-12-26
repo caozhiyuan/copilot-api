@@ -20,6 +20,7 @@ import {
   isGitHubCopilotEnabled,
 } from "@copilot-api/runtime/providers/github-copilot-provider"
 import { createHandlerLogger } from "~/lib/logger"
+import { isRecord } from "~/lib/type-guards"
 import { isDecisionModel } from "~/lib/catalog/decision-models"
 import { withModelDisplayName } from "~/lib/catalog/model-display-name"
 import { toClientModelId } from "~/lib/catalog/models"
@@ -56,10 +57,6 @@ export function getModelSourceId(
     return sourceId
   }
   return getStringField(model, "id")
-}
-
-export function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value)
 }
 
 export function firstPositiveInteger(

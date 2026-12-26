@@ -8,6 +8,7 @@ import { Context } from "hono"
 import { streamSSE } from "hono/streaming"
 
 import { HTTPError } from "~/lib/http/error"
+import { isRecord } from "~/lib/type-guards"
 import {
   generateTraceId,
   requestContext,
@@ -35,7 +36,6 @@ import {
   captureSafeguardsContext,
   evaluateSafeguards,
   hasCompleteSafeguardsVerdicts,
-  isRecord,
   parseJsonObject,
   readSafeguardsToolUse,
   type SafeguardsReviewer,

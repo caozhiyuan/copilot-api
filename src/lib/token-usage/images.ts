@@ -1,16 +1,13 @@
 import type { ResolvedProviderConfig } from "@copilot-api/runtime/config"
 import { GITHUB_COPILOT_PROVIDER } from "@copilot-api/runtime/providers/github-copilot-provider"
 import { ImageJsonMetadataReader } from "~/lib/images/image-json-metadata"
+import { isRecord } from "~/lib/type-guards"
 import { requestContext } from "~/lib/http/request-context"
 import { createProviderProxyResponse } from "~/lib/http/proxy-response"
 
 import { createTokenUsageRecorder, type UsageTokens } from "./index"
 import { xaiUsdTicksToCost } from "./pricing"
 import { normalizeToken, type ImageTokenDetails } from "./store"
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === "object" && !Array.isArray(value)
-}
 
 function token(value: unknown): number | undefined {
   return typeof value === "number" && Number.isFinite(value) && value >= 0 ?

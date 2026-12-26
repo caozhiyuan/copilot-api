@@ -3,6 +3,7 @@ import type {
   AnthropicResponse,
   AnthropicToolUseBlock,
 } from "~/lib/types/anthropic"
+import { isRecord } from "~/lib/type-guards"
 import type {
   ResponseOutputCustomToolCall,
   ResponseOutputFunctionCall,
@@ -21,7 +22,6 @@ import {
   type MessagesToolDescriptor,
   type MessagesToolRegistry,
 } from "./constants"
-import { isRecord } from "./parse"
 import { createStableHash } from "./tools"
 
 const MESSAGES_COMPACTION_BASE64_PREFIX = Buffer.from(

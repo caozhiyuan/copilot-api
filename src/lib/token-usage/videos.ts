@@ -1,5 +1,6 @@
 import type { ResolvedProviderConfig } from "@copilot-api/runtime/config"
 import { getRequestOAuthSessionAccount } from "~/lib/auth/oauth-session-account"
+import { isRecord } from "~/lib/type-guards"
 import { requestContext } from "~/lib/http/request-context"
 import { getProviderUpstreamCredential } from "@copilot-api/runtime/providers/upstream-credential"
 
@@ -10,10 +11,6 @@ import {
   saveVideoUsageJob,
   stopPollingVideoUsageJob,
 } from "~/lib/video-settlement"
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === "object" && !Array.isArray(value)
-}
 
 /** Reads the finite result JSON once for usage accounting and debug output. */
 export async function recordVideoResultUsage(

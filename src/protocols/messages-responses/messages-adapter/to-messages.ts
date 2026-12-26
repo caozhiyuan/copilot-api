@@ -10,6 +10,7 @@ import type {
   AnthropicUserContentBlock,
   AnthropicUserMessage,
 } from "~/lib/types/anthropic"
+import { isRecord } from "~/lib/type-guards"
 import type {
   ResponseInputAgentMessage,
   ResponseInputItem,
@@ -35,7 +36,6 @@ import {
   getItemType,
   getOptionalStringField,
   getStringField,
-  isRecord,
   parseDataUrl,
   parseFunctionArguments,
   requireStringField,

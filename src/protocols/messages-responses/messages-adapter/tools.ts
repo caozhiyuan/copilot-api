@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto"
 
 import { parseProviderModelAlias } from "~/lib/catalog/provider-model"
+import { isRecord } from "~/lib/type-guards"
 
 import type { NamespaceTool, ResponsesPayload } from "~/lib/types/responses"
 
@@ -17,7 +18,6 @@ import {
   getItemType,
   getOptionalStringField,
   getStringField,
-  isRecord,
 } from "./parse"
 
 interface MessagesToolOptions {

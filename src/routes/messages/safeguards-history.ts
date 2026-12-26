@@ -14,8 +14,9 @@ import type {
   AnthropicInputMessage,
   AnthropicMessage,
 } from "~/lib/types/anthropic"
+import { isRecord } from "~/lib/type-guards"
 
-import { isRecord, parseJsonObject } from "./safeguards"
+import { parseJsonObject } from "./safeguards"
 
 interface SafeguardsHistory {
   cursor: number

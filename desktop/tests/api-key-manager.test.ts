@@ -165,6 +165,19 @@ test('shows masked keys and current quota and preserves identity during rotation
     quota: { period: 'month', amount: 1000 },
   })
 })
+test('matches usage by ID, keeps the first match and leaves missing usage blank', async () => {
+  keys.push({ id: 'other', key: 'sk-other', name: 'Bob' })
+  window.electronAPI.getApiKeyQuotaUsage = () =>
+    Promise.resolve([
+      { id: 'other', usedAmount: 123, remainingAmount: null, resetsAt: null },
+      { id: 'other', usedAmount: 456, remainingAmount: null, resetsAt: null },
+    ])
+  await render('en')
+  const text = dom.container.textContent ?? ''
+  expect(text).toContain('$123.000000 / Unlimited')
+  expect(text).toContain('— / $1000.000000')
+  expect(text).not.toContain('456')
+})
 test('creates an unrestricted unlimited key and deletes only the selected identity', async () => {
   await render()
   await click('Add key')

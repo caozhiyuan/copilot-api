@@ -1,10 +1,8 @@
+import { isRecord } from "~/lib/type-guards"
+
 export * from "@copilot-api/core/xai-images"
 
 const MAX_RESPONSE_IMAGE_BYTES = 32 * 1024 * 1024
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === "object" && !Array.isArray(value)
-}
 
 function responseHasB64Json(value: unknown): boolean {
   return typeof value === "string" && value.trim() !== ""

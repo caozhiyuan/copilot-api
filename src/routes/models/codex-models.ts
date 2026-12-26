@@ -11,6 +11,7 @@ import {
   resolveCodexCatalogCompatibility,
   serializeCodexModelCatalog,
 } from "~/lib/catalog/codex-model-catalog"
+import { isRecord } from "~/lib/type-guards"
 import { getVisibleProviderAgentModels } from "@copilot-api/runtime/config/provider-management"
 import { createHandlerLogger } from "~/lib/logger"
 import { stripInternalRequestHeaders } from "~/lib/http/internal-headers"
@@ -30,7 +31,6 @@ import type {
 import {
   appendMappedModels,
   isImageOnlyModel,
-  isRecord,
 } from "~/routes/models/model-discovery"
 import fallbackCodexCatalogJson from "~/routes/models/models.json"
 import { forwardCodexModels } from "~/services/codex/get-models"
