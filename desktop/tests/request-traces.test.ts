@@ -226,8 +226,34 @@ test('trace history, pagination, search, details, usage and export', async () =>
         ),
       )
     })
+    const eventRow = container.querySelector('tr')!
+    await act(async () => {
+      eventRow.click()
+      for (const cell of eventRow.querySelectorAll('td')) cell.click()
+    })
+    expect(select).toHaveBeenCalledTimes(2)
+
+    const traceButton = eventRow.querySelector('button')!
+    const selection = window.getSelection()!
+    const range = document.createRange()
+    range.selectNodeContents(traceButton)
+    selection.addRange(range)
+    expect(selection.toString()).toBe('test-trace')
+    await act(async () => {
+      traceButton.dispatchEvent(
+        new MouseEvent('click', { bubbles: true, detail: 1 }),
+      )
+    })
+    expect(select).toHaveBeenCalledTimes(2)
     await click('test-trace')
     expect(select).toHaveBeenCalledTimes(3)
+    selection.removeAllRanges()
+    await act(async () => {
+      traceButton.dispatchEvent(
+        new MouseEvent('click', { bubbles: true, detail: 1 }),
+      )
+    })
+    expect(select).toHaveBeenCalledTimes(4)
   } finally {
     await act(async () => {
       root.unmount()

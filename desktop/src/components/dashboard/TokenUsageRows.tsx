@@ -139,12 +139,7 @@ export function TokenUsageEventRow({
       })
     : undefined
   return (
-    <tr
-      className={`border-b border-line-soft last:border-b-0 ${event.request_id && onTrace ? 'cursor-pointer hover:bg-sunken' : ''}`}
-      onClick={() => {
-        if (event.request_id) onTrace?.(event.request_id)
-      }}
-    >
+    <tr className="border-b border-line-soft last:border-b-0">
       <td
         className="whitespace-nowrap px-2.5 py-1.5 text-ink-soft"
         title={event.created_at_utc}
@@ -180,9 +175,17 @@ export function TokenUsageEventRow({
       >
         {event.request_id && onTrace ?
           <button
-            className="truncate max-w-full underline decoration-dotted underline-offset-2"
+            className="max-w-full cursor-pointer truncate select-text underline decoration-dotted underline-offset-2"
             title={t('dashboard.traceDetails')}
             type="button"
+            onClick={(click) => {
+              if (
+                click.detail > 0
+                && window.getSelection()?.isCollapsed === false
+              )
+                return
+              if (event.request_id) onTrace(event.request_id)
+            }}
           >
             {event.trace_id}
           </button>
