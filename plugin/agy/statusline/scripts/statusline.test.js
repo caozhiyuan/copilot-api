@@ -198,7 +198,7 @@ test('recursive nested subagents, token stats and deduplication', () => withTemp
   const output = runStatusline(dir, payload);
   assert.match(output, /SUB 1 RUN \| 2 FOUND/);
   assert.match(output, /^CACHE HIT  Last request 50\.0% \| Session 88\.4%$/m);
-  assert.match(output, /^CTX [█░]{14} 15\.0% \(100\) \| IN 1\.2K \| OUT 6$/m);
+  assert.match(output, /^CTX 100 \| IN 1\.2K \| OUT 6$/m);
   assert.equal(output.trim().split('\n').length, 3);
 }));
 
@@ -339,7 +339,7 @@ test('explicitly disabled statusLine is preserved unless forced', () => withTemp
   assert.equal(configure(config, 'node statusline.js', true).status, 'configured');
 }));
 
-test('renders CTX using AGY used_percentage and real current_usage tokens', () => withTemp(dir => {
+test('renders CTX with current context size from current_usage tokens without a bar', () => withTemp(dir => {
   const highUsage = runStatusline(dir, {
     context_window: {
       used_percentage: 100,
@@ -347,13 +347,14 @@ test('renders CTX using AGY used_percentage and real current_usage tokens', () =
       current_usage: { input_tokens: 2126, cache_read_input_tokens: 431856 }
     }
   });
-  assert.match(highUsage, /^CTX █{14} 100\.0% \(434\.0K\) \| IN N\/A \| OUT N\/A$/m);
-  assert.doesNotMatch(highUsage, /1\.0M|1\.1M/);
+  assert.match(highUsage, /^CTX 434\.0K \| IN N\/A \| OUT N\/A$/m);
+  assert.match(highUsage, /^CTX [^%\n]+$/m);
+  assert.doesNotMatch(highUsage, /[█░]|1\.0M|1\.1M/);
 
   const noCurrentUsage = runStatusline(dir, {
     context_window: { used_percentage: 30.3, context_window_size: 0, current_usage: null }
   });
-  assert.match(noCurrentUsage, /^CTX [█░]{14} 30\.3% \| IN N\/A \| OUT N\/A$/m);
+  assert.match(noCurrentUsage, /^CTX N\/A \| IN N\/A \| OUT N\/A$/m);
 
   const aliasUsage = runStatusline(dir, {
     context_window: {
@@ -361,11 +362,15 @@ test('renders CTX using AGY used_percentage and real current_usage tokens', () =
       current_usage: { input_tokens: 1000, cache_read_tokens: 3000, cache_creation_input_tokens: 1000 }
     }
   });
-  assert.match(aliasUsage, /^CTX [█░]{14} 75\.0% \(5\.0K\) \| IN N\/A \| OUT N\/A$/m);
+  assert.match(aliasUsage, /^CTX 5\.0K \| IN N\/A \| OUT N\/A$/m);
   assert.match(aliasUsage, /^CACHE HIT  Last request 60\.0% \| Session N\/A$/m);
 
-  for (const invalidPct of ['', -5, null, undefined]) {
-    const missing = runStatusline(dir, { context_window: { used_percentage: invalidPct } });
+  for (const missingUsage of [
+    { used_percentage: 30.3 },
+    { current_usage: { input_tokens: 0 } },
+    { used_percentage: '', current_usage: null }
+  ]) {
+    const missing = runStatusline(dir, { context_window: missingUsage });
     assert.match(missing, /^CTX N\/A \| IN N\/A \| OUT N\/A$/m);
   }
 }));

@@ -74,7 +74,7 @@ bun ./scripts/install.js --force
 
 ```text
 🤖 Gemini 4 Argon (Medium)  WORKING  SUB 2 RUN | 5 FOUND | WORKFLOW AGENTS 8
-CTX [##------------] 14.2% (149K) | IN 2.4M | OUT 161K
+CTX 149K | IN 2.4M | OUT 161K
 CACHE HIT  Last request 96.2% | Session 93.8%
 QUOTA gemini-weekly: 94%
 ```
@@ -86,7 +86,7 @@ QUOTA gemini-weekly: 94%
 | `SUB N RUN` | 官方 Statusline JSON 中正在运行的子 Agent 数量 |
 | `N FOUND` | 从本地日志和元数据中发现的普通子 Agent 会话数，包含嵌套子 Agent |
 | `WORKFLOW AGENTS N` | 从本地任务日志和报告中发现的 Workflow Agent 会话数，按 ID 去重 |
-| `CTX` | AGY 上报的主 Agent 上下文使用率（与 `/context` 一致），括号内为最近一次请求的实际输入 Token 数 |
+| `CTX` | 主 Agent 当前上下文大小（最近一次请求的输入 Token 数，含缓存读取/创建），无 `current_usage` 数据时显示 `N/A` |
 | `IN / OUT` | 主会话及已发现的普通子 Agent、Workflow Agent 的 Token 累计 |
 | `CACHE HIT` · `Last request` | 主 Agent 最近一次请求的缓存命中率 |
 | `CACHE HIT` · `Session` | 根据本地日志汇总当前会话、普通子 Agent 和 Workflow Agent 的缓存命中率 |

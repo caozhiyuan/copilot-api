@@ -24,10 +24,6 @@ const fmt = v => {
   return n >= 1e6 ? `${(n / 1e6).toFixed(1)}M`
     : n >= 1e3 ? `${(n / 1e3).toFixed(1)}K` : String(Math.round(n));
 };
-const bar = (v, width = 14) => {
-  const filled = Math.round(Math.max(0, Math.min(100, v)) * width / 100);
-  return '█'.repeat(filled) + '░'.repeat(width - filled);
-};
 const exists = p => { try { return fs.statSync(p).isFile(); } catch { return false; } };
 const directory = p => { try { return fs.statSync(p).isDirectory(); } catch { return false; } };
 const unique = values => [...new Set(values.filter(Boolean))];
@@ -275,11 +271,8 @@ function render(s, env = process.env) {
     : 0;
   const lastHit = latestPrompt > 0 ? `${(latestCached / latestPrompt * 100).toFixed(1)}%` : 'N/A';
 
-  const used = cw.used_percentage == null || cw.used_percentage === '' ? NaN : Number(cw.used_percentage);
-  const shade = used >= 90 ? RED : used >= 70 ? YELLOW : GREEN;
-  const latestLabel = latestPrompt > 0 ? ` ${DIM}(${fmt(latestPrompt)})${RESET}` : '';
-  const line2 = Number.isFinite(used) && used >= 0
-    ? `${DIM}CTX${RESET} ${shade}${bar(used)}${RESET} ${used.toFixed(1)}%${latestLabel}`
+  const line2 = latestPrompt > 0
+    ? `${DIM}CTX${RESET} ${fmt(latestPrompt)}`
     : `${DIM}CTX${RESET} N/A`;
 
   let input = 'N/A', output = 'N/A', sessionHit = 'N/A';
