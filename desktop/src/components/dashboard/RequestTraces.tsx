@@ -181,19 +181,23 @@ export function TraceList({
             </thead>
             <tbody>
               {result.items.map((row) => (
-                <tr
-                  key={row.request_id}
-                  onClick={() => onSelect(row.request_id)}
-                  className="cursor-pointer border-t border-line-soft hover:bg-sunken"
-                >
+                <tr key={row.request_id} className="border-t border-line-soft">
                   <td className="px-2.5 py-2">
                     {formatEventTime(row.created_at_ms)}
                   </td>
                   <td className="px-2.5">
                     <button
                       type="button"
-                      className="max-w-40 truncate font-mono underline decoration-dotted"
+                      className="max-w-40 cursor-pointer truncate font-mono select-text underline decoration-dotted"
                       title={row.trace_id}
+                      onClick={(click) => {
+                        if (
+                          click.detail > 0
+                          && window.getSelection()?.isCollapsed === false
+                        )
+                          return
+                        onSelect(row.request_id)
+                      }}
                     >
                       {row.trace_id}
                     </button>

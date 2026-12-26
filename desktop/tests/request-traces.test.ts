@@ -132,7 +132,31 @@ test('trace history, pagination, search, details, usage and export', async () =>
       )
     })
     expect(container.textContent).toContain('test-trace')
-    await click('test-trace')
+    const historyRow = container.querySelector<HTMLTableRowElement>('tbody tr')!
+    await act(async () => {
+      historyRow.click()
+      for (const cell of historyRow.querySelectorAll('td')) cell.click()
+    })
+    expect(select).not.toHaveBeenCalled()
+    const historyTrace = historyRow.querySelector('button')!
+    const historySelection = window.getSelection()!
+    const historyRange = document.createRange()
+    historyRange.selectNodeContents(historyTrace)
+    historySelection.addRange(historyRange)
+    expect(historySelection.toString()).toBe('test-trace')
+    await act(async () => {
+      historyTrace.dispatchEvent(
+        new MouseEvent('click', { bubbles: true, detail: 1 }),
+      )
+    })
+    expect(select).not.toHaveBeenCalled()
+    historySelection.removeAllRanges()
+    await act(async () => {
+      historyTrace.dispatchEvent(
+        new MouseEvent('click', { bubbles: true, detail: 1 }),
+      )
+    })
+    expect(select).toHaveBeenCalledTimes(1)
     expect(select).toHaveBeenCalledWith(id)
     await click(t('dashboard.next'))
     expect(fetchRequestTraces.mock.calls.at(-1)?.[0].page).toBe(2)
