@@ -48,12 +48,16 @@ export default function UsageConsole() {
   return (
     <div className="min-h-screen bg-canvas text-[13px] text-ink">
       <header className="flex flex-wrap items-center justify-between border-b border-line bg-surface">
-        <div className="flex items-center gap-3 px-4 py-3">
-          <a href="/console" className="font-semibold hover:text-accent">
-            {t('webConsole.title')}
-          </a>
+        <div className="flex items-center gap-2.5 px-4 py-3">
+          <span
+            aria-hidden="true"
+            className="flex h-6 w-6 items-center justify-center rounded-md bg-brand text-[9px] font-bold text-white"
+          >
+            CA
+          </span>
+          <span className="text-sm font-bold">Copilot API</span>
           <span className="rounded-md bg-sunken px-2 py-1 text-xs text-ink-soft">
-            {t('webConsole.readOnlyUsage')}
+            {t('webConsole.clientPortal')}
           </span>
         </div>
         <ConsolePreferences />

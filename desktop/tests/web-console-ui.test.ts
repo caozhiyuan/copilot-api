@@ -221,6 +221,25 @@ describe('read-only Console', () => {
     await flush()
   }
 
+  test('shows the logo and client portal badge without a console link', async () => {
+    await openReport()
+    const header = container.querySelector('header')!
+    expect(header.querySelector('a')).toBeNull()
+    expect(header.textContent).toContain('CA')
+    expect(header.textContent).toContain('Copilot API')
+    expect(header.textContent).not.toContain('Web Console')
+    expect(header.textContent).toContain('Client Portal')
+    expect(header.textContent).not.toContain('View usage only')
+
+    const wasDark = document.documentElement.classList.contains('dark')
+    await act(async () => {
+      header.querySelector('button')!.click()
+      setSelectValue(findLanguageSelect()!, 'zh')
+    })
+    expect(document.documentElement.classList.contains('dark')).toBe(!wasDark)
+    expect(header.textContent).toContain('用户中心')
+  })
+
   test('keeps ordinary credentials separate and scopes isolated links to usage', async () => {
     isolated = true
     await openReport(

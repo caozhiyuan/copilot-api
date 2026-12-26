@@ -1175,6 +1175,7 @@ const zh: Locale = {
     modelMatches: '匹配 {{count}} 个，共 {{total}} 个模型',
     openConsole: '打开 Web 管理台',
     readOnlyUsage: '仅查看用量',
+    clientPortal: '用户中心',
     usageAccess: '使用普通 API Key 查看用量，未启用认证时可留空。',
     usageAuthError: '请提供有效的普通 API Key。',
     usageError: '用量加载失败，请刷新重试。',

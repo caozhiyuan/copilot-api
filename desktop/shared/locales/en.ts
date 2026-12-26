@@ -1252,6 +1252,7 @@ const en = {
     modelMatches: '{{count}} of {{total}} models',
     openConsole: 'Open Web Console',
     readOnlyUsage: 'View usage only',
+    clientPortal: 'Client Portal',
     usageAccess:
       'Use a regular API key. Leave it blank if authentication is disabled.',
     usageAuthError: 'Enter a valid regular API key.',
