@@ -246,6 +246,7 @@ describe("architecture boundaries", () => {
       "src/lib/catalog/provider-model.ts",
       "src/lib/cli/tool-search.ts",
       "src/lib/http/protocol-errors.ts",
+      "src/lib/type-guards.ts",
     ])
     const violations: Array<string> = []
     for (const [from, deps] of srcGraph) {
