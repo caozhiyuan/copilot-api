@@ -1,14 +1,19 @@
+import { randomUUID } from "node:crypto"
 import { events } from "fetch-event-stream"
 import type { Context } from "hono"
 import { streamSSE } from "hono/streaming"
 import type { ContentfulStatusCode } from "hono/utils/http-status"
 
+import { getProviderModelPdfSupport } from "~/lib/catalog/model-pdf-support"
+import { findEndpointModel } from "~/lib/catalog/models"
 import { parseProviderModelAlias } from "~/lib/catalog/provider-model"
+import { GITHUB_COPILOT_PROVIDER } from "@copilot-api/runtime/providers/github-copilot-provider"
 import { isAntigravityUserAgent } from "~/lib/cli/antigravity"
 import {
   getConfig,
   getMessageApiWebSearchModel,
   getProviderConfig,
+  getRawProviderConfig,
   isResponsesApiWebSearchEnabled,
   resolveMappedModelTargets,
   resolveProviderConfigForModel,
@@ -59,6 +64,7 @@ import {
   type ClientModel,
 } from "~/routes/models/model-discovery"
 import { applyMissingExtraBody } from "~/routes/provider/utils"
+import { resolveCopilotRequestRuntime } from "~/services/copilot/runtime"
 import { forwardGoogleGenerateContent } from "~/services/providers/google"
 import { resolveOpencodeMessagesSession } from "~/services/providers/provider-proxy"
 
@@ -175,7 +181,10 @@ function toGoogleModelEntry(
 
 type ModelAliasCatalog = ReturnType<typeof createAntigravityModelCatalog>
 
-type ModelAliases = Pick<ModelAliasCatalog, "mediaAliases" | "variants">
+type ModelAliases = Pick<
+  ModelAliasCatalog,
+  "mediaAliases" | "pdfSupport" | "variants"
+>
 
 let modelAliasCatalog:
   | {
@@ -211,6 +220,7 @@ function refreshModelAliasCatalog(c: Context): Promise<ModelAliasCatalog> {
         copilotModels,
         aliases: {
           mediaAliases: catalog.mediaAliases,
+          pdfSupport: catalog.pdfSupport,
           variants: catalog.variants,
         },
       }
@@ -265,6 +275,10 @@ function applyAntigravitySessionLabels(
 
   context.sessionAffinity = readSessionLabel(labels.cascade_id)
   context.rootSessionId = readSessionLabel(labels.root_cascade_id)
+  // Auxiliary AGY calls (e.g. title generation) carry labels without cascade IDs.
+  if (!context.sessionAffinity && !context.rootSessionId) {
+    context.sessionAffinity = randomUUID()
+  }
   context.parentSessionId ??= readSessionLabel(labels.parent_cascade_id)
   context.subagent = resolveSubagentMarker(
     context.rootSessionId,
@@ -319,15 +333,19 @@ export async function handleGoogleGenerateContent(
     setPluginRequestModel(parsedPath.model, stream)
 
     let mappingSource = parsedPath.model
+    let isMediaAlias = false
+    let catalogPdfSupport: ReadonlyMap<string, boolean> | undefined
     let mappedTargets = resolveMappedModelTargets(mappingSource)
     if (
       mappedTargets.length === 1
       && mappedTargets[0] === parsedPath.model
       && mayUseAntigravityModelAlias(parsedPath.model)
     ) {
-      const { mediaAliases, variants } = await getModelAliases(c)
+      const { mediaAliases, pdfSupport, variants } = await getModelAliases(c)
       const model = mediaAliases.get(parsedPath.model) ?? parsedPath.model
       if (model !== parsedPath.model) {
+        isMediaAlias = true
+        catalogPdfSupport = pdfSupport
         mappingSource = model
         mappedTargets = resolveMappedModelTargets(mappingSource)
       }
@@ -352,8 +370,10 @@ export async function handleGoogleGenerateContent(
       execute: ({ payload, targetModel, requestedModel, hasFallbackTargets }) =>
         handleGoogleGenerateContentForTarget(c, {
           action: parsedPath.action,
+          catalogSupportPdf: catalogPdfSupport?.get(targetModel),
           hasFallbackTargets,
           mappedModel: targetModel,
+          isMediaAlias,
           publicModel: requestedModel,
           requestBody: payload,
           stream,
@@ -375,8 +395,10 @@ async function handleGoogleGenerateContentForTarget(
   c: Context,
   options: {
     action: string
+    catalogSupportPdf?: boolean
     hasFallbackTargets: boolean
     mappedModel: string
+    isMediaAlias: boolean
     publicModel: string
     requestBody: GoogleGenerateContentRequest
     stream: boolean
@@ -398,14 +420,16 @@ async function handleGoogleGenerateContentForTarget(
       mappedModel,
       googleHandlerDependencies.resolveProviderConfig,
     )
+  let providerConfig: ResolvedProviderConfig | null = null
   if (providerAlias) {
     const configuredProvider =
       await googleHandlerDependencies.resolveProviderConfig(
         providerAlias.provider,
       )
-    const providerConfig =
-      configuredProvider
-      && resolveProviderConfigForModel(configuredProvider, providerAlias.model)
+    providerConfig =
+      configuredProvider ?
+        resolveProviderConfigForModel(configuredProvider, providerAlias.model)
+      : null
     if (
       providerConfig
       && planProviderAttempt("gemini", providerConfig.type, providerAlias.model)
@@ -426,8 +450,33 @@ async function handleGoogleGenerateContentForTarget(
     }
   }
 
+  // Prefer catalog metadata for known models, including live Copilot capabilities.
+  // Only mapping targets absent from the catalog need a fresh provider lookup.
+  let supportPdf = !options.isMediaAlias
+  if (options.isMediaAlias) {
+    if (options.catalogSupportPdf !== undefined) {
+      supportPdf = options.catalogSupportPdf
+    } else if (providerAlias) {
+      supportPdf =
+        providerConfig ?
+          getProviderModelPdfSupport(providerAlias.model, providerConfig)
+        : false
+    } else {
+      await resolveCopilotRequestRuntime()
+      supportPdf = getProviderModelPdfSupport(
+        mappedModel,
+        {
+          ...getRawProviderConfig(GITHUB_COPILOT_PROVIDER),
+          name: GITHUB_COPILOT_PROVIDER,
+        },
+        findEndpointModel(mappedModel),
+      )
+    }
+  }
+
   const messagesPayload = translateGoogleToMessages(requestBody, {
     model: mappedModel,
+    supportPdf,
     stream,
   })
   debugJson(logger, "Translated Messages payload:", messagesPayload)

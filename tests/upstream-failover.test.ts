@@ -43,6 +43,7 @@ import { state } from "@copilot-api/runtime/state"
 import { PATHS } from "@copilot-api/runtime/storage/paths"
 import { closeUsageStore, getTokenUsageEventsPage } from "~/lib/token-usage"
 import type { ResponseStreamEvent } from "~/lib/types/responses"
+import { googleHandlerDependencies } from "~/routes/google/handler"
 import { messagesApiFlowDependencies } from "~/routes/messages/api-flows"
 import { createServer } from "~/server"
 import { forwardGoogleGenerateContent } from "~/services/providers/google"
@@ -996,6 +997,103 @@ describe("provider forwarding multi-key failover integration", () => {
 })
 
 describe("modelMappings cross-provider failover across HTTP routes", () => {
+  test.each([
+    { type: "anthropic", target: "backup/no-pdf", endpoint: "messages" },
+    {
+      type: "openai-responses",
+      target: ["primary/pdf", "backup/no-pdf"],
+      endpoint: "responses",
+    },
+  ])(
+    "checks PDF support for an undiscovered $endpoint target of a Gemini alias",
+    async ({ type, target, endpoint }) => {
+      writeTempConfig({
+        providers: {
+          primary: {
+            type: "anthropic",
+            baseUrl: "https://primary.example/v1",
+            apiKey: "primary",
+            models: { pdf: { supportPdf: true } },
+          },
+          backup: {
+            type,
+            baseUrl: "https://backup.example/v1",
+            apiKey: "backup",
+            models: { "no-pdf": { supportPdf: false } },
+          },
+        },
+        modelMappings: { "primary/vision": target },
+      })
+      spyOn(googleHandlerDependencies, "getAggregatedModels").mockResolvedValue(
+        [
+          {
+            id: "primary/vision",
+            object: "model",
+            input_modalities: ["text", "image"],
+          },
+        ],
+      )
+      const attempts: Array<{ url: string; body: string }> = []
+      spyOn(globalThis, "fetch").mockImplementation(
+        Object.assign(
+          async (input: Parameters<typeof fetch>[0], init?: RequestInit) => {
+            const req =
+              input instanceof Request ?
+                new Request(input, init)
+              : new Request(String(input), init)
+            attempts.push({ url: req.url, body: await req.text() })
+            if (req.url.includes("primary.example"))
+              return new Response(null, { status: 503 })
+            return Response.json(
+              endpoint === "responses" ?
+                createResponsesResult("no-pdf")
+              : {
+                  id: "msg_backup",
+                  type: "message",
+                  role: "assistant",
+                  model: "no-pdf",
+                  content: [{ type: "text", text: "ok" }],
+                  stop_reason: "end_turn",
+                  usage: { input_tokens: 1, output_tokens: 1 },
+                },
+            )
+          },
+          { preconnect: fetch.preconnect },
+        ),
+      )
+      try {
+        const response = await createServer().request(
+          "/v1beta/models/primary/my-gemini-vision:generateContent",
+          {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify({
+              contents: [
+                {
+                  role: "user",
+                  parts: [
+                    {
+                      inlineData: { mimeType: "application/pdf", data: "cGRm" },
+                    },
+                  ],
+                },
+              ],
+            }),
+          },
+        )
+        expect(response.status).toBe(200)
+        expect(attempts).toHaveLength(Array.isArray(target) ? 2 : 1)
+        if (Array.isArray(target)) expect(attempts[0].body).toContain("cGRm")
+        const backup = attempts.at(-1)
+        expect(backup?.url).toBe(`https://backup.example/v1/${endpoint}`)
+        expect(backup?.body).not.toContain("cGRm")
+        expect(backup?.body).toContain("PDF/document content is not supported")
+      } finally {
+        mock.restore()
+      }
+    },
+  )
+
   test("replans a Responses request for a Messages backup without remapping the selected model", async () => {
     writeTempConfig({
       providers: {

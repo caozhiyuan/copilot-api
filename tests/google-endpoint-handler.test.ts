@@ -1,4 +1,12 @@
-import { afterEach, beforeEach, describe, expect, mock, test } from "bun:test"
+import {
+  afterEach,
+  beforeEach,
+  describe,
+  expect,
+  mock,
+  spyOn,
+  test,
+} from "bun:test"
 import type { ServerSentEventMessage } from "fetch-event-stream"
 import type { Context } from "hono"
 import { streamSSE } from "hono/streaming"
@@ -42,6 +50,7 @@ const { googleHandlerDependencies, parseGoogleModelActionPath } =
   await import("~/routes/google/handler")
 const { closeUsageStore, getTokenUsageEventsPage } =
   await import("~/lib/token-usage")
+const copilotRuntimeModule = await import("~/services/copilot/runtime")
 
 const originalCreateChatCompletions =
   messagesApiFlowDependencies.createChatCompletions
@@ -289,6 +298,15 @@ describe("Google Gemini /v1beta/models integration via Messages API", () => {
         },
         agyHeaders,
       )
+      await request(
+        {
+          client: "antigravity-cli",
+          "goog-originating-logical-product-id":
+            "48c6cd67-05ce-4112-a170-ad8e0c7c136c",
+          "goog-originating-service-id": "a153-a454-6272",
+        },
+        agyHeaders,
+      )
       await request(labels, {
         ...agyHeaders,
         "x-session-affinity": "header-session",
@@ -319,7 +337,16 @@ describe("Google Gemini /v1beta/models integration via Messages API", () => {
           },
         },
         emptySession,
-        emptySession,
+        {
+          rootSessionId: undefined,
+          parentSessionId: undefined,
+          subagent: null,
+        },
+        {
+          rootSessionId: undefined,
+          parentSessionId: undefined,
+          subagent: null,
+        },
         {
           sessionAffinity: "header-session",
           rootSessionId: "header-root",
@@ -332,7 +359,16 @@ describe("Google Gemini /v1beta/models integration via Messages API", () => {
           subagent: null,
         },
       ])
-      expect(sessionUpdates).toEqual([labels.cascade_id])
+      const fallbackSessions = [
+        contexts[2]?.sessionAffinity,
+        contexts[3]?.sessionAffinity,
+      ].filter((id): id is string => typeof id === "string")
+      expect(fallbackSessions).toHaveLength(2)
+      for (const id of fallbackSessions) {
+        expect(id).toMatch(/^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/iu)
+      }
+      expect(new Set(fallbackSessions).size).toBe(2)
+      expect(sessionUpdates).toEqual([labels.cascade_id, ...fallbackSessions])
     } finally {
       await plugins.close()
     }
@@ -847,6 +883,9 @@ describe("Google Gemini /v1beta/models integration via Messages API", () => {
     googleHandlerDependencies.getProviderConfig = mock((name) =>
       name === provider.name ? provider : null,
     )
+    googleHandlerDependencies.resolveProviderConfig = mock((name) =>
+      Promise.resolve(name === provider.name ? provider : null),
+    )
     const imageModel = { object: "model", input_modalities: ["text", "image"] }
     const textModel = { object: "model", input_modalities: ["text"] }
     const getModels = mock(() =>
@@ -865,7 +904,11 @@ describe("Google Gemini /v1beta/models integration via Messages API", () => {
             limits: { vision: { supported_media_types: ["application/pdf"] } },
           },
         },
-        { ...imageModel, id: "codex/no-pdf" },
+        {
+          ...imageModel,
+          id: "codex/no-pdf",
+          reasoning_efforts: ["low", "high"],
+        },
         { ...textModel, id: "codex/text-only" },
         { ...imageModel, id: "codex/reserved" },
         { ...textModel, id: "codex/my-gemini-reserved" },
@@ -905,7 +948,16 @@ describe("Google Gemini /v1beta/models integration via Messages API", () => {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({
-          contents: [{ role: "user", parts: [{ text: "hi" }] }],
+          contents: [
+            {
+              role: "user",
+              parts: [
+                { text: "hi" },
+                { inlineData: { mimeType: "image/png", data: "aW1n" } },
+                { inlineData: { mimeType: "application/pdf", data: "cGRm" } },
+              ],
+            },
+          ],
           generationConfig: { thinkingConfig: { thinkingBudget: 0 } },
         }),
       })
@@ -915,6 +967,15 @@ describe("Google Gemini /v1beta/models integration via Messages API", () => {
     expect(handleCompletion.mock.calls[0]?.[1]).toMatchObject({
       model: base,
       output_config: { effort: "max" },
+      messages: [
+        {
+          content: [
+            { type: "text", text: "hi" },
+            { type: "image" },
+            { type: "document", source: { data: "cGRm" } },
+          ],
+        },
+      ],
     })
     expect(getModels).toHaveBeenCalledTimes(1)
 
@@ -926,7 +987,8 @@ describe("Google Gemini /v1beta/models integration via Messages API", () => {
       `models/${alias}-low`,
       `models/${alias}-max`,
       "models/my-gemini-document-model",
-      "models/codex/no-pdf",
+      "models/codex/my-gemini-no-pdf-low",
+      "models/codex/my-gemini-no-pdf-high",
       "models/codex/text-only",
       "models/codex/reserved",
       "models/codex/my-gemini-reserved",
@@ -947,7 +1009,19 @@ describe("Google Gemini /v1beta/models integration via Messages API", () => {
       output_config: { effort: "max" },
     })
     expect((await generate("my-gemini-document-model")).status).toBe(200)
-    expect(handleCompletion.mock.calls[3]?.[1].model).toBe("document-model")
+    expect(handleCompletion.mock.calls[3]?.[1]).toMatchObject({
+      model: "document-model",
+      messages: [
+        {
+          role: "user",
+          content: [
+            { type: "text", text: "hi" },
+            { type: "image", source: { data: "aW1n" } },
+            { type: "document", source: { data: "cGRm" } },
+          ],
+        },
+      ],
+    })
     expect((await generate("codex/my-gemini-reserved")).status).toBe(200)
     expect(handleCompletion.mock.calls[4]?.[1].model).toBe(
       "codex/my-gemini-reserved",
@@ -978,6 +1052,151 @@ describe("Google Gemini /v1beta/models integration via Messages API", () => {
       model: base,
       output_config: { effort: "max" },
     })
+
+    expect((await generate("codex/my-gemini-no-pdf-high")).status).toBe(200)
+    expect(handleCompletion.mock.calls[7]?.[1]).toMatchObject({
+      model: "codex/no-pdf",
+      output_config: { effort: "high" },
+      messages: [
+        {
+          role: "user",
+          content: [
+            { type: "text", text: "hi" },
+            {
+              type: "image",
+              source: { media_type: "image/png", data: "aW1n" },
+            },
+            {
+              type: "text",
+              text: "PDF/document content is not supported by this upstream. Use any text already extracted from the document. If none is available, ask the user for the text or page images.",
+            },
+          ],
+        },
+      ],
+    })
+  })
+
+  test("checks undiscovered bare targets against the resolved Copilot request runtime", async () => {
+    const {
+      invalidateConfigCache,
+      readEditableConfigFromDisk,
+      writeConfigToDisk,
+    } = await import("@copilot-api/runtime/config")
+    const previousConfig = readEditableConfigFromDisk()
+    const makeLiveModel = (id: string, supportedMediaTypes: Array<string>) => ({
+      id,
+      name: id,
+      object: "model" as const,
+      vendor: "openai",
+      version: "test",
+      preview: false,
+      model_picker_enabled: true,
+      capabilities: {
+        family: "gpt",
+        object: "model_capabilities" as const,
+        tokenizer: "o200k_base",
+        type: "chat",
+        limits: { vision: { supported_media_types: supportedMediaTypes } },
+        supports: { vision: true },
+      },
+    })
+    const sessionRuntime = {
+      ...state,
+      models: {
+        object: "list" as const,
+        data: [
+          makeLiveModel("live-copilot-pdf-model", [
+            "image/png",
+            "application/pdf",
+          ]),
+          makeLiveModel("live-copilot-no-pdf-model", ["image/png"]),
+        ],
+      },
+    }
+    // Global state has no models; only the request-bound Copilot runtime knows them.
+    state.models = { object: "list", data: [] }
+    googleHandlerDependencies.getAggregatedModels = mock(() =>
+      Promise.resolve(
+        ["primary/vision-a", "primary/vision-b"].map((id) => ({
+          id,
+          object: "model",
+          input_modalities: ["text", "image"],
+        })),
+      ),
+    )
+    const handleCompletion = mock<typeof originalHandleCompletionPayload>(
+      (_c, payload) =>
+        Promise.resolve(
+          Response.json({
+            id: "msg_live",
+            type: "message",
+            role: "assistant",
+            model: payload.model,
+            content: [{ type: "text", text: "OK" }],
+            stop_reason: "end_turn",
+            usage: { input_tokens: 2, output_tokens: 1 },
+          }),
+        ),
+    )
+    googleHandlerDependencies.executeMessagesTargetWithSearch = handleCompletion
+    const runtimeSpy = spyOn(
+      copilotRuntimeModule,
+      "resolveCopilotRequestRuntime",
+    ).mockImplementation(() => {
+      const context = requestContext.getStore()
+      if (context) context.copilotRuntime = sessionRuntime
+      return Promise.resolve(sessionRuntime)
+    })
+    writeConfigToDisk({
+      ...previousConfig,
+      modelMappings: {
+        "primary/vision-a": "live-copilot-pdf-model",
+        "primary/vision-b": "live-copilot-no-pdf-model",
+      },
+      listedModelMappings: [],
+    })
+    invalidateConfigCache()
+    try {
+      const app = createServer()
+      const generate = (model: string) =>
+        app.request(`/v1beta/models/${model}:generateContent`, {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({
+            contents: [
+              {
+                role: "user",
+                parts: [
+                  { inlineData: { mimeType: "application/pdf", data: "cGRm" } },
+                ],
+              },
+            ],
+          }),
+        })
+
+      expect((await generate("primary/my-gemini-vision-a")).status).toBe(200)
+      expect((await generate("primary/my-gemini-vision-b")).status).toBe(200)
+      expect(runtimeSpy).toHaveBeenCalledTimes(2)
+      expect(handleCompletion.mock.calls[0]?.[1]).toMatchObject({
+        model: "live-copilot-pdf-model",
+        messages: [
+          {
+            role: "user",
+            content: [{ type: "document", source: { data: "cGRm" } }],
+          },
+        ],
+      })
+      const noPdfPayload = handleCompletion.mock.calls[1]?.[1]
+      expect(noPdfPayload?.model).toBe("live-copilot-no-pdf-model")
+      expect(JSON.stringify(noPdfPayload?.messages)).toContain(
+        "PDF/document content is not supported",
+      )
+      expect(JSON.stringify(noPdfPayload?.messages)).not.toContain("cGRm")
+    } finally {
+      runtimeSpy.mockRestore()
+      writeConfigToDisk(previousConfig)
+      invalidateConfigCache()
+    }
   })
 
   test("forwards the selected Antigravity level to a native Google model", async () => {

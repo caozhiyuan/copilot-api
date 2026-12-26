@@ -67,7 +67,7 @@ export function translateResponsesToMessages(
 
 export function translateGoogleToMessages(
   payload: GoogleGenerateContentRequest,
-  options: { model: string; stream: boolean },
+  options: { model: string; stream: boolean; supportPdf?: boolean },
 ) {
   return fromGoogle(payload, {
     ...options,

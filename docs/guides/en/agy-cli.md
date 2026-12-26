@@ -45,7 +45,9 @@ For an interactive session, run `agy` in your project directory and use `/model`
 
 The model list follows each provider's `agentsModels` selection. Use original model IDs such as `gpt-6.2-astra` in that setting. An empty list hides the provider's models from AGY.
 
-AGY can attach images and PDFs to models advertised with a `my-gemini-` prefix. For example, use `codex/my-gemini-gpt-6.2-astra` in `agy --model` or in AGY settings. The gateway resolves the alias to the original provider and model.
+AGY can attach images to models advertised with a `my-gemini-` prefix. For example, use `codex/my-gemini-gpt-6.2-astra` in `agy --model` or in AGY settings. The gateway resolves the alias to the original provider and model.
+
+When you use these aliases with a model that does not advertise PDF support, the gateway replaces inline PDFs with an unsupported attachment notice before forwarding to Chat Completions, Messages, or Responses. It preserves images and text without extracting text from the PDF.
 
 Use `/effort` to switch reasoning levels when the selected model offers multiple levels. You can set a level at launch with `agy --model gemini-4-neon --effort high` if the gateway lists that model and level.
 

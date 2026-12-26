@@ -127,6 +127,7 @@ export function createAntigravityModelCatalog(
   const listedVariantIds = new Set<string>()
   const visibleModelIds = new Set<string>()
   const attachmentModels = new Set<string>()
+  const pdfSupport = new Map<string, boolean>()
   const variants = new Map<string, AntigravityModelVariant>()
   const entriesByModel = models.map((model) => {
     const sourceId = getModelSourceId(model) ?? model.id
@@ -151,10 +152,11 @@ export function createAntigravityModelCatalog(
     }
 
     const metadata = getModelMetadata(providerName, modelId, model, config)
+    pdfSupport.set(model.id, metadata.supportPdf)
+    if (copilotModel) pdfSupport.set(copilotModel.id, metadata.supportPdf)
     if (
       !model.id.includes("gemini-")
       && metadata.inputModalities.includes("image")
-      && metadata.supportPdf
     ) {
       attachmentModels.add(model.id)
     }
@@ -211,6 +213,7 @@ export function createAntigravityModelCatalog(
   return {
     entries: visibleEntries,
     mediaAliases: catalog.mediaAliases,
+    pdfSupport,
     variants,
   }
 }

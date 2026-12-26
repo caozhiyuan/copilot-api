@@ -588,6 +588,40 @@ describe("translateGoogleToMessages", () => {
     })
   })
 
+  test("replaces unsupported tool PDFs before forwarding to Messages or Responses", () => {
+    const messages = translateGoogleToMessages(
+      {
+        contents: [
+          {
+            role: "user",
+            parts: [
+              {
+                functionResponse: {
+                  id: "c1",
+                  name: "read",
+                  response: { output: "report" },
+                  parts: [
+                    {
+                      inlineData: { mimeType: "application/pdf", data: "cGRm" },
+                    },
+                  ],
+                },
+              },
+            ],
+          },
+        ],
+      },
+      { model: "no-pdf", stream: true, supportPdf: false },
+    )
+    const responses = translateAnthropicMessagesToResponsesPayload(messages)
+    for (const input of [messages.messages, responses.input]) {
+      expect(JSON.stringify(input)).toContain(
+        "PDF/document content is not supported",
+      )
+      expect(JSON.stringify(input)).not.toContain("cGRm")
+    }
+  })
+
   test("translates toolConfig modes, allowedFunctionNames, thinkingBudget, and JSON output schema", () => {
     const baseTools = [
       {

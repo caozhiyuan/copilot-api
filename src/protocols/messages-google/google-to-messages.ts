@@ -324,6 +324,7 @@ function extractTextParts(content: GoogleContent | undefined): Array<string> {
 
 function translateInlineDataPart(
   inlineData: NonNullable<GooglePart["inlineData"]>,
+  supportPdf = true,
 ): AnthropicImageBlock | AnthropicDocumentBlock | AnthropicTextBlock {
   const normalizedMime = inlineData.mimeType.trim().toLowerCase()
   const imageMime =
@@ -345,6 +346,12 @@ function translateInlineDataPart(
   }
 
   if (normalizedMime === "application/pdf") {
+    if (!supportPdf) {
+      return {
+        type: "text",
+        text: "PDF/document content is not supported by this upstream. Use any text already extracted from the document. If none is available, ask the user for the text or page images.",
+      }
+    }
     return {
       type: "document",
       source: {
@@ -404,12 +411,13 @@ function serializeFunctionResponseBody(response: unknown): {
 function translateFunctionResponse(
   functionResponse: NonNullable<GooglePart["functionResponse"]>,
   toolUseId: string,
+  supportPdf = true,
 ): AnthropicToolResultBlock {
   const { text, isError } = serializeFunctionResponseBody(
     functionResponse.response,
   )
   const mediaParts = (functionResponse.parts ?? []).flatMap(({ inlineData }) =>
-    inlineData ? [translateInlineDataPart(inlineData)] : [],
+    inlineData ? [translateInlineDataPart(inlineData, supportPdf)] : [],
   )
 
   if (mediaParts.length === 0) {
@@ -880,7 +888,12 @@ function translateModelParts(
 
 export function translateGoogleToMessages(
   payload: GoogleGenerateContentRequest,
-  options: { model: string; stream: boolean; defaultMaxOutputTokens: number },
+  options: {
+    model: string
+    stream: boolean
+    defaultMaxOutputTokens: number
+    supportPdf?: boolean
+  },
 ): AnthropicMessagesPayload {
   if (
     typeof payload !== "object"
@@ -980,12 +993,16 @@ export function translateGoogleToMessages(
         } else {
           toolUseId = queue?.shift() ?? nextSyntheticCallId()
         }
-        toolResults.push(translateFunctionResponse(resp, toolUseId))
+        toolResults.push(
+          translateFunctionResponse(resp, toolUseId, options.supportPdf),
+        )
         continue
       }
 
       if (part.inlineData) {
-        userBlocks.push(translateInlineDataPart(part.inlineData))
+        userBlocks.push(
+          translateInlineDataPart(part.inlineData, options.supportPdf),
+        )
         continue
       }
 
