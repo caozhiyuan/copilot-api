@@ -545,6 +545,7 @@ export function TokenUsagePanel({
                     <TokenUsageEventRow
                       key={event.id}
                       event={event}
+                      readOnly={readOnly}
                       t={t}
                       onTrace={canViewTraces ? setTraceId : undefined}
                     />

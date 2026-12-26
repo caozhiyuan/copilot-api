@@ -243,7 +243,13 @@ describe("token usage storage", () => {
     const row = page.items[0]
     expect(row.trace_id).toBe("trace-123")
     expect(row.session_id).toBe("opencode-session")
-    expect(row.user_id).toBe("copilot-login")
+    expect(row.user_id).toBe("GitHub")
+    const admin = await createTokenUsageApp().request(
+      "/admin/token-usage/events",
+    )
+    expect(await admin.json()).toMatchObject({
+      items: [{ user_id: "copilot-login" }],
+    })
     expect(row.total_tokens).toBe(15)
   })
 

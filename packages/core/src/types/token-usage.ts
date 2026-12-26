@@ -273,6 +273,7 @@ export interface TraceSummary {
   created_at_ms: number
   requested_model: string | null
   actual_model: string | null
+  usage_models?: string[]
   provider_name: string | null
   outcome: NonNullable<RequestOutcome>
   status: number | null
@@ -305,6 +306,7 @@ export interface RequestTrace extends TraceSummary {
 
 export interface TraceFilter {
   apiKeyId?: string | null
+  includeUsageModels?: boolean
   traceId?: string
   outcome?: TraceSummary["outcome"]
   startMs: number

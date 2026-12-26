@@ -214,8 +214,16 @@ test("nested account and model retries are single attempts, with usage and a red
     failure: "rate_limit",
   })
   expect(safe.usage[0].input_tokens).toBe(8)
+  expect(safe.usage[0].model).toBe("model-b")
+  const history = (await (
+    await server.request(viewer, { headers })
+  ).json()) as TracePage
+  expect(history.items[0].usage_models).toEqual(["model-b"])
+  expect(JSON.stringify(history)).not.toMatch(
+    /private|team|model-a|provider-[ab]/u,
+  )
   expect(JSON.stringify(safe)).not.toMatch(
-    /private|team|model-[ab]|provider-[ab]|secret|key:|client-a|account|mapping|websocket|credential/u,
+    /private|team|model-a|provider-[ab]|secret|key:|client-a|account|mapping|websocket|credential/u,
   )
   expect(
     (await server.request(request + "?export=1", { headers })).status,
@@ -227,6 +235,44 @@ test("nested account and model retries are single attempts, with usage and a red
     (await getTokenUsageEventsPage({ period: "today", page: 1, pageSize: 20 }))
       .total,
   ).toBe(1)
+})
+
+test("read-only history groups visible event models by request, not trace ID", async () => {
+  config.auth = { ...originalAuth, isolateApiKeyUsage: true }
+  const server = app()
+  server.post("/responses", (c) => {
+    setPluginRequestModel("private-alias")
+    for (const model of ["second", "first", "second", "other-key"]) {
+      recordTokenUsageEvent({
+        source: "copilot",
+        endpoint: "responses",
+        model,
+        input_tokens: 1,
+        output_tokens: 1,
+        apiKey: model === "other-key" ? { id: "b" } : undefined,
+      })
+    }
+    return c.text("ok")
+  })
+  server.post("/messages", (c) => c.text("denied", 403))
+  await post(server, "/responses", "a")
+  await post(server, "/messages", "a")
+  const headers = { "x-client": "a" }
+  const page = (await (
+    await server.request(viewer, { headers })
+  ).json()) as TracePage
+  expect(page.total).toBe(2)
+  const success = page.items.find((row) => row.status === 200)!
+  expect(success.usage_models).toEqual(["second", "first"])
+  expect(
+    page.items.find((row) => row.status === 403)?.usage_models,
+  ).toBeUndefined()
+  const response = await server.request(viewer + "/" + success.request_id, {
+    headers,
+  })
+  const trace = (await response.json()) as RequestTrace
+  expect(trace.usage.map((u) => u.model)).toEqual(["second", "first", "second"])
+  expect((await list(server)).items[0]).not.toHaveProperty("usage_models")
 })
 
 test("keeps failed requests without usage, exact trace search, pagination and key scoping", async () => {
@@ -479,6 +525,13 @@ test.each([
       reviewerId = options?.requestId
       expect(reviewerId).toBe(requestContext.getStore()?.requestTiming?.id)
       prepareUpstreamAttempt("review-model", "test-provider", "messages")
+      recordTokenUsageEvent({
+        source: "copilot",
+        endpoint: "messages",
+        model: "review-model",
+        input_tokens: 1,
+        output_tokens: 1,
+      })
       await Bun.sleep(2)
       if (outcome === "cancelled") controller.abort()
       if (outcome === "error")
@@ -552,6 +605,10 @@ test.each([
     expect(safe.detail.safeguardRequestId).toBe(reviewerId)
     const review = await read(safe.detail.safeguardRequestId!)
     expect(review.detail.client).toBe("Safeguard")
+    expect(review.usage[0].model).toBe("")
+    expect(
+      await (await server.request(viewer, { headers })).text(),
+    ).not.toContain("review-model")
     expect(JSON.stringify(review)).not.toMatch(
       /review-alias|review-model|test-provider/u,
     )

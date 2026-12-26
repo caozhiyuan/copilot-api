@@ -112,13 +112,20 @@ export function TokenUsageSessionRow({
 
 export function TokenUsageEventRow({
   event,
+  readOnly = false,
   t,
   onTrace,
 }: {
   onTrace?: (id: string) => void
   event: TokenUsageEventRecord
+  readOnly?: boolean
   t: DashboardTranslateFn
 }) {
+  const user =
+    readOnly && event.source === 'copilot' ?
+      'GitHub'
+    : formatCellText(event.user_id)
+  const credential = readOnly ? undefined : event.upstream_credential
   const total = event.duration_ms
   const review = event.safeguard_duration_ms ?? 0
   const hasReview = total !== null && review > 0 && review <= total
@@ -146,14 +153,12 @@ export function TokenUsageEventRow({
       </td>
       <td
         className="max-w-[140px] truncate px-2.5 py-1.5 text-ink"
-        title={[formatCellText(event.user_id), event.upstream_credential]
-          .filter(Boolean)
-          .join('\n')}
+        title={[user, credential].filter(Boolean).join('\n')}
       >
-        {formatCellText(event.user_id)}
-        {event.upstream_credential && (
+        {user}
+        {credential && (
           <div className="truncate text-[11px] text-ink-faint">
-            {event.upstream_credential}
+            {credential}
           </div>
         )}
       </td>

@@ -99,6 +99,7 @@ describe('read-only Console', () => {
   let hasQuota = true
   let models: unknown
   let clientModels: unknown
+  let events: unknown[]
 
   beforeEach(() => {
     calls.length = 0
@@ -106,6 +107,7 @@ describe('read-only Console', () => {
     offline = false
     allowAnonymous = false
     hasQuota = true
+    events = []
     clientModels = [
       { id: 'team-model', name: 'Team model', reasoningEfforts: ['high'] },
     ]
@@ -168,7 +170,7 @@ describe('read-only Console', () => {
             })),
           },
           byModel: [],
-          items: [],
+          items: path.startsWith('/token-usage/events?') ? events : [],
           days: [],
           page: 1,
           total: 11,
@@ -240,6 +242,33 @@ describe('read-only Console', () => {
     expect(header.textContent).toContain('用户中心')
   })
 
+  test('hides Copilot logins in event rows and tooltips from older gateways', async () => {
+    allowAnonymous = true
+    const event = {
+      created_at_ms: Date.now(),
+      model: 'test-model',
+      total_tokens: 1,
+    }
+    events = [
+      {
+        ...event,
+        id: 1,
+        source: 'copilot',
+        user_id: 'private-login',
+        upstream_credential: 'github:private-login',
+      },
+      { ...event, id: 2, source: 'provider', user_id: 'anthropic' },
+    ]
+    await openReport()
+    expect(container.querySelector('td[title="GitHub"]')?.textContent).toBe(
+      'GitHub',
+    )
+    expect(container.innerHTML).not.toContain('private-login')
+    expect(container.querySelector('td[title="anthropic"]')?.textContent).toBe(
+      'anthropic',
+    )
+  })
+
   test('keeps ordinary credentials separate and scopes isolated links to usage', async () => {
     isolated = true
     await openReport(
@@ -305,6 +334,25 @@ describe('read-only Console', () => {
     expect(calls.at(-1)?.headers.get('authorization')).toBe('Bearer regular')
     expect(calls.at(-1)?.headers.has('x-api-key')).toBe(false)
     expect(win.location.href).not.toContain('regular')
+  })
+
+  test('keeps the portal header and tab controls above the scrolling content', async () => {
+    allowAnonymous = true
+    await openReport()
+    const content = container.querySelector('main')!
+    expect(content.parentElement?.classList.contains('h-dvh')).toBe(true)
+    expect(content.classList.contains('relative')).toBe(true)
+    expect(content.classList.contains('overflow-auto')).toBe(true)
+    expect(content.textContent).toContain('Event details')
+    expect(content.querySelector('header')).toBeNull()
+    const toolbar = content.previousElementSibling!
+    expect(toolbar.textContent).toContain('Token usage')
+    expect(toolbar.textContent).toContain('Refresh')
+    await click('Available models')
+    expect(container.querySelector('main')).not.toBe(content)
+    expect(container.querySelector('main')?.previousElementSibling).toBe(
+      toolbar,
+    )
   })
 
   test('opens a bookmarked quota tab, refreshes and returns to token usage', async () => {

@@ -716,8 +716,11 @@ export async function queryTokenUsageEventsPage(
       trace_id,
       root_session_id,
       session_id,
-      user_id,
-      ${input.includeUpstreamCredentials === false ? "" : "upstream_credential,"}
+      ${
+        input.includeUpstreamCredentials === false ?
+          "CASE WHEN source = 'copilot' THEN 'GitHub' ELSE user_id END AS user_id"
+        : "user_id, upstream_credential"
+      },
       api_key_id,
       api_key_name,
       source,

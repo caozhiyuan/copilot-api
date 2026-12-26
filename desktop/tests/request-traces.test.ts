@@ -283,7 +283,41 @@ test.each([
   },
 )
 
-test('read-only drawer uses the client reader and omits routing and export', async () => {
+test('read-only history shows usage models without disclosing routing', async () => {
+  const { root, container, cleanup } = await createTestDom()
+  const readOnlyFetch = async () => ({
+    items: [
+      { ...trace, usage_models: ['gpt', 'opus'] },
+      { ...trace, request_id: 'missing' },
+    ],
+    total: 2,
+  })
+  try {
+    await act(async () => {
+      root.render(
+        createElement(TraceList, {
+          period: 'today',
+          readOnlyFetch,
+          onSelect: () => {},
+          t,
+        }),
+      )
+    })
+    const column = [...container.querySelectorAll('th')].findIndex(
+      (th) => th.textContent === t('dashboard.tokenUsageModel'),
+    )
+    const rows = container.querySelectorAll('tbody tr')
+    expect(rows[0].children[column].textContent).toBe('gpt / opus')
+    expect(rows[1].children[column].textContent).toBe('—')
+    expect(container.textContent).not.toContain('team')
+    expect(container.textContent).not.toContain('fallback')
+  } finally {
+    await act(async () => root.unmount())
+    await cleanup()
+  }
+})
+
+test('read-only drawer shows event models and omits routing and export', async () => {
   const { root, container, cleanup } = await createTestDom()
   const readOnlyFetch = mock(async (_query: TraceQuery) => ({
     ...trace,
@@ -295,7 +329,10 @@ test('read-only drawer uses the client reader and omits routing and export', asy
       mapping: undefined,
       attempts: [{ startMs: 5, durationMs: 20, status: 200 }],
     },
-    usage: trace.usage.map((u) => ({ ...u, model: '' })),
+    usage: ['gpt', 'opus', 'gpt'].map((model) => ({
+      ...trace.usage[0],
+      model,
+    })),
   }))
   const select = mock((_id: string) => {})
   try {
@@ -316,6 +353,12 @@ test('read-only drawer uses the client reader and omits routing and export', asy
     })
     expect(container.textContent).not.toContain(t('dashboard.traceExport'))
     expect(container.textContent).not.toContain(t('dashboard.traceActual'))
+    expect(container.textContent).toContain('Model · gpt / opus')
+    expect(
+      [...container.querySelectorAll('section strong')].map(
+        (el) => el.textContent,
+      ),
+    ).toContain('opus')
     expect(container.textContent).toContain('Safeguard review1.10 s')
     const open = [...container.querySelectorAll('button')].find(
       (b) => b.textContent === t('dashboard.traceOpenSafeguard'),

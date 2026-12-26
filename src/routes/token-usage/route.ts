@@ -129,6 +129,7 @@ requestTraceRoute.get("/", async (c) => {
   if (!isTokenUsageStorageEnabled()) return c.json({ items: [], total: 0 })
   const result = await getUsageWorker().execute("listRequestTraces", {
     apiKeyId: scope.apiKeyId,
+    includeUsageModels: scope.readOnly,
     page: Math.min(1_000_000, page),
     pageSize: Math.min(100, pageSize),
     traceId,
