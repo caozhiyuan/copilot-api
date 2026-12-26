@@ -5,6 +5,8 @@ import type { TokenUsageSummary } from '../shared/types/ipc'
 import {
   usageCardData,
   drawUsageCard,
+  SHARE_STYLES,
+  requestShare,
 } from '../src/components/dashboard/usage-share-card'
 import { UsageShareButton } from '../src/components/dashboard/UsageShareButton'
 import { createTestDom } from './helpers/dom'
@@ -58,9 +60,20 @@ test('exports only scoped totals and three most requested models without sorting
   ).toEqual(['—'])
 })
 
+test('uses the whole report as the denominator for each model', () => {
+  expect(requestShare(9, 23)).toBeCloseTo(9 / 23, 8)
+  expect(requestShare(1, 0)).toBe(0)
+  expect(requestShare(-1, 10)).toBe(0)
+  expect(requestShare(20, 10)).toBe(1)
+})
 test('compacts only overflowing counts and truncates long model IDs', () => {
   const drawn: string[] = []
   const context = {
+    createLinearGradient: () => ({ addColorStop: () => {} }),
+    beginPath: () => {},
+    roundRect: () => {},
+    fill: () => {},
+    stroke: () => {},
     fillRect: () => {},
     fillText: (text: string) => drawn.push(text),
     measureText: (text: string) => ({ width: text.length * 22 }),
@@ -71,20 +84,31 @@ test('compacts only overflowing counts and truncates long model IDs', () => {
   card.metrics[0][1] = 120_000_000_000
   card.hero[1] = 120_000_000_000
   card.models[0] = ['long-model-name-'.repeat(70), 9_000_000]
-  drawUsageCard(canvas, card, true)
-  expect(drawn).toContain('10M')
-  expect(drawn).toContain('120B')
-  expect(drawn).toContain('9M')
-  expect(drawn).toContain((120_000_000_000).toLocaleString())
-  const truncated = drawn.filter((x) => x.endsWith('…'))
-  expect(truncated).toHaveLength(1)
-  expect(truncated[0]).toStartWith('long-model-name-')
-  expect(drawn).toContain('caozhiyuan.github.io/copilot-api')
+  for (const style of SHARE_STYLES) {
+    drawn.length = 0
+    drawUsageCard(canvas, card, style)
+    expect(canvas.width).toBe(1200)
+    expect(canvas.height).toBe(675)
+    expect(drawn).toContain('10M')
+    expect(drawn).toContain('120B')
+    expect(drawn).toContain('9M')
+    expect(drawn).toContain((120_000_000_000).toLocaleString())
+    const truncated = drawn.filter((x) => x.endsWith('…'))
+    expect(truncated).toHaveLength(1)
+    expect(truncated[0]).toStartWith('long-model-name-')
+    expect(drawn).toContain('caozhiyuan.github.io/copilot-api')
+    drawUsageCard(
+      canvas,
+      { ...card, costs: Array.from({ length: 10 }, (_, i) => String(i)) },
+      style,
+    )
+    expect(drawn).toContain('+3 currencies')
+  }
   expect(() =>
     drawUsageCard(
       { getContext: () => null } as unknown as HTMLCanvasElement,
       card,
-      false,
+      'minimal',
     ),
   ).toThrow()
 })
@@ -94,6 +118,11 @@ test('disables empty/loading reports, previews aggregate data and offers downloa
   let downloads = 0
   try {
     const ctx = {
+      createLinearGradient: () => ({ addColorStop: () => {} }),
+      beginPath: () => {},
+      roundRect: () => {},
+      fill: () => {},
+      stroke: () => {},
       fillRect: () => {},
       fillText: () => {},
       measureText: () => ({ width: 20 }),
@@ -132,6 +161,17 @@ test('disables empty/loading reports, previews aggregate data and offers downloa
     expect(
       dom.container.querySelector('canvas')?.getAttribute('aria-label'),
     ).toContain('Estimated cost')
+    expect(
+      dom.container.querySelector('button[aria-pressed=true]')?.textContent,
+    ).toBe('Modern')
+    await click('GitHub')
+    expect(
+      dom.container.querySelector('button[aria-pressed=true]')?.textContent,
+    ).toBe('GitHub')
+    await click('Minimal')
+    expect(
+      dom.container.querySelector('button[aria-pressed=true]')?.textContent,
+    ).toBe('Minimal')
     await click('Copy PNG')
     expect(dom.container.querySelector('[role=status]')?.textContent).toContain(
       'Download',

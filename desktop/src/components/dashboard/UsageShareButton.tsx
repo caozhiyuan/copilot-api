@@ -1,7 +1,13 @@
 import { useEffect, useRef, useState } from 'react'
 import type { TokenUsageSummary } from '../../../shared/types/ipc'
 import type { DashboardTranslateFn } from './dashboard-format'
-import { drawUsageCard, usageCardData } from './usage-share-card'
+import {
+  drawUsageCard,
+  usageCardData,
+  SHARE_STYLES,
+  requestShare,
+  type ShareStyle,
+} from './usage-share-card'
 
 const button =
   'rounded-md border border-line bg-surface px-2.5 py-1 text-[13px] text-ink-soft hover:bg-sunken disabled:opacity-40'
@@ -53,7 +59,12 @@ function UsageShareDialog({
 }) {
   const dialog = useRef<HTMLDialogElement>(null)
   const canvas = useRef<HTMLCanvasElement>(null)
-  const [png, setPng] = useState<Blob | null>(null)
+  const [style, setStyle] = useState<ShareStyle>('modern')
+  const [exported, setExported] = useState<{
+    style: ShareStyle
+    blob: Blob
+  } | null>(null)
+  const png = exported?.style === style ? exported.blob : null
   const [message, setMessage] = useState('')
   useEffect(() => {
     const el = dialog.current
@@ -62,20 +73,16 @@ function UsageShareDialog({
   }, [])
   useEffect(() => {
     let active = true
-    setPng(null)
+    setExported(null)
     setMessage('')
     const failed = () => setMessage(t('dashboard.shareFailed'))
     try {
       const image = canvas.current
       if (image) {
-        drawUsageCard(
-          image,
-          card,
-          document.documentElement.classList.contains('dark'),
-        )
+        drawUsageCard(image, card, style)
         image.toBlob((blob) => {
           if (!active) return
-          if (blob) setPng(blob)
+          if (blob) setExported({ style, blob })
           else failed()
         }, 'image/png')
       }
@@ -85,7 +92,7 @@ function UsageShareDialog({
     return () => {
       active = false
     }
-  }, [card, t])
+  }, [card, style, t])
 
   function close() {
     dialog.current?.close()
@@ -105,7 +112,7 @@ function UsageShareDialog({
     const url = URL.createObjectURL(png)
     const link = document.createElement('a')
     link.href = url
-    link.download = 'copilot-api-usage.png'
+    link.download = `copilot-api-usage-${style}.png`
     link.click()
     setTimeout(() => URL.revokeObjectURL(url), 1000)
   }
@@ -117,7 +124,7 @@ function UsageShareDialog({
         close()
       }}
       aria-label={t('dashboard.shareImage')}
-      className="m-auto max-h-[92dvh] w-[min(94vw,650px)] overflow-auto rounded-xl border border-line bg-surface p-4 text-ink shadow-xl backdrop:bg-black/45"
+      className="m-auto max-h-[92dvh] w-[min(94vw,800px)] overflow-auto rounded-xl border border-line bg-surface p-4 text-ink shadow-xl backdrop:bg-black/45"
     >
       <header className="mb-3 flex items-center justify-between gap-3">
         <h2 className="text-base font-semibold">{t('dashboard.shareImage')}</h2>
@@ -125,6 +132,22 @@ function UsageShareDialog({
           {t('configEditor.close')}
         </button>
       </header>
+      <div className="mb-3 flex flex-wrap items-center gap-2">
+        <span className="text-ink-soft text-xs">
+          {t('dashboard.shareStyle')}
+        </span>
+        {SHARE_STYLES.map((value) => (
+          <button
+            key={value}
+            type="button"
+            aria-pressed={style === value}
+            className={`${button} ${style === value ? 'font-semibold ring-1 ring-accent' : ''}`}
+            onClick={() => setStyle(value)}
+          >
+            {t(`dashboard.shareStyle${value}`)}
+          </button>
+        ))}
+      </div>
       <canvas
         ref={canvas}
         role="img"
@@ -137,7 +160,10 @@ function UsageShareDialog({
           card.costLabel,
           ...card.costs,
           card.modelLabel,
-          ...card.models.flat(),
+          ...card.models.map(
+            ([name, count]) =>
+              `${name}: ${count}, ${(requestShare(count, card.requests[1]) * 100).toFixed(1)}%`,
+          ),
         ].join(', ')}
         className="block h-auto w-full rounded-lg"
       />

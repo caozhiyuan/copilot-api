@@ -33,6 +33,7 @@ export function usageCardData(
     ],
     costs: formatTokenCosts(totals.costs),
     costLabel: t('dashboard.shareEstimatedCost'),
+    extraCostsLabel: t('dashboard.shareExtraCurrencies'),
     modelLabel: t('dashboard.shareTopModels'),
     models: [...summary.byModel]
       .filter((item) => item.request_count > 0)
@@ -45,24 +46,81 @@ export function usageCardData(
   }
 }
 
+export const SHARE_STYLES = ['modern', 'github', 'minimal'] as const
+export type ShareStyle = (typeof SHARE_STYLES)[number]
+
+const palettes = {
+  modern: {
+    background: '#1e1b4b',
+    end: '#312e81',
+    surface: '#37346b',
+    ink: '#ffffff',
+    muted: '#d0d5f2',
+    accent: '#a5b4fc',
+    line: '#5c588d',
+    bar: '#a5b4fc',
+    font: 'system-ui, sans-serif',
+    radius: 18,
+  },
+  github: {
+    background: '#0d1117',
+    end: '#0d1117',
+    surface: '#161b22',
+    ink: '#f0f6fc',
+    muted: '#b1bac4',
+    accent: '#56d364',
+    line: '#30363d',
+    bar: '#3fb950',
+    font: 'ui-monospace, "SFMono-Regular", Consolas, monospace',
+    radius: 6,
+  },
+  minimal: {
+    background: '#ffffff',
+    end: '#ffffff',
+    surface: '#f5f6f8',
+    ink: '#111827',
+    muted: '#4b5563',
+    accent: '#1d4ed8',
+    line: '#dce1e8',
+    bar: '#1d4ed8',
+    font: 'system-ui, sans-serif',
+    radius: 4,
+  },
+}
+
+export function requestShare(count: number, total: number) {
+  return total > 0 ? Math.min(1, Math.max(0, count / total)) : 0
+}
+
 export function drawUsageCard(
   canvas: HTMLCanvasElement,
   data: ReturnType<typeof usageCardData>,
-  dark: boolean,
+  style: ShareStyle = 'modern',
 ) {
-  const ink = dark ? '#f4faf8' : '#142c27'
-  const muted = dark ? '#adcbc2' : '#45665c'
-  const accent = dark ? '#8ce8bc' : '#146c48'
-  const line = dark ? '#365049' : '#c9dcd3'
-  const costY = 365
-  const modelsY = costY + 45 + 33 * data.costs.length
-  const footerY = modelsY + 44 + 44 * data.models.length
-  canvas.width = 900
-  canvas.height = footerY + 65
-  const ctx = canvas.getContext('2d')
-  if (!ctx) throw new Error('Canvas unavailable')
-  ctx.fillStyle = dark ? '#142520' : '#f2f8f4'
+  const {
+    background,
+    end,
+    surface,
+    ink,
+    muted,
+    accent,
+    line,
+    bar,
+    font,
+    radius,
+  } = palettes[style]
+  canvas.width = 1200
+  canvas.height = 675
+  const context = canvas.getContext('2d')
+  if (!context) throw new Error('Canvas unavailable')
+  const ctx = context
+  const numbers = style === 'github' ? accent : ink
+  const gradient = ctx.createLinearGradient(0, 0, 1200, 675)
+  gradient.addColorStop(0, background)
+  gradient.addColorStop(1, end)
+  ctx.fillStyle = gradient
   ctx.fillRect(0, 0, canvas.width, canvas.height)
+
   function text(
     value: string | number,
     x: number,
@@ -70,12 +128,11 @@ export function drawUsageCard(
     size: number,
     color = ink,
     weight = 500,
-    width = 770,
+    width = 1096,
     ellipsize = false,
   ) {
-    if (!ctx) return
     ctx.fillStyle = color
-    ctx.font = `${weight} ${size}px system-ui, sans-serif`
+    ctx.font = `${weight} ${size}px ${font}`
     let label = typeof value === 'number' ? formatTokenCount(value) : value
     if (typeof value === 'number' && ctx.measureText(label).width > width) {
       label = formatCompactTokenCount(value)
@@ -91,43 +148,85 @@ export function drawUsageCard(
     }
     ctx.fillText(label, x, y, width)
   }
-  function divider(y: number) {
-    if (!ctx) return
-    ctx.fillStyle = line
-    ctx.fillRect(42, y, 816, 1)
+
+  function panel(x: number, y: number, w: number, h: number) {
+    ctx.beginPath()
+    ctx.roundRect(x, y, w, h, radius)
+    ctx.fillStyle = surface
+    ctx.fill()
+    ctx.strokeStyle = line
+    ctx.stroke()
   }
-  text('copilot-api', 42, 48, 23, accent, 700)
-  ctx.textAlign = 'right'
-  text(data.period, 858, 48, 22, muted)
-  ctx.textAlign = 'left'
-  divider(72)
-  text(data.title, 42, 119, 37, ink, 700)
-  text(data.hero[0], 42, 175, 23, muted)
-  text(data.hero[1], 42, 248, 66, ink, 700, 595)
-  ctx.textAlign = 'right'
-  text(data.requests[0], 858, 175, 23, muted)
-  text(data.requests[1], 858, 245, 40, ink, 650, 205)
-  ctx.textAlign = 'left'
-  data.metrics.forEach(([label, value], i) => {
-    const x = 42 + i * 205
-    text(label, x, 298, 19, muted, 500, 190)
-    text(value, x, 335, 26, ink, 650, 191)
-  })
-  divider(costY)
-  text(data.costLabel, 42, costY + 40, 22, muted)
-  ctx.textAlign = 'right'
-  data.costs.forEach((cost, i) =>
-    text(cost, 858, costY + 40 + 33 * i, 25, ink, 650, 470),
-  )
-  ctx.textAlign = 'left'
-  text(data.modelLabel, 42, modelsY + 10, 22, muted)
-  data.models.forEach(([name, count], i) => {
-    const y = modelsY + 50 + 44 * i
-    text(name, 42, y, 25, ink, 600, 600, true)
+  function divider(y: number) {
+    ctx.fillStyle = line
+    ctx.fillRect(52, y, 1096, 1)
+  }
+  function right(
+    value: string | number,
+    x: number,
+    y: number,
+    size: number,
+    color = ink,
+    weight = 500,
+    width?: number,
+  ) {
     ctx.textAlign = 'right'
-    text(count, 858, y, 24, accent, 650, 176)
+    text(value, x, y, size, color, weight, width)
     ctx.textAlign = 'left'
+  }
+
+  text(data.title, 52, 70, 40, ink, 700)
+  right(data.period, 1148, 68, 24, muted, 600, 360)
+  divider(94)
+  panel(52, 116, 464, 158)
+  panel(530, 116, 232, 158)
+  panel(776, 116, 372, 158)
+  text(data.hero[0], 76, 156, 22, muted, 600)
+  text(data.hero[1], 76, 226, 68, style === 'minimal' ? ink : accent, 750, 416)
+  text(data.requests[0], 552, 156, 22, muted, 600)
+  text(data.requests[1], 552, 225, 44, numbers, 700, 188)
+  text(data.costLabel, 798, 156, 22, muted, 600)
+  const costs =
+    data.costs.length > 8 ?
+      [
+        ...data.costs.slice(0, 7),
+        `+${data.costs.length - 7} ${data.extraCostsLabel}`,
+      ]
+    : data.costs
+  const columns = costs.length > 4 ? 2 : 1
+  const step = costs.length > 2 ? 22 : 36
+  costs.forEach((cost, i) =>
+    text(
+      cost,
+      798 + (i % columns) * 166,
+      (costs.length > 2 ? 181 : 211) + Math.floor(i / columns) * step,
+      costs.length > 2 ? 19 : 31,
+      numbers,
+      650,
+      columns === 2 ? 160 : 328,
+    ),
+  )
+
+  // Secondary counters remain separate; cached tokens are not relabelled as uncached input.
+  data.metrics.forEach(([label, value], i) => {
+    const x = 52 + i * 278
+    text(label, x + 12, 316, 19, muted, 600, 254)
+    text(value, x + 12, 351, 27, numbers, 650, 254)
   })
-  divider(footerY)
-  text('caozhiyuan.github.io/copilot-api', 42, footerY + 40, 19, muted)
+  divider(377)
+  text(data.modelLabel, 52, 416, 23, ink, 650)
+  data.models.forEach(([name, count], i) => {
+    const y = 463 + i * 50
+    text(name, 52, y, 24, ink, 600, 435, true)
+    const fraction = requestShare(count, data.requests[1])
+    ctx.fillStyle = line
+    ctx.fillRect(516, y - 16, 360, 12)
+    ctx.fillStyle = bar
+    ctx.fillRect(516, y - 16, 360 * fraction, 12)
+    right(count, 1030, y, 23, numbers, 600, 137)
+    right(`${(fraction * 100).toFixed(1)}%`, 1148, y, 23, accent, 650, 106)
+  })
+  divider(616)
+  text('copilot-api', 52, 655, 22, accent, 750)
+  right('caozhiyuan.github.io/copilot-api', 1148, 655, 19, muted)
 }
