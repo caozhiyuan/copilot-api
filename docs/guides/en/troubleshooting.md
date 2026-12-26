@@ -6,6 +6,22 @@
 
 ## Troubleshooting
 
+### Behind a corporate HTTPS proxy
+
+`npx` trusts system CA certificates automatically. With Bun, set `NODE_USE_SYSTEM_CA=1` before running `bunx --bun`:
+
+```sh
+export NODE_USE_SYSTEM_CA=1
+```
+
+In Windows PowerShell, use:
+
+```powershell
+$env:NODE_USE_SYSTEM_CA = "1"
+```
+
+The Desktop app sets it automatically.
+
 ### Claude models missing from the Copilot model list
 
 GitHub Copilot can return a different model list depending on the network location the gateway connects from. If your Copilot account has Claude models enabled but `/v1/models` lists no `claude-*` models and requests for them fail (for example with `model_not_supported`), route the gateway's upstream traffic through your proxy and restart it:

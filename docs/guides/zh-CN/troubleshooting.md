@@ -6,6 +6,22 @@
 
 ## 故障排查
 
+### 使用企业 HTTPS 代理
+
+`npx` 会自动信任系统 CA 证书。使用 Bun 时，需在运行 `bunx --bun` 前设置 `NODE_USE_SYSTEM_CA=1`：
+
+```sh
+export NODE_USE_SYSTEM_CA=1
+```
+
+Windows PowerShell 请使用：
+
+```powershell
+$env:NODE_USE_SYSTEM_CA = "1"
+```
+
+桌面应用会自动设置。
+
 ### Copilot 模型列表中没有 Claude 模型
 
 GitHub Copilot 返回的模型列表可能因网关所在的网络位置而不同。如果 Copilot 账号已启用 Claude 模型，但 `/v1/models` 中没有任何 `claude-*` 模型，且请求这些模型失败（例如返回 `model_not_supported`），请让网关通过代理访问上游并重启：

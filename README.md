@@ -37,13 +37,13 @@ Use **Claude Code, Codex, OpenCode and Antigravity CLI** with the AI subscriptio
 - **Multi-Provider**: Route GitHub Copilot, the built-in `codex` and `xai` providers, and third-party providers (Kimi, DeepSeek, DashScope, OpenRouter, OpenCode Go, Google Gemini, or a custom provider from models.dev) behind the same gateway. GitHub Copilot is optional — with at least one enabled provider, the server starts in provider-only mode without a GitHub token.
 - **Coding Agent Ready** with one-click desktop setup and guides for Claude Code, OpenCode, Codex, Antigravity CLI, and DeepSeek Harness, including model discovery, merged model catalogs, and installable web-search / image / video [Agent Skills](docs/guides/en/integrations.md#install-agent-skills).
 - **Streaming & WebSocket**: SSE streaming for all four client-facing protocols, with WebSocket used upstream automatically where supported.
-- **Desktop App, Web Console & Cost Control**: Electron GUI plus a built-in browser **Web Console** (`/console`) for Docker, NAS, and CLI deployments — manage providers, subscription quotas, API keys with USD spending limits, token usage analytics, advanced config, live logs, and coding agent setup without editing `config.json` by hand.
+- **Desktop App, Web Console & Cost Control**: Electron GUI plus a browser **Web Console** (`/console`) for Docker, NAS, and CLI deployments — manage providers, subscription quotas, API keys with USD spending limits, token usage analytics, advanced config, live logs, and coding agent setup without editing `config.json` by hand.
 
 ## Quick Start
 
 ### CLI
 
-Use `npx` with Node.js `^22.23.4 || ^24.22.1 || >=26.12.1` or `bunx` with Bun 1.4.4 or later. Only the GitHub Copilot provider requires a Copilot subscription.
+Use `npx` with Node.js `^22.23.4 || ^24.22.1 || >=26.12.1` or `bunx` with Bun 1.4.4 or later.
 
 ```sh
 npx @jeffreycao/copilot-api@latest start
@@ -57,19 +57,10 @@ bunx --bun @jeffreycao/copilot-api start
 
 Use `--bun` to select the Bun runtime and omit `@latest` for routine starts to reuse the cache. See [Bun setup](docs/guides/en/getting-started.md#using-with-bun) for global installation and upgrades.
 
-> [!NOTE]
-> Behind a corporate HTTPS proxy? `npx` trusts system CA certificates automatically. With Bun, set `NODE_USE_SYSTEM_CA=1` before `bunx --bun` (`export NODE_USE_SYSTEM_CA=1` in bash/zsh, or `$env:NODE_USE_SYSTEM_CA="1"` in PowerShell). Desktop sets it for you.
-
 The server listens on `http://localhost:4141` by default. Optionally authenticate with GitHub Copilot or configure a third-party provider first:
 
 ```sh
 npx @jeffreycao/copilot-api@latest auth login
-```
-
-Verify the gateway is up:
-
-```sh
-curl http://localhost:4141/v1/models
 ```
 
 Continue with [Claude Code](docs/guides/en/claude-code.md#using-with-claude-code), [OpenCode](docs/guides/en/opencode.md#using-with-opencode), [Codex](docs/guides/en/codex.md#using-with-codex), [Antigravity CLI](docs/guides/en/agy-cli.md#connect-to-copilot-api), or [DeepSeek Harness](docs/guides/en/dsh.md#using-with-deepseek-harness).
@@ -84,7 +75,7 @@ Continue with [Claude Code](docs/guides/en/claude-code.md#using-with-claude-code
 
 Follow the [Docker guide](docs/guides/en/docker.md#using-with-docker) to start the gateway with Docker Compose.
 
-## Desktop App and Built-in Web Console
+## Desktop App and Web Console
 
 Both interfaces let you configure providers, choose which models clients can see, check subscription quotas and token usage, set USD spending limits per API key, edit settings, and stream logs.
 
@@ -108,9 +99,9 @@ https://github.com/user-attachments/assets/f8698a67-6a53-4446-934d-cd5748daf0b6
 
 </details>
 
-### Built-in Web Console
+### Web Console
 
-On the gateway machine, open <http://localhost:4141/console> and sign in with `auth.adminApiKey` from `config.json` (`/data/config.json` in Docker). Choose **View usage only** or open [read-only usage](http://localhost:4141/console/usage) with a regular API key if required. Desktop users can open the Web Console next to the service addresses on the dashboard while the server is running.
+On the gateway machine, open <http://localhost:4141/console> and sign in with `auth.adminApiKey` from `config.json` (`/data/config.json` in Docker). Choose **View usage only**, or open the [Client Portal](http://localhost:4141/console/usage) directly with a regular API key if required. It provides read-only usage, available models, subscriptions, and client setup. Desktop users can open the Web Console next to the service addresses on the dashboard while the server is running.
 
 - **Remote access** — Use an HTTPS reverse proxy such as `https://gateway.example.com/console`. Remote HTTP sends the Admin Key in plaintext.
 - **Coding agent setup** — Copy or download configs and terminal commands for Codex, Claude Code, OpenCode, DeepSeek Harness, and AGY CLI. To use Agent Skills, run the generated environment commands before launching Codex or Claude Code.
