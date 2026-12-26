@@ -410,7 +410,11 @@ export default function DashboardPage({
           <button
             onClick={handleRefreshActiveTab}
             disabled={isActiveTabRefreshing || server.restarting}
-            className="inline-flex h-7 shrink-0 items-center gap-1.5 rounded-md border border-line bg-surface px-2.5 text-[13px] text-ink-soft transition-colors hover:bg-sunken hover:text-ink disabled:opacity-40"
+            className={`inline-flex h-7 shrink-0 items-center gap-1.5 rounded-md border border-line bg-surface px-2.5 text-[13px] transition-colors hover:bg-sunken ${
+              tab === 'tokenUsage' ?
+                'text-ink disabled:cursor-not-allowed'
+              : 'text-ink-soft hover:text-ink disabled:opacity-40'
+            }`}
           >
             <IconRefresh spinning={isActiveTabRefreshing} />
             {isActiveTabRefreshing ?

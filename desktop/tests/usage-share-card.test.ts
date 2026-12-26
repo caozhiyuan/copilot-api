@@ -69,7 +69,6 @@ test('uses the whole report as the denominator for each model', () => {
 test('compacts only overflowing counts and truncates long model IDs', () => {
   const drawn: string[] = []
   const context = {
-    createLinearGradient: () => ({ addColorStop: () => {} }),
     beginPath: () => {},
     roundRect: () => {},
     fill: () => {},
@@ -118,7 +117,6 @@ test('disables empty/loading reports, previews aggregate data and offers downloa
   let downloads = 0
   try {
     const ctx = {
-      createLinearGradient: () => ({ addColorStop: () => {} }),
       beginPath: () => {},
       roundRect: () => {},
       fill: () => {},
@@ -156,15 +154,11 @@ test('disables empty/loading reports, previews aggregate data and offers downloa
     await render({ ...summary, totals: { ...totals, request_count: 0 } })
     expect(dom.container.querySelector('button')?.disabled).toBe(true)
     await render(summary)
-    await click('Generate share image')
+    await click('Share')
     expect(dom.container.querySelector('dialog')).not.toBeNull()
     expect(
       dom.container.querySelector('canvas')?.getAttribute('aria-label'),
     ).toContain('Estimated cost')
-    expect(
-      dom.container.querySelector('button[aria-pressed=true]')?.textContent,
-    ).toBe('Modern')
-    await click('GitHub')
     expect(
       dom.container.querySelector('button[aria-pressed=true]')?.textContent,
     ).toBe('GitHub')

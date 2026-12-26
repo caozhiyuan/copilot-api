@@ -9,8 +9,9 @@ import {
   type ShareStyle,
 } from './usage-share-card'
 
-const button =
-  'rounded-md border border-line bg-surface px-2.5 py-1 text-[13px] text-ink-soft hover:bg-sunken disabled:opacity-40'
+const buttonBase =
+  'rounded-md border border-line bg-surface px-2.5 py-1 text-[13px] hover:bg-sunken'
+const button = `${buttonBase} text-ink-soft disabled:opacity-40`
 
 export function UsageShareButton({
   summary,
@@ -28,11 +29,11 @@ export function UsageShareButton({
       <button
         ref={trigger}
         type="button"
-        className={button}
+        className={`${buttonBase} text-ink disabled:cursor-not-allowed`}
         disabled={!summary?.totals.request_count}
         onClick={() => summary && setCard(usageCardData(summary, t))}
       >
-        {t('dashboard.shareImage')}
+        {t('dashboard.share')}
       </button>
       {card && (
         <UsageShareDialog
@@ -59,7 +60,7 @@ function UsageShareDialog({
 }) {
   const dialog = useRef<HTMLDialogElement>(null)
   const canvas = useRef<HTMLCanvasElement>(null)
-  const [style, setStyle] = useState<ShareStyle>('modern')
+  const [style, setStyle] = useState<ShareStyle>(SHARE_STYLES[0])
   const [exported, setExported] = useState<{
     style: ShareStyle
     blob: Blob

@@ -46,25 +46,12 @@ export function usageCardData(
   }
 }
 
-export const SHARE_STYLES = ['modern', 'github', 'minimal'] as const
+export const SHARE_STYLES = ['github', 'minimal'] as const
 export type ShareStyle = (typeof SHARE_STYLES)[number]
 
 const palettes = {
-  modern: {
-    background: '#1e1b4b',
-    end: '#312e81',
-    surface: '#37346b',
-    ink: '#ffffff',
-    muted: '#d0d5f2',
-    accent: '#a5b4fc',
-    line: '#5c588d',
-    bar: '#a5b4fc',
-    font: 'system-ui, sans-serif',
-    radius: 18,
-  },
   github: {
     background: '#0d1117',
-    end: '#0d1117',
     surface: '#161b22',
     ink: '#f0f6fc',
     muted: '#b1bac4',
@@ -76,7 +63,6 @@ const palettes = {
   },
   minimal: {
     background: '#ffffff',
-    end: '#ffffff',
     surface: '#f5f6f8',
     ink: '#111827',
     muted: '#4b5563',
@@ -95,30 +81,17 @@ export function requestShare(count: number, total: number) {
 export function drawUsageCard(
   canvas: HTMLCanvasElement,
   data: ReturnType<typeof usageCardData>,
-  style: ShareStyle = 'modern',
+  style: ShareStyle = SHARE_STYLES[0],
 ) {
-  const {
-    background,
-    end,
-    surface,
-    ink,
-    muted,
-    accent,
-    line,
-    bar,
-    font,
-    radius,
-  } = palettes[style]
+  const { background, surface, ink, muted, accent, line, bar, font, radius } =
+    palettes[style]
   canvas.width = 1200
   canvas.height = 675
   const context = canvas.getContext('2d')
   if (!context) throw new Error('Canvas unavailable')
   const ctx = context
   const numbers = style === 'github' ? accent : ink
-  const gradient = ctx.createLinearGradient(0, 0, 1200, 675)
-  gradient.addColorStop(0, background)
-  gradient.addColorStop(1, end)
-  ctx.fillStyle = gradient
+  ctx.fillStyle = background
   ctx.fillRect(0, 0, canvas.width, canvas.height)
 
   function text(
@@ -182,7 +155,7 @@ export function drawUsageCard(
   panel(530, 116, 232, 158)
   panel(776, 116, 372, 158)
   text(data.hero[0], 76, 156, 22, muted, 600)
-  text(data.hero[1], 76, 226, 68, style === 'minimal' ? ink : accent, 750, 416)
+  text(data.hero[1], 76, 226, 68, numbers, 750, 416)
   text(data.requests[0], 552, 156, 22, muted, 600)
   text(data.requests[1], 552, 225, 44, numbers, 700, 188)
   text(data.costLabel, 798, 156, 22, muted, 600)
