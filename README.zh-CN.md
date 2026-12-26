@@ -2,11 +2,7 @@
 
 用已有的订阅和 API Key，在 **Claude Code、Codex、OpenCode 和 Antigravity CLI** 里使用你喜欢的模型。Copilot API 在本地运行，让这些编程助手通过同一个地址连接多家模型服务。
 
-**没有 GitHub Copilot 订阅也能用。** 比如，你可以用自己的 OpenCode Go API Key 在 Claude Code 中使用 OpenCode Go 模型。
-
-<p align="center">
-  <a href="https://caozhiyuan.github.io/copilot-api/zh/guides/codex-copilot/">第一条请求：确认 Codex 通过 GitHub Copilot 实际使用的模型</a>
-</p>
+[发送第一条请求，确认实际使用的模型](https://caozhiyuan.github.io/copilot-api/zh/guides/codex-copilot/)。教程以 Codex + GitHub Copilot 为例，接入 DeepSeek 或 OpenCode Go API Key 等其他模型服务时也可参考相同的配置与验证流程。
 
 <p align="center">
   <a href="#cli">用 npx / bunx 启动</a> &middot;
@@ -53,19 +49,14 @@ bunx --bun @jeffreycao/copilot-api start
 
 `--bun` 用于选择 Bun 运行时，日常启动省略 `@latest` 以复用缓存。全局安装与升级方式见 [Bun 使用说明](docs/guides/zh-CN/getting-started.md#using-with-bun)。
 
-服务默认监听 `http://localhost:4141`。可选先登录或配置 provider：
-
-```sh
-npx @jeffreycao/copilot-api@latest auth login
-```
-
-接下来可查看 [Claude Code](docs/guides/zh-CN/claude-code.md#using-with-claude-code)、[OpenCode](docs/guides/zh-CN/opencode.md#using-with-opencode)、[Codex](docs/guides/zh-CN/codex.md#using-with-codex)、[Antigravity CLI](docs/guides/zh-CN/agy-cli.md#接入-copilot-api) 或 [DeepSeek Harness](docs/guides/zh-CN/dsh.md#using-with-deepseek-harness) 的接入指南。
+首次启动时，如果还没有配置模型服务，按提示完成设置。网关启动后，打开 [Web 管理台](http://localhost:4141/console) 管理客户端密钥和模型服务，再到「客户端接入」生成编程助手的配置。
 
 ### 桌面端
 
-1. [下载并安装 Copilot API](docs/guides/zh-CN/desktop.md#electron-desktop-app)。桌面端已内置 Node.js，无需单独安装。
-2. 登录账号或填写模型服务的 API Key，启动网关。在「客户端接入」里选择已安装的编程助手和模型，应用配置。
-3. 重启编程助手，发送一条消息。在仪表盘查看这次请求和 Token 用量。
+1. [下载桌面端](docs/guides/zh-CN/desktop.md#electron-desktop-app)。已内置 Node.js，无需单独安装。
+2. 如需单独统计用量或设置消费上限，可先创建客户端 API Key。接入模型服务时，登录账号或填写模型服务的 API Key，再启动网关。
+3. 在「客户端接入」中选择编程助手和模型，应用配置。如果创建了客户端密钥，请给编程助手使用这把密钥，而不是模型服务的密钥。
+4. 重启编程助手，发一条消息，在「Token 用量」中找到这条请求。
 
 ### Docker
 
@@ -78,8 +69,9 @@ npx @jeffreycao/copilot-api@latest auth login
 - **一个地址，四种接口**，支持 OpenAI 兼容的 Chat Completions（`/v1/chat/completions`）、OpenAI Responses（`/v1/responses`）、Anthropic 兼容的 Messages（`/v1/messages`）和 Gemini REST（`/v1beta/models` 下的接口）。
 - **支持多家模型服务**：可使用 GitHub Copilot、内置 Codex 和 xAI，也可接入 Kimi、DeepSeek、阿里云百炼（DashScope）、OpenRouter、OpenCode Go、Google Gemini 等服务。先登录账号或填写 API Key，再启动网关。不使用 GitHub Copilot 也可以运行，只需配置并启用至少一个模型服务（provider）。
 - **方便接入编程助手**，提供 Claude Code、OpenCode、Codex、Antigravity CLI 和 DeepSeek Harness 的一键桌面接入与配置指南，支持模型自动发现，并提供可安装的联网搜索、图片与视频 [Agent Skills](docs/guides/zh-CN/integrations.md#install-agent-skills)。
+- **模型映射**：给兼容的上游模型设置同一个别名，再选择故障转移或会话均衡，无需在客户端更换模型名。
+- **请求追踪与用量**：在请求追踪中查看实际使用的模型、重试记录和首个 Token 耗时；按客户端密钥统计费用，或将筛选后的用量摘要导出为 PNG 分享。
 - **流式输出与 WebSocket**：四种接口都支持 SSE 流式输出，上游支持 WebSocket 时网关会自动使用。
-- **桌面应用、Web 管理台与用量管控**：提供 Electron 桌面端，以及面向 Docker / 服务器 / CLI 用户的 **Web 管理台**（`/console`），无需手改 `config.json` 即可管理模型服务、订阅额度、带美元上限的 API Key、Token 用量分析、高级配置、实时日志与编程助手配置。
 
 ## 桌面应用与 Web 管理台
 
@@ -157,7 +149,7 @@ https://github.com/user-attachments/assets/f8698a67-6a53-4446-934d-cd5748daf0b6
 | [命令行参考](docs/guides/zh-CN/cli.md) | 命令结构、全局选项，以及 `start`、`auth`、`debug` 子命令的完整参数与使用示例 |
 | [配置参考](docs/guides/zh-CN/configuration.md) | `config.json` 全部配置项：网关与管理 API Key、provider 定义、模型映射、WebSocket 与 HTTP 传输、超时与上下文管理 |
 | [API 与认证](docs/guides/zh-CN/api.md) | 支持的认证请求头与 CORS 规则、OpenAI / Codex 后端 / Anthropic 端点、用量监控接口与管理配置接口 |
-| [故障排查](docs/guides/zh-CN/troubleshooting.md) | Copilot 模型列表中缺少 Claude 模型的处理方法 |
+| [故障排查](docs/guides/zh-CN/troubleshooting.md) | 常见问题及解决方法 |
 
 使用 GitHub Copilot 前请阅读 [GitHub Copilot 安全提示](NOTICE.md#github-copilot-security-notice)。
 

@@ -2,11 +2,7 @@
 
 Use **Claude Code, Codex, OpenCode and Antigravity CLI** with the AI subscriptions and API keys you already have. Copilot API runs locally and connects your coding tools to multiple model providers through one address.
 
-**You can start without a GitHub Copilot subscription.** For example, use OpenCode Go models in Claude Code with your OpenCode Go API key.
-
-<p align="center">
-  <a href="https://caozhiyuan.github.io/copilot-api/guides/codex-copilot/">First request: verify which model served Codex through GitHub Copilot</a>
-</p>
+[Send your first request and verify which model served it](https://caozhiyuan.github.io/copilot-api/guides/codex-copilot/). The guide uses Codex + GitHub Copilot as an example; the same setup and verification workflow applies to other configured providers, including DeepSeek and OpenCode Go API keys.
 
 <p align="center">
   <a href="#cli">Run with npx / bunx</a> &middot;
@@ -49,19 +45,14 @@ bunx --bun @jeffreycao/copilot-api start
 
 Use `--bun` to select the Bun runtime and omit `@latest` for routine starts to reuse the cache. See [Bun setup](docs/guides/en/getting-started.md#using-with-bun) for global installation and upgrades.
 
-The server listens on `http://localhost:4141` by default. Optionally sign in or configure a provider first:
-
-```sh
-npx @jeffreycao/copilot-api@latest auth login
-```
-
-Continue with [Claude Code](docs/guides/en/claude-code.md#using-with-claude-code), [OpenCode](docs/guides/en/opencode.md#using-with-opencode), [Codex](docs/guides/en/codex.md#using-with-codex), [Antigravity CLI](docs/guides/en/agy-cli.md#connect-to-copilot-api), or [DeepSeek Harness](docs/guides/en/dsh.md#using-with-deepseek-harness).
+On first launch, follow the provider setup prompt if no provider is configured. Once the gateway is running, open the [Web Console](http://localhost:4141/console) to manage client keys and providers, then generate your coding agent’s configuration under **Client integrations**.
 
 ### Desktop
 
-1. [Download and install Copilot API](docs/guides/en/desktop.md#electron-desktop-app). The desktop app includes Node.js.
-2. Sign in or enter a provider API key, then start the gateway. Open **Client integrations**, choose your installed coding agent and model, and apply the settings.
-3. Restart your coding agent and send a message. Open **Dashboard** to check the request and token usage.
+1. [Download the desktop app](docs/guides/en/desktop.md#electron-desktop-app). It includes Node.js.
+2. If you want separate usage tracking or spending limits, create a **Client API Key**. To connect a model provider, sign in or enter the provider’s API key, then start the gateway.
+3. In **Client integrations**, choose your coding agent and model, then apply the settings. If you created a client key, use that key for the agent, not the provider’s API key.
+4. Restart the agent and send a message. Open **Token Usage** to find your request.
 
 ### Docker
 
@@ -72,8 +63,9 @@ Follow the [Docker guide](docs/guides/en/docker.md#using-with-docker) to start t
 - **Unified API Gateway** serving OpenAI-compatible Chat Completions (`/v1/chat/completions`), OpenAI Responses (`/v1/responses`), Anthropic-compatible Messages (`/v1/messages`), and Gemini REST (under `/v1beta/models`) from one local address.
 - **Multi-Provider**: Route GitHub Copilot, the built-in `codex` and `xai` providers, and third-party providers (Kimi, DeepSeek, DashScope, OpenRouter, OpenCode Go, Google Gemini, or a custom provider from models.dev) behind the same gateway. GitHub Copilot is optional — with at least one enabled provider, the server starts in provider-only mode without a GitHub token.
 - **Coding Agent Ready** with one-click desktop setup and guides for Claude Code, OpenCode, Codex, Antigravity CLI, and DeepSeek Harness, including model discovery, merged model catalogs, and installable web-search / image / video [Agent Skills](docs/guides/en/integrations.md#install-agent-skills).
+- **Model mappings**: Give compatible upstream models one alias and configure failover or session-balanced routing without changing the model name in your client.
+- **Request Trace & usage**: Inspect a traced request’s actual model, retries and time to first token. Track spending per client key or export the filtered token usage summary as a shareable PNG.
 - **Streaming & WebSocket**: SSE streaming for all four client-facing protocols, with WebSocket used upstream automatically where supported.
-- **Desktop App, Web Console & Cost Control**: Electron GUI plus a browser **Web Console** (`/console`) for Docker, NAS, and CLI deployments — manage providers, subscription quotas, API keys with USD spending limits, token usage analytics, advanced config, live logs, and coding agent setup without editing `config.json` by hand.
 
 ## Desktop App and Web Console
 
@@ -145,7 +137,7 @@ Every client talks to the same local endpoint. The gateway routes each request t
 | [CLI Reference](docs/guides/en/cli.md) | Command structure, global options, and the full option sets for the `start`, `auth`, and `debug` subcommands with example usage |
 | [Configuration Reference](docs/guides/en/configuration.md) | Every `config.json` field: gateway and admin API keys, provider definitions, model mappings, WebSocket and HTTP transport, timeouts, and context management |
 | [API and Authentication](docs/guides/en/api.md) | Allowed auth headers and CORS rules, OpenAI, Codex backend, and Anthropic endpoints, usage monitoring routes, and admin configuration endpoints |
-| [Troubleshooting](docs/guides/en/troubleshooting.md) | Fixes for Claude models missing from the Copilot model list |
+| [Troubleshooting](docs/guides/en/troubleshooting.md) | Common issues and solutions |
 
 Before using GitHub Copilot, read the [GitHub Copilot Security Notice](NOTICE.md#github-copilot-security-notice).
 
