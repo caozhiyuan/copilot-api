@@ -5,6 +5,10 @@ import { fileURLToPath } from "node:url"
 import { Window } from "happy-dom"
 
 import { locales } from "../../desktop/shared/locales"
+import {
+  createDefaultWebClientInput,
+  generateWebClientConfig,
+} from "../../desktop/src/lib/web-client-config"
 import config from "../astro.config"
 import { platformFor, setupHome } from "../src/browser"
 import { copy, repository } from "../src/content"
@@ -67,7 +71,7 @@ test("recommend only a supported desktop OS", () => {
 for (const lang of ["en", "zh-CN"] as const) {
   const path = lang === "en" ? "" : "zh/"
   const t = copy[lang]
-  test(`${lang} links the first-request guide and serves the matching setup and screenshot`, () => {
+  test(`${lang} links the first-request guide and serves the matching setup and screenshot`, async () => {
     const guide = path + "guides/codex-copilot/"
     const home = readFileSync(new URL(path + "index.html", dist), "utf8")
     const html = readFileSync(new URL(guide + "index.html", dist), "utf8")
@@ -98,8 +102,25 @@ for (const lang of ["en", "zh-CN"] as const) {
     )
     expect(html).toContain(traceList)
     expect(html).toContain("requestTrace.mode")
-    expect(html).toContain("GITHUB_COPILOT_API_KEY")
-    expect(html).toContain("supports_websockets = false")
+    const expected = generateWebClientConfig({
+      ...createDefaultWebClientInput("http://localhost:4141"),
+      agent: "codex",
+      model: "gpt-6.1-sol",
+    }).files[0].content
+    const win = new Window()
+    try {
+      const template = win.document.createElement("template")
+      template.innerHTML = html
+      const code = (id: string) =>
+        template.content.querySelector(id)?.textContent
+      expect(code("#config-snippet")).toBe(expected)
+      expect(html).toContain(ui.advancedConfig.mapCopilot)
+      expect(JSON.parse(code("#mapping-snippet") ?? "")).toEqual({
+        modelMappings: { "codex-auto-review": "gpt-6-luna" },
+      })
+    } finally {
+      await win.happyDOM.close()
+    }
     const image = /<img[^>]+src="([^"]*guide-codex-trace[^"]+)"/u.exec(
       html,
     )?.[1]

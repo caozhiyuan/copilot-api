@@ -7,6 +7,9 @@ on:
       - "website/**"
       - "docs/screenshots/**"
       - "desktop/assets/tray-icon-colored.svg"
+      - "desktop/src/lib/web-client-config.ts"
+      - "desktop/shared/client-integrations.ts"
+      - "packages/core/src/client-presets.ts"
       - ".github/workflows/deploy-pages.yml"
   workflow_run:
     workflows: ["Release Desktop"]

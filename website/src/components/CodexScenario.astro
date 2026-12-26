@@ -1,4 +1,5 @@
 ---
+import { createDefaultWebClientInput, generateWebClientConfig } from "../../../desktop/src/lib/web-client-config"
 import { repository } from "../content"
 import logo from "../../../desktop/assets/tray-icon-colored.svg?url"
 import tour from "../media/codex-route-tour.mp4?url"
@@ -16,22 +17,11 @@ const docs = repository + "/blob/dev/docs/guides/" + lang + "/"
 const t = (en: string, cn: string) => zh ? cn : en
 const title = t("Which model served my Codex request through GitHub Copilot?", "Codex 接入 GitHub Copilot 后，怎么确认实际用了哪个模型？")
 const description = t("Send a Codex request through your local gateway, then read the model, upstream attempt, first-token time and estimated cost in Request details.", "通过本地网关发送一条 Codex 请求，在请求详情中核对模型、上游尝试、首 Token 耗时和估算费用。")
-const snippet = `model = "gpt-6.1-sol"
-model_provider = "copilot_api"
-
-[model_providers.copilot_api]
-name = "OpenAI"
-base_url = "http://localhost:4141"
-model_catalog_url = "http://localhost:4141/models"
-env_key = "GITHUB_COPILOT_API_KEY"
-requires_openai_auth = true
-supports_websockets = false
-wire_api = "responses"
-
-[features]
-api_key_model_discovery = true
-instant_interrupt = false
-defer_mailbox_preemption = true`
+const snippet = generateWebClientConfig({
+  ...createDefaultWebClientInput("http://localhost:4141"),
+  agent: "codex",
+  model: "gpt-6.1-sol",
+}).files[0].content
 ---
 <!doctype html>
 <html lang={lang}>
@@ -58,11 +48,17 @@ defer_mailbox_preemption = true`
     <p>{t("GitHub Copilot access is needed only for this particular upstream. The gateway also works with other supported subscriptions and API keys.", "只有这个教程选用的上游需要 GitHub Copilot 使用权限。网关本身也可以使用其他受支持的订阅或 API Key。")} <a href={docs + "getting-started.md"}>{t("Install and start the gateway", "安装并启动网关")}</a></p>
     <h2>{t("2. Point Codex at the local gateway", "2. 让 Codex 连接本地网关")}</h2>
     <p>{t("In Desktop → Client integrations → Codex, choose the gateway key and the model from GitHub Copilot, then apply the configuration. Using Web Console? Copy the generated settings onto the machine running Codex; your browser cannot apply them there. Fully quit and reopen Codex and your terminal.", "在桌面端的「客户端接入 → Codex」中选择网关 Key 和 GitHub Copilot 提供的模型，然后应用配置。用 Web Console 时，把生成的配置复制到运行 Codex 的机器；浏览器不能代写本地配置。完全退出并重新打开 Codex 和终端。")}</p>
-    <details><summary>{t("Manual alternative: minimal config.toml", "手动方式：最小 config.toml")}</summary>
-      <p>{t("Merge these settings into ~/.codex/config.toml; do not replace unrelated settings. Replace the example model with the exact ID from your account. Set GITHUB_COPILOT_API_KEY in Codex’s environment to the gateway client key (use a nonempty placeholder only if gateway key authentication is off).", "合并到 ~/.codex/config.toml，不要覆盖无关设置。示例模型名要替换成你账号实际提供的 ID。将 Codex 环境里的 GITHUB_COPILOT_API_KEY 设为网关客户端 Key；仅当网关未启用 Key 鉴权时，才可使用非空占位值。")}</p>
+    <details><summary>{t("Manual setup with the full config.toml example", "手动接入（完整 config.toml 示例）")}</summary>
+      <p>{t("Merge this example into ~/.codex/config.toml without duplicating keys or sections. Choose a model ID, reasoning effort and context window supported by your account. Set GITHUB_COPILOT_API_KEY in the Codex environment to your gateway client key. Use a nonempty placeholder only if gateway key authentication is off.", "将示例合并到 ~/.codex/config.toml，避免重复添加同名配置项或区段。请按账号支持的模型调整模型 ID、思考程度和上下文窗口。将 Codex 环境变量 GITHUB_COPILOT_API_KEY 设为网关客户端 Key。仅当网关未启用 Key 鉴权时，才可使用非空占位值。")}</p>
+      <p><strong>{t("Check permissions before applying.", "应用前请检查权限。")}</strong> {t("This example uses danger-full-access, which disables sandbox restrictions. It sets approval_policy to on-request and approvals_reviewer to auto_review. Keep your current sandbox and approval settings if you only want to change the gateway.", "示例中的 danger-full-access 会关闭沙箱限制，审批策略为 on-request，审核者为 auto_review。如果只想切换网关，请保留现有的沙箱和审批设置。")}</p>
       <button id="copy-config" data-done={t("Copied", "已复制")} data-failed={t("Select and copy the snippet below", "请选择并复制下方配置")}>{t("Copy TOML", "复制 TOML")}</button>
       <span id="copy-result" role="status"></span><pre><code id="config-snippet">{snippet}</code></pre>
       <a href={docs + "codex.md"}>{t("OS-specific environment setup and full Codex reference", "各操作系统的环境变量设置与完整 Codex 配置")}</a>
+    </details>
+    <details><summary>{t("Route Codex auto-review to GitHub Copilot (gateway config.json)", "模型映射：将 Codex 自动审核交给 GitHub Copilot（网关 config.json）")}</summary>
+      <p>{t("By default, codex-auto-review goes to codex/codex-auto-review. To use GitHub Copilot for reviews, open Advanced config → Model mappings → Map GitHub Copilot review and save. This changes only the review route. Your main model stays the same.", "网关默认将 codex-auto-review 发往 codex/codex-auto-review。要用 GitHub Copilot 审核，请打开「高级配置 → 模型映射 → GitHub Copilot 一键映射」并保存。这条规则只更改审核请求的去向，主模型保持不变。")}</p>
+      <p>{t("For manual setup, merge this rule into modelMappings in the gateway’s config.json. Keep any other mappings.", "手动配置时，将这条规则合并到网关 config.json 的 modelMappings 中，保留其他映射。")}</p>
+      <pre><code id="mapping-snippet">{JSON.stringify({ modelMappings: { "codex-auto-review": "gpt-6-luna" } }, null, 2)}</code></pre>
     </details>
     <h2>{t("3. Send one request you can find again", "3. 发一条容易找到的请求")}</h2>
     <p>{t("Sign in to Codex as usual. Open a new Codex CLI session and ask: “Write a one-line JavaScript function that doubles a number. Do not change any files.” Wait for the answer and note the time. A normal ChatGPT chat does not go through this gateway.", "照常登录 Codex 后，新开一个 Codex CLI 会话，输入：「用一行 JavaScript 写一个将数字翻倍的函数，不要修改文件。」等到回复，记下时间。普通 ChatGPT 聊天不会经过这个网关。")}</p>
