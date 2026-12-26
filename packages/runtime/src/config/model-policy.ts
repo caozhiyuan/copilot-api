@@ -14,36 +14,19 @@ export type { ModelMappingTarget } from "@copilot-api/core/types/config"
 
 const GPT_MODEL_PATTERN = /^gpt-(\d+)(?:\.(\d+))?/
 
-function isGpt53OrAbove(model: string): boolean {
+function isGptAtLeast5Minor(model: string, minimumMinor: number): boolean {
   const match = GPT_MODEL_PATTERN.exec(model)
-  if (!match) {
-    return false
-  }
-  const majorVersion = Number.parseInt(match[1], 10)
-  if (majorVersion > 5) {
-    return true
-  }
-  if (majorVersion !== 5) {
-    return false
-  }
-  const minorVersion = match[2] ? Number.parseInt(match[2], 10) : 0
-  return minorVersion >= 3
+  if (!match) return false
+  const major = Number(match[1])
+  return major > 5 || (major === 5 && Number(match[2] ?? 0) >= minimumMinor)
+}
+
+function isGpt53OrAbove(model: string): boolean {
+  return isGptAtLeast5Minor(model, 3)
 }
 
 export function isGpt56OrAbove(model: string): boolean {
-  const match = GPT_MODEL_PATTERN.exec(model)
-  if (!match) {
-    return false
-  }
-  const majorVersion = Number.parseInt(match[1], 10)
-  if (majorVersion > 5) {
-    return true
-  }
-  if (majorVersion !== 5) {
-    return false
-  }
-  const minorVersion = match[2] ? Number.parseInt(match[2], 10) : 0
-  return minorVersion >= 6
+  return isGptAtLeast5Minor(model, 6)
 }
 
 export function supportsAllTurnsReasoningContext(model: string): boolean {
@@ -228,11 +211,11 @@ export function setModelMappings(
 }
 
 export function resolveMappedModelTargets(model: string): Array<string> {
-  const mapped = getModelMappings()[model]
-  if (!mapped) {
-    return [model]
-  }
-  return Array.isArray(mapped) ? [...mapped] : [mapped]
+  const mappings = getConfig().modelMappings ?? defaultConfig.modelMappings
+  if (!model || !mappings || !Object.hasOwn(mappings, model)) return [model]
+
+  const targets = normalizeModelMappingTargets(mappings[model])
+  return targets.length ? targets : [model]
 }
 
 export function resolveMappedModel(model: string): string {

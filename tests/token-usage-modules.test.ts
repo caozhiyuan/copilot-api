@@ -122,6 +122,23 @@ function makeEvent(
 }
 
 describe("token usage db module", () => {
+  test("reads the usage table schema once per initialization", async () => {
+    const db = await openSqliteDatabase(":memory:")
+    openDatabases.push(db)
+    let reads = 0
+    const tracked: SqliteDatabase = {
+      exec: (sql) => db.exec(sql),
+      prepare: (sql) => {
+        if (sql === "PRAGMA table_info(token_usage_events)") reads++
+        return db.prepare(sql)
+      },
+    }
+    initializeTokenUsageDb(tracked)
+    expect(reads).toBe(1)
+    initializeTokenUsageDb(tracked)
+    expect(reads).toBe(2)
+  })
+
   test("initializes and migrates legacy token_usage_events schema", async () => {
     const db = await openSqliteDatabase(":memory:")
     openDatabases.push(db)

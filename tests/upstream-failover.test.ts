@@ -263,6 +263,23 @@ describe("provider apiKeys and env: secret resolution", () => {
 })
 
 describe("modelMappings fallback target helpers", () => {
+  test("only resolves own mappings and preserves ordered, trimmed fallbacks", () => {
+    writeTempConfig({
+      modelMappings: {
+        primary: [" first ", "", "first", " second "],
+        "gpt-reserve": " ",
+      },
+    })
+
+    expect(resolveMappedModelTargets("primary")).toEqual(["first", "second"])
+    expect(resolveMappedModel("gpt-reserve")).toBe("gpt-reserve")
+    expect(resolveMappedModel("codex-auto-review")).toBe(
+      "codex/codex-auto-review",
+    )
+    expect(resolveMappedModel("toString")).toBe("toString")
+    expect(resolveMappedModel("constructor")).toBe("constructor")
+  })
+
   test("reads, validates, collapses single targets, and persists array fallback targets", () => {
     writeTempConfig({
       modelMappings: {

@@ -72,6 +72,7 @@ type ModelsDevFetcher = (
 
 interface CatalogSnapshot {
   catalog: ModelsDevProviderMap
+  pricingTemplateProviders?: Array<ModelsDevPricingTemplateProvider>
   configs: Record<string, BuiltinProviderModelConfig>
   providerTypes: Record<string, ProviderType>
   records: Array<ModelRecord>
@@ -598,9 +599,16 @@ function hasUsablePricing(
 }
 
 export function getModelsDevPricingTemplateProviders(): Array<ModelsDevPricingTemplateProvider> {
-  const catalog = snapshot?.catalog
-  if (!catalog) return []
+  if (!snapshot) return []
+  snapshot.pricingTemplateProviders ??= buildPricingTemplateProviders(
+    snapshot.catalog,
+  )
+  return snapshot.pricingTemplateProviders.map((provider) => ({ ...provider }))
+}
 
+function buildPricingTemplateProviders(
+  catalog: ModelsDevProviderMap,
+): Array<ModelsDevPricingTemplateProvider> {
   const providers: Array<ModelsDevPricingTemplateProvider> = []
   for (const [id, provider] of Object.entries(catalog)) {
     if (!id.trim() || !isRecord(provider) || !isRecord(provider.models)) {

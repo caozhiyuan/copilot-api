@@ -1,7 +1,6 @@
 import type { ResolvedProviderConfig } from "@copilot-api/runtime/config"
 import type { ContentPart, Message } from "~/lib/types/chat-completions"
 
-const OPENAI_COMPATIBLE_CONTEXT_CACHE_MARKER_LIMIT = 4
 const OPENAI_COMPATIBLE_CONTEXT_CACHE_CONTROL = {
   type: "ephemeral",
 } as const
@@ -41,31 +40,19 @@ export const applyOpenAICompatibleContextCache = (payload: {
   if (!payload.model.toLowerCase().includes("qwen")) {
     return
   }
-  const messageIndexes = selectContextCacheMessageIndexes(payload.messages)
-  for (const messageIndex of messageIndexes) {
-    applyContextCacheControl(payload.messages[messageIndex])
+  let markedSystems = 0
+  let lastNonSystem: Message | undefined
+  for (const message of payload.messages) {
+    if (!isContextCacheMarkerEligible(message)) continue
+    if (message.role !== "system") {
+      lastNonSystem = message
+    } else if (markedSystems < 2) {
+      applyContextCacheControl(message)
+      markedSystems++
+    }
   }
+  if (lastNonSystem) applyContextCacheControl(lastNonSystem)
 }
-
-const selectContextCacheMessageIndexes = (
-  messages: Array<Message>,
-): Array<number> => {
-  const cacheableIndexes = messages.flatMap((message, index) =>
-    isContextCacheMarkerEligible(message) ? [index] : [],
-  )
-  const systemIndexes = cacheableIndexes
-    .filter((index) => messages[index]?.role === "system")
-    .slice(0, 2)
-  const finalIndexes = cacheableIndexes
-    .filter((index) => messages[index]?.role !== "system")
-    .slice(-1)
-  return uniqueIndexes([...systemIndexes, ...finalIndexes]).sort(
-    (a, b) => a - b,
-  )
-}
-
-const uniqueIndexes = (indexes: Array<number>): Array<number> =>
-  [...new Set(indexes)].slice(0, OPENAI_COMPATIBLE_CONTEXT_CACHE_MARKER_LIMIT)
 
 const isContextCacheMarkerEligible = (message: Message): boolean => {
   if (!OPENAI_COMPATIBLE_CONTEXT_CACHE_ROLES.has(message.role)) {
@@ -79,11 +66,7 @@ const isContextCacheMarkerEligible = (message: Message): boolean => {
   return Array.isArray(message.content) && message.content.length > 0
 }
 
-const applyContextCacheControl = (message: Message | undefined): void => {
-  if (!message) {
-    return
-  }
-
+const applyContextCacheControl = (message: Message): void => {
   if (typeof message.content === "string") {
     message.content = [
       {

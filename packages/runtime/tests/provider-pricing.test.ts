@@ -194,6 +194,45 @@ describe("runtime provider pricing snapshot and templates", () => {
     expect(Object.keys(single.providers)).toEqual(["codex"])
   })
 
+  test("reuses template counts within a catalog and isolates returned providers", () => {
+    let reads = 0
+    installModelsDevCatalog({
+      ...modelsDevProviderCatalogFixture,
+      extra: {
+        name: "Extra",
+        models: {
+          sample: {
+            id: "sample",
+            get cost() {
+              reads++
+              return { input: 1 }
+            },
+          },
+        },
+      },
+    })
+    const list = buildModelsDevPricingTemplates()
+    const extra = list.providers.find((provider) => provider.id === "extra")
+    expect(extra?.modelCount).toBe(1)
+    if (extra) extra.modelCount = 0
+    list.providers.length = 0
+
+    const selected = buildModelsDevPricingTemplates("deepseek")
+    expect(selected.providers).toContainEqual({
+      id: "extra",
+      name: "Extra",
+      modelCount: 1,
+    })
+    expect(reads).toBe(1)
+
+    installModelsDevCatalog(modelsDevProviderCatalogFixture)
+    expect(
+      buildModelsDevPricingTemplates().providers.some(
+        (provider) => provider.id === "extra",
+      ),
+    ).toBe(false)
+  })
+
   test("lists models.dev pricing templates and fetches selected provider models", () => {
     installModelsDevCatalog(modelsDevProviderCatalogFixture)
     const list = buildModelsDevPricingTemplates()

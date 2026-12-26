@@ -7,6 +7,29 @@ import {
   type TokenUsageEndpoint,
 } from "~/lib/token-usage"
 
+export interface ProviderMessagesUsageOptions {
+  baseUrl?: string
+  modelConfig: ModelConfig | undefined
+  modelsDevProviderId?: string
+  payload: AnthropicMessagesPayload
+  pricingCurrency: string | undefined
+  provider: string
+  usageEndpoint?: TokenUsageEndpoint
+}
+
+export function createUsageRecorderFromOptions(
+  options: ProviderMessagesUsageOptions,
+) {
+  return createProviderMessagesUsageRecorder(
+    options.payload,
+    options.provider,
+    options.modelConfig,
+    options.pricingCurrency,
+    options.usageEndpoint,
+    options,
+  )
+}
+
 export const createProviderMessagesUsageRecorder = (
   payload: AnthropicMessagesPayload,
   provider: string,

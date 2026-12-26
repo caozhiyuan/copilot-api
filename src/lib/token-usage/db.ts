@@ -130,28 +130,40 @@ export function initializeTokenUsageDb(db: SqliteDatabase): void {
       cost_source TEXT
     )
   `)
-  ensureColumn(db, "api_key_id", "TEXT")
-  ensureColumn(db, "api_key_name", "TEXT")
-  ensureColumn(db, "api_key_cost_nanos", "INTEGER")
+  const columns = new Set(
+    db
+      .prepare("PRAGMA table_info(token_usage_events)")
+      .all()
+      .map((row) => row.name),
+  )
+  for (const [name, definition] of Object.entries({
+    api_key_id: "TEXT",
+    api_key_name: "TEXT",
+    api_key_cost_nanos: "INTEGER",
+    user_id: "TEXT NOT NULL DEFAULT ''",
+    user_agent: "TEXT NOT NULL DEFAULT ''",
+    total_tokens: "INTEGER NOT NULL DEFAULT 0",
+    total_nano_aiu: "INTEGER",
+    cost_currency: "TEXT",
+    total_cost_nanos: "INTEGER",
+    cost_source: "TEXT",
+    request_id: "TEXT",
+    upstream_request_id: "TEXT",
+    upstream_credential: "TEXT",
+    root_session_id: "TEXT",
+    first_token_ms: "REAL",
+    duration_ms: "REAL",
+    safeguard_duration_ms: "REAL",
+    request_outcome: "TEXT",
+  })) {
+    if (!columns.has(name)) {
+      db.exec(`ALTER TABLE token_usage_events ADD COLUMN ${name} ${definition}`)
+    }
+  }
   initializeApiKeyQuotaTables(db)
   db.exec(
     "CREATE INDEX IF NOT EXISTS idx_token_usage_events_api_key ON token_usage_events(api_key_id, created_at_ms)",
   )
-  ensureColumn(db, "user_id", "TEXT NOT NULL DEFAULT ''")
-  ensureColumn(db, "user_agent", "TEXT NOT NULL DEFAULT ''")
-  ensureColumn(db, "total_tokens", "INTEGER NOT NULL DEFAULT 0")
-  ensureColumn(db, "total_nano_aiu", "INTEGER")
-  ensureColumn(db, "cost_currency", "TEXT")
-  ensureColumn(db, "total_cost_nanos", "INTEGER")
-  ensureColumn(db, "cost_source", "TEXT")
-  ensureColumn(db, "request_id", "TEXT")
-  ensureColumn(db, "upstream_request_id", "TEXT")
-  ensureColumn(db, "upstream_credential", "TEXT")
-  ensureColumn(db, "root_session_id", "TEXT")
-  ensureColumn(db, "first_token_ms", "REAL")
-  ensureColumn(db, "duration_ms", "REAL")
-  ensureColumn(db, "safeguard_duration_ms", "REAL")
-  ensureColumn(db, "request_outcome", "TEXT")
   db.exec(`
     CREATE UNIQUE INDEX IF NOT EXISTS idx_token_usage_events_upstream_request
     ON token_usage_events(source, provider_name, endpoint, upstream_request_id)
@@ -181,18 +193,6 @@ export function initializeTokenUsageDb(db: SqliteDatabase): void {
     CREATE INDEX IF NOT EXISTS idx_token_usage_events_user_id
     ON token_usage_events(user_id)
   `)
-}
-
-function ensureColumn(
-  db: SqliteDatabase,
-  name: string,
-  definition: string,
-): void {
-  const rows = db.prepare("PRAGMA table_info(token_usage_events)").all()
-  const hasColumn = rows.some((row) => row.name === name)
-  if (!hasColumn) {
-    db.exec(`ALTER TABLE token_usage_events ADD COLUMN ${name} ${definition}`)
-  }
 }
 
 export async function closeUsageDatabase(): Promise<void> {

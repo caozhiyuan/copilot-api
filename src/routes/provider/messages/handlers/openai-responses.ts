@@ -65,7 +65,11 @@ import { buildForwardedProviderResponseHeaders } from "~/lib/http/proxy-response
 import { normalizeProviderResponsesReasoningEffort } from "~/services/execution/responses/utils"
 
 import { logger } from "./log"
-import { createProviderMessagesUsageRecorder } from "./usage"
+import {
+  createProviderMessagesUsageRecorder,
+  createUsageRecorderFromOptions,
+  type ProviderMessagesUsageOptions,
+} from "./usage"
 
 export const handleOpenAIResponsesProviderWebSearchMessages = async (
   c: Context,
@@ -574,35 +578,10 @@ export const respondResponsesProviderMessagesJson = (
 
 export const respondWebSearchProviderMessagesJson = (
   c: Context,
-  options: {
-    baseUrl?: string
-    body: ResponsesResult
-    modelConfig: ModelConfig | undefined
-    modelsDevProviderId?: string
-    payload: AnthropicMessagesPayload
-    pricingCurrency: string | undefined
-    provider: string
-    usageEndpoint?: TokenUsageEndpoint
-  },
+  options: ProviderMessagesUsageOptions & { body: ResponsesResult },
 ): Response => {
-  const {
-    baseUrl,
-    body,
-    modelConfig,
-    modelsDevProviderId,
-    payload,
-    pricingCurrency,
-    provider,
-    usageEndpoint,
-  } = options
-  const recordUsage = createProviderMessagesUsageRecorder(
-    payload,
-    provider,
-    modelConfig,
-    pricingCurrency,
-    usageEndpoint,
-    { baseUrl, modelsDevProviderId },
-  )
+  const { body, payload, provider } = options
+  const recordUsage = createUsageRecorderFromOptions(options)
   recordUsage(normalizeResponsesUsage(body.usage))
 
   const { extract, response } = reconstructWebSearchResponse(payload, body, {

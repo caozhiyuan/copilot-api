@@ -37,7 +37,7 @@ import {
 } from "~/lib/token-usage/pricing"
 import { providersAdminRoutes } from "~/routes/admin/providers/route"
 import { handleProviderChatCompletionsForProvider } from "~/routes/provider/chat-completions/handler"
-import { createProviderMessagesUsageRecorder } from "~/routes/provider/messages/handlers/usage"
+import { createUsageRecorderFromOptions } from "~/routes/provider/messages/handlers/usage"
 
 const originalPaths = {
   APP_DIR: PATHS.APP_DIR,
@@ -628,37 +628,32 @@ describe("admin providers pricing routes and runtime pricing consistency", () =>
 
       // Also verify messages usage recorder forwards catalogRef without pre-populated modelConfig.pricing.
       requestContext.run(makeContext(), () => {
-        const recordCustomMessagesUsage = createProviderMessagesUsageRecorder(
-          {
+        const recordCustomMessagesUsage = createUsageRecorderFromOptions({
+          payload: {
             model: "my-model",
             max_tokens: 100,
             messages: [{ role: "user", content: "hi" }],
           },
-          "custom-provider",
-          undefined,
-          undefined,
-          "provider_messages",
-          {
-            baseUrl: "https://mycat.example/v1",
-            modelsDevProviderId: "mycat",
-          },
-        )
+          provider: "custom-provider",
+          modelConfig: undefined,
+          pricingCurrency: undefined,
+          baseUrl: "https://mycat.example/v1",
+          modelsDevProviderId: "mycat",
+        })
         recordCustomMessagesUsage({ input_tokens: 1_000, output_tokens: 2_000 })
 
-        const recordDashMessagesUsage = createProviderMessagesUsageRecorder(
-          {
+        const recordDashMessagesUsage = createUsageRecorderFromOptions({
+          payload: {
             model: "coding-only-model",
             max_tokens: 100,
             messages: [{ role: "user", content: "hi" }],
           },
-          "dashscope",
-          undefined,
-          "CNY",
-          "provider_messages",
-          {
-            baseUrl: "https://coding.dashscope.aliyuncs.com/v1",
-          },
-        )
+          provider: "dashscope",
+          modelConfig: undefined,
+          pricingCurrency: "CNY",
+          usageEndpoint: "messages",
+          baseUrl: "https://coding.dashscope.aliyuncs.com/v1",
+        })
         recordDashMessagesUsage({ input_tokens: 1_000, output_tokens: 2_000 })
       })
 
@@ -678,6 +673,7 @@ describe("admin providers pricing routes and runtime pricing consistency", () =>
         api_key_cost_nanos: 14_000_000,
       })
       expect(recorded[2]).toMatchObject({
+        endpoint: "provider_messages",
         provider_name: "custom-provider",
         model: "my-model",
         cost_source: "models.dev",
@@ -685,6 +681,7 @@ describe("admin providers pricing routes and runtime pricing consistency", () =>
         api_key_cost_nanos: 7_000_000,
       })
       expect(recorded[3]).toMatchObject({
+        endpoint: "messages",
         provider_name: "dashscope",
         model: "coding-only-model",
         cost_source: "models.dev",

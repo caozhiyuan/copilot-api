@@ -21,6 +21,38 @@ const collectCacheControls = (messages: Array<Message>): Array<unknown> =>
   )
 
 describe("applyOpenAICompatibleContextCache model restriction", () => {
+  test("marks the first two eligible system messages and last eligible non-system part", () => {
+    const messages: Message[] = [
+      { role: "system", content: "" },
+      { role: "system", content: "first" },
+      { role: "user", content: "earlier" },
+      {
+        role: "tool",
+        content: [
+          { type: "text", text: "part" },
+          { type: "text", text: "last" },
+        ],
+      },
+      { role: "system", content: "second" },
+      { role: "system", content: "third" },
+      { role: "assistant", content: null },
+      { role: "user", content: [] },
+      { role: "developer", content: "ignored" },
+    ]
+
+    applyOpenAICompatibleContextCache({ model: "qwen-plus", messages })
+
+    expect(
+      messages.flatMap(({ content }) =>
+        Array.isArray(content) ?
+          content.flatMap((part) =>
+            part.type === "text" && part.cache_control ? [part.text] : [],
+          )
+        : [],
+      ),
+    ).toEqual(["first", "last", "second"])
+  })
+
   test("applies cache_control for qwen models", () => {
     const payload = buildPayload("qwen-plus")
     applyOpenAICompatibleContextCache(payload)

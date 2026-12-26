@@ -45,7 +45,11 @@ import { forwardProviderChatCompletions } from "~/services/providers/provider-pr
 import { applyMissingExtraBody } from "~/routes/provider/utils"
 
 import { logger } from "./log"
-import { createProviderMessagesUsageRecorder } from "./usage"
+import {
+  createProviderMessagesUsageRecorder,
+  createUsageRecorderFromOptions,
+  type ProviderMessagesUsageOptions,
+} from "./usage"
 
 export const getRequestThinkingBudget = (
   payload: AnthropicMessagesPayload,
@@ -467,35 +471,10 @@ export const parseOpenAICompatibleStreamChunk = (
 
 export const respondOpenAICompatibleProviderMessagesJson = (
   c: Context,
-  options: {
-    baseUrl?: string
-    body: ChatCompletionResponse
-    modelConfig: ModelConfig | undefined
-    modelsDevProviderId?: string
-    payload: AnthropicMessagesPayload
-    pricingCurrency: string | undefined
-    provider: string
-    usageEndpoint?: TokenUsageEndpoint
-  },
+  options: ProviderMessagesUsageOptions & { body: ChatCompletionResponse },
 ): Response => {
-  const {
-    baseUrl,
-    body,
-    modelConfig,
-    modelsDevProviderId,
-    payload,
-    pricingCurrency,
-    provider,
-    usageEndpoint,
-  } = options
-  const recordUsage = createProviderMessagesUsageRecorder(
-    payload,
-    provider,
-    modelConfig,
-    pricingCurrency,
-    usageEndpoint,
-    { baseUrl, modelsDevProviderId },
-  )
+  const { body } = options
+  const recordUsage = createUsageRecorderFromOptions(options)
   recordUsage(normalizeOpenAIUsage(body.usage))
 
   const anthropicResponse = translateToAnthropic(body)

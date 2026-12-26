@@ -22,7 +22,11 @@ import {
 import { translateErrorToAnthropicErrorEvent } from "~/protocols/messages-chat/stream"
 
 import { logger } from "./log"
-import { createProviderMessagesUsageRecorder } from "./usage"
+import {
+  createProviderMessagesUsageRecorder,
+  createUsageRecorderFromOptions,
+  type ProviderMessagesUsageOptions,
+} from "./usage"
 
 export const streamProviderMessages = ({
   baseUrl,
@@ -246,35 +250,10 @@ export const normalizeOpenRouterStreamEvents = (
 
 export const respondProviderMessagesJson = (
   c: Context,
-  options: {
-    baseUrl?: string
-    body: AnthropicResponse
-    modelConfig: ModelConfig | undefined
-    modelsDevProviderId?: string
-    payload: AnthropicMessagesPayload
-    pricingCurrency: string | undefined
-    provider: string
-    usageEndpoint?: TokenUsageEndpoint
-  },
+  options: ProviderMessagesUsageOptions & { body: AnthropicResponse },
 ): Response => {
-  const {
-    baseUrl,
-    body,
-    modelConfig,
-    modelsDevProviderId,
-    payload,
-    pricingCurrency,
-    provider,
-    usageEndpoint,
-  } = options
-  const recordUsage = createProviderMessagesUsageRecorder(
-    payload,
-    provider,
-    modelConfig,
-    pricingCurrency,
-    usageEndpoint,
-    { baseUrl, modelsDevProviderId },
-  )
+  const { body, provider } = options
+  const recordUsage = createUsageRecorderFromOptions(options)
   recordUsage(normalizeAnthropicUsage(body.usage))
 
   if (provider === "openrouter") {
