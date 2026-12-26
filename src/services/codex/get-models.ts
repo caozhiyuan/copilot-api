@@ -114,6 +114,14 @@ const CODEX_MODELS: Array<CodexModelDefinition> = [
   })),
 ]
 
+const promptLimits = new Map(
+  CODEX_MODELS.map(({ id, contextWindow }) => [id, contextWindow]),
+)
+
+export function getCodexMaxPromptTokens(modelId: string): number | undefined {
+  return promptLimits.get(modelId)
+}
+
 const CODEX_MODELS_URL = `${CODEX_API_BASE_URL}/codex/models`
 
 export function resolveCodexModelsUrl(requestUrl: string): string {

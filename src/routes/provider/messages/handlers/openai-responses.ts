@@ -52,7 +52,7 @@ import {
   applyResponsesApiContextManagement,
   compactInputByLatestCompaction,
 } from "~/services/execution/responses/utils"
-import { getModels as getCodexModels } from "~/services/codex/get-models"
+import { getCodexMaxPromptTokens } from "~/services/codex/get-models"
 import {
   forwardCodexResponses,
   resolveCodexResponsesTransport,
@@ -215,9 +215,9 @@ export const handleOpenAIResponsesProviderMessages = async (
     providerConfig,
     usageEndpoint,
   } = options
-  const selectedModel =
+  const maxPromptTokens =
     providerConfig.name === "codex" ?
-      getCodexModels().data.find((model) => model.id === payload.model)
+      getCodexMaxPromptTokens(payload.model)
     : undefined
   const wantsStream = payload.stream === true
   const responsesPayload = translateAnthropicMessagesToResponsesPayload(
@@ -240,7 +240,7 @@ export const handleOpenAIResponsesProviderMessages = async (
 
   const shouldCompactInput = applyResponsesApiContextManagement(
     responsesPayload,
-    selectedModel?.capabilities.limits.max_prompt_tokens,
+    maxPromptTokens,
     {
       source: "messages",
     },

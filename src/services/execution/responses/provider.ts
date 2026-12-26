@@ -40,7 +40,7 @@ import {
   forwardCodexResponses,
   resolveCodexResponsesTransport,
 } from "~/services/codex/create-responses"
-import { getModels as getCodexModels } from "~/services/codex/get-models"
+import { getCodexMaxPromptTokens } from "~/services/codex/get-models"
 import { createResponsesSafeStream } from "~/services/responses-websocket-helpers"
 import { createResponsesHttpEventStream } from "~/services/responses-http"
 import { getCodexSubscriptionPlanType } from "~/services/subscription-usage"
@@ -135,12 +135,12 @@ export async function executeProviderResponses(
 
   prepareNativeReasoning(payload, logger)
 
-  const model =
+  compactNativeInput(
+    payload,
     providerConfig.name === "codex" ?
-      getCodexModels().data.find((model) => model.id === payload.model)
-    : undefined
-
-  compactNativeInput(payload, model?.capabilities.limits.max_prompt_tokens)
+      getCodexMaxPromptTokens(payload.model)
+    : undefined,
+  )
 
   debugJson(logger, "Translated Responses request payload:", {
     contextManagement: payload.context_management,

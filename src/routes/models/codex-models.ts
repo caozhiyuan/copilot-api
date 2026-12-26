@@ -11,10 +11,7 @@ import {
   resolveCodexCatalogCompatibility,
   serializeCodexModelCatalog,
 } from "~/lib/catalog/codex-model-catalog"
-import {
-  getProviderAgentModels,
-  isProviderAgentModelVisible,
-} from "@copilot-api/runtime/config/provider-management"
+import { getVisibleProviderAgentModels } from "@copilot-api/runtime/config/provider-management"
 import { createHandlerLogger } from "~/lib/logger"
 import { stripInternalRequestHeaders } from "~/lib/http/internal-headers"
 import { resolveProviderConfig } from "~/lib/providers/provider-resolver"
@@ -134,6 +131,7 @@ export async function handleCodexModelsProxy(
   }
   const { catalog } = upstream
   const providerConfig = getRawProviderConfig("codex")
+  const selection = getVisibleProviderAgentModels(providerConfig)
   return createCodexCatalogResponse(
     c,
     {
@@ -141,10 +139,10 @@ export async function handleCodexModelsProxy(
       models: catalog.models.filter(
         (model) =>
           !isImageOnlyModel("codex", model.slug, model, providerConfig)
-          && isProviderAgentModelVisible(providerConfig, model.slug),
+          && (selection === undefined || selection.has(model.slug)),
       ),
     },
-    new Set(getProviderAgentModels(providerConfig)),
+    selection ?? new Set(),
     FALLBACK_CODEX_MODELS[0].model_messages,
     upstream,
   )
@@ -197,43 +195,50 @@ export async function handleMergedCodexModels(
   const catalogModelsBySlug = new Map(
     upstreamModels.map((model) => [model.slug, model]),
   )
-  const copilotConfig = getRawProviderConfig("github-copilot")
+  const codexSelection = getVisibleProviderAgentModels(codexConfig)
+  const copilotSelection = getVisibleProviderAgentModels(
+    getRawProviderConfig("github-copilot"),
+  )
+  const selections = new Map([
+    ["codex", codexSelection],
+    ["github-copilot", copilotSelection],
+  ])
   const visibleUpstreamModels = upstreamModels.filter(
     (model) =>
-      isProviderAgentModelVisible(codexConfig, model.slug)
+      (codexSelection === undefined || codexSelection.has(model.slug))
       && (upstreamCatalog !== undefined
         || codexConfig !== null
-        || isProviderAgentModelVisible(copilotConfig, model.slug)),
+        || copilotSelection === undefined
+        || copilotSelection.has(model.slug)),
   )
   const explicitSlugs = new Set<string>()
-  const codexSelection = getProviderAgentModels(codexConfig)
   for (const model of visibleUpstreamModels) {
-    if (codexSelection?.includes(model.slug)) {
+    if (codexSelection?.has(model.slug)) {
       explicitSlugs.add(model.slug)
       explicitSlugs.add(`codex/${model.slug}`)
     }
   }
   const visibleCandidates = candidates.filter((candidate) => {
     const providerName = candidate.providerName ?? "github-copilot"
+    if (!selections.has(providerName)) {
+      selections.set(
+        providerName,
+        getVisibleProviderAgentModels(getRawProviderConfig(providerName)),
+      )
+    }
+    const selectedModels = selections.get(providerName)
+    if (selectedModels === undefined) return true
     const modelId =
       candidate.catalogSlug
       ?? (candidate.providerName ?
         candidate.slug.slice(providerName.length + 1)
       : candidate.slug)
-    const config = getRawProviderConfig(providerName)
-    const selectedModels = getProviderAgentModels(config)
-    const selectionId =
-      (
-        providerName === "github-copilot"
-        && selectedModels?.includes(candidate.slug)
-      ) ?
-        candidate.slug
-      : modelId
-    if (!isProviderAgentModelVisible(config, selectionId)) return false
-    if (selectedModels?.includes(selectionId)) {
-      explicitSlugs.add(candidate.slug)
-    }
-    return true
+    const selected =
+      selectedModels.has(modelId)
+      || (providerName === "github-copilot"
+        && selectedModels.has(candidate.slug))
+    if (selected) explicitSlugs.add(candidate.slug)
+    return selected
   })
   const seenSlugs = new Set(visibleUpstreamModels.map((model) => model.slug))
   const modelMappings = getModelMappings()

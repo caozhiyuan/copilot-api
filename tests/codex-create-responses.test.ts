@@ -2,7 +2,7 @@ import { afterEach, describe, expect, test } from "bun:test"
 
 import { requestContext } from "~/lib/http/request-context"
 import { state } from "@copilot-api/runtime/state"
-import { getModels } from "~/services/codex/get-models"
+import { getCodexMaxPromptTokens, getModels } from "~/services/codex/get-models"
 import {
   buildCodexResponsesWebSocketPayload,
   buildCodexResponsesWebSocketUrl,
@@ -286,6 +286,15 @@ describe("codex api helpers", () => {
     expect(prepare({ "session-id": "session-2" }).poolKey).not.toBe(
       baseline.poolKey,
     )
+  })
+
+  test("looks up prompt limits for known Codex models only", () => {
+    for (const model of getModels().data) {
+      expect(getCodexMaxPromptTokens(model.id)).toBe(
+        model.capabilities.limits.max_prompt_tokens,
+      )
+    }
+    expect(getCodexMaxPromptTokens("unknown")).toBeUndefined()
   })
 
   test("returns the static codex model catalog", () => {

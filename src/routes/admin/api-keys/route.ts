@@ -486,11 +486,14 @@ apiKeyAdminRoutes.put("/server-keys", async (c) => {
         auth.isolateApiKeyUsage = update.isolateApiKeyUsage
       }
       if (update.apiKeys !== undefined) {
-        const existing = normalizeApiKeyRecords(auth.apiKeyConfigs)
+        const existingByKey = new Map(
+          normalizeApiKeyRecords(auth.apiKeyConfigs).map((entry) => [
+            entry.key,
+            entry,
+          ]),
+        )
         auth.apiKeyConfigs = normalizeApiKeys(update.apiKeys).map(
-          (key) =>
-            existing.find((entry) => entry.key === key)
-            ?? normalizeApiKeyRecord(key),
+          (key) => existingByKey.get(key) ?? normalizeApiKeyRecord(key),
         )
       }
       if (update.adminApiKey !== undefined) {

@@ -311,26 +311,7 @@ function handleContent(
       return
     }
 
-    if (!state.contentBlockOpen) {
-      events.push({
-        type: "content_block_start",
-        index: state.contentBlockIndex,
-        content_block: {
-          type: "text",
-          text: "",
-        },
-      })
-      state.contentBlockOpen = true
-    }
-
-    events.push({
-      type: "content_block_delta",
-      index: state.contentBlockIndex,
-      delta: {
-        type: "text_delta",
-        text: delta.content,
-      },
-    })
+    emitTextDelta(delta.content, state, events)
   }
 
   // handle for claude model
@@ -359,40 +340,35 @@ function handleContent(
   }
 }
 
-function flushDeferredContent(
+function emitTextDelta(
+  text: string,
   state: AnthropicStreamState,
   events: Array<AnthropicStreamEventData>,
 ): void {
-  if (!state.deferredContent) {
-    return
-  }
-
   if (!state.contentBlockOpen) {
     events.push({
       type: "content_block_start",
       index: state.contentBlockIndex,
-      content_block: {
-        type: "text",
-        text: "",
-      },
+      content_block: { type: "text", text: "" },
     })
     state.contentBlockOpen = true
   }
 
-  events.push(
-    {
-      type: "content_block_delta",
-      index: state.contentBlockIndex,
-      delta: {
-        type: "text_delta",
-        text: state.deferredContent,
-      },
-    },
-    {
-      type: "content_block_stop",
-      index: state.contentBlockIndex,
-    },
-  )
+  events.push({
+    type: "content_block_delta",
+    index: state.contentBlockIndex,
+    delta: { type: "text_delta", text },
+  })
+}
+
+function flushDeferredContent(
+  state: AnthropicStreamState,
+  events: Array<AnthropicStreamEventData>,
+): void {
+  if (!state.deferredContent) return
+
+  emitTextDelta(state.deferredContent, state, events)
+  events.push({ type: "content_block_stop", index: state.contentBlockIndex })
   state.deferredContent = undefined
   state.contentBlockOpen = false
   state.contentBlockIndex++

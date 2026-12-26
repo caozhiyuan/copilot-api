@@ -152,23 +152,37 @@ function supportsAccountStrategy(
   )
 }
 
-export function getProviderAgentModels(
+function normalizeAgentModels(
   provider: ProviderConfig | null | undefined,
-): Array<string> | undefined {
+): Set<string> | undefined {
   const models = provider?.agentsModels
   if (!Array.isArray(models) || !models.every((id) => typeof id === "string")) {
     return undefined
   }
-  return [...new Set(models.map((id) => id.trim()).filter(Boolean))]
+  return new Set(models.map((id) => id.trim()).filter(Boolean))
+}
+
+export function getProviderAgentModels(
+  provider: ProviderConfig | null | undefined,
+): Array<string> | undefined {
+  const models = normalizeAgentModels(provider)
+  return models ? [...models] : undefined
+}
+
+// Undefined allows discovery. An empty selection hides every model.
+export function getVisibleProviderAgentModels(
+  provider: ProviderConfig | null | undefined,
+): ReadonlySet<string> | undefined {
+  return provider?.enabled === false ?
+      new Set<string>()
+    : normalizeAgentModels(provider)
 }
 
 export function isProviderAgentModelVisible(
   provider: ProviderConfig | null | undefined,
   modelId: string,
 ): boolean {
-  if (provider?.enabled === false) return false
-  const models = getProviderAgentModels(provider)
-  return models === undefined || models.includes(modelId)
+  return getVisibleProviderAgentModels(provider)?.has(modelId) ?? true
 }
 
 function hasCustomModelFields(model: ModelConfig | undefined): boolean {

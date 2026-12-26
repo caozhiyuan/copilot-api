@@ -500,7 +500,7 @@ describe("admin console APIs", () => {
       headers,
       body: JSON.stringify({
         isolateApiKeyUsage: true,
-        apiKeys: ["sk-team-a", "sk-team-b"],
+        apiKeys: [" sk-team-a ", "sk-team-b", "sk-team-a"],
         adminApiKey: "admin-secret-2",
         exchangeRates: { CNY: 7.2, GBP: 0.79 },
       }),
@@ -517,6 +517,14 @@ describe("admin console APIs", () => {
       "x-api-key": "admin-secret-2",
       "content-type": "application/json",
     }
+    const retained = await app.request("/admin/api-keys/item/team-a", {
+      headers: nextHeaders,
+    })
+    expect(await retained.json()).toMatchObject({
+      key: "sk-team-a",
+      name: "Team A",
+      quota: { period: "month", amount: 25 },
+    })
 
     const badRateRes = await app.request("/admin/api-keys/server-keys", {
       method: "PUT",

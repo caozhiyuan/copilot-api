@@ -922,6 +922,9 @@ describe("provider forwarding multi-key failover integration", () => {
     )
     expect(msgRes.status).toBe(200)
     expect(seenAuthHeaders).toEqual(["sk-1", "sk-2"])
+    expect(fetchMock.mock.calls.at(-1)?.[0]).toBe(
+      "https://api.example.com/v1/messages",
+    )
 
     upstreamCooldownTracker.clear()
     seenAuthHeaders.length = 0
@@ -941,17 +944,26 @@ describe("provider forwarding multi-key failover integration", () => {
     )
     expect(chatRes.status).toBe(200)
     expect(seenAuthHeaders).toEqual(["Bearer sk-1", "Bearer sk-2"])
+    expect(fetchMock.mock.calls.at(-1)?.[0]).toBe(
+      "https://api.openai.example/v1/chat/completions",
+    )
 
     upstreamCooldownTracker.clear()
     seenAuthHeaders.length = 0
 
     const respRes = await forwardProviderResponses(
       { ...openaiProvider, type: "openai-responses" },
-      { model: "gpt-test", input: "hi" },
+      { model: "gpt-test", input: "hi", service_tier: "priority" },
       new Headers(),
     )
     expect(respRes.status).toBe(200)
     expect(seenAuthHeaders).toEqual(["Bearer sk-1", "Bearer sk-2"])
+    expect(fetchMock.mock.calls.at(-1)?.[0]).toBe(
+      "https://api.openai.example/v1/responses",
+    )
+    expect(fetchMock.mock.calls.at(-1)?.[1]?.body).toContain(
+      '"service_tier":"priority"',
+    )
 
     upstreamCooldownTracker.clear()
     seenAuthHeaders.length = 0

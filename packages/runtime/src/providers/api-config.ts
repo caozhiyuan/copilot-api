@@ -259,15 +259,15 @@ export const prepareMessageProxyHeaders = (
 
   // Preserve the Claude agent's fresh request ID for every upstream request.
   const requestIdValue = randomUUID()
-  const source = createHeaderResolver(headers)
+  const source = indexHeaders(headers)
   const proxyHeaders: Record<string, string> = {
-    "anthropic-version": source("anthropic-version", "2023-06-01"),
+    "anthropic-version": source.get("anthropic-version") ?? "2023-06-01",
   }
 
-  setPreparedHeader(proxyHeaders, "anthropic-beta", headers, "anthropic-beta")
+  copyPreparedHeader(proxyHeaders, source, "anthropic-beta")
   Object.assign(proxyHeaders, {
     "User-Agent": CLAUDE_AGENT_USER_AGENT,
-    "Content-Type": source("content-type", "application/json"),
+    "Content-Type": source.get("content-type") ?? "application/json",
     Authorization: `Bearer ${state.githubToken}`,
     "X-Request-Id": requestIdValue,
     "X-GitHub-Api-Version": API_VERSION,
@@ -277,23 +277,16 @@ export const prepareMessageProxyHeaders = (
 
   const proxySessionId =
     state.agentHostSessionId
-    ?? getPreparedHeader(headers, "vscode-sessionid")?.replace(
-      VSCODE_SESSION_UUID_PREFIX,
-      "$1",
-    )
+    ?? source.get("vscode-sessionid")?.replace(VSCODE_SESSION_UUID_PREFIX, "$1")
   if (proxySessionId) {
     proxyHeaders["VScode-SessionId"] = proxySessionId
   }
-  setPreparedHeader(
-    proxyHeaders,
-    "VScode-MachineId",
-    headers,
-    "vscode-machineid",
-  )
+  copyPreparedHeader(proxyHeaders, source, "VScode-MachineId")
   Object.assign(proxyHeaders, {
-    "Editor-Device-Id": source("editor-device-id", state.vsCodeDeviceId),
+    "Editor-Device-Id": source.get("editor-device-id") ?? state.vsCodeDeviceId,
     "Editor-Plugin-Version": `copilot-chat/${state.vsCodeVersion}`,
-    "Editor-Version": source("editor-version", `vscode/${state.vsCodeVersion}`),
+    "Editor-Version":
+      source.get("editor-version") ?? `vscode/${state.vsCodeVersion}`,
   })
 
   for (const headerName of Object.keys(headers)) {
@@ -387,84 +380,56 @@ export const copilotWebSocketHeaders = (
     return omitHeaders(preparedHeaders, ["x-initiator", "content-type"])
   }
 
-  const requestId =
-    getPreparedHeader(preparedHeaders, "x-request-id") ?? randomUUID()
-  const source = createHeaderResolver(preparedHeaders)
+  const source = indexHeaders(preparedHeaders)
+  const requestId = source.get("x-request-id") ?? randomUUID()
   const headers: Record<string, string> = {
-    Authorization: source("authorization"),
+    Authorization: source.get("authorization") ?? "",
     "X-Request-Id": requestId,
-    "OpenAI-Intent": source("openai-intent", "conversation-agent"),
-    "X-GitHub-Api-Version": source(
-      "x-github-api-version",
-      WEBSOCKET_API_VERSION,
-    ),
-    "X-Interaction-Id": source("x-interaction-id", requestId),
-    "X-Interaction-Type": source("x-interaction-type", "conversation-agent"),
-    "X-Agent-Task-Id": source("x-agent-task-id", requestId),
+    "OpenAI-Intent": source.get("openai-intent") ?? "conversation-agent",
+    "X-GitHub-Api-Version":
+      source.get("x-github-api-version") ?? WEBSOCKET_API_VERSION,
+    "X-Interaction-Id": source.get("x-interaction-id") ?? requestId,
+    "X-Interaction-Type":
+      source.get("x-interaction-type") ?? "conversation-agent",
+    "X-Agent-Task-Id": source.get("x-agent-task-id") ?? requestId,
   }
 
-  setPreparedHeader(
-    headers,
-    "VScode-SessionId",
-    preparedHeaders,
-    "vscode-sessionid",
-  )
-
-  setPreparedHeader(
-    headers,
-    "VScode-MachineId",
-    preparedHeaders,
-    "vscode-machineid",
-  )
+  copyPreparedHeader(headers, source, "VScode-SessionId")
+  copyPreparedHeader(headers, source, "VScode-MachineId")
 
   Object.assign(headers, {
-    "Editor-Device-Id": source("editor-device-id"),
-    "Editor-Plugin-Version": source(
-      "editor-plugin-version",
-      EDITOR_WEBSOCKET_PLUGIN_VERSION,
-    ),
-    "Editor-Version": source("editor-version"),
-    "Copilot-Integration-Id": source("copilot-integration-id", "vscode-chat"),
+    "Editor-Device-Id": source.get("editor-device-id") ?? "",
+    "Editor-Plugin-Version":
+      source.get("editor-plugin-version") ?? EDITOR_WEBSOCKET_PLUGIN_VERSION,
+    "Editor-Version": source.get("editor-version") ?? "",
+    "Copilot-Integration-Id":
+      source.get("copilot-integration-id") ?? "vscode-chat",
   })
 
-  setPreparedHeader(
-    headers,
-    "Copilot-Vision-Request",
-    preparedHeaders,
-    "copilot-vision-request",
-  )
+  copyPreparedHeader(headers, source, "Copilot-Vision-Request")
 
   headers["user-agent"] = "node"
 
   return headers
 }
 
-const createHeaderResolver =
-  (headers: Record<string, string>) =>
-  (headerName: string, fallback: string = ""): string =>
-    getPreparedHeader(headers, headerName) ?? fallback
-
-const getPreparedHeader = (
-  headers: Record<string, string>,
-  headerName: string,
-): string | undefined => {
-  const normalizedHeaderName = headerName.toLowerCase()
-  const match = Object.entries(headers).find(
-    ([key]) => key.toLowerCase() === normalizedHeaderName,
-  )
-
-  return match?.[1]
+const indexHeaders = (headers: Record<string, string>): Map<string, string> => {
+  const index = new Map<string, string>()
+  for (const [name, value] of Object.entries(headers)) {
+    const key = name.toLowerCase()
+    if (!index.has(key)) index.set(key, value)
+  }
+  return index
 }
 
-const setPreparedHeader = (
+const copyPreparedHeader = (
   target: Record<string, string>,
-  targetHeaderName: string,
-  source: Record<string, string>,
-  sourceHeaderName: string,
+  source: ReadonlyMap<string, string>,
+  name: string,
 ): void => {
-  const value = getPreparedHeader(source, sourceHeaderName)
+  const value = source.get(name.toLowerCase())
   if (value) {
-    target[targetHeaderName] = value
+    target[name] = value
   }
 }
 

@@ -2864,6 +2864,31 @@ describe("model routes", () => {
     })
     expect(((await empty.json()) as CodexModelsResponse).models).toEqual([])
   })
+  test("reads the Copilot model selection once per merged catalog request", async () => {
+    state.models = createCopilotModels(["gpt-first", "gpt-second"])
+    for (const model of state.models.data) {
+      model.supported_endpoints = ["/responses"]
+    }
+    let reads = 0
+    let selection = [" gpt-first ", "gpt-first"]
+    providerConfigs["github-copilot"] = {
+      ...createProviderConfig(
+        "github-copilot",
+        "https://api.githubcopilot.com",
+      ),
+      get agentsModels() {
+        reads++
+        return selection
+      },
+    }
+    const list = () => getDiscoveredModelIds("/v1/models", "codex-cli/1.0.0")
+    expect(await list()).toEqual(["gpt-first"])
+    expect(reads).toBe(1)
+    selection = []
+    expect(await list()).toEqual([])
+    expect(reads).toBe(2)
+  })
+
   test.each(["claude-sonnet-4.6", "claude-sonnet-4-6"])(
     "keeps the Copilot Claude model selected as %s",
     async (selectedId) => {

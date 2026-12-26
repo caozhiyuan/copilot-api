@@ -213,142 +213,105 @@ async function applyXaiGrokBuildHeaders(
   headers["x-grok-req-id"] = randomUUID()
 }
 
-export async function forwardProviderMessages(
+type ProviderRequest =
+  | { endpoint: "messages"; payload: AnthropicMessagesPayload }
+  | { endpoint: "chat_completions"; payload: ChatCompletionsPayload }
+  | { endpoint: "responses"; payload: ResponsesPayload }
+
+async function forwardProviderRequest(
+  providerConfig: ResolvedProviderConfig,
+  requestHeaders: Headers,
+  { clientSignal }: { clientSignal?: AbortSignal },
+  { endpoint, payload }: ProviderRequest,
+): Promise<Response> {
+  const { model } = payload
+  consola.log(`<-- model: ${model}`)
+  const sessionId =
+    endpoint === "messages" ?
+      resolveOpencodeMessagesSession()
+    : payload.prompt_cache_key?.trim() || undefined
+  const transportConfig = getUpstreamTransportConfig()
+  const url = resolveProviderEndpointUrl(
+    providerConfig,
+    endpoint === "chat_completions" ? "chat/completions" : endpoint,
+  )
+  const stripSafeguards =
+    endpoint === "messages" && !supportsNativeMessagesSafeguards(url)
+  const body = JSON.stringify(
+    stripSafeguards ? withoutMessagesSafeguards(payload) : payload,
+  )
+  prepareUpstreamAttempt(model, providerConfig, endpoint)
+  return await executeWithProviderKeyFailover(
+    providerConfig,
+    async (attemptConfig) => {
+      const headers = buildProviderUpstreamHeaders(
+        attemptConfig,
+        requestHeaders,
+      )
+      if (stripSafeguards) {
+        const beta = removeSafeguardsBeta(headers["anthropic-beta"])
+        if (beta) headers["anthropic-beta"] = beta
+        else delete headers["anthropic-beta"]
+      }
+      applyOpencodeSessionHeader(attemptConfig, headers, sessionId)
+      if (endpoint === "responses") {
+        await applyXaiGrokBuildHeaders(attemptConfig, headers, payload)
+      }
+      return await fetchUpstreamWithLifecycle(
+        url,
+        { method: "POST", headers, body },
+        {
+          clientSignal,
+          headersTimeoutMs: transportConfig.headersTimeoutMs,
+          streamInactivityTimeoutMs: transportConfig.streamInactivityTimeoutMs,
+        },
+      )
+    },
+    {
+      clientSignal,
+      sessionId,
+      quotaTarget:
+        endpoint === "responses" ?
+          { model, serviceTier: payload.service_tier ?? undefined }
+        : { model },
+    },
+  )
+}
+
+export function forwardProviderMessages(
   providerConfig: ResolvedProviderConfig,
   payload: AnthropicMessagesPayload,
   requestHeaders: Headers,
   options: { clientSignal?: AbortSignal } = {},
 ): Promise<Response> {
-  consola.log(`<-- model: ${payload.model}`)
-  const session = resolveOpencodeMessagesSession()
-  const transportConfig = getUpstreamTransportConfig()
-  const url = resolveProviderEndpointUrl(providerConfig, "messages")
-  const nativeSafeguards = supportsNativeMessagesSafeguards(url)
-  const body = JSON.stringify(
-    nativeSafeguards ? payload : withoutMessagesSafeguards(payload),
-  )
-  prepareUpstreamAttempt(payload.model, providerConfig, "messages")
-  return await executeWithProviderKeyFailover(
-    providerConfig,
-    async (attemptConfig) => {
-      const headers = buildProviderUpstreamHeaders(
-        attemptConfig,
-        requestHeaders,
-      )
-      if (!nativeSafeguards) {
-        const beta = removeSafeguardsBeta(headers["anthropic-beta"])
-        if (beta) headers["anthropic-beta"] = beta
-        else delete headers["anthropic-beta"]
-      }
-      applyOpencodeSessionHeader(attemptConfig, headers, session)
-      return await fetchUpstreamWithLifecycle(
-        url,
-        {
-          method: "POST",
-          headers,
-          body,
-        },
-        {
-          clientSignal: options.clientSignal,
-          headersTimeoutMs: transportConfig.headersTimeoutMs,
-          streamInactivityTimeoutMs: transportConfig.streamInactivityTimeoutMs,
-        },
-      )
-    },
-    {
-      clientSignal: options.clientSignal,
-      sessionId: session,
-      quotaTarget: { model: payload.model },
-    },
-  )
+  return forwardProviderRequest(providerConfig, requestHeaders, options, {
+    endpoint: "messages",
+    payload,
+  })
 }
 
-export async function forwardProviderChatCompletions(
+export function forwardProviderChatCompletions(
   providerConfig: ResolvedProviderConfig,
   payload: ChatCompletionsPayload,
   requestHeaders: Headers,
   options: { clientSignal?: AbortSignal } = {},
 ): Promise<Response> {
-  consola.log(`<-- model: ${payload.model}`)
-  const session = payload.prompt_cache_key?.trim() || undefined
-  const transportConfig = getUpstreamTransportConfig()
-  const url = resolveProviderEndpointUrl(providerConfig, "chat/completions")
-  const body = JSON.stringify(payload)
-  prepareUpstreamAttempt(payload.model, providerConfig, "chat_completions")
-  return await executeWithProviderKeyFailover(
-    providerConfig,
-    async (attemptConfig) => {
-      const headers = buildProviderUpstreamHeaders(
-        attemptConfig,
-        requestHeaders,
-      )
-      applyOpencodeSessionHeader(attemptConfig, headers, session)
-      return await fetchUpstreamWithLifecycle(
-        url,
-        {
-          method: "POST",
-          headers,
-          body,
-        },
-        {
-          clientSignal: options.clientSignal,
-          headersTimeoutMs: transportConfig.headersTimeoutMs,
-          streamInactivityTimeoutMs: transportConfig.streamInactivityTimeoutMs,
-        },
-      )
-    },
-    {
-      clientSignal: options.clientSignal,
-      sessionId: session,
-      quotaTarget: { model: payload.model },
-    },
-  )
+  return forwardProviderRequest(providerConfig, requestHeaders, options, {
+    endpoint: "chat_completions",
+    payload,
+  })
 }
 
-export async function forwardProviderResponses(
+export function forwardProviderResponses(
   providerConfig: ResolvedProviderConfig,
   payload: ResponsesPayload,
   requestHeaders: Headers,
   options: { clientSignal?: AbortSignal } = {},
 ): Promise<Response> {
-  consola.log(`<-- model: ${payload.model}`)
-  const transportConfig = getUpstreamTransportConfig()
-  const session = payload.prompt_cache_key?.trim() || undefined
-  const url = resolveProviderEndpointUrl(providerConfig, "responses")
-  const body = JSON.stringify(payload)
-  prepareUpstreamAttempt(payload.model, providerConfig, "responses")
-  return await executeWithProviderKeyFailover(
-    providerConfig,
-    async (attemptConfig) => {
-      const headers = buildProviderUpstreamHeaders(
-        attemptConfig,
-        requestHeaders,
-      )
-      applyOpencodeSessionHeader(attemptConfig, headers, session)
-      await applyXaiGrokBuildHeaders(attemptConfig, headers, payload)
-      return await fetchUpstreamWithLifecycle(
-        url,
-        {
-          method: "POST",
-          headers,
-          body,
-        },
-        {
-          headersTimeoutMs: transportConfig.headersTimeoutMs,
-          clientSignal: options.clientSignal,
-          streamInactivityTimeoutMs: transportConfig.streamInactivityTimeoutMs,
-        },
-      )
-    },
-    {
-      clientSignal: options.clientSignal,
-      sessionId: session,
-      quotaTarget: {
-        model: payload.model,
-        serviceTier: payload.service_tier ?? undefined,
-      },
-    },
-  )
+  return forwardProviderRequest(providerConfig, requestHeaders, options, {
+    endpoint: "responses",
+    payload,
+  })
 }
 
 const PROVIDER_MODELS_TIMEOUT_MS = 15_000

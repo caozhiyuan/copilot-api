@@ -967,6 +967,12 @@ describe("OpenAI stream interleaved tool/content translation", () => {
     expect(lateToolDeltaIndex).toBeGreaterThan(-1)
     expect(toolStopIndex).toBeGreaterThan(lateToolDeltaIndex)
     expect(deferredTextStartIndex).toBeGreaterThan(toolStopIndex)
+    expect(translatedStream[deferredTextStartIndex + 2]).toEqual({
+      type: "content_block_stop",
+      index: 1,
+    })
+    expect(streamState.deferredContent).toBeUndefined()
+    expect(streamState.contentBlockOpen).toBe(false)
     expect(translatedStream).toContainEqual({
       type: "content_block_delta",
       index: 1,
