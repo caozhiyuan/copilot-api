@@ -125,7 +125,7 @@ function UsageShareDialog({
         close()
       }}
       aria-label={t('dashboard.shareImage')}
-      className="m-auto max-h-[92dvh] w-[min(94vw,800px)] overflow-auto rounded-xl border border-line bg-surface p-4 text-ink shadow-xl backdrop:bg-black/45"
+      className="m-auto max-h-[92dvh] w-[min(94vw,800px)] flex-col overflow-auto rounded-xl border border-line bg-surface p-4 text-ink shadow-xl open:flex backdrop:bg-black/45"
     >
       <header className="mb-3 flex items-center justify-between gap-3">
         <h2 className="text-base font-semibold">{t('dashboard.shareImage')}</h2>
@@ -166,7 +166,7 @@ function UsageShareDialog({
               `${name}: ${count}, ${(requestShare(count, card.requests[1]) * 100).toFixed(1)}%`,
           ),
         ].join(', ')}
-        className="block h-auto w-full rounded-lg"
+        className="block h-auto min-h-0 w-full rounded-lg object-contain"
       />
       <footer className="mt-3 flex flex-wrap items-center justify-end gap-2">
         <span role="status" className="mr-auto text-xs text-ink-soft">

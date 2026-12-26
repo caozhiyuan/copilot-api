@@ -87,7 +87,7 @@ test('compacts only overflowing counts and truncates long model IDs', () => {
     drawn.length = 0
     drawUsageCard(canvas, card, style)
     expect(canvas.width).toBe(1200)
-    expect(canvas.height).toBe(675)
+    expect(canvas.height).toBe(655)
     expect(drawn).toContain('10M')
     expect(drawn).toContain('120B')
     expect(drawn).toContain('9M')

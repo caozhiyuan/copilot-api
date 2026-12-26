@@ -86,7 +86,7 @@ export function drawUsageCard(
   const { background, surface, ink, muted, accent, line, bar, font, radius } =
     palettes[style]
   canvas.width = 1200
-  canvas.height = 675
+  canvas.height = 655
   const context = canvas.getContext('2d')
   if (!context) throw new Error('Canvas unavailable')
   const ctx = context
@@ -199,7 +199,7 @@ export function drawUsageCard(
     right(count, 1030, y, 23, numbers, 600, 137)
     right(`${(fraction * 100).toFixed(1)}%`, 1148, y, 23, accent, 650, 106)
   })
-  divider(616)
-  text('copilot-api', 52, 655, 22, accent, 750)
-  right('caozhiyuan.github.io/copilot-api', 1148, 655, 19, muted)
+  divider(596)
+  text('copilot-api', 52, 635, 22, accent, 750)
+  right('caozhiyuan.github.io/copilot-api', 1148, 635, 19, muted)
 }
