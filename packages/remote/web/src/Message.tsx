@@ -1,3 +1,13 @@
+import {
+  isValidElement,
+  memo,
+  useEffect,
+  useState,
+  type ReactNode,
+} from "react"
+import Markdown, { type Components } from "react-markdown"
+import remarkGfm from "remark-gfm"
+
 import type { TurnActivity } from "../../src/server/codex"
 
 export type VisibleTurnActivity = Exclude<TurnActivity, "working">
@@ -32,45 +42,80 @@ export function ThoughtMarker({ detail = false }: { detail?: boolean }) {
   )
 }
 
-export function MessageText({ text }: { text: string }) {
-  // Render fenced blocks as React text, not HTML. An unfinished fence can stream.
-  const chunks: { code: boolean; language: string; lines: string[] }[] = []
-  let chunk = { code: false, language: "", lines: [] as string[] }
-  for (const line of text.split("\n")) {
-    const fence = /^\s*`{3}(.*)$/.exec(line)
-    if (fence && (!chunk.code || !fence[1].trim())) {
-      if (chunk.lines.length) chunks.push(chunk)
-      chunk = {
-        code: !chunk.code,
-        language: chunk.code ? "" : fence[1].trim().slice(0, 40),
-        lines: [],
-      }
-    } else {
-      chunk.lines.push(line)
+function CodeBlock({ children }: { children?: ReactNode }) {
+  const [feedback, setFeedback] = useState("")
+  const code =
+    isValidElement<{ className?: string; children?: string }>(children) ?
+      children.props
+    : undefined
+  const language = code?.className?.replace(/^language-/, "").slice(0, 40)
+  // The Markdown renderer adds one trailing newline to non-empty code blocks.
+  const text = code?.children?.replace(/\n$/, "") ?? ""
+
+  useEffect(() => {
+    if (!feedback) return
+    const timer = setTimeout(() => setFeedback(""), 2000)
+    return () => clearTimeout(timer)
+  }, [feedback])
+
+  async function copy() {
+    try {
+      await navigator.clipboard.writeText(text)
+      setFeedback("Copied")
+    } catch {
+      setFeedback("Copy failed")
     }
   }
-  if (chunk.lines.length) chunks.push(chunk)
-  return chunks.map((part, index) =>
-    part.code ?
-      <div className="code-block" key={index}>
-        <span className="code-language">{part.language || "Text"}</span>
-        <pre>
-          <code>{part.lines.join("\n")}</code>
-        </pre>
+
+  return (
+    <div className="code-block">
+      <div className="code-header">
+        <span className="code-language">{language || "Text"}</span>
+        <button
+          type="button"
+          disabled={!text}
+          onClick={copy}
+          aria-live="polite"
+        >
+          {feedback || "Copy"}
+        </button>
       </div>
-    : <div className="prose" key={index}>
-        {part.lines
-          .join("\n")
-          .split(/(`[^`\n]+`|\*\*[^*\n]+\*\*)/)
-          .map((piece, inner) =>
-            piece.startsWith("`") && piece.endsWith("`") && piece.length > 2 ?
-              <code key={inner}>{piece.slice(1, -1)}</code>
-            : (
-              piece.startsWith("**") && piece.endsWith("**") && piece.length > 4
-            ) ?
-              <strong key={inner}>{piece.slice(2, -2)}</strong>
-            : piece,
-          )}
-      </div>,
+      <pre>
+        <code>{text}</code>
+      </pre>
+    </div>
   )
 }
+
+const components: Components = {
+  pre: CodeBlock,
+  table: ({ children }) => (
+    <div className="table-scroll">
+      <table>{children}</table>
+    </div>
+  ),
+  // Never fetch model-provided images or open paths relative to the Remote host.
+  img: ({ alt }) => (
+    <span className="muted">{alt ? `[Image: ${alt}]` : "[Image]"}</span>
+  ),
+  a: ({ href, children }) =>
+    href && /^https?:\/\//i.test(href) ?
+      <a href={href} target="_blank" rel="noopener noreferrer">
+        {children}
+      </a>
+    : <>{children}</>,
+}
+
+export const MessageText = memo(function MessageText({
+  text,
+}: {
+  text: string
+}) {
+  return (
+    <div className="prose">
+      <Markdown remarkPlugins={[remarkGfm]} components={components} skipHtml>
+        {text}
+      </Markdown>
+    </div>
+  )
+})
