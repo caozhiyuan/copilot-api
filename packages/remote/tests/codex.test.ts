@@ -22,6 +22,7 @@ let root: string
 let project: string
 let data: string
 let controller: CodexController
+const changes: [string | undefined, string | null | undefined][] = []
 const fixture = String.raw`
 // Run through the test runner's native executable, not a Unix shebang.
 if (JSON.stringify(process.argv.slice(2))!==JSON.stringify(["app-server","--listen","stdio://"])) process.exit(2)
@@ -342,6 +343,7 @@ readline.createInterface({input:process.stdin}).on("line", line => {
       current=live.get(params.threadId)
       prompt=current?.prompt
       if (Object.keys(params).length!==1 || !current || params.threadId!==current.id || prompt==="reject-compact") return errorResponse(id,"Cannot compact")
+      if (prompt==="late-compact") return setTimeout(()=>errorResponse(id,"Cannot compact"),250)
       const thread=current
       const previousTurnId=thread.activeTurnId
       const turnId="manual-turn-"+(++n)
@@ -379,6 +381,15 @@ readline.createInterface({input:process.stdin}).on("line", line => {
       if(!current) return errorResponse(id,"thread not loaded: "+params.threadId)
       prompt=params.input[0].text||""
       activeTurnId=prompt==="hold-next"?"turn-next":"turn"
+      if (prompt==="late-reject") return setTimeout(()=>errorResponse(id,"thread not found: "+params.threadId),250)
+      if (prompt==="late-accept") return setTimeout(()=>respond(id,{turn:{id:"turn"}}),250)
+      if (prompt==="late-start") {
+        setTimeout(()=>event("turn/started",{turn:{id:"turn"}}),150)
+        return setTimeout(()=>{
+          errorResponse(id,"late failure")
+          event("item/agentMessage/delta",{turnId:"turn",itemId:"after",delta:"still running"})
+        },250)
+      }
       current.prompt=prompt
       current.activeTurnId=activeTurnId
       if(prompt.startsWith("parallel-")) {
@@ -638,6 +649,7 @@ function fixtureCommand() {
   }
 }
 beforeEach(async () => {
+  changes.length = 0
   root = await realpath(await mkdtemp(join(tmpdir(), "remote-codex-")))
   project = join(root, "project")
   data = join(root, "data")
@@ -647,7 +659,7 @@ beforeEach(async () => {
     ...fixtureCommand(),
     dataDir: data,
     projects: [{ id: "p", name: "Project", path: project }],
-    onChange: () => {},
+    onChange: (id, draft) => changes.push([id, draft]),
     env: { ...process.env, FIXTURE_PROJECT: project },
   })
   await controller.start()
@@ -1012,9 +1024,7 @@ test("native steer rejection is explicit but ambiguous delivery is never replaye
   await controller.interrupt("remote-thread")
 })
 
-test("a timed-out steer ACK leaves the native parent alive and cannot be replayed", async () => {
-  await controller.createThread("p")
-  await controller.send(draftId(), "hold", undefined, undefined, "start")
+async function withShortRpcTimeout(run: () => Promise<void>) {
   const originalSetTimeout = globalThis.setTimeout
   const clock = spyOn(globalThis, "setTimeout").mockImplementation(((
     ...args: Parameters<typeof setTimeout>
@@ -1023,12 +1033,65 @@ test("a timed-out steer ACK leaves the native parent alive and cannot be replaye
     return originalSetTimeout(...args)
   }) as typeof setTimeout)
   try {
-    await expect(
-      controller.steer("remote-thread", "turn", "delayed-ack", "timeout"),
-    ).rejects.toMatchObject({ code: "dispatch_unknown" })
+    await run()
   } finally {
     clock.mockRestore()
   }
+}
+
+test("late start and compact rejections release only the affected slot", async () => {
+  const other = await parallelTask("parallel-A")
+  const id = await controller.createThread("p")
+  await controller.send(id, "late-compact", undefined, undefined, "start")
+  const thread = controller.snapshot(id).activeThreadId!
+  await until(() => !controller.snapshot(thread).busy)
+  for (const action of [
+    () => controller.compact(thread),
+    () => controller.send(thread, "late-reject", undefined, undefined, "next"),
+  ]) {
+    await withShortRpcTimeout(async () => {
+      await expect(action()).rejects.toMatchObject({ code: "dispatch_unknown" })
+    })
+    expect(controller.snapshot(thread)).toMatchObject({
+      busy: true,
+      activeTurnId: null,
+      runningCount: 2,
+    })
+    await until(() => !controller.snapshot(thread).busy)
+    expect(controller.snapshot(other.id)).toMatchObject({
+      activeTurnId: other.turn,
+      runningCount: 1,
+    })
+  }
+  await controller.send(thread, "retry", undefined, undefined, "retry")
+  await until(() => !controller.snapshot(thread).busy)
+})
+
+for (const text of ["late-accept", "late-start"]) {
+  test(text + " restores Stop without releasing a running turn", async () => {
+    const draft = await controller.createThread("p")
+    await withShortRpcTimeout(async () => {
+      await expect(
+        controller.send(draft, text, undefined, undefined, text),
+      ).rejects.toMatchObject({ code: "dispatch_unknown" })
+    })
+    if (text === "late-start")
+      await until(() => scopedTexts(draft).includes("still running"))
+    else await until(() => controller.snapshot(draft).activeTurnId === "turn")
+    expect(controller.snapshot(draft).busy).toBe(true)
+    await controller.interrupt("remote-thread", "turn")
+    await until(() => !controller.snapshot(draft).busy)
+  })
+}
+
+test("a timed-out steer ACK leaves the native parent alive and cannot be replayed", async () => {
+  await controller.createThread("p")
+  await controller.send(draftId(), "hold", undefined, undefined, "start")
+  await withShortRpcTimeout(async () => {
+    await expect(
+      controller.steer("remote-thread", "turn", "delayed-ack", "timeout"),
+    ).rejects.toMatchObject({ code: "dispatch_unknown" })
+  })
   expect(controller.snapshot().busy).toBe(true)
   expect(controller.snapshot().activeTurnId).toBe("turn")
   expect(controller.snapshot().error).toBeNull()
@@ -4236,4 +4299,32 @@ test("a terminal event from a previous native turn cannot corrupt a new turn or 
   )
   await controller.interrupt(a.id)
   await controller.interrupt(b.id)
+})
+
+test("concurrent history resume keeps the winning browser's loaded state", async () => {
+  const id = "history-cli"
+  await controller.listHistory("p")
+  await Promise.all([
+    controller.resumeHistory("p", id),
+    expect(controller.resumeHistory("p", id)).rejects.toMatchObject({
+      code: "busy",
+    }),
+  ])
+  expect(controller.snapshot(id).activeThreadId).toBe(id)
+  expect(scopedTexts(id)).toContain("Prior Codex reply")
+  expect(
+    controller.snapshot(null).threads.filter((t) => t.id === id),
+  ).toHaveLength(1)
+})
+
+test("reply deltas and usage notify the native and original draft views, completion broadcasts", async () => {
+  const task = await parallelTask("parallel-A")
+  await until(() => controller.snapshot(task.id).contextUsage !== null)
+  expect(changes.slice(-2)).toEqual([
+    [task.id, task.draft],
+    [task.id, task.draft],
+  ])
+  await controller.interrupt(task.id, task.turn)
+  await until(() => !controller.snapshot(task.id).busy)
+  expect(changes.at(-1)).toEqual([undefined, undefined])
 })

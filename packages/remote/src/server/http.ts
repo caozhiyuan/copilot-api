@@ -326,7 +326,7 @@ export function createApp(options: AppOptions) {
 
   const app = new Hono<Environment>()
   const sessions = new Map<string, Session>()
-  const subscribers = new Set<() => void>()
+  const subscribers = new Set<(threads?: ReadonlySet<string>) => void>()
   const encoder = new TextEncoder()
   let loginInProgress = false
   let attempts: number[] = []
@@ -519,7 +519,8 @@ export function createApp(options: AppOptions) {
         end()
       }
     }
-    const send = () => {
+    const send = (threads?: ReadonlySet<string>) => {
+      if (threads && (!threadId || !threads.has(threadId))) return
       dirty = true
       flush()
     }
@@ -1008,8 +1009,8 @@ export function createApp(options: AppOptions) {
 
   return {
     app,
-    notify() {
-      subscribers.forEach((send) => send())
+    notify(threads?: ReadonlySet<string>) {
+      subscribers.forEach((send) => send(threads))
     },
     close() {
       for (const id of sessions.keys()) revoke(id)

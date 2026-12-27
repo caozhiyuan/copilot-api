@@ -84,7 +84,9 @@ async function start(home: string, preventSleep: boolean) {
   })
   // Only the local operator may configure an explicitly validated private
   // listener. There is no cleartext HTTP or wildcard listener.
-  let notify = () => {}
+  let notify: (threads?: ReadonlySet<string>) => void = () => {}
+  const changedThreads = new Set<string>()
+  let broadcast = false
   let updateTimer: ReturnType<typeof setTimeout> | undefined
   const controller = new CodexController({
     projects: config.projects,
@@ -92,13 +94,20 @@ async function start(home: string, preventSleep: boolean) {
       config.importCodexProjects ? () => readCodexProjects() : undefined,
     dataDir: home,
     codexPath: config.codexPath,
-    onChange: () => {
+    onChange: (threadId, draftId) => {
+      if (!threadId) broadcast = true
+      else {
+        changedThreads.add(threadId)
+        if (draftId) changedThreads.add(draftId)
+      }
       // Coalesce token deltas into at most ~13 snapshots/sec, not one full
       // transcript serialization per token.
       if (updateTimer) return
       updateTimer = setTimeout(() => {
         updateTimer = undefined
-        notify()
+        notify(broadcast ? undefined : changedThreads)
+        changedThreads.clear()
+        broadcast = false
       }, 75)
       updateTimer.unref()
     },
@@ -136,7 +145,7 @@ async function start(home: string, preventSleep: boolean) {
       passwordHash: config.passwordHash,
       webDir: fileURLToPath(new URL("./web/", import.meta.url)),
     })
-    notify = () => app.notify()
+    notify = (threads) => app.notify(threads)
     closeApp = () => app.close()
     server = Bun.serve({
       fetch: app.app.fetch,

@@ -48,6 +48,14 @@ class HttpError extends Error {
   }
 }
 
+function uncertainDelivery(reason: unknown) {
+  return (
+    !(reason instanceof HttpError)
+    || reason.status >= 500
+    || reason.code === "dispatch_unknown"
+  )
+}
+
 async function api<T>(
   path: string,
   payload?: object,
@@ -189,7 +197,7 @@ function App() {
     originalDraftId?: string
     payload: string
     requestId: string
-    uncertain?: boolean
+    uncertain?: "transport" | "dispatch_unknown"
   } | null>(null)
   const steerRetry = useRef<{
     threadId: string
@@ -523,13 +531,11 @@ function App() {
     } catch (reason: unknown) {
       if (viewEpoch.current !== epoch) return false
       if (reason instanceof HttpError && reason.status === 401) resetSession()
-      if (
-        path === "messages"
-        && reason instanceof HttpError
-        && reason.code === "dispatch_unknown"
-        && retry.current
-      )
-        retry.current.uncertain = true
+      if (path === "messages" && uncertainDelivery(reason) && retry.current)
+        retry.current.uncertain =
+          reason instanceof HttpError && reason.code === "dispatch_unknown" ?
+            "dispatch_unknown"
+          : "transport"
       onError(reason instanceof Error ? reason.message : "Request failed")
       return false
     } finally {
@@ -611,8 +617,22 @@ function App() {
     if (actionPending.current || steerPending.current || !state?.activeThreadId)
       return
     if (state.busy) {
-      if (canSteer && state.activeTurnId)
-        await steer(state.activeThreadId, state.activeTurnId)
+      if (!canSteer || !state.activeTurnId) return
+      // An SSE start may beat a lost HTTP response. Steer uses a different
+      // request ID, so the normal message deduplication cannot protect it.
+      if (
+        retry.current?.uncertain
+        && retry.current.threadId === state.activeThreadId
+      ) {
+        if (
+          !window.confirm(
+            "The previous message may already have run. Send this as an additional instruction?",
+          )
+        )
+          return
+        retry.current = null
+      }
+      await steer(state.activeThreadId, state.activeTurnId)
       return
     }
     if (!canSend || !canSwitch) return
@@ -640,7 +660,9 @@ function App() {
       return
     }
     if (
-      retry.current?.uncertain
+      // A transport retry can reuse the same message ID. Only a confirmed
+      // dispatch_unknown needs a new ID and explicit permission to replay.
+      retry.current?.uncertain === "dispatch_unknown"
       && retry.current.payload === payload
       && retry.current.threadId === threadId
     ) {
@@ -730,21 +752,20 @@ function App() {
       if (reason instanceof HttpError && reason.status === 401) {
         resetSession()
       } else {
-        if (
-          !(reason instanceof HttpError)
-          || reason.status >= 500
-          || reason.code === "dispatch_unknown"
-        ) {
+        if (uncertainDelivery(reason)) {
           pending.uncertain = true
           setError(
             "Steering may already have been delivered. Check the conversation before retrying.",
           )
-        } else if (reason.code === "stale_turn") {
+        } else if (
+          reason instanceof HttpError
+          && reason.code === "stale_turn"
+        ) {
           setError(
             "That turn has ended or changed. Your message was kept; review it before sending again.",
           )
         } else {
-          setError(reason.message)
+          setError(reason instanceof Error ? reason.message : "Request failed")
         }
       }
     } finally {

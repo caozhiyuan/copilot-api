@@ -1358,6 +1358,17 @@ describe("Remote HTTP boundaries", () => {
       event: "state",
       data: f.snapshot,
     })
+    // Local deltas should not even build snapshots for idle views.
+    f.scopes.length = 0
+    for (let i = 0; i < 13; i++) {
+      f.setView("t1", privateView("t1", "delta " + i))
+      f.notify(new Set(["t1"]))
+      expect((await sseEvent(readerA)).data).toEqual({
+        ...f.snapshot,
+        ...privateView("t1", "delta " + i),
+      })
+    }
+    expect(f.scopes).toEqual(Array<string>(13).fill("t1"))
     f.setView("t1", privateView("t1", "updated A"))
     f.setView("t2", privateView("t2", "updated B", false))
     f.snapshot.threads[1] = {

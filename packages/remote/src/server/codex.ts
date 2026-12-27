@@ -184,7 +184,7 @@ type Options = {
   projects: Project[]
   getProjects?: () => Promise<Project[]>
   dataDir: string
-  onChange: () => void
+  onChange: (threadId?: string, draftId?: string | null) => void
   env?: NodeJS.ProcessEnv
 }
 
@@ -696,6 +696,7 @@ class ConversationState {
   plan = false
   fast = false
   turnId: string | null = null
+  timedOutStartId: number | null = null
   settledTurns = new Set<string>()
   activity = new TurnActivityTracker()
   messages: Message[] = []
@@ -916,8 +917,9 @@ export class CodexController {
     }
   }
 
-  private changed() {
-    this.options.onChange()
+  private changed(state?: ConversationState) {
+    // A draft-scoped stream remains open until its first send is acknowledged.
+    this.options.onChange(state?.id, state?.materializedDraftId)
   }
 
   private project(id: string): Project {
@@ -1196,6 +1198,7 @@ export class CodexController {
       state.busy = false
       state.reserved = false
       state.turnId = null
+      state.timedOutStartId = null
       state.activity.reset()
     }
     this.error = message
@@ -1313,9 +1316,13 @@ export class CodexController {
     return new Promise((resolve, reject) => {
       const id = ++this.nextId
       const timer = setTimeout(() => {
-        // A single unanswered RPC must not kill all other active parents.
-        // Keep mutation delivery uncertain and discard late replies.
         this.pending.delete(id)
+        // Keep only the RPC ID while waiting for a native turn or a late
+        // rejection. Never replay a mutation or assume a timeout means idle.
+        if (method === "turn/start" || method === "thread/compact/start") {
+          const state = this.states.get(string(params.threadId))
+          if (state?.busy && !state.turnId) state.timedOutStartId = id
+        }
         const code =
           method === "thread/read" || method === "thread/list" ? "read_rejected"
           : method === "thread/resume" ? "resume_rejected"
@@ -1690,6 +1697,7 @@ export class CodexController {
     state.patches.clear()
     state.busy = false
     state.turnId = null
+    state.timedOutStartId = null
     state.activity.reset()
     if (state.id && !this.allowedThread(state.id)) {
       state.materializedDraftId = null
@@ -1755,7 +1763,27 @@ export class CodexController {
       this.readOnlyIds.delete(message.id)
       this.readOnlyResources.delete(message.id)
       const pending = this.pending.get(message.id)
-      if (!pending) return
+      if (!pending) {
+        // A start notification or completion already clears this correlation,
+        // so an old response cannot affect a later turn on the same thread.
+        const state = [...this.states.values()].find(
+          (entry) => entry.timedOutStartId === message.id,
+        )
+        if (!state) return
+        state.timedOutStartId = null
+        const code = object(message.error).code
+        if (code === -32600 || code === -32601 || code === -32602) {
+          this.clearTurn(state, "rejected")
+          this.changed()
+        } else if (!message.error) {
+          const turnId = string(object(object(message.result).turn).id)
+          if (turnId && !state.settledTurns.has(turnId)) {
+            state.turnId = turnId
+            this.changed(state)
+          }
+        }
+        return
+      }
       this.pending.delete(message.id)
       clearTimeout(pending.timer)
       if (message.error) {
@@ -1821,7 +1849,7 @@ export class CodexController {
           || params.turnId === state.turnId)
       ) {
         state.contextUsage = usage
-        this.changed()
+        this.changed(state)
       }
       return
     }
@@ -1856,8 +1884,8 @@ export class CodexController {
           : undefined
         if (thought && !state.messages.some((m) => m.id === thought.id)) {
           this.upsert(state, thought)
-          this.changed()
-        } else if (phaseChanged) this.changed()
+          this.changed(state)
+        } else if (phaseChanged) this.changed(state)
       }
       return
     }
@@ -1871,6 +1899,7 @@ export class CodexController {
         return
       state.activity.observe(method, params)
     }
+    const approvalCount = state.approvals.size
     switch (method) {
       case "turn/started": {
         const id = string(object(params.turn).id)
@@ -1881,6 +1910,7 @@ export class CodexController {
         state.settledTurns.delete(id)
         if (state.turnId !== id) state.activity.reset()
         state.turnId = id
+        state.timedOutStartId = null
         state.busy = true
         break
       }
@@ -1936,7 +1966,10 @@ export class CodexController {
       default:
         return
     }
-    this.changed()
+    // Turn transitions and approval counts also affect the shared sidebar.
+    const local =
+      method.startsWith("item/") && approvalCount === state.approvals.size
+    this.changed(local ? state : undefined)
   }
 
   private serverRequest(id: RpcId, method: string, params: RecordValue) {
@@ -3000,7 +3033,7 @@ export class CodexController {
         }
       })
     } catch (error) {
-      if (!state.loaded) this.dropState(state)
+      if (!existingState && !state.loaded) this.dropState(state)
       throw error
     }
   }
@@ -3543,7 +3576,8 @@ export class CodexController {
   async archiveThread(threadId: string): Promise<{ archived: boolean }> {
     await this.refreshProjects()
     this.saved(threadId)
-    const state = this.states.get(threadId) ?? this.newState(threadId)
+    const existingState = this.states.get(threadId)
+    const state = existingState ?? this.newState(threadId)
     try {
       return await this.exclusive(state, async () => {
         await this.refreshProjects()
@@ -3605,7 +3639,7 @@ export class CodexController {
         return { archived }
       })
     } catch (error) {
-      if (!state.loaded) this.dropState(state)
+      if (!existingState && !state.loaded) this.dropState(state)
       throw error
     }
   }
