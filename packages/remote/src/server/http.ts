@@ -16,8 +16,8 @@ import {
 } from "./codex"
 
 interface Controller {
-  snapshot(): Snapshot
-  createThread(projectId: string): Promise<unknown>
+  snapshot(threadId?: string | null): Snapshot
+  createThread(projectId: string): Promise<string>
   selectThread(threadId: string): Promise<unknown>
   archiveThread(threadId: string): Promise<unknown>
   listHistory(projectId: string, cursor?: string): Promise<HistoryPage>
@@ -43,7 +43,7 @@ interface Controller {
     requestId: string,
   ): Promise<void>
   compact(threadId: string): Promise<unknown>
-  interrupt(threadId: string): Promise<unknown>
+  interrupt(threadId: string, expectedTurnId: string): Promise<unknown>
   approve(
     threadId: string,
     approvalId: string,
@@ -454,9 +454,21 @@ export function createApp(options: AppOptions) {
     return c.json({ authenticated: false })
   })
 
-  app.get("/api/state", (c) => c.json(controller.snapshot()))
+  function viewThread(c: Context<Environment>): string | null {
+    const query = new URL(c.req.url).searchParams
+    const fields = [...query]
+    if (!fields.length) return null
+    if (fields.length !== 1 || !query.has("threadId"))
+      throw new BadRequest("Expected optional threadId only.")
+    return stringField(Object.fromEntries(query), "threadId")
+  }
+
+  app.get("/api/state", (c) => c.json(controller.snapshot(viewThread(c))))
 
   app.get("/api/events", (c) => {
+    // Each stream captures its own requested view. Never infer a selection
+    // from another authenticated browser or from a global active thread.
+    const threadId = viewThread(c)
     const session = c.get("session")
     if (session.streams.size >= maxStreams)
       return c.json({ error: "Too many connections." }, 429)
@@ -465,32 +477,39 @@ export function createApp(options: AppOptions) {
     let heartbeat: ReturnType<typeof setInterval> | undefined
     let closed = false
     let dirty = true
-    const end = () => {
+    const end = (revoked = false) => {
       if (closed) return
       closed = true
       subscribers.delete(send)
-      session.streams.delete(end)
-      c.req.raw.signal.removeEventListener("abort", end)
+      session.streams.delete(revokeStream)
+      c.req.raw.signal.removeEventListener("abort", revokeStream)
       clearInterval(heartbeat)
       try {
-        control.close()
+        // Discard an unread private snapshot when authentication ends.
+        if (revoked && (control.desiredSize ?? 0) <= 0)
+          control.error(new Error("Stream closed."))
+        else control.close()
       } catch {
         /* already canceled */
       }
     }
+    const revokeStream = () => end(true)
+    const validSession = () => {
+      const id = c.get("sessionId")
+      if (sessions.get(id) === session && session.expires > now()) return true
+      if (sessions.get(id) === session) revoke(id)
+      else revokeStream()
+      return false
+    }
     const flush = () => {
-      if (closed) return
-      if (session.expires <= now()) {
-        end()
-        return
-      }
+      if (closed || !validSession()) return
       // Retain only a dirty flag while the network reader catches up.
       if (!dirty || (control.desiredSize ?? 0) <= 0) return
       try {
         dirty = false
         control.enqueue(
           encoder.encode(
-            `event: state\ndata: ${JSON.stringify(controller.snapshot())}\n\n`,
+            `event: state\ndata: ${JSON.stringify(controller.snapshot(threadId))}\n\n`,
           ),
         )
       } catch {
@@ -504,15 +523,17 @@ export function createApp(options: AppOptions) {
     const stream = new ReadableStream<Uint8Array>({
       start(controller) {
         control = controller
-        session.streams.add(end)
+        session.streams.add(revokeStream)
         subscribers.add(send)
-        c.req.raw.signal.addEventListener("abort", end, { once: true })
+        c.req.raw.signal.addEventListener("abort", revokeStream, { once: true })
+        if (c.req.raw.signal.aborted) {
+          revokeStream()
+          return
+        }
         send()
+        if (closed) return
         heartbeat = setInterval(() => {
-          if (session.expires <= now()) {
-            end()
-            return
-          }
+          if (closed || !validSession()) return
           if ((control.desiredSize ?? 0) <= 0) return
           if (dirty) {
             flush()
@@ -525,10 +546,9 @@ export function createApp(options: AppOptions) {
           }
         }, 15_000)
         heartbeat.unref?.()
-        if (c.req.raw.signal.aborted) end()
       },
       pull: flush,
-      cancel: end,
+      cancel: revokeStream,
     })
     return c.body(stream, 200, {
       "Content-Type": "text/event-stream; charset=utf-8",
@@ -549,24 +569,24 @@ export function createApp(options: AppOptions) {
   }
 
   app.post("/api/threads", async (c) => {
+    let threadId: string
     try {
-      await controller.createThread(
+      threadId = await controller.createThread(
         stringField(await authorizedBody(c), "projectId"),
       )
     } finally {
       assertAuthorized(c)
     }
-    return c.json(controller.snapshot())
+    return c.json(controller.snapshot(threadId))
   })
   app.post("/api/threads/select", async (c) => {
+    const threadId = stringField(await authorizedBody(c), "threadId")
     try {
-      await controller.selectThread(
-        stringField(await authorizedBody(c), "threadId"),
-      )
+      await controller.selectThread(threadId)
     } finally {
       assertAuthorized(c)
     }
-    return c.json(controller.snapshot())
+    return c.json(controller.snapshot(threadId))
   })
   app.post("/api/threads/archive", async (c) => {
     try {
@@ -576,7 +596,7 @@ export function createApp(options: AppOptions) {
     } finally {
       assertAuthorized(c)
     }
-    return c.json(controller.snapshot())
+    return c.json(controller.snapshot(null))
   })
   app.post("/api/history/list", async (c) => {
     const body = await authorizedBody(c)
@@ -625,7 +645,7 @@ export function createApp(options: AppOptions) {
     } finally {
       assertAuthorized(c)
     }
-    return c.json(controller.snapshot())
+    return c.json(controller.snapshot(threadId))
   })
   app.get("/api/subagents/events", async (c) => {
     // EventSource cannot attach CSRF headers; this is a same-origin, cookie-
@@ -814,16 +834,20 @@ export function createApp(options: AppOptions) {
       options.images?.length && (body.text === undefined || body.text === "") ?
         ""
       : stringField(body, "text", 64 * 1024)
-    await controller.send(
-      stringField(body, "threadId"),
-      text,
-      optionalField(body, "model"),
-      optionalField(body, "effort"),
-      stringField(body, "requestId"),
-      options,
-    )
-    assertAuthorized(c)
-    return c.json(controller.snapshot())
+    const threadId = stringField(body, "threadId")
+    try {
+      await controller.send(
+        threadId,
+        text,
+        optionalField(body, "model"),
+        optionalField(body, "effort"),
+        stringField(body, "requestId"),
+        options,
+      )
+    } finally {
+      assertAuthorized(c)
+    }
+    return c.json(controller.snapshot(threadId))
   })
   app.post("/api/steer", async (c) => {
     const body = await authorizedBody(c)
@@ -831,9 +855,10 @@ export function createApp(options: AppOptions) {
       throw new BadRequest(
         "Expected threadId, expectedTurnId, text and requestId only.",
       )
+    const threadId = stringField(body, "threadId")
     try {
       await controller.steer(
-        stringField(body, "threadId"),
+        threadId,
         stringField(body, "expectedTurnId"),
         stringField(body, "text", 64 * 1024),
         stringField(body, "requestId", 128),
@@ -841,15 +866,19 @@ export function createApp(options: AppOptions) {
     } finally {
       assertAuthorized(c)
     }
-    return c.json(controller.snapshot())
+    return c.json(controller.snapshot(threadId))
   })
   app.post("/api/compact", async (c) => {
     const body = await authorizedBody(c)
     if (Object.keys(body).length !== 1)
       throw new BadRequest("Expected threadId only.")
-    await controller.compact(stringField(body, "threadId"))
-    assertAuthorized(c)
-    return c.json(controller.snapshot())
+    const threadId = stringField(body, "threadId")
+    try {
+      await controller.compact(threadId)
+    } finally {
+      assertAuthorized(c)
+    }
+    return c.json(controller.snapshot(threadId))
   })
   app.post("/api/answers", async (c) => {
     const body = await authorizedBody(c)
@@ -864,39 +893,47 @@ export function createApp(options: AppOptions) {
       )
     )
       throw new BadRequest("Invalid answers.")
-    await controller.approve(
-      stringField(body, "threadId"),
-      stringField(body, "approvalId"),
-      answers as string[],
-    )
-    assertAuthorized(c)
-    return c.json(controller.snapshot())
-  })
-  app.post("/api/interrupt", async (c) => {
+    const threadId = stringField(body, "threadId")
     try {
-      await controller.interrupt(
-        stringField(await authorizedBody(c), "threadId"),
+      await controller.approve(
+        threadId,
+        stringField(body, "approvalId"),
+        answers as string[],
       )
     } finally {
       assertAuthorized(c)
     }
-    return c.json(controller.snapshot())
+    return c.json(controller.snapshot(threadId))
+  })
+  app.post("/api/interrupt", async (c) => {
+    const body = await authorizedBody(c)
+    if (Object.keys(body).length !== 2)
+      throw new BadRequest("Expected threadId and expectedTurnId only.")
+    const threadId = stringField(body, "threadId")
+    const expectedTurnId = stringField(body, "expectedTurnId")
+    try {
+      await controller.interrupt(threadId, expectedTurnId)
+    } finally {
+      assertAuthorized(c)
+    }
+    return c.json(controller.snapshot(threadId))
   })
   app.post("/api/approval", async (c) => {
     const body = await authorizedBody(c)
     const decision = body.decision
     if (decision !== "accept" && decision !== "decline")
       throw new BadRequest("Invalid approval decision.")
+    const threadId = stringField(body, "threadId")
     try {
       await controller.approve(
-        stringField(body, "threadId"),
+        threadId,
         stringField(body, "approvalId"),
         decision,
       )
     } finally {
       assertAuthorized(c)
     }
-    return c.json(controller.snapshot())
+    return c.json(controller.snapshot(threadId))
   })
 
   app.get("/", async (c) => {

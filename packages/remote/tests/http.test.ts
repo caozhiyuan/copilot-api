@@ -3,6 +3,7 @@ import { describe, expect, test } from "bun:test"
 import {
   RemoteActionError,
   type HistoryPage,
+  type Snapshot,
   type SubagentDetail,
   type SubagentFeed,
   type SubagentLiveUpdate,
@@ -129,12 +130,16 @@ async function fixture(configuredOrigin = origin) {
   let steerAction = (): Promise<void> => Promise.resolve()
   let dispatchMutation = (): Promise<void> => Promise.resolve()
   const calls: Array<unknown> = []
-  const snapshot = {
+  const views = new Map<string, Partial<Snapshot>>()
+  const scopes: Array<string | null> = []
+  const snapshot: Snapshot = {
     projects: [{ id: "p1", name: "Project 1" }],
     threads: [],
+    runningCount: 0,
+    maxActiveThreads: 4,
     draft: null,
     activeThreadId: null,
-    activeTurnId: null as string | null,
+    activeTurnId: null,
     activeModel: null,
     activeEffort: null,
     plan: false,
@@ -148,10 +153,14 @@ async function fixture(configuredOrigin = origin) {
     error: null,
   }
   const controller = {
-    snapshot: () => snapshot,
+    snapshot: (threadId: string | null = null) => {
+      scopes.push(threadId)
+      return { ...snapshot, ...(threadId ? views.get(threadId) : undefined) }
+    },
     createThread: async (id: string) => {
       calls.push(id)
       await dispatchMutation()
+      return "new-draft"
     },
     selectThread: async (id: string) => {
       calls.push(id)
@@ -180,6 +189,7 @@ async function fixture(configuredOrigin = origin) {
     },
     send: async (...args: unknown[]) => {
       calls.push(args)
+      await dispatchMutation()
     },
     steer: async (
       threadId: string,
@@ -192,9 +202,10 @@ async function fixture(configuredOrigin = origin) {
     },
     compact: async (id: string) => {
       calls.push(["compact", id])
+      await dispatchMutation()
     },
-    interrupt: async (id: string) => {
-      calls.push(id)
+    interrupt: async (id: string, expectedTurnId: string) => {
+      calls.push(["interrupt", id, expectedTurnId])
       await dispatchMutation()
     },
     approve: async (...args: unknown[]) => {
@@ -244,6 +255,10 @@ async function fixture(configuredOrigin = origin) {
     login,
     calls,
     snapshot,
+    scopes,
+    setView(threadId: string, view: Partial<Snapshot>) {
+      views.set(threadId, view)
+    },
     setSelectError(error: Error) {
       selectError = error
     },
@@ -546,6 +561,47 @@ describe("Remote HTTP boundaries", () => {
       expect(failed.status).toBe(409)
       expect(await failed.json()).toEqual({ error: message, code })
     }
+    f.close()
+  })
+
+  test("stop is bound to the observed native turn and rejects missing or stale targets", async () => {
+    const f = await fixture()
+    const path = "/api/interrupt"
+    const body = { threadId: "t1", expectedTurnId: "turn1" }
+    expect((await f.request(path, body)).status).toBe(401)
+    const auth = await f.login()
+    expect((await f.request(path, body, { cookie: auth.cookie })).status).toBe(
+      403,
+    )
+    for (const invalid of [
+      {},
+      { threadId: "t1" },
+      { expectedTurnId: "turn1" },
+      { ...body, expectedTurnId: "" },
+      { ...body, expectedTurnId: " " },
+      { ...body, expectedTurnId: 123 },
+      { ...body, expectedTurnId: "x".repeat(257) },
+      { ...body, threadId: "x".repeat(257) },
+      { ...body, turnId: "turn2" },
+      { ...body, force: true },
+    ]) {
+      expect((await f.request(path, invalid, auth)).status).toBe(400)
+    }
+    expect(f.calls).toEqual([])
+    const response = await f.request(path, body, auth)
+    expect(response.status).toBe(200)
+    expect(f.calls).toEqual([["interrupt", "t1", "turn1"]])
+    expect(f.scopes.at(-1)).toBe("t1")
+    f.setDispatchMutation(async () => {
+      throw new RemoteActionError("stale_turn", "private replacement turn info")
+    })
+    const stale = await f.request(path, body, auth)
+    expect(stale.status).toBe(409)
+    expect(await stale.json()).toEqual({
+      code: "stale_turn",
+      error:
+        "The active turn changed or finished. Check the conversation before sending again.",
+    })
     f.close()
   })
 
@@ -906,7 +962,29 @@ describe("Remote HTTP boundaries", () => {
     ["/api/threads", { projectId: "p1" }, "p1"],
     ["/api/threads/select", { threadId: "t1" }, "t1"],
     ["/api/threads/archive", { threadId: "t1" }, ["archive", "t1"]],
-    ["/api/interrupt", { threadId: "t1" }, "t1"],
+    [
+      "/api/interrupt",
+      { threadId: "t1", expectedTurnId: "turn1" },
+      ["interrupt", "t1", "turn1"],
+    ],
+    [
+      "/api/messages",
+      { threadId: "t1", text: "hello", requestId: "r1" },
+      [
+        "t1",
+        "hello",
+        undefined,
+        undefined,
+        "r1",
+        { plan: undefined, fast: undefined },
+      ],
+    ],
+    ["/api/compact", { threadId: "t1" }, ["compact", "t1"]],
+    [
+      "/api/answers",
+      { threadId: "t1", approvalId: "a1", answers: ["answer"] },
+      ["t1", "a1", ["answer"]],
+    ],
     [
       "/api/approval",
       { threadId: "t1", approvalId: "a1", decision: "accept" },
@@ -960,6 +1038,211 @@ describe("Remote HTTP boundaries", () => {
       }
     })
   }
+
+  test("every conversation mutation returns exactly its requested view or overview", async () => {
+    const f = await fixture()
+    const auth = await f.login()
+    f.setView("t1", {
+      activeThreadId: "t1",
+      messages: [{ id: "a", role: "assistant", text: "private A" }],
+    })
+    f.setView("t2", {
+      activeThreadId: "t2",
+      messages: [{ id: "b", role: "assistant", text: "private B" }],
+    })
+    f.setView("new-draft", { activeThreadId: "new-draft" })
+    f.setView("draft-alias", {
+      activeThreadId: "t2",
+      materializedDraftId: "draft-alias",
+      messages: [{ id: "b", role: "assistant", text: "private B" }],
+    })
+    const cases = [
+      ["/api/threads", { projectId: "p1" }, "new-draft", "new-draft"],
+      ["/api/threads/select", { threadId: "t1" }, "t1", "t1"],
+      ["/api/history/resume", { projectId: "p1", threadId: "t2" }, "t2", "t2"],
+      [
+        "/api/messages",
+        { threadId: "draft-alias", text: "hi", requestId: "r1" },
+        "draft-alias",
+        "t2",
+      ],
+      [
+        "/api/steer",
+        {
+          threadId: "t1",
+          expectedTurnId: "turn1",
+          text: "hi",
+          requestId: "r2",
+        },
+        "t1",
+        "t1",
+      ],
+      ["/api/compact", { threadId: "t2" }, "t2", "t2"],
+      [
+        "/api/interrupt",
+        { threadId: "t1", expectedTurnId: "turn1" },
+        "t1",
+        "t1",
+      ],
+      [
+        "/api/approval",
+        { threadId: "t2", approvalId: "a1", decision: "accept" },
+        "t2",
+        "t2",
+      ],
+      [
+        "/api/answers",
+        { threadId: "t1", approvalId: "a1", answers: ["answer"] },
+        "t1",
+        "t1",
+      ],
+      ["/api/threads/archive", { threadId: "t2" }, null, null],
+    ] as const
+    for (const [path, body, scope, resolved] of cases) {
+      const response = await f.request(path, body, auth)
+      expect(response.status).toBe(200)
+      expect(f.scopes.at(-1)).toBe(scope)
+      const snapshot = (await response.json()) as Snapshot
+      expect(snapshot.activeThreadId).toBe(resolved)
+      if (resolved !== "t1")
+        expect(JSON.stringify(snapshot)).not.toContain("private A")
+      if (resolved !== "t2")
+        expect(JSON.stringify(snapshot)).not.toContain("private B")
+    }
+    f.close()
+  })
+
+  test("two authenticated browser views independently select and stream only their conversation", async () => {
+    const f = await fixture()
+    const authA = await f.login()
+    const authB = await f.login()
+    const privateView = (
+      threadId: string,
+      text: string,
+      busy = true,
+    ): Partial<Snapshot> => ({
+      activeThreadId: threadId,
+      activeTurnId: busy ? "turn-" + threadId : null,
+      busy,
+      messages: [{ id: "message-" + threadId, role: "assistant", text }],
+      approvals:
+        busy ?
+          [
+            {
+              id: "approval-" + threadId,
+              threadId,
+              kind: "command",
+              description: "approval " + text,
+            },
+          ]
+        : [],
+    })
+    f.snapshot.threads = [
+      {
+        id: "t1",
+        projectId: "p1",
+        title: "Conversation A",
+        busy: true,
+        approvalCount: 1,
+      },
+      {
+        id: "t2",
+        projectId: "p1",
+        title: "Conversation B",
+        busy: true,
+        approvalCount: 1,
+      },
+    ]
+    f.snapshot.runningCount = 2
+    f.setView("t1", privateView("t1", "secret A"))
+    f.setView("t2", privateView("t2", "secret B"))
+    for (const endpoint of ["state", "events"]) {
+      for (const query of [
+        "?threadId=",
+        "?threadId=t1&threadId=t2",
+        "?threadId=t1&all=1",
+        "?other=t1",
+        "?threadId=" + "x".repeat(257),
+      ]) {
+        expect(
+          (await f.request("/api/" + endpoint + query, undefined, authA))
+            .status,
+        ).toBe(400)
+      }
+    }
+    for (const [query, expected] of [
+      ["", null],
+      ["?threadId=unknown", "unknown"],
+    ] as const) {
+      const response = await f.request("/api/state" + query, undefined, authA)
+      expect(response.status).toBe(200)
+      expect(f.scopes.at(-1)).toBe(expected)
+      expect(await response.json()).toEqual(f.snapshot)
+    }
+    const selectedA = await f.request(
+      "/api/state?threadId=t1",
+      undefined,
+      authA,
+    )
+    const selectedB = await f.request(
+      "/api/state?threadId=t2",
+      undefined,
+      authB,
+    )
+    expect(await selectedA.json()).toEqual({
+      ...f.snapshot,
+      ...privateView("t1", "secret A"),
+    })
+    expect(await selectedB.json()).toEqual({
+      ...f.snapshot,
+      ...privateView("t2", "secret B"),
+    })
+    const streamA = await f.request("/api/events?threadId=t1", undefined, authA)
+    const streamB = await f.request("/api/events?threadId=t2", undefined, authB)
+    const overview = await f.request("/api/events", undefined, authB)
+    const readerA = streamA.body!.getReader()
+    const readerB = streamB.body!.getReader()
+    const readerOverview = overview.body!.getReader()
+    expect(await sseEvent(readerA)).toEqual({
+      event: "state",
+      data: { ...f.snapshot, ...privateView("t1", "secret A") },
+    })
+    expect(await sseEvent(readerB)).toEqual({
+      event: "state",
+      data: { ...f.snapshot, ...privateView("t2", "secret B") },
+    })
+    expect(await sseEvent(readerOverview)).toEqual({
+      event: "state",
+      data: f.snapshot,
+    })
+    f.setView("t1", privateView("t1", "updated A"))
+    f.setView("t2", privateView("t2", "updated B", false))
+    f.snapshot.threads[1] = {
+      id: "t2",
+      projectId: "p1",
+      title: "Conversation B",
+    }
+    f.snapshot.runningCount = 1
+    f.notify()
+    expect(await sseEvent(readerA)).toEqual({
+      event: "state",
+      data: { ...f.snapshot, ...privateView("t1", "updated A") },
+    })
+    expect(await sseEvent(readerB)).toEqual({
+      event: "state",
+      data: { ...f.snapshot, ...privateView("t2", "updated B", false) },
+    })
+    expect(await sseEvent(readerOverview)).toEqual({
+      event: "state",
+      data: f.snapshot,
+    })
+    // Revocation must discard a selected transcript already enqueued but not yet read.
+    f.notify()
+    expect((await f.request("/api/logout-all", {}, authB)).status).toBe(200)
+    for (const reader of [readerA, readerB, readerOverview])
+      await expect(reader.read()).rejects.toThrow("Stream closed.")
+    f.close()
+  })
 
   test("scoped child SSE requires exact query and same-origin cookie authentication", async () => {
     const f = await fixture()

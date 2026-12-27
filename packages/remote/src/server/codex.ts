@@ -144,11 +144,14 @@ type PendingContextResume = {
 
 export type Snapshot = {
   projects: { id: string; name: string }[]
-  threads: Thread[]
+  threads: (Thread & { busy?: boolean; approvalCount?: number })[]
+  runningCount?: number
+  maxActiveThreads?: number
   draft: Thread | null
   materializedDraftId?: string | null
   activeThreadId: string | null
   activeTurnId: string | null
+  stopTurnId?: string | null
   activeModel: string | null
   activeEffort: string | null
   plan: boolean
@@ -759,6 +762,43 @@ async function assertProjectPath(path: string): Promise<void> {
     throw new RemoteActionError("project_changed", "Project path changed")
 }
 
+const MAX_ACTIVE_THREADS = 4
+const MAX_LOADED_THREADS = 64
+const MAX_DRAFTS = 32
+
+class ConversationState {
+  id: string
+  draft: SavedThread | null
+  loaded: boolean
+  invalidated = false
+  materializedDraftId: string | null = null
+  activeModel: string | null = null
+  activeEffort: string | null = null
+  plan = false
+  fast = false
+  turnId: string | null = null
+  settledTurns = new Set<string>()
+  messages: Message[] = []
+  contextUsage: ContextUsage | null = null
+  pendingCompactions = new Map<string, string | null>()
+  subagents = new Map<
+    string,
+    { agent: Subagent; resolvedModel: boolean; resolvedEffort: boolean }
+  >()
+  subagentEpoch = 0
+  approvals = new Map<string, PendingApproval>()
+  patches = new Map<string, string>()
+  busy = false
+  changing = false
+  reserved = false
+  readingSubagent = false
+  constructor(id: string, draft: SavedThread | null = null) {
+    this.id = id
+    this.draft = draft
+    this.loaded = draft !== null
+  }
+}
+
 export class CodexController {
   private readonly options: Options
   private child: ChildProcessWithoutNullStreams | null = null
@@ -768,35 +808,18 @@ export class CodexController {
   private pending = new Map<number, Pending>()
   // Retain per-request limits until late responses have drained, even after timeout.
   private readOnlyIds = new Map<number, number>()
-  private readingSubagent = false
-  private readingHistory = false
   private historyCandidates = new Map<string, HistoryCandidate>()
   private historyCursors = new Map<string, HistoryCursor>()
-  private subagentEpoch = 0
   private subagentFeeds = new Set<LiveFeed>()
   private nextId = 0
   private threads: SavedThread[] = []
-  // A single unsent draft belongs only to Remote, not to the Codex store.
-  private draft: SavedThread | null = null
-  private materializedDraftId: string | null = null
+  private states = new Map<string, ConversationState>()
+  // Compatibility selector for internal tests only. HTTP always supplies a scope.
+  private selectedId: string | null = null
+  private indexQueue: Promise<void> = Promise.resolve()
+  private pendingContextResumes = new Map<string, PendingContextResume>()
   private models: Model[] = []
-  private activeModel: string | null = null
-  private activeEffort: string | null = null
-  private plan = false
-  private fast = false
-  private activeThreadId: string | null = null
-  private turnId: string | null = null
-  private messages: Message[] = []
-  private contextUsage: ContextUsage | null = null
-  private pendingContextResume: PendingContextResume | null = null
-  private pendingCompactions = new Map<string, string | null>()
-  private subagents = new Map<
-    string,
-    { agent: Subagent; resolvedModel: boolean; resolvedEffort: boolean }
-  >()
-  private approvals = new Map<string, PendingApproval>()
-  // Only small, complete patch descriptions can be approved from this client.
-  private patches = new Map<string, string>()
+  private readOnlyResources = new Map<number, string>()
   private requests = new Map<string, "pending" | "sent" | "unknown">()
   private steerRequests = new Map<
     string,
@@ -805,8 +828,6 @@ export class CodexController {
       status: "pending" | "sent" | "unknown"
     }
   >()
-  private busy = false
-  private changing = false
   private error: string | null = null
 
   constructor(options: Options) {
@@ -814,49 +835,67 @@ export class CodexController {
     this.projects = [...options.projects]
   }
 
-  snapshot(): Snapshot {
-    const activeAllowed =
-      this.activeThreadId !== null && this.allowedThread(this.activeThreadId)
+  snapshot(threadId?: string | null): Snapshot {
+    const scope = threadId === undefined ? this.selectedId : threadId
+    const state =
+      scope ?
+        (this.states.get(scope)
+        ?? [...this.states.values()].find(
+          (entry) => entry.materializedDraftId === scope,
+        ))
+      : undefined
+    const allowed = !!state && this.allowedThread(state.id) && state.loaded
+    const stopping = !!state?.busy && !allowed
     return structuredClone({
       projects: this.projects.map(({ id, name }) => ({ id, name })),
       threads: this.threads
         .filter((t) => this.threadAllowed(t))
-        .map(({ id, projectId, title }) => ({
-          id,
-          projectId,
-          title,
-        })),
+        .map(({ id, projectId, title }) => {
+          const current = this.states.get(id)
+          return {
+            id,
+            projectId,
+            title,
+            ...(current?.busy || current?.reserved ? { busy: true } : {}),
+            ...(current?.approvals.size ?
+              { approvalCount: current.approvals.size }
+            : {}),
+          }
+        }),
+      runningCount: this.runningCount(),
+      maxActiveThreads: MAX_ACTIVE_THREADS,
       draft:
-        this.draft && this.threadAllowed(this.draft) ?
+        allowed && state.draft ?
           {
-            id: this.draft.id,
-            projectId: this.draft.projectId,
-            title: this.draft.title,
+            id: state.draft.id,
+            projectId: state.draft.projectId,
+            title: state.draft.title,
           }
         : null,
-      materializedDraftId: activeAllowed ? this.materializedDraftId : null,
-      activeThreadId: activeAllowed || this.busy ? this.activeThreadId : null,
-      activeTurnId:
-        (
-          activeAllowed
-          && this.child
-          && this.busy
-          && this.threads.some((t) => t.id === this.activeThreadId)
-        ) ?
-          this.turnId || null
+      materializedDraftId:
+        allowed || (stopping && scope === state.materializedDraftId) ?
+          state.materializedDraftId
         : null,
+      activeThreadId: allowed || stopping ? state.id : null,
+      activeTurnId:
+        allowed && this.child && state.busy && !state.draft ?
+          state.turnId || null
+        : null,
+      ...(stopping && this.child && state.turnId ?
+        { stopTurnId: state.turnId }
+      : {}),
       models: this.models,
-      plan: activeAllowed && this.plan,
-      fast: activeAllowed && this.fast,
-      activeModel: activeAllowed ? this.activeModel : null,
-      activeEffort: activeAllowed ? this.activeEffort : null,
-      messages: activeAllowed ? this.messages : [],
-      contextUsage: activeAllowed ? this.contextUsage : null,
+      plan: !!allowed && state.plan,
+      fast: !!allowed && state.fast,
+      activeModel: allowed ? state.activeModel : null,
+      activeEffort: allowed ? state.activeEffort : null,
+      messages: allowed ? state.messages : [],
+      contextUsage: allowed ? state.contextUsage : null,
       subagents:
-        activeAllowed ?
-          [...this.subagents.values()].map((entry) => entry.agent)
+        allowed ?
+          [...state.subagents.values()].map((entry) => entry.agent)
         : [],
-      approvals: (activeAllowed ? [...this.approvals.values()] : []).map(
+      approvals: (allowed ? [...state.approvals.values()] : []).map(
         ({ id, threadId, kind, description, questions }) => ({
           id,
           threadId,
@@ -865,9 +904,87 @@ export class CodexController {
           ...(questions && { questions }),
         }),
       ),
-      busy: this.busy || this.changing,
+      busy: !!state && (state.busy || state.changing),
       error: this.error,
     })
+  }
+
+  private runningCount() {
+    return [...this.states.values()].filter(
+      (state) => state.busy || state.reserved,
+    ).length
+  }
+
+  private newState(
+    id: string,
+    draft: SavedThread | null = null,
+  ): ConversationState {
+    if (this.states.size >= MAX_LOADED_THREADS)
+      throw new RemoteActionError(
+        "busy",
+        "Loaded conversation limit reached; restart Remote",
+      )
+    const state = new ConversationState(id, draft)
+    this.states.set(id, state)
+    return state
+  }
+
+  private selected(state: ConversationState) {
+    this.selectedId = state.id
+  }
+
+  private dropState(state: ConversationState) {
+    if (this.states.get(state.id) !== state) return
+    this.clearApprovals(state)
+    this.clearSubagentFeeds(state.id)
+    this.states.delete(state.id)
+    if (this.selectedId === state.id) this.selectedId = null
+  }
+
+  private invalidateState(state: ConversationState) {
+    if (state.invalidated) return
+    state.invalidated = true
+    state.messages = []
+    this.resetConversationMetadata(state)
+    state.patches.clear()
+    for (const approval of state.approvals.values()) {
+      state.approvals.delete(approval.id)
+      clearTimeout(approval.timer)
+      try {
+        this.write({
+          id: approval.rpcId,
+          result:
+            approval.questions ? { answers: {} } : { decision: "decline" },
+        })
+      } catch {
+        /* Codex disconnected */
+      }
+    }
+    // An invalidated running parent remains available only for its native Stop.
+    if (!state.busy && !state.changing) this.dropState(state)
+  }
+
+  private moveState(state: ConversationState, id: string) {
+    const selected = this.selectedId === state.id
+    this.states.delete(state.id)
+    state.id = id
+    this.states.set(id, state)
+    if (selected) this.selectedId = id
+  }
+
+  // Only index mutation/read-modify-write is serialized, never a model turn.
+  private async withIndex<T>(fn: () => Promise<T>): Promise<T> {
+    const previous = this.indexQueue
+    let release!: () => void
+    this.indexQueue = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    await previous
+    try {
+      return await fn()
+    } finally {
+      release()
+    }
   }
 
   private changed() {
@@ -888,9 +1005,9 @@ export class CodexController {
   }
 
   private allowedThread(id: string): boolean {
-    const thread =
-      this.draft?.id === id ? this.draft : this.threads.find((t) => t.id === id)
-    return !!thread && this.threadAllowed(thread)
+    const state = this.states.get(id)
+    const thread = state?.draft ?? this.threads.find((t) => t.id === id)
+    return !state?.invalidated && !!thread && this.threadAllowed(thread)
   }
 
   private saved(id: string): SavedThread {
@@ -925,35 +1042,20 @@ export class CodexController {
       }
       const different = JSON.stringify(this.projects) !== JSON.stringify(next)
       this.projects = next
-      if (
-        this.pendingContextResume
-        && !this.contextResumeAllowed(this.pendingContextResume)
-      )
-        this.pendingContextResume = null
+      for (const [id, pending] of this.pendingContextResumes) {
+        if (!this.contextResumeAllowed(pending))
+          this.pendingContextResumes.delete(id)
+      }
       this.pruneHistory()
-      if (this.draft && !this.threadAllowed(this.draft)) this.draft = null
-      if (this.activeThreadId && !this.allowedThread(this.activeThreadId)) {
-        this.messages = []
-        this.resetConversationMetadata()
-        this.patches.clear()
-        // Revoked threads retain only the ability to stop an in-flight turn.
-        for (const approval of this.approvals.values()) {
-          this.approvals.delete(approval.id)
-          clearTimeout(approval.timer)
-          try {
-            this.write({
-              id: approval.rpcId,
-              result:
-                approval.questions ? { answers: {} } : { decision: "decline" },
-            })
-          } catch {
-            // Codex has already disconnected.
-          }
-        }
-        if (!this.busy) {
-          this.materializedDraftId = null
-          this.activeThreadId = null
-        }
+      for (const state of this.states.values()) {
+        // Unpublished history import states are authorized by the candidate
+        // and project checks in that operation, not the ownership index yet.
+        if (
+          !state.loaded
+          && !this.threads.some((entry) => entry.id === state.id)
+        )
+          continue
+        if (!this.allowedThread(state.id)) this.invalidateState(state)
       }
       if (different) this.changed()
     }
@@ -1049,6 +1151,7 @@ export class CodexController {
         if (boundary < 0) return
         this.rejectOversizedRead(discardingReadId)
         this.readOnlyIds.delete(discardingReadId)
+        this.readOnlyResources.delete(discardingReadId)
         discardingReadId = null
         chunk = chunk.slice(boundary + 1)
       }
@@ -1066,7 +1169,7 @@ export class CodexController {
             this.failed("Codex protocol response exceeds size limit")
             return
           }
-          // Discard only known history responses, never arbitrary notifications.
+          // Discard only our allocated RPC responses, never arbitrary notifications.
           if (newline < 0) {
             partial = ""
             discardingReadId = readId
@@ -1074,6 +1177,7 @@ export class CodexController {
           }
           this.rejectOversizedRead(readId)
           this.readOnlyIds.delete(readId)
+          this.readOnlyResources.delete(readId)
           partial = partial.slice(newline + 1)
           continue
         }
@@ -1153,13 +1257,17 @@ export class CodexController {
     }
     this.pending.clear()
     this.readOnlyIds.clear()
+    this.readOnlyResources.clear()
     this.historyCandidates.clear()
     this.historyCursors.clear()
-    this.pendingContextResume = null
-    this.finishCompactions("")
-    this.clearApprovals()
-    this.busy = false
-    this.turnId = null
+    this.pendingContextResumes.clear()
+    for (const state of this.states.values()) {
+      this.finishCompactions(state, "")
+      this.clearApprovals(state)
+      state.busy = false
+      state.reserved = false
+      state.turnId = null
+    }
     this.error = message
     this.changed()
   }
@@ -1201,12 +1309,9 @@ export class CodexController {
     )
     if (!match) return null
     const id = Number(match[1])
-    return (
-        this.readOnlyIds.has(id)
-          || this.pending.get(id)?.method === "thread/resume"
-      ) ?
-        id
-      : null
+    // IDs are monotonic and never reused. A late response to any previously
+    // allocated ID is safe to drain, even after its individual timeout.
+    return Number.isSafeInteger(id) && id > 0 && id <= this.nextId ? id : null
   }
 
   private rejectOversizedRead(id: number) {
@@ -1217,7 +1322,8 @@ export class CodexController {
     pending.reject(
       pending.method === "thread/resume" ?
         new RemoteActionError("history_too_large", "Resume response too large")
-      : new SubagentReadError("history_too_large"),
+      : this.readOnlyIds.has(id) ? new SubagentReadError("history_too_large")
+      : new RemoteActionError("dispatch_unknown", "Codex response too large"),
     )
   }
 
@@ -1228,11 +1334,16 @@ export class CodexController {
     resumePage = false,
   ): Promise<unknown> {
     // A previous conversation's child read may still be draining after a switch.
-    if (this.readOnlyIds.size >= (resumePage ? 2 : 1))
+    const resource = string(params.threadId) || "list:" + string(params.cwd)
+    const count = [...this.readOnlyResources.values()].filter(
+      (value) => value === resource,
+    ).length
+    if (this.readOnlyIds.size >= 8 || count >= (resumePage ? 2 : 1))
       return Promise.reject(new SubagentReadError("read_timeout"))
     return new Promise((resolve, reject) => {
       const id = ++this.nextId
       this.readOnlyIds.set(id, resumePage ? MAX_LINE : MAX_SUBAGENT_READ_LINE)
+      this.readOnlyResources.set(id, resource)
       const timer = setTimeout(() => {
         // Keep the ID until the late response arrives, but never interrupt a
         // parent turn just because a read-only detail request timed out.
@@ -1250,6 +1361,7 @@ export class CodexController {
         this.write({ id, method, params })
       } catch {
         this.readOnlyIds.delete(id)
+        this.readOnlyResources.delete(id)
         this.pending.delete(id)
         clearTimeout(timer)
         reject(new RemoteActionError("disconnected", "Codex is disconnected"))
@@ -1261,20 +1373,14 @@ export class CodexController {
     return new Promise((resolve, reject) => {
       const id = ++this.nextId
       const timer = setTimeout(() => {
-        // Steer is an independent input to a running turn. An uncertain ACK
-        // must not stop the parent or prevent approval/interrupt.
-        if (method === "turn/steer") {
-          this.pending.delete(id)
-          reject(
-            new RemoteActionError(
-              "dispatch_unknown",
-              "Message delivery is uncertain",
-            ),
-          )
-          return
-        }
-        // A timed-out RPC may already have applied its writes; do not retry.
-        this.failed("Codex request timed out; restart Remote before continuing")
+        // A single unanswered RPC must not kill all other active parents.
+        // Keep mutation delivery uncertain and discard late replies.
+        this.pending.delete(id)
+        const code =
+          method === "thread/read" || method === "thread/list" ? "read_rejected"
+          : method === "thread/resume" ? "resume_rejected"
+          : "dispatch_unknown"
+        reject(new RemoteActionError(code, "Codex request timed out"))
       }, REQUEST_TIMEOUT)
       this.pending.set(id, {
         method,
@@ -1294,38 +1400,41 @@ export class CodexController {
     })
   }
 
-  private upsert(message: Message) {
-    const previous = this.messages.findIndex((m) => m.id === message.id)
-    if (previous >= 0) this.messages[previous] = message
+  private upsert(state: ConversationState, message: Message) {
+    const previous = state.messages.findIndex((m) => m.id === message.id)
+    if (previous >= 0) state.messages[previous] = message
     else {
-      this.messages.push(message)
+      state.messages.push(message)
     }
-    let size = this.messages.reduce(
+    let size = state.messages.reduce(
       (total, item) => total + item.text.length,
       0,
     )
-    while (this.messages.length > MAX_MESSAGES || size > MAX_TRANSCRIPT) {
-      size -= this.messages.shift()?.text.length ?? 0
+    while (state.messages.length > MAX_MESSAGES || size > MAX_TRANSCRIPT) {
+      size -= state.messages.shift()?.text.length ?? 0
     }
   }
 
-  private resetConversationMetadata(result?: RecordValue) {
+  private resetConversationMetadata(
+    state: ConversationState,
+    result?: RecordValue,
+  ) {
     const thread = object(result?.thread)
-    this.plan = object(result?.collaborationMode).mode === "plan"
-    this.fast =
+    state.plan = object(result?.collaborationMode).mode === "plan"
+    state.fast =
       result?.serviceTier === "priority" || result?.serviceTier === "fast"
-    this.activeModel = string(result?.model) || string(thread.model) || null
-    this.activeEffort =
+    state.activeModel = string(result?.model) || string(thread.model) || null
+    state.activeEffort =
       string(
         result && "reasoningEffort" in result ?
           result.reasoningEffort
         : thread.reasoningEffort,
       ) || null
-    this.subagents.clear()
-    this.subagentEpoch++
-    this.clearSubagentFeeds()
-    this.contextUsage = null
-    this.pendingCompactions.clear()
+    state.subagents.clear()
+    state.subagentEpoch++
+    this.clearSubagentFeeds(state.id)
+    state.contextUsage = null
+    state.pendingCompactions.clear()
   }
 
   private contextResumeAllowed(pending: PendingContextResume): boolean {
@@ -1340,49 +1449,66 @@ export class CodexController {
     path: string,
   ): PendingContextResume {
     const pending = { threadId, projectId, path, usage: null }
-    this.pendingContextResume = pending
+    this.pendingContextResumes.set(threadId, pending)
     return pending
   }
 
-  private applyContextResume(pending: PendingContextResume) {
+  private applyContextResume(
+    state: ConversationState,
+    pending: PendingContextResume,
+  ) {
     if (
-      this.pendingContextResume === pending
+      this.pendingContextResumes.get(pending.threadId) === pending
       && this.contextResumeAllowed(pending)
     )
-      this.contextUsage = pending.usage
+      state.contextUsage = pending.usage
   }
 
   private endContextResume(pending: PendingContextResume) {
-    if (this.pendingContextResume === pending) this.pendingContextResume = null
+    if (this.pendingContextResumes.get(pending.threadId) === pending)
+      this.pendingContextResumes.delete(pending.threadId)
   }
 
-  private contextCompaction(id: string, started: boolean, turnId?: string) {
+  private contextCompaction(
+    state: ConversationState,
+    id: string,
+    started: boolean,
+    turnId?: string,
+  ) {
     if (id.length > 128) return
     if (started) {
       // Ignore replayed start notifications for an already completed item.
       if (
-        this.messages.some(
+        state.messages.some(
           (m) => m.id === id && m.text === "Context compaction completed",
         )
       )
         return
-      this.pendingCompactions.set(id, turnId || null)
-      if (this.pendingCompactions.size > MAX_MESSAGES)
-        this.pendingCompactions.delete(
-          this.pendingCompactions.keys().next().value!,
+      state.pendingCompactions.set(id, turnId || null)
+      if (state.pendingCompactions.size > MAX_MESSAGES)
+        state.pendingCompactions.delete(
+          state.pendingCompactions.keys().next().value!,
         )
-      this.upsert({ id, role: "status", text: "Compacting context…" })
+      this.upsert(state, { id, role: "status", text: "Compacting context…" })
     } else {
-      this.pendingCompactions.delete(id)
+      state.pendingCompactions.delete(id)
       // Completion is the protocol item's lifecycle, not proof of a particular
       // amount of compression (remote compaction may complete as a no-op).
-      this.upsert({ id, role: "status", text: "Context compaction completed" })
+      this.upsert(state, {
+        id,
+        role: "status",
+        text: "Context compaction completed",
+      })
     }
   }
 
-  private finishCompactions(turnStatus: string, turnId?: string) {
-    for (const [id, itemTurnId] of this.pendingCompactions) {
-      this.upsert({
+  private finishCompactions(
+    state: ConversationState,
+    turnStatus: string,
+    turnId?: string,
+  ) {
+    for (const [id, itemTurnId] of state.pendingCompactions) {
+      this.upsert(state, {
         id,
         role: "status",
         text:
@@ -1391,17 +1517,18 @@ export class CodexController {
           : "Context compaction ended without confirmation",
       })
     }
-    this.pendingCompactions.clear()
+    state.pendingCompactions.clear()
   }
 
   private updateSubagent(
+    state: ConversationState,
     rawId: unknown,
     update: Partial<Omit<Subagent, "id">>,
     resolved = false,
   ) {
     const id = string(rawId)
-    if (!id || id.length > 128 || id === this.activeThreadId) return
-    const entry = this.subagents.get(id)
+    if (!id || id.length > 128 || id === state.id) return
+    const entry = state.subagents.get(id)
     const previous = entry?.agent ?? {
       id,
       name: id.slice(0, 8),
@@ -1420,28 +1547,28 @@ export class CodexController {
       !resolved && entry?.resolvedEffort ?
         previous.effort
       : (update.effort ?? previous.effort)
-    this.subagents.set(id, {
+    state.subagents.set(id, {
       agent: { ...previous, ...update, model, effort },
       resolvedModel: !!entry?.resolvedModel || (resolved && !!update.model),
       resolvedEffort: !!entry?.resolvedEffort || (resolved && !!update.effort),
     })
-    if (this.subagents.size > MAX_SUBAGENTS) {
-      const oldest = this.subagents.keys().next().value
+    if (state.subagents.size > MAX_SUBAGENTS) {
+      const oldest = state.subagents.keys().next().value
       if (oldest) {
-        this.subagents.delete(oldest)
+        state.subagents.delete(oldest)
         for (const feed of this.subagentFeeds) {
-          if (feed.childId === oldest) this.closeSubagentFeed(feed, true)
+          if (feed.parent.id === state.id && feed.childId === oldest)
+            this.closeSubagentFeed(feed, true)
         }
       }
     }
   }
 
-  private subagentItem(item: RecordValue) {
+  private subagentItem(state: ConversationState, item: RecordValue) {
     if (item.type === "collabAgentToolCall") {
       // Only calls issued by the active parent may describe its participants.
       // Tool completion is not agent completion: use reported child states.
-      if (!this.activeThreadId || item.senderThreadId !== this.activeThreadId)
-        return
+      if (!state.id || item.senderThreadId !== state.id) return
       const states = object(item.agentsStates)
       const ids = new Set([
         ...array(item.receiverThreadIds).slice(0, MAX_SUBAGENTS).map(string),
@@ -1458,7 +1585,7 @@ export class CodexController {
           Object.hasOwn(states, id) ?
             subagentStatus(object(states[id]).status)
           : null
-        this.updateSubagent(id, {
+        this.updateSubagent(state, id, {
           ...(status ? { status } : {}),
           ...(model ? { model } : {}),
           ...(effort ? { effort } : {}),
@@ -1488,6 +1615,7 @@ export class CodexController {
       const model = preview(item.model, 128)
       const effort = preview(item.reasoningEffort, 32)
       this.updateSubagent(
+        state,
         item.agentThreadId,
         {
           ...(name ? { name } : {}),
@@ -1500,20 +1628,25 @@ export class CodexController {
     }
   }
 
-  private item(value: unknown, started = false, turnId?: string) {
+  private item(
+    state: ConversationState,
+    value: unknown,
+    started = false,
+    turnId?: string,
+  ) {
     const item = object(value)
     const id = string(item.id)
     if (!id) return
     switch (item.type) {
       case "contextCompaction":
-        this.contextCompaction(id, started, turnId)
+        this.contextCompaction(state, id, started, turnId)
         break
       case "collabAgentToolCall":
       case "subAgentActivity":
-        this.subagentItem(item)
+        this.subagentItem(state, item)
         break
       case "userMessage":
-        this.upsert({
+        this.upsert(state, {
           id,
           role: "user",
           text: clip(
@@ -1533,13 +1666,13 @@ export class CodexController {
       case "agentMessage":
       case "plan": {
         const text = string(item.text)
-        if (text || !started || !this.messages.some((m) => m.id === id)) {
-          this.upsert({ id, role: "assistant", text: clip(text) })
+        if (text || !started || !state.messages.some((m) => m.id === id)) {
+          this.upsert(state, { id, role: "assistant", text: clip(text) })
         }
         break
       }
       case "commandExecution":
-        this.upsert({
+        this.upsert(state, {
           id,
           role: "tool",
           text: clip(
@@ -1583,11 +1716,11 @@ export class CodexController {
           && details.every((v) => v !== null)
           && patch.length <= MAX_TEXT
         ) {
-          this.patches.set(id, patch)
-          if (this.patches.size > MAX_MESSAGES)
-            this.patches.delete(this.patches.keys().next().value!)
+          state.patches.set(id, patch)
+          if (state.patches.size > MAX_MESSAGES)
+            state.patches.delete(state.patches.keys().next().value!)
         }
-        this.upsert({
+        this.upsert(state, {
           id,
           role: "tool",
           text: clip(
@@ -1603,10 +1736,10 @@ export class CodexController {
     }
   }
 
-  private rejectItemApprovals(itemId: string) {
-    for (const approval of this.approvals.values()) {
+  private rejectItemApprovals(state: ConversationState, itemId: string) {
+    for (const approval of state.approvals.values()) {
       if (approval.itemId !== itemId) continue
-      this.approvals.delete(approval.id)
+      state.approvals.delete(approval.id)
       clearTimeout(approval.timer)
       this.write({
         id: approval.rpcId,
@@ -1615,24 +1748,28 @@ export class CodexController {
     }
   }
 
-  private clearApprovals() {
-    for (const p of this.approvals.values()) clearTimeout(p.timer)
-    this.approvals.clear()
+  private clearApprovals(state: ConversationState) {
+    for (const p of state.approvals.values()) clearTimeout(p.timer)
+    state.approvals.clear()
   }
 
-  private clearTurn(status: string, turnId?: string) {
-    this.finishCompactions(status, turnId)
-    this.clearApprovals()
-    this.patches.clear()
-    this.busy = false
-    this.turnId = null
-    if (this.activeThreadId && !this.allowedThread(this.activeThreadId)) {
-      this.materializedDraftId = null
-      this.activeThreadId = null
-      this.messages = []
-      this.resetConversationMetadata()
+  private clearTurn(state: ConversationState, status: string, turnId?: string) {
+    this.finishCompactions(state, status, turnId)
+    this.clearApprovals(state)
+    state.patches.clear()
+    state.busy = false
+    state.turnId = null
+    if (state.id && !this.allowedThread(state.id)) {
+      state.materializedDraftId = null
+      this.dropState(state)
+      state.messages = []
+      this.resetConversationMetadata(state)
     } else if (status) {
-      this.upsert({ id: randomUUID(), role: "status", text: "Turn " + status })
+      this.upsert(state, {
+        id: randomUUID(),
+        role: "status",
+        text: "Turn " + status,
+      })
     }
   }
 
@@ -1684,6 +1821,7 @@ export class CodexController {
     if (!method) {
       if (typeof message.id !== "number") return
       this.readOnlyIds.delete(message.id)
+      this.readOnlyResources.delete(message.id)
       const pending = this.pending.get(message.id)
       if (!pending) return
       this.pending.delete(message.id)
@@ -1728,10 +1866,11 @@ export class CodexController {
     }
     if (method === "thread/started" || method === "thread/settings/updated")
       this.validateLiveFeedMetadata(method, params)
+    const state = this.states.get(string(params.threadId))
     if (method === "thread/tokenUsage/updated") {
       const usage = parseContextUsage(params.tokenUsage)
       if (!usage) return
-      const restoring = this.pendingContextResume
+      const restoring = this.pendingContextResumes.get(string(params.threadId))
       if (
         restoring
         && params.threadId === restoring.threadId
@@ -1741,56 +1880,81 @@ export class CodexController {
         return
       }
       if (
-        params.threadId === this.activeThreadId
-        && this.threads.some(
-          (t) => t.id === this.activeThreadId && this.threadAllowed(t),
-        )
+        state
+        && state.loaded
+        && params.threadId === state.id
+        && this.allowedThread(state.id)
+        && (!string(params.turnId)
+          || !state.turnId
+          || params.turnId === state.turnId)
       ) {
-        this.contextUsage = usage
+        state.contextUsage = usage
         this.changed()
       }
       return
     }
     // The deprecated contextCompacted notification is intentionally ignored;
     // the canonical ContextCompaction item carries its own stable ID.
-    if (params.threadId !== this.activeThreadId) {
+    if (!state || state.draft || !state.loaded) {
       this.receiveSubagentEvent(method, params)
       return
     }
     if (
-      this.activeThreadId
-      && !this.allowedThread(this.activeThreadId)
+      state.id
+      && !this.allowedThread(state.id)
       && method !== "turn/started"
       && method !== "turn/completed"
     )
       return
+    const eventTurn = string(params.turnId)
+    if (
+      eventTurn
+      && (state.settledTurns.has(eventTurn)
+        || (state.turnId && state.turnId !== eventTurn))
+    )
+      return
     switch (method) {
-      case "turn/started":
-        this.turnId = string(object(params.turn).id)
-        this.busy = true
+      case "turn/started": {
+        const id = string(object(params.turn).id)
+        if (!id || (state.turnId && state.turnId !== id)) return
+        // During explicit dispatch, the native start is authoritative.
+        // Otherwise ignore replays of an already settled turn.
+        if (state.settledTurns.has(id) && !state.reserved) return
+        state.settledTurns.delete(id)
+        state.turnId = id
+        state.busy = true
         break
-      case "turn/completed":
-        if (this.turnId && object(params.turn).id !== this.turnId) return
-        this.clearTurn(
-          string(object(params.turn).status),
-          string(object(params.turn).id),
+      }
+      case "turn/completed": {
+        const id = string(object(params.turn).id)
+        if (
+          !id
+          || state.settledTurns.has(id)
+          || !state.busy
+          || (state.turnId && state.turnId !== id)
         )
+          return
+        state.settledTurns.add(id)
+        if (state.settledTurns.size > MAX_MESSAGES)
+          state.settledTurns.delete(state.settledTurns.values().next().value!)
+        this.clearTurn(state, string(object(params.turn).status), id)
         break
+      }
       case "item/started":
-        this.item(params.item, true, string(params.turnId))
+        this.item(state, params.item, true, string(params.turnId))
         break
       case "item/completed":
-        this.item(params.item, false, string(params.turnId))
-        this.rejectItemApprovals(string(object(params.item).id))
-        this.patches.delete(string(object(params.item).id))
+        this.item(state, params.item, false, string(params.turnId))
+        this.rejectItemApprovals(state, string(object(params.item).id))
+        state.patches.delete(string(object(params.item).id))
         break
       case "item/agentMessage/delta":
       case "item/plan/delta": {
         const id = string(params.itemId)
         if (!id) return
-        const existing = this.messages.find((m) => m.id === id)?.text ?? ""
+        const existing = state.messages.find((m) => m.id === id)?.text ?? ""
         if (existing.length < MAX_TEXT)
-          this.upsert({
+          this.upsert(state, {
             id,
             role: "assistant",
             text: clip(existing + string(params.delta)),
@@ -1799,14 +1963,14 @@ export class CodexController {
       }
       case "item/fileChange/patchUpdated":
         // An updated patch must be reviewed anew; don't reuse old details.
-        this.rejectItemApprovals(string(params.itemId))
-        this.patches.delete(string(params.itemId))
+        this.rejectItemApprovals(state, string(params.itemId))
+        state.patches.delete(string(params.itemId))
         break
       case "serverRequest/resolved":
-        for (const p of this.approvals.values()) {
+        for (const p of state.approvals.values()) {
           if (p.rpcId === params.requestId) {
             clearTimeout(p.timer)
-            this.approvals.delete(p.id)
+            state.approvals.delete(p.id)
           }
         }
         break
@@ -1833,6 +1997,14 @@ export class CodexController {
       return
     }
     const threadId = string(params.threadId)
+    const state = this.states.get(threadId)
+    if (!state || state.draft || !state.loaded) {
+      this.write({
+        id,
+        result: questions ? { answers: {} } : { decision: "decline" },
+      })
+      return
+    }
     const turnId = string(params.turnId)
     const reason = string(params.reason)
     const description = (
@@ -1843,7 +2015,7 @@ export class CodexController {
           "Working directory: " + string(params.cwd),
           reason,
         ].join("\n")
-      : [this.patches.get(string(params.itemId)) || "", reason].join("\n"))
+      : [state.patches.get(string(params.itemId)) || "", reason].join("\n"))
       .split("")
       .map((c) => {
         const n = c.charCodeAt(0)
@@ -1858,11 +2030,11 @@ export class CodexController {
       })
       .join("")
     if (
-      !this.busy
-      || threadId !== this.activeThreadId
+      !state.busy
+      || threadId !== state.id
       || !this.allowedThread(threadId)
       || !turnId
-      || (this.turnId && turnId !== this.turnId)
+      || turnId !== state.turnId
       || (command
         && ((params.kind !== undefined && params.kind !== "command")
           || !string(params.command)
@@ -1872,10 +2044,10 @@ export class CodexController {
             && !array(params.availableDecisions).includes("accept"))
           || params.networkApprovalContext != null))
       || (file
-        && (!this.patches.has(string(params.itemId))
+        && (!state.patches.has(string(params.itemId))
           || params.grantRoot != null))
       || description.length > MAX_TEXT
-      || this.approvals.size >= 16
+      || state.approvals.size >= 16
     ) {
       this.write({
         id,
@@ -1883,10 +2055,10 @@ export class CodexController {
       })
       return
     }
-    if ([...this.approvals.values()].some((p) => p.rpcId === id)) return
+    if ([...state.approvals.values()].some((p) => p.rpcId === id)) return
     const approvalId = randomUUID()
     const timer = setTimeout(() => {
-      if (this.approvals.delete(approvalId)) {
+      if (state.approvals.delete(approvalId)) {
         try {
           this.write({
             id,
@@ -1898,7 +2070,7 @@ export class CodexController {
         this.changed()
       }
     }, APPROVAL_TIMEOUT)
-    this.approvals.set(approvalId, {
+    state.approvals.set(approvalId, {
       id: approvalId,
       threadId,
       turnId,
@@ -1915,44 +2087,72 @@ export class CodexController {
     this.changed()
   }
 
-  private async exclusive<T>(fn: () => Promise<T>): Promise<T> {
-    if (this.busy || this.changing)
+  private async exclusive<T>(
+    state: ConversationState,
+    fn: () => Promise<T>,
+    reserve = false,
+  ): Promise<T> {
+    if (state.busy || state.changing)
       throw new RemoteActionError("busy", "A Codex operation is in progress")
     if (!this.child)
       throw new RemoteActionError("disconnected", "Codex is disconnected")
-    this.changing = true
+    if (reserve && this.runningCount() >= MAX_ACTIVE_THREADS)
+      throw new RemoteActionError(
+        "busy",
+        "Four conversations are already running",
+      )
+    state.changing = true
+    state.reserved = reserve
     this.error = null
     this.changed()
     try {
       return await fn()
     } finally {
-      this.changing = false
+      state.changing = false
+      state.reserved = false
+      if (
+        !state.busy
+        && !this.allowedThread(state.id)
+        && this.states.get(state.id) === state
+      )
+        this.dropState(state)
       this.changed()
     }
   }
 
-  async createThread(projectId: string): Promise<void> {
-    return this.exclusive(async () => {
-      await this.refreshProjects()
-      const project = this.project(projectId)
-      if (this.threads.length >= MAX_THREADS)
-        throw new Error("Remote thread limit reached")
-      await assertProjectPath(project.path)
-      await this.refreshProjects()
-      if (!samePath(this.project(projectId).path, project.path))
-        throw new RemoteActionError("project_changed", "Project path changed")
-      this.materializedDraftId = null
-      this.draft = {
-        id: "draft-" + randomUUID(),
-        projectId,
-        path: project.path,
-        title: "New conversation",
-      }
-      this.activeThreadId = this.draft.id
-      this.messages = []
-      this.resetConversationMetadata()
-      this.patches.clear()
-    })
+  async createThread(projectId: string): Promise<string> {
+    const child = this.child
+    if (!child)
+      throw new RemoteActionError("disconnected", "Codex is disconnected")
+    await this.refreshProjects()
+    const project = this.project(projectId)
+    if (this.threads.length >= MAX_THREADS)
+      throw new Error("Remote thread limit reached")
+    await assertProjectPath(project.path)
+    await this.refreshProjects()
+    if (!samePath(this.project(projectId).path, project.path))
+      throw new RemoteActionError("project_changed", "Project path changed")
+    if (this.child !== child)
+      throw new RemoteActionError("disconnected", "Codex is disconnected")
+    const drafts = [...this.states.values()].filter((state) => state.draft)
+    if (drafts.length >= MAX_DRAFTS || this.states.size >= MAX_LOADED_THREADS) {
+      const old = drafts.find(
+        (state) => !state.busy && !state.changing && !state.reserved,
+      )
+      if (old) this.dropState(old)
+      else if (drafts.length >= MAX_DRAFTS)
+        throw new RemoteActionError("busy", "Draft limit reached")
+    }
+    const draft = {
+      id: "draft-" + randomUUID(),
+      projectId,
+      path: project.path,
+      title: "New conversation",
+    }
+    const state = this.newState(draft.id, draft)
+    this.selected(state)
+    this.changed()
+    return draft.id
   }
 
   private async resumeTurns(threadId: string) {
@@ -1997,59 +2197,93 @@ export class CodexController {
   }
 
   async selectThread(threadId: string): Promise<void> {
-    return this.exclusive(async () => {
-      await this.refreshProjects()
-      const entry = this.saved(threadId)
-      await assertProjectPath(entry.path)
-      if (this.activeThreadId === threadId) return
-      await this.refreshProjects()
-      this.saved(threadId)
-      const contextRestore = this.beginContextResume(
-        threadId,
-        entry.projectId,
-        entry.path,
-      )
-      try {
-        const result = object(
-          await this.call("thread/resume", { threadId, excludeTurns: true }),
+    await this.refreshProjects()
+    const cached = this.states.get(threadId)
+    const entry = cached?.draft ?? this.saved(threadId)
+    if (!this.threadAllowed(entry))
+      throw new RemoteActionError("unknown_thread", "Unknown thread")
+    await assertProjectPath(entry.path)
+    await this.refreshProjects()
+    if (!this.allowedThread(threadId))
+      throw new RemoteActionError("unknown_thread", "Unknown thread")
+    const existing = this.states.get(threadId)
+    if (existing?.loaded) {
+      this.selected(existing)
+      this.changed()
+      return
+    }
+    if (existing) throw new RemoteActionError("busy", "Conversation is loading")
+    const state = this.newState(threadId)
+    try {
+      await this.exclusive(state, async () => {
+        const contextRestore = this.beginContextResume(
+          threadId,
+          entry.projectId,
+          entry.path,
         )
-        await this.refreshProjects()
-        this.saved(threadId)
-        const thread = object(result.thread)
-        if (thread.id !== threadId || !samePath(string(thread.cwd), entry.path))
-          throw new RemoteActionError(
-            "thread_mismatch",
-            "Codex thread project mismatch",
+        try {
+          const result = object(
+            await this.call("thread/resume", { threadId, excludeTurns: true }),
           )
-        const turns = await this.resumeTurns(threadId)
-        await this.refreshProjects()
-        this.saved(threadId)
-        this.restoreConversation(contextRestore, result, turns)
-      } finally {
-        this.endContextResume(contextRestore)
-      }
-    })
+          await this.refreshProjects()
+          this.saved(threadId)
+          const thread = object(result.thread)
+          if (
+            thread.id !== threadId
+            || !samePath(string(thread.cwd), entry.path)
+          )
+            throw new RemoteActionError(
+              "thread_mismatch",
+              "Codex thread project mismatch",
+            )
+          const turns = await this.resumeTurns(threadId)
+          await this.refreshProjects()
+          this.saved(threadId)
+          await assertProjectPath(entry.path)
+          if (
+            state.invalidated
+            || this.states.get(threadId) !== state
+            || !this.allowedThread(threadId)
+          )
+            throw new RemoteActionError(
+              "thread_mismatch",
+              "Codex thread project mismatch",
+            )
+          if (
+            object(thread.status).type === "active"
+            || turns.some((turn) => turn.status === "inProgress")
+          )
+            throw new RemoteActionError(
+              "thread_not_idle",
+              "Conversation is active elsewhere",
+            )
+          this.restoreConversation(state, contextRestore, result, turns)
+          this.selected(state)
+        } finally {
+          this.endContextResume(contextRestore)
+        }
+      })
+    } catch (error) {
+      if (!state.loaded) this.dropState(state)
+      throw error
+    }
   }
 
   private restoreConversation(
+    state: ConversationState,
     context: PendingContextResume,
     result: RecordValue,
     turns: RecordValue[],
   ) {
-    this.draft = null
-    this.materializedDraftId = null
-    this.activeThreadId = context.threadId
-    this.messages = []
-    this.resetConversationMetadata(result)
-    this.patches.clear()
-    for (const turn of turns) {
-      for (const item of array(turn.items).slice(-MAX_MESSAGES)) this.item(item)
-      if (turn.status === "inProgress") {
-        this.busy = true
-        this.turnId = string(turn.id)
-      }
-    }
-    this.applyContextResume(context)
+    state.draft = null
+    state.loaded = true
+    state.messages = []
+    this.resetConversationMetadata(state, result)
+    state.patches.clear()
+    for (const turn of turns)
+      for (const item of array(turn.items).slice(-MAX_MESSAGES))
+        this.item(state, item)
+    this.applyContextResume(state, context)
   }
 
   private alreadySent(key: string): boolean {
@@ -2076,229 +2310,294 @@ export class CodexController {
       throw new Error("Invalid request ID")
     const key = threadId + ":" + requestId
     // A retry may still target the original draft ID after it was materialized.
-    if (this.alreadySent(key)) return
     await this.refreshProjects()
+    const alias = [...this.states.values()].find(
+      (entry) => entry.materializedDraftId === threadId,
+    )
+    if (
+      (this.allowedThread(threadId) || (alias && this.allowedThread(alias.id)))
+      && this.alreadySent(key)
+    )
+      return
     if (!this.allowedThread(threadId))
       throw new RemoteActionError("unknown_thread", "Unknown thread")
-    return this.exclusive(async () => {
-      if (this.alreadySent(key)) return
-      const draft = this.draft?.id === threadId ? this.draft : null
-      const entry = draft ?? this.saved(threadId)
-      const checkAccess = () => {
-        if (draft) {
-          if (this.draft !== draft || !this.threadAllowed(draft))
-            throw new RemoteActionError("unknown_thread", "Unknown thread")
-        } else {
-          this.saved(threadId)
-        }
-        if (threadId !== this.activeThreadId)
-          throw new Error("Select the conversation first")
-      }
-      checkAccess()
-      const images = options.images ?? []
-      if ((!text.trim() && !images.length) || text.length > MAX_TEXT)
-        throw new Error("Invalid message")
-      const selected =
-        this.models.find((m) => m.id === (model || this.activeModel))
-        ?? (!model && draft ? this.models.find((m) => m.isDefault) : undefined)
-      if (
-        (model && !selected)
-        || (effort && !selected?.efforts.includes(effort))
+    const state = this.states.get(threadId)
+    if (!state?.loaded)
+      throw new RemoteActionError(
+        "unknown_thread",
+        "Load the conversation first",
       )
-        throw new Error("Unsupported model or effort")
-      await assertProjectPath(entry.path)
-      if (this.requests.size + (draft ? 2 : 1) > 10_000)
-        throw new Error("Request history limit reached; restart Remote")
-      await this.refreshProjects()
-      checkAccess()
-      await assertProjectPath(entry.path)
-      let nativeThreadId = threadId
-      const title = clip(text.replace(/\s+/g, " ").trim(), 100) || "Image"
-      const turnSettings = (current: string, currentEffort: string | null) => {
-        const id = model || current || selected?.id
-        const target = this.models.find((m) => m.id === id)
-        if (
-          (options.fast && !target?.fast)
-          || (images.length && target?.images === false)
-          || (options.plan !== undefined && !id)
-          || (effort && !target?.efforts.includes(effort))
-        )
-          throw new RemoteActionError(
-            "unsupported_options",
-            "Unsupported model settings",
-          )
-        const reasoning = effort ?? (id === current ? currentEffort : null)
-        return {
-          ...(options.plan !== undefined ?
-            {
-              collaborationMode: {
-                mode: options.plan ? "plan" : "default",
-                settings: {
-                  model: id,
-                  reasoning_effort: reasoning,
-                  developer_instructions: null,
-                },
-              },
-            }
-          : {
-              ...(model && { model }),
-              ...(effort && { effort }),
-            }),
-          ...(options.fast !== undefined && {
-            serviceTier: options.fast ? "priority" : null,
-          }),
+    return this.exclusive(
+      state,
+      async () => {
+        if (this.alreadySent(key)) return
+        const draft = state.draft?.id === threadId ? state.draft : null
+        const entry = draft ?? this.saved(threadId)
+        const checkAccess = () => {
+          if (draft) {
+            if (state.draft !== draft || !this.threadAllowed(draft))
+              throw new RemoteActionError("unknown_thread", "Unknown thread")
+          } else {
+            this.saved(threadId)
+          }
+          if (this.states.get(state.id) !== state || state.invalidated)
+            throw new RemoteActionError("unknown_thread", "Unknown thread")
         }
-      }
-      let settings
-      if (draft) {
-        if (this.threads.length >= MAX_THREADS)
-          throw new Error("Remote thread limit reached")
-        const child = this.child
-        const result = object(
-          await this.call("thread/start", {
-            cwd: draft.path,
-            ephemeral: false,
-          }),
-        )
-        const thread = object(result.thread)
-        nativeThreadId = string(thread.id)
+        checkAccess()
+        const images = options.images ?? []
+        if ((!text.trim() && !images.length) || text.length > MAX_TEXT)
+          throw new Error("Invalid message")
+        const selected =
+          this.models.find((m) => m.id === (model || state.activeModel))
+          ?? (!model && draft ?
+            this.models.find((m) => m.isDefault)
+          : undefined)
         if (
-          !nativeThreadId
-          || !samePath(string(thread.cwd), draft.path)
-          || this.threads.some((t) => t.id === nativeThreadId)
+          (model && !selected)
+          || (effort && !selected?.efforts.includes(effort))
         )
-          throw new RemoteActionError(
-            "thread_mismatch",
-            "Codex thread project mismatch",
-          )
-        settings = turnSettings(
-          string(result.model) || string(thread.model),
-          string(result.reasoningEffort) || null,
-        )
-        const checkConnection = () => {
-          if (!child || this.child !== child)
-            throw new RemoteActionError("disconnected", "Codex is disconnected")
-        }
-        checkConnection()
+          throw new Error("Unsupported model or effort")
+        await assertProjectPath(entry.path)
+        if (this.requests.size + (draft ? 2 : 1) > 10_000)
+          throw new Error("Request history limit reached; restart Remote")
         await this.refreshProjects()
         checkAccess()
-        await assertProjectPath(draft.path)
-        checkConnection()
-        const materialized = { ...draft, id: nativeThreadId, title }
-        // Publish the actual native ID to disk immediately before dispatch,
-        // but do not publish a fake Recent entry while setup is still pending.
-        const next = [materialized, ...this.threads]
-        await this.saveIndex(next)
-        try {
+        await assertProjectPath(entry.path)
+        checkAccess()
+        let nativeThreadId = threadId
+        const title = clip(text.replace(/\s+/g, " ").trim(), 100) || "Image"
+        const turnSettings = (
+          current: string,
+          currentEffort: string | null,
+        ) => {
+          const id = model || current || selected?.id
+          const target = this.models.find((m) => m.id === id)
+          if (
+            (options.fast && !target?.fast)
+            || (images.length && target?.images === false)
+            || (options.plan !== undefined && !id)
+            || (effort && !target?.efforts.includes(effort))
+          )
+            throw new RemoteActionError(
+              "unsupported_options",
+              "Unsupported model settings",
+            )
+          const reasoning = effort ?? (id === current ? currentEffort : null)
+          return {
+            ...(options.plan !== undefined ?
+              {
+                collaborationMode: {
+                  mode: options.plan ? "plan" : "default",
+                  settings: {
+                    model: id,
+                    reasoning_effort: reasoning,
+                    developer_instructions: null,
+                  },
+                },
+              }
+            : {
+                ...(model && { model }),
+                ...(effort && { effort }),
+              }),
+            ...(options.fast !== undefined && {
+              serviceTier: options.fast ? "priority" : null,
+            }),
+          }
+        }
+        let settings
+        if (draft) {
+          if (this.threads.length >= MAX_THREADS)
+            throw new Error("Remote thread limit reached")
+          const child = this.child
+          const result = object(
+            await this.call("thread/start", {
+              cwd: draft.path,
+              ephemeral: false,
+            }),
+          )
+          const thread = object(result.thread)
+          nativeThreadId = string(thread.id)
+          if (
+            !nativeThreadId
+            || !samePath(string(thread.cwd), draft.path)
+            || this.threads.some((t) => t.id === nativeThreadId)
+          )
+            throw new RemoteActionError(
+              "thread_mismatch",
+              "Codex thread project mismatch",
+            )
+          settings = turnSettings(
+            string(result.model) || string(thread.model),
+            string(result.reasoningEffort) || null,
+          )
+          const checkConnection = () => {
+            if (!child || this.child !== child)
+              throw new RemoteActionError(
+                "disconnected",
+                "Codex is disconnected",
+              )
+          }
+          checkConnection()
           await this.refreshProjects()
           checkAccess()
           await assertProjectPath(draft.path)
-          checkAccess()
           checkConnection()
-        } catch (error) {
-          // No turn was dispatched. Roll back the known empty index entry.
-          await this.saveIndex()
-          throw error
+          const materialized = { ...draft, id: nativeThreadId, title }
+          // Publish the actual native ID to disk immediately before dispatch,
+          // but do not publish a fake Recent entry while setup is still pending.
+          await this.withIndex(async () => {
+            if (
+              this.threads.length >= MAX_THREADS
+              || this.threads.some((t) => t.id === nativeThreadId)
+              || this.states.has(nativeThreadId)
+            )
+              throw new RemoteActionError(
+                "thread_mismatch",
+                "Codex thread project mismatch",
+              )
+            const next = [materialized, ...this.threads]
+            await this.saveIndex(next)
+            try {
+              await this.refreshProjects()
+              checkAccess()
+              await assertProjectPath(draft.path)
+              checkAccess()
+              checkConnection()
+            } catch (error) {
+              // No turn was dispatched. Roll back the known empty index entry.
+              await this.saveIndex()
+              throw error
+            }
+            this.threads = next
+            state.draft = null
+            state.materializedDraftId = draft.id
+            this.moveState(state, nativeThreadId)
+            state.messages = []
+            this.resetConversationMetadata(state, result)
+            state.patches.clear()
+          })
+        } else if (entry.title === "New conversation") {
+          await this.withIndex(async () => {
+            const originalTitle = entry.title
+            entry.title = title
+            try {
+              await this.saveIndex()
+            } catch (error) {
+              entry.title = originalTitle
+              throw error
+            }
+          })
+          await this.refreshProjects()
+          checkAccess()
         }
-        this.threads = next
-        this.draft = null
-        this.materializedDraftId = draft.id
-        this.activeThreadId = nativeThreadId
-        this.messages = []
-        this.resetConversationMetadata(result)
-        this.patches.clear()
-      } else if (entry.title === "New conversation") {
-        const originalTitle = entry.title
-        entry.title = title
-        try {
-          await this.saveIndex()
-        } catch (error) {
-          entry.title = originalTitle
-          throw error
-        }
-        await this.refreshProjects()
-        checkAccess()
-      }
-      settings ??= turnSettings(this.activeModel ?? "", this.activeEffort)
-      // Once dispatch can have occurred, retain both aliases and the native
-      // index even for uncertain failures. Never replay the user message.
-      const record = (status: "pending" | "sent" | "unknown") => {
-        this.requests.set(key, status)
-        this.requests.set(nativeThreadId + ":" + requestId, status)
-      }
-      record("pending")
-      this.busy = true
-      this.changed()
-      try {
-        const result = object(
-          await this.call("turn/start", {
-            threadId: nativeThreadId,
-            input: [
-              ...(text.trim() ?
-                [{ type: "text", text, text_elements: [] }]
-              : []),
-              ...images.map((url) => ({ type: "image", url })),
-            ],
-            ...settings,
-          }),
-        )
-        record("sent")
-        if (this.allowedThread(nativeThreadId)) {
-          if (model && model !== this.activeModel) {
-            this.activeModel = model
-            this.activeEffort = null
-          }
-          if (effort) this.activeEffort = effort
-          if (options.plan !== undefined) this.plan = options.plan
-          if (options.fast !== undefined) this.fast = options.fast
-        }
-        const turn = object(result.turn)
-        // turn/completed may arrive before the RPC response.
-        if (this.busy) this.turnId = string(turn.id) || this.turnId
-      } catch (err) {
-        record("unknown")
         if (
-          err instanceof MissingThreadError
-          && !this.turnId
-          && this.activeThreadId === nativeThreadId
+          !this.allowedThread(nativeThreadId)
+          || this.states.get(nativeThreadId) !== state
+          || !this.child
         ) {
-          this.requests.delete(key)
-          this.requests.delete(nativeThreadId + ":" + requestId)
-          if (!draft) {
-            this.clearTurn("failed")
-            throw err
+          if (draft) {
+            await this.withIndex(async () => {
+              const remaining = this.threads.filter(
+                (entry) => entry.id !== nativeThreadId,
+              )
+              await this.saveIndex(remaining)
+              this.threads = remaining
+            })
+            this.dropState(state)
           }
-          // The native handle was missing before turn admission. No user
-          // message ran, so restore the same local draft for an explicit retry.
-          const remaining = this.threads.filter(
-            (thread) => thread.id !== nativeThreadId,
+          throw new RemoteActionError("unknown_thread", "Unknown thread")
+        }
+        settings ??= turnSettings(state.activeModel ?? "", state.activeEffort)
+        // Once dispatch can have occurred, retain both aliases and the native
+        // index even for uncertain failures. Never replay the user message.
+        const record = (status: "pending" | "sent" | "unknown") => {
+          this.requests.set(key, status)
+          this.requests.set(nativeThreadId + ":" + requestId, status)
+        }
+        record("pending")
+        state.busy = true
+        this.changed()
+        try {
+          const result = object(
+            await this.call("turn/start", {
+              threadId: nativeThreadId,
+              input: [
+                ...(text.trim() ?
+                  [{ type: "text", text, text_elements: [] }]
+                : []),
+                ...images.map((url) => ({ type: "image", url })),
+              ],
+              ...settings,
+            }),
           )
-          try {
-            await this.saveIndex(remaining)
-          } catch (error) {
-            // Preserve the indexed entry if even the rollback write failed.
-            this.clearTurn("failed")
-            throw error
+          record("sent")
+          if (this.allowedThread(nativeThreadId)) {
+            if (model && model !== state.activeModel) {
+              state.activeModel = model
+              state.activeEffort = null
+            }
+            if (effort) state.activeEffort = effort
+            if (options.plan !== undefined) state.plan = options.plan
+            if (options.fast !== undefined) state.fast = options.fast
           }
-          this.threads = remaining
-          this.materializedDraftId = null
-          this.draft = this.threadAllowed(draft) ? draft : null
-          this.activeThreadId = this.draft?.id ?? null
-          this.messages = []
-          this.resetConversationMetadata()
-          this.clearTurn("")
+          const turn = object(result.turn)
+          // turn/completed may arrive before the RPC response.
+          if (state.busy) state.turnId = string(turn.id) || state.turnId
+        } catch (err) {
+          record("unknown")
+          if (
+            err instanceof MissingThreadError
+            && !state.turnId
+            && state.id === nativeThreadId
+          ) {
+            this.requests.delete(key)
+            this.requests.delete(nativeThreadId + ":" + requestId)
+            if (!draft) {
+              this.clearTurn(state, "failed")
+              throw err
+            }
+            // The native handle was missing before turn admission. No user
+            // message ran, so restore the same local draft for an explicit retry.
+            try {
+              await this.withIndex(async () => {
+                const remaining = this.threads.filter(
+                  (thread) => thread.id !== nativeThreadId,
+                )
+                await this.saveIndex(remaining)
+                this.threads = remaining
+              })
+            } catch (error) {
+              // Preserve the indexed entry if even the rollback write failed.
+              this.clearTurn(state, "failed")
+              throw error
+            }
+            state.materializedDraftId = null
+            state.draft = this.threadAllowed(draft) ? draft : null
+            if (state.draft) this.moveState(state, state.draft.id)
+            state.messages = []
+            this.resetConversationMetadata(state)
+            this.clearTurn(state, "")
+            throw new RemoteActionError(
+              "draft_start_rejected",
+              "Codex dropped the new conversation before its first message. Your draft is still available; try sending it again.",
+            )
+          }
+          if (
+            !state.turnId
+            && !(
+              err instanceof RemoteActionError
+              && err.code === "dispatch_unknown"
+            )
+          )
+            this.clearTurn(state, "delivery unconfirmed")
           throw new RemoteActionError(
-            "draft_start_rejected",
-            "Codex dropped the new conversation before its first message. Your draft is still available; try sending it again.",
+            "dispatch_unknown",
+            "Message delivery is uncertain",
           )
         }
-        this.clearTurn("delivery unconfirmed")
-        throw new RemoteActionError(
-          "dispatch_unknown",
-          "Message delivery is uncertain",
-        )
-      }
-    })
+      },
+      true,
+    )
   }
 
   private pruneHistory() {
@@ -2394,268 +2693,276 @@ export class CodexController {
   }
 
   async listHistory(projectId: string, cursor?: string): Promise<HistoryPage> {
-    if (
-      this.busy
-      || this.changing
-      || this.readingSubagent
-      || this.readingHistory
-      || this.readOnlyIds.size
-    )
-      throw new RemoteActionError("busy", "A Codex operation is in progress")
-    this.readingHistory = true
-    try {
-      const child = this.child
-      const check = async (path?: string) => {
-        await this.refreshProjects()
-        if (!child || this.child !== child)
-          throw new RemoteActionError("disconnected", "Codex is disconnected")
-        if (this.busy || this.changing)
-          throw new RemoteActionError(
-            "busy",
-            "A Codex operation is in progress",
-          )
-        const project = this.project(projectId)
-        if (path && !samePath(project.path, path))
-          throw new RemoteActionError("project_changed", "Project path changed")
-        await assertProjectPath(project.path)
-        if (!child || this.child !== child)
-          throw new RemoteActionError("disconnected", "Codex is disconnected")
-        if (this.busy || this.changing)
-          throw new RemoteActionError(
-            "busy",
-            "A Codex operation is in progress",
-          )
-        const current = this.project(projectId)
-        if (!samePath(current.path, project.path))
-          throw new RemoteActionError("project_changed", "Project path changed")
-        return current
-      }
-      const project = await check()
-      this.pruneHistory()
-      let nativeCursor: string | undefined
-      if (cursor !== undefined) {
-        const cached = this.historyCursors.get(cursor)
-        if (
-          !cached
-          || cached.projectId !== projectId
-          || !samePath(cached.path, project.path)
-        )
-          throw this.historyExpired()
-        nativeCursor = cached.native
-      }
-      const result = object(
-        await this.historyRead("thread/list", {
-          ...this.historyFilter(project),
-          ...(nativeCursor ? { cursor: nativeCursor } : {}),
-        }),
-      )
-      await check(project.path)
-      if (!Array.isArray(result.data))
-        throw new RemoteActionError(
-          "read_rejected",
-          "Codex history read unavailable",
-        )
-      const entries: HistoryEntry[] = []
-      const seen = new Set<string>()
-      for (const value of array(result.data).slice(0, HISTORY_PAGE_SIZE)) {
-        const entry = this.historyEntry(value, project)
-        if (!entry || seen.has(entry.id)) continue
-        const owned = this.threads.find((t) => t.id === entry.id)
-        if (
-          owned
-          && (owned.projectId !== projectId
-            || !samePath(owned.path, project.path))
-        )
-          continue
-        seen.add(entry.id)
-        entries.push(entry)
-        this.rememberHistory(
-          this.historyCandidates,
-          entry.id,
-          {
-            projectId,
-            path: project.path,
-            expiresAt: Date.now() + HISTORY_TTL,
-          },
-          MAX_HISTORY_CANDIDATES,
-        )
-      }
-      let nextCursor: string | null = null
-      const next = string(result.nextCursor)
-      if (next && next.length <= MAX_NATIVE_CURSOR && next !== nativeCursor) {
-        nextCursor = randomUUID()
-        this.rememberHistory(
-          this.historyCursors,
-          nextCursor,
-          {
-            projectId,
-            path: project.path,
-            native: next,
-            expiresAt: Date.now() + HISTORY_TTL,
-          },
-          MAX_HISTORY_CURSORS,
-        )
-      }
-      return { entries, nextCursor }
-    } finally {
-      this.readingHistory = false
+    const child = this.child
+    const check = async (path?: string) => {
+      await this.refreshProjects()
+      if (!child || this.child !== child)
+        throw new RemoteActionError("disconnected", "Codex is disconnected")
+      const project = this.project(projectId)
+      if (path && !samePath(project.path, path))
+        throw new RemoteActionError("project_changed", "Project path changed")
+      await assertProjectPath(project.path)
+      if (!child || this.child !== child)
+        throw new RemoteActionError("disconnected", "Codex is disconnected")
+      const current = this.project(projectId)
+      if (!samePath(current.path, project.path))
+        throw new RemoteActionError("project_changed", "Project path changed")
+      return current
     }
+    const project = await check()
+    this.pruneHistory()
+    let nativeCursor: string | undefined
+    if (cursor !== undefined) {
+      const cached = this.historyCursors.get(cursor)
+      if (
+        !cached
+        || cached.projectId !== projectId
+        || !samePath(cached.path, project.path)
+      )
+        throw this.historyExpired()
+      nativeCursor = cached.native
+    }
+    const result = object(
+      await this.historyRead("thread/list", {
+        ...this.historyFilter(project),
+        ...(nativeCursor ? { cursor: nativeCursor } : {}),
+      }),
+    )
+    await check(project.path)
+    if (!Array.isArray(result.data))
+      throw new RemoteActionError(
+        "read_rejected",
+        "Codex history read unavailable",
+      )
+    const entries: HistoryEntry[] = []
+    const seen = new Set<string>()
+    for (const value of array(result.data).slice(0, HISTORY_PAGE_SIZE)) {
+      const entry = this.historyEntry(value, project)
+      if (!entry || seen.has(entry.id)) continue
+      const owned = this.threads.find((t) => t.id === entry.id)
+      if (
+        owned
+        && (owned.projectId !== projectId
+          || !samePath(owned.path, project.path))
+      )
+        continue
+      seen.add(entry.id)
+      entries.push(entry)
+      this.rememberHistory(
+        this.historyCandidates,
+        entry.id,
+        {
+          projectId,
+          path: project.path,
+          expiresAt: Date.now() + HISTORY_TTL,
+        },
+        MAX_HISTORY_CANDIDATES,
+      )
+    }
+    let nextCursor: string | null = null
+    const next = string(result.nextCursor)
+    if (next && next.length <= MAX_NATIVE_CURSOR && next !== nativeCursor) {
+      nextCursor = randomUUID()
+      this.rememberHistory(
+        this.historyCursors,
+        nextCursor,
+        {
+          projectId,
+          path: project.path,
+          native: next,
+          expiresAt: Date.now() + HISTORY_TTL,
+        },
+        MAX_HISTORY_CURSORS,
+      )
+    }
+    return { entries, nextCursor }
   }
 
   async resumeHistory(projectId: string, threadId: string): Promise<void> {
-    return this.exclusive(async () => {
-      if (this.readingHistory || this.readingSubagent || this.readOnlyIds.size)
-        throw new RemoteActionError("busy", "A history read is in progress")
-      this.readingHistory = true
-      let contextRestore: PendingContextResume | null = null
-      try {
-        const child = this.child
-        const check = async (path?: string) => {
-          await this.refreshProjects()
-          if (!child || this.child !== child)
-            throw new RemoteActionError("disconnected", "Codex is disconnected")
-          if (this.busy)
-            throw new RemoteActionError(
-              "busy",
-              "A Codex operation is in progress",
-            )
-          const project = this.project(projectId)
-          if (path && !samePath(project.path, path))
-            throw new RemoteActionError(
-              "project_changed",
-              "Project path changed",
-            )
-          await assertProjectPath(project.path)
-          if (!child || this.child !== child)
-            throw new RemoteActionError("disconnected", "Codex is disconnected")
-          if (this.busy)
-            throw new RemoteActionError(
-              "busy",
-              "A Codex operation is in progress",
-            )
-          const current = this.project(projectId)
-          if (!samePath(current.path, project.path))
-            throw new RemoteActionError(
-              "project_changed",
-              "Project path changed",
-            )
-          return current
-        }
-        const project = await check()
-        this.pruneHistory()
-        const cached = this.historyCandidates.get(threadId)
-        if (
-          !cached
-          || cached.projectId !== projectId
-          || !samePath(cached.path, project.path)
-        )
-          throw this.historyExpired()
-
-        // History may include Remote-owned conversations. Keep their existing
-        // ownership and title, and use the same native resume checks.
-        const existing = this.threads.find((t) => t.id === threadId)
-        if (
-          existing
-          && (existing.projectId !== projectId
-            || !samePath(existing.path, project.path))
-        )
-          throw this.historyExpired()
-        if (!existing && this.threads.length >= MAX_THREADS)
-          throw new Error("Remote thread limit reached")
-
-        const eligible = (value: unknown) => {
-          const thread = object(value)
-          const entry = this.historyEntry(thread, project)
-          if (thread.id !== threadId || !entry)
-            throw new RemoteActionError(
-              object(thread.status).type === "active" ?
-                "thread_not_idle"
-              : "thread_mismatch",
-              "Codex history is no longer eligible",
-            )
-          return entry
-        }
-
-        // The indexed list filter is authoritative for archived=false (Thread
-        // has no archived field). Revalidate all other metadata independently.
-        await check(project.path)
-        const listed = object(
-          await this.historyRead("thread/list", {
-            ...this.historyFilter(project),
-            includedThreadIds: [threadId],
-            limit: 1,
-          }),
-        )
-        await check(project.path)
-        const listedEntries = array(listed.data)
-        if (listedEntries.length !== 1) throw this.historyExpired()
-        eligible(listedEntries[0])
-        const metadata = object(
-          await this.historyRead("thread/read", {
-            threadId,
-            includeTurns: false,
-          }),
-        )
-        await check(project.path)
-        eligible(metadata.thread)
-        // Recheck eligibility even on an already-active conversation. A
-        // duplicate browser retry needs neither another resume nor an index write.
-        if (existing && this.activeThreadId === threadId) return
-        contextRestore = this.beginContextResume(
-          threadId,
-          projectId,
-          project.path,
-        )
-        const result = object(
-          await this.call("thread/resume", { threadId, excludeTurns: true }),
-        )
-        await check(project.path)
-        const thread = object(result.thread)
-        const history = eligible(thread)
-        const turns = await this.resumeTurns(threadId)
-        await check(project.path)
-        if (turns.some((turn) => turn.status === "inProgress"))
-          throw new RemoteActionError(
-            "thread_not_idle",
-            "Codex conversation is active",
-          )
-
-        // Adopt the same native ID only after the successful verified resume.
-        // Failed import leaves the current draft/conversation and index intact.
-        if (!existing) {
-          const next = [
-            {
-              id: threadId,
-              projectId,
-              title: history.title,
-              path: project.path,
-            },
-            ...this.threads,
-          ]
-          await this.saveIndex(next)
-          try {
-            await check(project.path)
-          } catch (error) {
-            await this.saveIndex()
-            throw error
+    await this.refreshProjects()
+    const existingState = this.states.get(threadId)
+    const currentProject = this.project(projectId)
+    this.pruneHistory()
+    const candidate = this.historyCandidates.get(threadId)
+    if (
+      !candidate
+      || candidate.projectId !== projectId
+      || !samePath(candidate.path, currentProject.path)
+    )
+      throw this.historyExpired()
+    if (existingState?.loaded && existingState.busy) {
+      const owned = this.saved(threadId)
+      if (
+        owned.projectId !== projectId
+        || !samePath(owned.path, currentProject.path)
+      )
+        throw this.historyExpired()
+      await this.selectThread(threadId)
+      return
+    }
+    const state = existingState ?? this.newState(threadId)
+    try {
+      return await this.exclusive(state, async () => {
+        let contextRestore: PendingContextResume | null = null
+        try {
+          const child = this.child
+          const check = async (path?: string) => {
+            await this.refreshProjects()
+            if (!child || this.child !== child)
+              throw new RemoteActionError(
+                "disconnected",
+                "Codex is disconnected",
+              )
+            const project = this.project(projectId)
+            if (path && !samePath(project.path, path))
+              throw new RemoteActionError(
+                "project_changed",
+                "Project path changed",
+              )
+            await assertProjectPath(project.path)
+            if (!child || this.child !== child)
+              throw new RemoteActionError(
+                "disconnected",
+                "Codex is disconnected",
+              )
+            const current = this.project(projectId)
+            if (!samePath(current.path, project.path))
+              throw new RemoteActionError(
+                "project_changed",
+                "Project path changed",
+              )
+            return current
           }
-          this.threads = next
+          const project = await check()
+          this.pruneHistory()
+          const cached = this.historyCandidates.get(threadId)
+          if (
+            !cached
+            || cached.projectId !== projectId
+            || !samePath(cached.path, project.path)
+          )
+            throw this.historyExpired()
+
+          // History may include Remote-owned conversations. Keep their existing
+          // ownership and title, and use the same native resume checks.
+          const existing = this.threads.find((t) => t.id === threadId)
+          if (
+            existing
+            && (existing.projectId !== projectId
+              || !samePath(existing.path, project.path))
+          )
+            throw this.historyExpired()
+          if (!existing && this.threads.length >= MAX_THREADS)
+            throw new Error("Remote thread limit reached")
+
+          const eligible = (value: unknown) => {
+            const thread = object(value)
+            const entry = this.historyEntry(thread, project)
+            if (thread.id !== threadId || !entry)
+              throw new RemoteActionError(
+                object(thread.status).type === "active" ?
+                  "thread_not_idle"
+                : "thread_mismatch",
+                "Codex history is no longer eligible",
+              )
+            return entry
+          }
+
+          // The indexed list filter is authoritative for archived=false (Thread
+          // has no archived field). Revalidate all other metadata independently.
+          await check(project.path)
+          const listed = object(
+            await this.historyRead("thread/list", {
+              ...this.historyFilter(project),
+              includedThreadIds: [threadId],
+              limit: 1,
+            }),
+          )
+          await check(project.path)
+          const listedEntries = array(listed.data)
+          if (listedEntries.length !== 1) throw this.historyExpired()
+          eligible(listedEntries[0])
+          const metadata = object(
+            await this.historyRead("thread/read", {
+              threadId,
+              includeTurns: false,
+            }),
+          )
+          await check(project.path)
+          eligible(metadata.thread)
+          // Recheck eligibility even on an already-active conversation. A
+          // duplicate browser retry needs neither another resume nor an index write.
+          if (existing && state.loaded) {
+            this.selected(state)
+            return
+          }
+          contextRestore = this.beginContextResume(
+            threadId,
+            projectId,
+            project.path,
+          )
+          const result = object(
+            await this.call("thread/resume", { threadId, excludeTurns: true }),
+          )
+          await check(project.path)
+          const thread = object(result.thread)
+          const history = eligible(thread)
+          const turns = await this.resumeTurns(threadId)
+          await check(project.path)
+          if (turns.some((turn) => turn.status === "inProgress"))
+            throw new RemoteActionError(
+              "thread_not_idle",
+              "Codex conversation is active",
+            )
+
+          // Adopt the same native ID only after the successful verified resume.
+          // Failed import leaves the current draft/conversation and index intact.
+          if (!existing) {
+            await this.withIndex(async () => {
+              if (
+                this.threads.length >= MAX_THREADS
+                || this.threads.some((t) => t.id === threadId)
+              )
+                throw this.historyExpired()
+              const next = [
+                {
+                  id: threadId,
+                  projectId,
+                  title: history.title,
+                  path: project.path,
+                },
+                ...this.threads,
+              ]
+              await this.saveIndex(next)
+              try {
+                await check(project.path)
+              } catch (error) {
+                await this.saveIndex()
+                throw error
+              }
+              this.threads = next
+            })
+          }
+          this.restoreConversation(state, contextRestore, result, turns)
+          this.selected(state)
+        } finally {
+          if (contextRestore) this.endContextResume(contextRestore)
         }
-        this.restoreConversation(contextRestore, result, turns)
-      } finally {
-        if (contextRestore) this.endContextResume(contextRestore)
-        this.readingHistory = false
-      }
-    })
+      })
+    } catch (error) {
+      if (!state.loaded) this.dropState(state)
+      throw error
+    }
   }
 
   private feedAllowed(feed: LiveFeed): boolean {
+    const state = this.states.get(feed.parent.id)
     return (
       this.subagentFeeds.has(feed)
       && this.child === feed.process
-      && this.subagentEpoch === feed.epoch
-      && this.activeThreadId === feed.parent.id
-      && this.subagents.has(feed.childId)
+      && state?.subagentEpoch === feed.epoch
+      && !state.invalidated
+      && state.subagents.has(feed.childId)
       && this.threadAllowed(feed.parent)
       && this.threads.some(
         (parent) =>
@@ -2682,8 +2989,11 @@ export class CodexController {
     if (notify) this.notifyFeed(feed)
   }
 
-  private clearSubagentFeeds() {
-    for (const feed of this.subagentFeeds) this.closeSubagentFeed(feed, true)
+  private clearSubagentFeeds(parentId?: string) {
+    for (const feed of this.subagentFeeds) {
+      if (!parentId || feed.parent.id === parentId)
+        this.closeSubagentFeed(feed, true)
+    }
   }
 
   private validateLiveFeedMetadata(method: string, params: RecordValue) {
@@ -2693,6 +3003,19 @@ export class CodexController {
     const metadata = object(started ? params.thread : params.threadSettings)
     const id = string(started ? metadata.id : params.threadId)
     if (!id) return
+    const state = this.states.get(id)
+    const parent = this.threads.find((entry) => entry.id === id)
+    if (
+      state
+      && parent
+      && (("cwd" in metadata && !samePath(string(metadata.cwd), parent.path))
+        || (started
+          && "parentThreadId" in metadata
+          && metadata.parentThreadId !== null))
+    ) {
+      this.invalidateState(state)
+      this.changed()
+    }
     for (const feed of this.subagentFeeds) {
       if (id !== feed.childId && id !== feed.parent.id) continue
       if (
@@ -2709,7 +3032,7 @@ export class CodexController {
 
   private receiveSubagentEvent(method: string, params: RecordValue) {
     const childId = string(params.threadId)
-    if (!childId || !this.subagents.has(childId)) return
+    if (!childId) return
     for (const feed of this.subagentFeeds) {
       if (feed.childId !== childId) continue
       if (!this.feedAllowed(feed)) {
@@ -2820,7 +3143,10 @@ export class CodexController {
   ): Promise<SubagentFeed> {
     if (this.subagentFeeds.size >= MAX_SUBAGENT_FEEDS)
       throw new RemoteActionError("busy", "Too many subagent feeds")
-    const epoch = this.subagentEpoch
+    const state = this.states.get(parentThreadId)
+    if (!state?.loaded)
+      throw new RemoteActionError("unknown_thread", "Unknown subagent")
+    const epoch = state.subagentEpoch
     const process = this.child
     const detail = await this.readSubagent(parentThreadId, childId)
     if (!detail.available)
@@ -2828,7 +3154,12 @@ export class CodexController {
         "read_rejected",
         "Subagent history unavailable",
       )
-    if (!process || this.child !== process || this.subagentEpoch !== epoch)
+    if (
+      !process
+      || this.child !== process
+      || this.states.get(parentThreadId) !== state
+      || state.subagentEpoch !== epoch
+    )
       throw new RemoteActionError("unknown_thread", "Unknown subagent")
     if (this.subagentFeeds.size >= MAX_SUBAGENT_FEEDS)
       throw new RemoteActionError("busy", "Too many subagent feeds")
@@ -2872,20 +3203,24 @@ export class CodexController {
     parentThreadId: string,
     childId: string,
   ): Promise<SubagentDetail> {
-    if (this.readingSubagent || this.readingHistory)
+    const state = this.states.get(parentThreadId)
+    if (!state?.loaded)
+      throw new RemoteActionError("unknown_thread", "Unknown subagent")
+    if (state.readingSubagent || state.changing)
       throw new RemoteActionError("busy", "A history read is in progress")
-    this.readingSubagent = true
+    state.readingSubagent = true
     try {
       const child = this.child
-      const epoch = this.subagentEpoch
+      const epoch = state.subagentEpoch
       const check = (parentPath?: string) => {
         if (!child || this.child !== child)
           throw new RemoteActionError("disconnected", "Codex is disconnected")
         if (
-          this.activeThreadId !== parentThreadId
-          || this.subagentEpoch !== epoch
+          this.states.get(parentThreadId) !== state
+          || state.subagentEpoch !== epoch
+          || state.invalidated
           || childId === parentThreadId
-          || !this.subagents.has(childId)
+          || !state.subagents.has(childId)
         )
           throw new RemoteActionError("unknown_thread", "Unknown subagent")
         const parent = this.saved(parentThreadId)
@@ -2906,7 +3241,7 @@ export class CodexController {
         await recheck(parent.path)
         return {
           parentThreadId,
-          agent: structuredClone(this.subagents.get(childId)!.agent),
+          agent: structuredClone(state.subagents.get(childId)!.agent),
           available: false,
           messages: [],
           reason,
@@ -3008,96 +3343,130 @@ export class CodexController {
         return unavailable("history_unavailable")
       return {
         parentThreadId,
-        agent: structuredClone(this.subagents.get(childId)!.agent),
+        agent: structuredClone(state.subagents.get(childId)!.agent),
         available: true,
         ...(legacyTurnId && legacyTurnId.length <= 128 && { legacyTurnId }),
         messages,
       }
     } finally {
-      this.readingSubagent = false
+      state.readingSubagent = false
     }
   }
 
   async archiveThread(threadId: string): Promise<{ archived: boolean }> {
-    return this.exclusive(async () => {
-      await this.refreshProjects()
-      const entry = this.saved(threadId)
-      await assertProjectPath(entry.path)
-      await this.refreshProjects()
-      this.saved(threadId)
-      let archived = false
-      let metadata: RecordValue | undefined
-      try {
-        metadata = object(
-          await this.call("thread/read", { threadId, includeTurns: false }),
+    await this.refreshProjects()
+    this.saved(threadId)
+    const state = this.states.get(threadId) ?? this.newState(threadId)
+    try {
+      return await this.exclusive(state, async () => {
+        await this.refreshProjects()
+        const entry = this.saved(threadId)
+        await assertProjectPath(entry.path)
+        await this.refreshProjects()
+        this.saved(threadId)
+        let archived = false
+        let metadata: RecordValue | undefined
+        try {
+          metadata = object(
+            await this.call("thread/read", { threadId, includeTurns: false }),
+          )
+        } catch (error) {
+          // Only an explicitly missing thread from the authoritative metadata
+          // read permits removing a stale Remote-owned index entry.
+          if (!(error instanceof MissingThreadError)) throw error
+        }
+        await this.refreshProjects()
+        this.saved(threadId)
+        await assertProjectPath(entry.path)
+        if (
+          state.invalidated
+          || !this.allowedThread(threadId)
+          || this.states.get(threadId) !== state
         )
-      } catch (error) {
-        // Only an explicitly missing thread from the authoritative metadata
-        // read permits removing a stale Remote-owned index entry.
-        if (!(error instanceof MissingThreadError)) throw error
-      }
-      await this.refreshProjects()
-      this.saved(threadId)
-      if (metadata) {
-        const thread = object(metadata.thread)
-        if (thread.id !== threadId || !samePath(string(thread.cwd), entry.path))
           throw new RemoteActionError(
             "thread_mismatch",
             "Codex thread project mismatch",
           )
-        if (
-          !["idle", "notLoaded", "systemError"].includes(
-            string(object(thread.status).type),
+        if (metadata) {
+          const thread = object(metadata.thread)
+          if (
+            thread.id !== threadId
+            || !samePath(string(thread.cwd), entry.path)
           )
-        )
-          throw new RemoteActionError(
-            "thread_not_idle",
-            "Conversation is not idle",
+            throw new RemoteActionError(
+              "thread_mismatch",
+              "Codex thread project mismatch",
+            )
+          if (
+            !["idle", "notLoaded", "systemError"].includes(
+              string(object(thread.status).type),
+            )
           )
-        await this.call("thread/archive", { threadId })
-        archived = true
-      }
-      const previous = this.threads
-      this.threads = this.threads.filter((t) => t.id !== threadId)
-      try {
-        await this.saveIndex()
-      } catch (error) {
-        this.threads = previous
-        throw error
-      }
-      if (this.activeThreadId === threadId) {
-        this.materializedDraftId = null
-        this.activeThreadId = null
-        this.messages = []
-        this.resetConversationMetadata()
-        this.patches.clear()
-      }
-      return { archived }
-    })
+            throw new RemoteActionError(
+              "thread_not_idle",
+              "Conversation is not idle",
+            )
+          await this.call("thread/archive", { threadId })
+          archived = true
+        }
+        await this.withIndex(async () => {
+          const remaining = this.threads.filter((t) => t.id !== threadId)
+          await this.saveIndex(remaining)
+          this.threads = remaining
+        })
+        this.dropState(state)
+        return { archived }
+      })
+    } catch (error) {
+      if (!state.loaded) this.dropState(state)
+      throw error
+    }
   }
 
   async compact(threadId: string): Promise<void> {
-    return this.exclusive(async () => {
-      await this.refreshProjects()
-      const entry = this.saved(threadId)
-      await assertProjectPath(entry.path)
-      await this.refreshProjects()
-      this.saved(threadId)
-      if (threadId !== this.activeThreadId || this.busy)
-        throw new RemoteActionError(
-          "unknown_thread",
-          "Select an idle conversation",
+    const state = this.states.get(threadId)
+    if (!state?.loaded || state.draft || state.invalidated)
+      throw new RemoteActionError(
+        "unknown_thread",
+        "Load the conversation first",
+      )
+    return this.exclusive(
+      state,
+      async () => {
+        await this.refreshProjects()
+        const entry = this.saved(threadId)
+        await assertProjectPath(entry.path)
+        await this.refreshProjects()
+        this.saved(threadId)
+        await assertProjectPath(entry.path)
+        if (
+          this.states.get(threadId) !== state
+          || state.busy
+          || !this.allowedThread(threadId)
         )
-      // The empty RPC response only acknowledges dispatch. Use the normal
-      // turn and contextCompaction notifications to report the outcome.
-      this.busy = true
-      try {
-        await this.call("thread/compact/start", { threadId })
-      } catch (error) {
-        if (!this.turnId) this.busy = false
-        throw error
-      }
-    })
+          throw new RemoteActionError(
+            "unknown_thread",
+            "Select an idle conversation",
+          )
+        // The empty RPC response only acknowledges dispatch. Use the normal
+        // turn and contextCompaction notifications to report the outcome.
+        state.busy = true
+        try {
+          await this.call("thread/compact/start", { threadId })
+        } catch (error) {
+          if (
+            !state.turnId
+            && !(
+              error instanceof RemoteActionError
+              && error.code === "dispatch_unknown"
+            )
+          )
+            state.busy = false
+          throw error
+        }
+      },
+      true,
+    )
   }
 
   async steer(
@@ -3116,6 +3485,7 @@ export class CodexController {
     )
       throw new Error("Invalid message or request ID")
 
+    const state = this.states.get(threadId)
     const process = this.child
     const key = JSON.stringify([threadId, requestId])
     const stale = () =>
@@ -3126,7 +3496,12 @@ export class CodexController {
       const entry = this.saved(threadId)
       if (path && !samePath(entry.path, path))
         throw new RemoteActionError("project_changed", "Project path changed")
-      if (threadId !== this.activeThreadId) throw stale()
+      if (
+        !state?.loaded
+        || state.invalidated
+        || this.states.get(threadId) !== state
+      )
+        throw stale()
       return entry
     }
     const checkRequest = () => {
@@ -3152,7 +3527,7 @@ export class CodexController {
     // Acknowledged retries remain idempotent even if that turn completed
     // naturally. New messages must match the currently running native ID.
     if (checkRequest()) return
-    if (!this.busy || this.turnId !== expectedTurnId) throw stale()
+    if (!state?.busy || state.turnId !== expectedTurnId) throw stale()
     if (this.steerRequests.size >= 10_000)
       throw new Error("Request history limit reached; restart Remote")
     const record = {
@@ -3196,10 +3571,14 @@ export class CodexController {
     }
   }
 
-  async interrupt(threadId: string): Promise<void> {
-    if (threadId !== this.activeThreadId || !this.busy || !this.turnId)
-      throw new Error("No active turn")
-    await this.call("turn/interrupt", { threadId, turnId: this.turnId })
+  async interrupt(threadId: string, expectedTurnId?: string): Promise<void> {
+    const state = this.states.get(threadId)
+    const turnId = state?.busy ? state.turnId : null
+    if (expectedTurnId !== undefined && (!turnId || expectedTurnId !== turnId))
+      throw new RemoteActionError("stale_turn", "The active turn has changed")
+    if (!turnId) throw new Error("No active turn")
+    // Forward the exact native turn, never whatever another browser started.
+    await this.call("turn/interrupt", { threadId, turnId })
   }
 
   async approve(
@@ -3212,12 +3591,15 @@ export class CodexController {
     await assertProjectPath(entry.path)
     await this.refreshProjects()
     this.saved(threadId)
-    const approval = this.approvals.get(approvalId)
+    await assertProjectPath(entry.path)
+    const state = this.states.get(threadId)
+    if (!state?.loaded || !state.busy || !this.allowedThread(threadId))
+      throw new Error("Approval is no longer pending")
+    const approval = state.approvals.get(approvalId)
     if (
       !approval
-      || threadId !== this.activeThreadId
       || approval.threadId !== threadId
-      || (this.turnId && approval.turnId !== this.turnId)
+      || approval.turnId !== state.turnId
       || !!approval.questions !== Array.isArray(decision)
     ) {
       throw new Error("Approval is no longer pending")
@@ -3246,7 +3628,7 @@ export class CodexController {
       result = { decision }
     }
     // Remove synchronously before writing so concurrent clients cannot resolve twice.
-    this.approvals.delete(approvalId)
+    state.approvals.delete(approvalId)
     clearTimeout(approval.timer)
     this.write({ id: approval.rpcId, result })
     this.changed()

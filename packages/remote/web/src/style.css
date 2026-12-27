@@ -400,3 +400,11 @@ h1, h2 { margin: 0; }
 
 .turn-actions { display: flex; flex: none; align-items: center; gap: 6px; }
 .compose-controls .options { min-width: 0; }
+
+.recent-heading { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 4px; }
+.recent-heading span { font-size: 10px; font-weight: 500; text-transform: none; letter-spacing: normal; }
+.thread-meta { display: flex; gap: 6px; align-items: center; }
+.thread-meta > span:first-child { overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+.thread-running, .thread-approval { flex: none; font-size: 10px; font-weight: 600; }
+.thread-running { color: var(--muted); }
+.thread-approval { color: var(--warning); }

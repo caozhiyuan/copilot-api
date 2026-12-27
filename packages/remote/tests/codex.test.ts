@@ -28,6 +28,16 @@ let persisted = {}
 try { persisted = JSON.parse(fs.readFileSync(historyPath, "utf8")) } catch {}
 const live = new Map()
 const childReads = new Map()
+const parallelTurns = new Map()
+const parallelRequests = new Map()
+const parallelChildren = new Map()
+const parallelEvent = (thread, method, params) => send({method,params:{threadId:thread.id,...params}})
+const parallelFinish = (task, status) => {
+  task.thread.active = false
+  parallelTurns.delete(task.thread.id)
+  persist(task.thread)
+  parallelEvent(task.thread,"turn/completed",{turn:{id:task.turnId,status}})
+}
 const detailItems = [
   {id:"child-user",type:"userMessage",content:[{type:"text",text:"Review task"},{type:"localImage",path:"PRIVATE_IMAGE_PATH"}]},
   {id:"child-command",type:"commandExecution",status:"completed",command:"/bin/bash -lc 'PRIVATE_COMMAND'",commandActions:[{type:"unknown",command:"bun test --isolate --coverage PRIVATE_TEST_PATH"}],cwd:"PRIVATE_OTHER_PROJECT",aggregatedOutput:"PRIVATE_COMMAND_LOG",exitCode:0,durationMs:120},
@@ -127,6 +137,17 @@ readline.createInterface({input:process.stdin}).on("line", line => {
         if(params.threadId==="history-source-change") return respond(id,{thread:{...found,source:{subAgent:"review"}}})
         return respond(id,{thread:found})
       }
+      if(params.threadId.startsWith("detail-parallel-")) {
+        const child = parallelChildren.get(params.threadId)
+        if(!child || params.includeTurns!==false) return errorResponse(id,"Invalid parallel child")
+        const count=(childReads.get(params.threadId)||0)+1
+        childReads.set(params.threadId,count)
+        if(count===2) setTimeout(()=>{
+          send({method:"turn/started",params:{threadId:child.id,turn:{id:"child-turn"}}})
+          send({method:"item/agentMessage/delta",params:{threadId:child.id,turnId:"child-turn",itemId:"same-child-item",delta:child.text+" live"}})
+        },75)
+        return respond(id,{thread:{id:child.id,cwd:child.parent.cwd,parentThreadId:child.parent.id,ephemeral:false,historyMode:"paginated"}})
+      }
       if(params.threadId.startsWith("detail-")) {
         if(params.includeTurns!==false) return errorResponse(id,"Unbounded child read rejected",-32603)
         if(params.threadId==="detail-missing") return errorResponse(id,"thread not loaded: "+params.threadId)
@@ -171,6 +192,11 @@ readline.createInterface({input:process.stdin}).on("line", line => {
       return respond(id,{thread:metadata(found)})
     }
     case "thread/items/list": {
+      if(params.threadId.startsWith("detail-parallel-")) {
+        const child=parallelChildren.get(params.threadId)
+        if(!child||params.limit!==50||params.sortDirection!=="desc") return errorResponse(id,"Invalid child history")
+        return respond(id,{data:[{turnId:"child-history",item:{type:"agentMessage",id:"same-child-history",text:child.text+" history"}}],nextCursor:null})
+      }
       if(!params.threadId.startsWith("detail-")||params.limit!==50||params.sortDirection!=="desc")
         return errorResponse(id,"Unexpected item page",-32603)
       if(params.threadId==="detail-unsupported") return errorResponse(id,"method unsupported",-32601)
@@ -240,19 +266,75 @@ readline.createInterface({input:process.stdin}).on("line", line => {
       return respond(id,{})
     }
     case "thread/compact/start": {
-      if (Object.keys(params).length!==1 || params.threadId!==current.id || prompt==="reject-compact") return errorResponse(id,"Cannot compact")
+      current=live.get(params.threadId)
+      prompt=current?.prompt
+      if (Object.keys(params).length!==1 || !current || params.threadId!==current.id || prompt==="reject-compact") return errorResponse(id,"Cannot compact")
       respond(id,{})
       activeTurnId="turn"
+      const thread=current
       const item={type:"contextCompaction",id:"manual"}
+      thread.active=true
+      thread.activeTurnId="turn"
       event("turn/started",{turn:{id:"turn"}})
       event("item/started",{turnId:"turn",item})
-      return setTimeout(()=>{event("item/completed",{turnId:"turn",item});finish("completed")},75)
+      return setTimeout(()=>{
+        parallelEvent(thread,"item/completed",{turnId:"turn",item})
+        thread.active=false; persist(thread)
+        parallelEvent(thread,"turn/completed",{turn:{id:"turn",status:"completed"}})
+      },75)
     }
     case "turn/start":
       current=live.get(params.threadId)
       if(!current) return errorResponse(id,"thread not loaded: "+params.threadId)
       prompt=params.input[0].text||""
       activeTurnId=prompt==="hold-next"?"turn-next":"turn"
+      current.prompt=prompt
+      current.activeTurnId=activeTurnId
+      if(prompt.startsWith("parallel-")) {
+        const thread=current
+        if(thread.active) return errorResponse(id,"Overlapping native turn")
+        const tag=prompt
+        const turnId=thread.id+"-native-"+(++n)
+        thread.active=true
+        thread.activeTurnId=turnId
+        thread.model=params.model||thread.model||"m"
+        thread.effort=params.effort||thread.effort||null
+        if(params.collaborationMode) {
+          thread.mode=params.collaborationMode
+          thread.model=thread.mode.settings.model
+          thread.effort=thread.mode.settings.reasoning_effort
+        }
+        if("serviceTier" in params) thread.tier=params.serviceTier
+        const task={thread,turnId,tag}
+        parallelTurns.set(thread.id,task)
+        persist(thread)
+        parallelEvent(thread,"turn/started",{turn:{id:turnId}})
+        respond(id,{turn:{id:turnId}})
+        parallelEvent(thread,"item/started",{turnId,item:{type:"userMessage",id:"same-user",content:params.input}})
+        parallelEvent(thread,"item/agentMessage/delta",{turnId,itemId:"same-reply",delta:tag+" first"})
+        setTimeout(()=>{
+          if(parallelTurns.get(thread.id)!==task) return
+          parallelEvent(thread,"item/agentMessage/delta",{turnId,itemId:"same-reply",delta:" tail"})
+          parallelEvent(thread,"thread/tokenUsage/updated",{turnId,tokenUsage:usage(tag.endsWith("A")?111:222,400000)})
+        },60)
+        if(tag.includes("approval")||tag.includes("ask")) {
+          const rpc="request:"+thread.id
+          parallelRequests.set(rpc,task)
+          if(tag.includes("ask"))
+            send({id:rpc,method:"item/tool/requestUserInput",params:{threadId:thread.id,turnId,itemId:"same-ask",questions:[{id:"q",question:"Target?",isSecret:false,isOther:false,options:[{label:"Web",description:"Browser"}]}]}})
+          else
+            send({id:rpc,method:"item/commandExecution/requestApproval",params:{threadId:thread.id,turnId,itemId:"same-cmd",command:"echo "+tag,cwd:thread.cwd}})
+        }
+        if(tag.includes("child")) {
+          const childId="detail-parallel-"+thread.id
+          parallelChildren.set(childId,{id:childId,parent:thread,text:tag})
+          parallelEvent(thread,"item/completed",{turnId,item:{id:"same-spawn",type:"subAgentActivity",kind:"started",agentThreadId:childId,agentPath:"/root/"+tag,model:thread.model,reasoningEffort:"high"}})
+        }
+        // A notification using the exact same item ID but foreign thread must
+        // never be applied to either loaded parent.
+        send({method:"item/agentMessage/delta",params:{threadId:"unowned-parent",turnId,itemId:"same-reply",delta:"PRIVATE_FOREIGN_PARALLEL"}})
+        return
+      }
       if (params.collaborationMode || "serviceTier" in params || params.input.some(v=>v.type==="image"))
         fs.writeFileSync(path.join(process.env.FIXTURE_PROJECT,"last-turn.json"),JSON.stringify(params))
       if (params.collaborationMode) {
@@ -355,6 +437,21 @@ readline.createInterface({input:process.stdin}).on("line", line => {
       finish("completed");
       break;
     case "turn/steer": {
+      const task=parallelTurns.get(params.threadId)
+      if(task) {
+        if(params.expectedTurnId!==task.turnId || params.input.length!==1 ||
+            params.input[0].type!=="text" || !params.clientUserMessageId)
+          return errorResponse(id,"Invalid parallel steer")
+        const item={type:"userMessage",id:"steer-"+params.clientUserMessageId,content:params.input}
+        parallelEvent(task.thread,"item/started",{turnId:task.turnId,item})
+        parallelEvent(task.thread,"item/completed",{turnId:task.turnId,item})
+        respond(id,{turnId:task.turnId})
+        if(params.input[0].text==="parallel-finish") parallelFinish(task,"completed")
+        if(params.input[0].text==="parallel-fail") parallelFinish(task,"failed")
+        return
+      }
+      current=live.get(params.threadId)
+      activeTurnId=current?.activeTurnId||"turn"
       if(Object.keys(params).sort().join(",")!=="clientUserMessageId,expectedTurnId,input,threadId"
         ||params.threadId!==current?.id||typeof params.clientUserMessageId!=="string"
         ||params.input.length!==1||params.input[0].type!=="text"||params.input[0].text_elements.length!==0)
@@ -377,9 +474,27 @@ readline.createInterface({input:process.stdin}).on("line", line => {
       }
       return respond(id,{turnId:activeTurnId})
     }
-    case "turn/interrupt":
+    case "turn/interrupt": {
+      const task=parallelTurns.get(params.threadId)
+      if(task) {
+        if(params.turnId!==task.turnId) return errorResponse(id,"Wrong parallel turn")
+        respond(id,{})
+        parallelFinish(task,"interrupted")
+        return
+      }
+      current=live.get(params.threadId)
+      activeTurnId=current?.activeTurnId||"turn"
+      if(!current || params.turnId!==activeTurnId) return errorResponse(id,"Wrong interrupt")
       respond(id,{});finish("interrupted");break;
+    }
     case undefined:
+      if(parallelRequests.has(id)) {
+        const task=parallelRequests.get(id)
+        parallelRequests.delete(id)
+        parallelEvent(task.thread,"item/completed",{turnId:task.turnId,item:{type:"agentMessage",id:"same-approval-result",text:result?.answers ? JSON.stringify(result.answers) : result?.decision || "unsupported"}})
+        if(parallelTurns.get(task.thread.id)===task) parallelFinish(task,"completed")
+        return
+      }
       if (id === "approval" || id === "file-approval" || id === "server-request") {
         event("item/completed",{item:{type:"agentMessage",id:"approval-result",text:result?.answers ? JSON.stringify(result.answers) : result?.decision || (error ? "unsupported" : "missing")}});
         finish("completed")
@@ -395,8 +510,9 @@ function draftId() {
   if (!draft) throw new Error("Expected local draft")
   return draft.id
 }
-async function until(predicate: () => boolean) {
-  for (let i = 0; i < 100; i++) {
+async function until(predicate: () => boolean, timeoutMs = 1000) {
+  const deadline = Date.now() + timeoutMs
+  while (Date.now() < deadline) {
     if (predicate()) return
     await new Promise((resolve) => setTimeout(resolve, 10))
   }
@@ -947,7 +1063,7 @@ test("a malformed Codex configuration immediately revokes imports on action", as
   expect(controller.snapshot().projects).toEqual([])
 })
 
-test("new local draft never appears in Recent; selecting A discards it without Codex RPC", async () => {
+test("new drafts never appear in Recent; switching views never materializes another draft", async () => {
   await controller.createThread("p")
   const firstDraft = draftId()
   expect(controller.snapshot().threads).toEqual([])
@@ -962,8 +1078,11 @@ test("new local draft never appears in Recent; selecting A discards it without C
   await controller.selectThread("remote-thread")
   expect(controller.snapshot().draft).toBeNull()
   expect(controller.snapshot().activeThreadId).toBe("remote-thread")
-  expect(controller.snapshot().messages[0]?.text).toBe("Saved reply")
-  await expect(controller.selectThread(b)).rejects.toThrow("Unknown thread")
+  expect(controller.snapshot().messages.map((m) => m.text)).toContain("First A")
+  // Another browser still holding the draft ID can use it, but it remains
+  // absent from Recent and from the native index until that browser sends.
+  expect(controller.snapshot(b).draft?.id).toBe(b)
+  expect(controller.snapshot(null).threads.some((t) => t.id === b)).toBe(false)
   await controller.createThread("p")
   expect(draftId()).not.toBe(b)
   await controller.send(draftId(), "First B", undefined, undefined, "2")
@@ -1266,14 +1385,14 @@ test("shows last observed parent-thread V1 and V2 subagent metadata without chil
   expect(snapshot).not.toContain("PRIVATE_CHILD_RESULT")
   expect(snapshot).not.toContain("FOREIGN_ASSIGNMENT")
   expect(snapshot).not.toContain("/root/worker")
-  // A new draft clears the parent state. Native parent history replay rebuilds it.
+  // A different view has no child metadata; reselecting a loaded parent preserves its own state.
   await controller.createThread("p")
   expect(controller.snapshot().subagents).toEqual([])
   await controller.selectThread("remote-thread")
   expect(controller.snapshot().subagents).toEqual(agents)
   const trace = await readFile(join(project, "fixture-rpc.log"), "utf8")
   expect(trace.split("\n").filter((m) => m === "thread/start")).toHaveLength(1)
-  expect(trace.split("\n").filter((m) => m === "thread/resume")).toHaveLength(1)
+  expect(trace.split("\n").filter((m) => m === "thread/resume")).toHaveLength(0)
   expect(trace).not.toContain("thread/read")
   await controller.archiveThread("remote-thread")
   expect(controller.snapshot().subagents).toEqual([])
@@ -1749,7 +1868,7 @@ test("projects safe command prefixes and tool labels consistently for live and h
   feed.close()
 })
 
-test("bounds live messages, isolates viewers and discards old feeds after project or conversation change", async () => {
+test("bounds live messages and isolates viewers; another view selection does not revoke an authorized feed", async () => {
   await controller.close()
   let allow = true
   controller = new CodexController({
@@ -1825,9 +1944,13 @@ test("bounds live messages, isolates viewers and discards old feeds after projec
   expect(JSON.stringify(bounded)).not.toContain("PRIVATE_NOT_CACHED")
   const before = invalidations
   await controller.createThread("p")
-  expect(feed.snapshot()).toBeNull()
-  expect(other.snapshot()).toBeNull()
-  expect(invalidations).toBe(before + 1)
+  expect(feed.snapshot()).toEqual(bounded)
+  expect(other.snapshot()).not.toBeNull()
+  expect(invalidations).toBe(before)
+  // These viewers own their feed lifetimes; a different browser changing
+  // selection must not close them. Project revocation still closes them.
+  feed.close()
+  other.close()
   await controller.selectThread("remote-thread")
   const revoked = await controller.watchSubagent(
     "remote-thread",
@@ -2050,11 +2173,15 @@ test("timeout never kills parent; late oversized child reply is consumed before 
   const result = await pending
   expect(result.reason).toBe("read_timeout")
   expect(controller.snapshot().busy).toBe(true)
-  // Do not queue a second child RPC while the timed-out result has not drained.
+  // Distinct read-only resource IDs can proceed through bounded slots even
+  // while the timed-out oversized result is still draining. A late result
+  // must not be applied to a different child or kill the native parent.
   expect(
-    (await controller.readSubagent("remote-thread", "detail-v2")).reason,
-  ).toBe("read_timeout")
-  await until(() => !controller.snapshot().busy)
+    (await controller.readSubagent("remote-thread", "detail-v2")).available,
+  ).toBe(true)
+  // The fixture deliberately delays a 17 MiB response. Allow time for its
+  // serialization and drain under root parallel-suite load.
+  await until(() => !controller.snapshot().busy, 3500)
   expect(controller.snapshot().error).toBeNull()
   expect(controller.snapshot().messages.map((m) => m.text)).toContain(
     "PARENT_SURVIVED",
@@ -2064,7 +2191,7 @@ test("timeout never kills parent; late oversized child reply is consumed before 
   ).toBe(true)
 }, 12000)
 
-test("late child responses cannot leak after switching away and back to the same parent", async () => {
+test("a delayed child response remains explicitly bound to its parent across other view selections", async () => {
   await controller.createThread("p")
   await controller.send(
     draftId(),
@@ -2076,7 +2203,7 @@ test("late child responses cannot leak after switching away and back to the same
   await until(() => !controller.snapshot().busy)
   const pending = controller.readSubagent("remote-thread", "detail-delay")
   const observed = pending.then(
-    () => "unexpected",
+    (detail) => detail,
     (error: unknown) => String(error),
   )
   for (let i = 0; i < 100; i++) {
@@ -2084,9 +2211,14 @@ test("late child responses cannot leak after switching away and back to the same
     if (calls.includes("thread/items/list")) break
     await Bun.sleep(10)
   }
-  await controller.createThread("p")
+  const otherDraft = await controller.createThread("p")
+  expect(controller.snapshot(otherDraft).subagents).toEqual([])
   await controller.selectThread("remote-thread")
-  expect(await observed).toContain("Unknown subagent")
+  expect(await observed).toMatchObject({
+    parentThreadId: "remote-thread",
+    agent: { id: "detail-delay" },
+    available: true,
+  })
   expect(
     (await controller.readSubagent("remote-thread", "detail-v2")).available,
   ).toBe(true)
@@ -2278,7 +2410,7 @@ test("lists Remote-created native history and resumes its existing ownership wit
   expect(controller.snapshot().draft).toBeNull()
   expect(controller.snapshot().threads).toEqual([original])
   expect(controller.snapshot().messages.map((m) => m.text)).toContain(
-    "Saved reply",
+    "Original title",
   )
   expect(await readFile(join(data, "threads.json"), "utf8")).toBe(indexBefore)
   await controller.resumeHistory("p", original.id)
@@ -2286,7 +2418,7 @@ test("lists Remote-created native history and resumes its existing ownership wit
   const trace = await readFile(join(project, "fixture-rpc.log"), "utf8")
   expect(
     trace.split("\n").filter((method) => method === "thread/resume"),
-  ).toHaveLength(1)
+  ).toHaveLength(0)
   expect(
     trace.split("\n").filter((method) => method === "thread/start"),
   ).toHaveLength(1)
@@ -2434,17 +2566,19 @@ test("revoked history project invalidates cached candidate and requires a fresh 
   expect(controller.snapshot().activeThreadId).toBe("history-cli")
 })
 
-test("history list and adoption do not run during an active parent turn", async () => {
+test("history list and idle history adoption remain available during a different running parent", async () => {
   await controller.listHistory("p")
   await controller.createThread("p")
   await controller.send(draftId(), "hold", undefined, undefined, "1")
-  await expect(controller.listHistory("p")).rejects.toThrow("in progress")
-  await expect(controller.resumeHistory("p", "history-cli")).rejects.toThrow(
-    "in progress",
-  )
-  expect(controller.snapshot().activeThreadId).toBe("remote-thread")
+  const page = await controller.listHistory("p")
+  expect(page.entries.some((e) => e.id === "remote-thread")).toBe(false)
+  expect(page.entries.some((e) => e.id === "history-cli")).toBe(true)
+  await controller.resumeHistory("p", "history-cli")
+  expect(controller.snapshot("history-cli").activeThreadId).toBe("history-cli")
+  expect(controller.snapshot("history-cli").busy).toBe(false)
+  expect(controller.snapshot("remote-thread").busy).toBe(true)
   await controller.interrupt("remote-thread")
-  await until(() => !controller.snapshot().busy)
+  await until(() => !controller.snapshot("remote-thread").busy)
 })
 
 test("reports latest real context instead of cumulative tokens and canonical compaction without duplicates", async () => {
@@ -2556,6 +2690,15 @@ test("owned resume restores pre-response context event and historical compaction
   await until(() => !controller.snapshot().busy)
   await controller.createThread("p")
   expect(controller.snapshot().contextUsage).toBeNull()
+  await controller.close()
+  controller = new CodexController({
+    ...fixtureCommand(),
+    dataDir: data,
+    projects: [{ id: "p", name: "Project", path: project }],
+    onChange: () => {},
+    env: { ...process.env, FIXTURE_PROJECT: project },
+  })
+  await controller.start()
   await controller.selectThread("remote-thread")
   expect(controller.snapshot().contextUsage).toEqual({
     usedTokens: 35000,
@@ -2659,6 +2802,17 @@ test("resuming oversized history shrinks the page, preserves order and restores 
   await controller.createThread("p")
   expect(controller.snapshot().activeModel).toBeNull()
   expect(controller.snapshot().activeEffort).toBeNull()
+  // A cached live view does not re-read history on every switch. Restart to
+  // force the bounded native history read and preserve this regression.
+  await controller.close()
+  controller = new CodexController({
+    ...fixtureCommand(),
+    dataDir: data,
+    projects: [{ id: "p", name: "Project", path: project }],
+    onChange: () => {},
+    env: { ...process.env, FIXTURE_PROJECT: project },
+  })
+  await controller.start()
   await controller.selectThread("remote-thread")
   const state = controller.snapshot()
   expect(state.messages.map((m) => m.text)).toEqual([
@@ -2787,6 +2941,347 @@ test("manual compact is idle-only and uses the native item lifecycle", async () 
       .messages.filter((m) => m.id === "manual")
       .map((m) => m.text),
   ).toEqual(["Context compaction completed"])
-  await controller.createThread("p")
-  await expect(controller.compact(id)).rejects.toThrow()
+  const other = await parallelTask("parallel-compact")
+  await controller.compact(id)
+  expect(controller.snapshot(id).busy).toBe(true)
+  expect(controller.snapshot(other.id).activeTurnId).toBe(other.turn)
+  await until(() => !controller.snapshot(id).busy)
+  expect(controller.snapshot(other.id).busy).toBe(true)
+  await controller.interrupt(other.id)
+})
+
+function scopedTexts(threadId: string) {
+  return controller.snapshot(threadId).messages.map((message) => message.text)
+}
+
+async function parallelTask(
+  tag: string,
+  projectId = "p",
+  model?: string,
+  effort?: string,
+  options?: Parameters<CodexController["send"]>[5],
+) {
+  const draft = await controller.createThread(projectId)
+  await controller.send(draft, tag, model, effort, "request-" + tag, options)
+  const state = controller.snapshot(draft)
+  if (!state.activeThreadId || !state.activeTurnId)
+    throw new Error("Expected a live materialized scoped turn")
+  return { draft, id: state.activeThreadId, turn: state.activeTurnId }
+}
+
+test("runs two native parents concurrently, isolates interleaved items and settings, and targets Stop/Steer exactly", async () => {
+  const a = await parallelTask("parallel-A", "p", "m", "high", {
+    plan: true,
+    fast: true,
+  })
+  const b = await parallelTask("parallel-B", "p", "basic")
+  expect(a.id).not.toBe(b.id)
+  expect(a.turn).not.toBe(b.turn)
+  await until(
+    () =>
+      scopedTexts(a.id).includes("parallel-A first tail")
+      && scopedTexts(b.id).includes("parallel-B first tail"),
+  )
+  expect(controller.snapshot(a.draft).activeThreadId).toBe(a.id)
+  expect(controller.snapshot(a.draft).materializedDraftId).toBe(a.draft)
+  expect(controller.snapshot(a.id)).toMatchObject({
+    activeThreadId: a.id,
+    activeTurnId: a.turn,
+    activeModel: "m",
+    activeEffort: "high",
+    plan: true,
+    fast: true,
+    busy: true,
+    contextUsage: { usedTokens: 111, windowTokens: 400000 },
+  })
+  expect(controller.snapshot(b.id)).toMatchObject({
+    activeThreadId: b.id,
+    activeTurnId: b.turn,
+    activeModel: "basic",
+    plan: false,
+    fast: false,
+    busy: true,
+    contextUsage: { usedTokens: 222, windowTokens: 400000 },
+  })
+  expect(scopedTexts(a.id)).not.toContain("parallel-B first tail")
+  expect(scopedTexts(b.id)).not.toContain("parallel-A first tail")
+  expect(JSON.stringify(controller.snapshot(a.id))).not.toContain(
+    "PRIVATE_FOREIGN_PARALLEL",
+  )
+  expect(JSON.stringify(controller.snapshot(b.id))).not.toContain(
+    "PRIVATE_FOREIGN_PARALLEL",
+  )
+  expect(controller.snapshot(null)).toMatchObject({
+    activeThreadId: null,
+    messages: [],
+    approvals: [],
+    subagents: [],
+    runningCount: 2,
+  })
+  expect(controller.snapshot(null).threads.filter((t) => t.busy)).toHaveLength(
+    2,
+  )
+  expect(controller.snapshot("unowned-parent").messages).toEqual([])
+  await controller.selectThread(a.id)
+  expect(controller.snapshot().activeThreadId).toBe(a.id)
+  await expect(
+    controller.send(a.id, "overlap", undefined, undefined, "overlap"),
+  ).rejects.toThrow()
+  await expect(
+    controller.steer(a.id, b.turn, "cross-turn", "cross-turn"),
+  ).rejects.toMatchObject({ code: "stale_turn" })
+  // Selection has no bearing on the explicit target of a steer.
+  await controller.steer(b.id, b.turn, "steer B only", "parallel-steer")
+  await controller.steer(b.id, b.turn, "steer B only", "parallel-steer")
+  expect(
+    scopedTexts(b.id).filter((text) => text === "steer B only"),
+  ).toHaveLength(1)
+  expect(scopedTexts(a.id)).not.toContain("steer B only")
+  await expect(controller.archiveThread(b.id)).rejects.toThrow()
+  await controller.interrupt(a.id)
+  await until(() => !controller.snapshot(a.id).busy)
+  expect(scopedTexts(a.id)).toContain("Turn interrupted")
+  expect(controller.snapshot(b.id).activeTurnId).toBe(b.turn)
+  expect(controller.snapshot(b.id).busy).toBe(true)
+  await controller.archiveThread(a.id)
+  expect(controller.snapshot(a.id).activeThreadId).toBeNull()
+  expect(controller.snapshot(b.id).busy).toBe(true)
+  await controller.steer(b.id, b.turn, "parallel-fail", "fail-b")
+  await until(() => !controller.snapshot(b.id).busy)
+  expect(scopedTexts(b.id)).toContain("Turn failed")
+  expect(controller.snapshot(null).runningCount).toBe(0)
+  const trace = (
+    await readFile(join(project, "fixture-rpc.log"), "utf8")
+  ).split("\n")
+  expect(trace.filter((method) => method === "turn/start")).toHaveLength(2)
+  expect(trace.filter((method) => method === "turn/steer")).toHaveLength(2)
+  expect(trace.filter((method) => method === "turn/interrupt")).toHaveLength(1)
+  expect(trace.filter((method) => method === "thread/resume")).toHaveLength(0)
+})
+
+test("parallel approvals and user inputs belong to their exact parent even when another view is selected", async () => {
+  const a = await parallelTask("parallel-approval-A")
+  const b = await parallelTask("parallel-ask-B")
+  await until(
+    () =>
+      controller.snapshot(a.id).approvals.length === 1
+      && controller.snapshot(b.id).approvals.length === 1,
+  )
+  const approvalA = controller.snapshot(a.id).approvals[0]
+  const approvalB = controller.snapshot(b.id).approvals[0]
+  expect(approvalA.threadId).toBe(a.id)
+  expect(approvalB.threadId).toBe(b.id)
+  expect(
+    controller.snapshot(null).threads.filter((t) => t.approvalCount === 1),
+  ).toHaveLength(2)
+  await expect(
+    controller.approve(a.id, approvalB.id, "accept"),
+  ).rejects.toThrow()
+  await expect(
+    controller.approve(b.id, approvalA.id, "accept"),
+  ).rejects.toThrow()
+  await controller.approve(a.id, approvalA.id, "accept")
+  await until(() => !controller.snapshot(a.id).busy)
+  expect(scopedTexts(a.id)).toContain("accept")
+  expect(controller.snapshot(b.id).busy).toBe(true)
+  expect(controller.snapshot(b.id).approvals).toEqual([approvalB])
+  await expect(
+    controller.approve(a.id, approvalA.id, "accept"),
+  ).rejects.toThrow()
+  await controller.approve(b.id, approvalB.id, ["Web"])
+  await until(() => !controller.snapshot(b.id).busy)
+  expect(scopedTexts(b.id)).toContain('{"q":{"answers":["Web"]}}')
+  expect(scopedTexts(a.id)).not.toContain('{"q":{"answers":["Web"]}}')
+  expect(controller.snapshot(null).runningCount).toBe(0)
+})
+
+test("caps active native parents at four, never materializes an over-limit draft, and releases on completion", async () => {
+  const tasks: Awaited<ReturnType<typeof parallelTask>>[] = []
+  for (const tag of ["parallel-A", "parallel-B", "parallel-C", "parallel-D"])
+    tasks.push(await parallelTask(tag))
+  expect(controller.snapshot(null)).toMatchObject({
+    runningCount: 4,
+    maxActiveThreads: 4,
+  })
+  const extra = await controller.createThread("p")
+  await expect(
+    controller.send(extra, "parallel-E", undefined, undefined, "limit"),
+  ).rejects.toThrow()
+  expect(controller.snapshot(extra).draft?.id).toBe(extra)
+  expect(controller.snapshot(null).threads).toHaveLength(4)
+  await controller.interrupt(tasks[0].id)
+  await until(() => !controller.snapshot(tasks[0].id).busy)
+  await controller.send(extra, "parallel-E", undefined, undefined, "limit")
+  const final = controller.snapshot(extra)
+  expect(final.activeTurnId).toBeTruthy()
+  expect(final.draft).toBeNull()
+  expect(controller.snapshot(null).runningCount).toBe(4)
+  await Promise.all(tasks.slice(1).map((task) => controller.interrupt(task.id)))
+  await controller.interrupt(final.activeThreadId!)
+  await until(() => controller.snapshot(null).runningCount === 0)
+  expect(controller.snapshot(null).threads).toHaveLength(5)
+})
+
+test("child reads and feeds are scoped to two concurrently running verified parents", async () => {
+  const a = await parallelTask("parallel-child-A")
+  const b = await parallelTask("parallel-child-B")
+  const ca = "detail-parallel-" + a.id
+  const cb = "detail-parallel-" + b.id
+  await until(
+    () =>
+      controller.snapshot(a.id).subagents.length === 1
+      && controller.snapshot(b.id).subagents.length === 1,
+  )
+  expect(controller.snapshot(a.id).subagents[0].id).toBe(ca)
+  expect(controller.snapshot(b.id).subagents[0].id).toBe(cb)
+  await expect(controller.readSubagent(a.id, cb)).rejects.toThrow()
+  await expect(controller.readSubagent(b.id, ca)).rejects.toThrow()
+  const fa = await controller.watchSubagent(a.id, ca, () => {})
+  const fb = await controller.watchSubagent(b.id, cb, () => {})
+  expect(fa.detail.messages.map((m) => m.text)).toContain(
+    "parallel-child-A history",
+  )
+  expect(fb.detail.messages.map((m) => m.text)).toContain(
+    "parallel-child-B history",
+  )
+  await controller.selectThread(a.id)
+  await until(
+    () =>
+      fa.snapshot()?.items.some((m) => m.text === "parallel-child-A live")
+        === true
+      && fb.snapshot()?.items.some((m) => m.text === "parallel-child-B live")
+        === true,
+  )
+  expect(fa.snapshot()?.items.map((m) => m.text)).not.toContain(
+    "parallel-child-B live",
+  )
+  expect(fb.snapshot()?.items.map((m) => m.text)).not.toContain(
+    "parallel-child-A live",
+  )
+  await controller.interrupt(a.id)
+  await until(() => !controller.snapshot(a.id).busy)
+  await controller.archiveThread(a.id)
+  expect(fa.snapshot()).toBeNull()
+  expect(fb.snapshot()).not.toBeNull()
+  expect(controller.snapshot(b.id).busy).toBe(true)
+  fb.close()
+  await controller.interrupt(b.id)
+})
+
+test("revoking one project hides only that parent's content and approvals, other project keeps running", async () => {
+  const other = join(root, "other-project")
+  await mkdir(other)
+  let allow = true
+  await controller.close()
+  controller = new CodexController({
+    ...fixtureCommand(),
+    dataDir: data,
+    projects: [{ id: "q", name: "Other", path: other }],
+    getProjects: async () =>
+      allow ? [{ id: "p", name: "Project", path: project }] : [],
+    env: { ...process.env, FIXTURE_PROJECT: project },
+    onChange: () => {},
+  })
+  await controller.start()
+  const a = await parallelTask("parallel-A")
+  const b = await parallelTask("parallel-B", "q")
+  allow = false
+  await expect(
+    controller.steer(a.id, a.turn, "blocked", "revoked-a"),
+  ).rejects.toThrow()
+  expect(controller.snapshot(a.id).messages).toEqual([])
+  expect(controller.snapshot(a.id).activeTurnId).toBeNull()
+  expect(controller.snapshot(null).threads.map((t) => t.id)).toEqual([b.id])
+  expect(controller.snapshot(b.id).activeTurnId).toBe(b.turn)
+  await controller.interrupt(a.id) // stop remains available on the now-hidden live parent
+  await controller.steer(b.id, b.turn, "parallel-finish", "finish-b")
+  await until(() => !controller.snapshot(b.id).busy)
+  expect(scopedTexts(b.id)).toContain("Turn completed")
+})
+
+test("simultaneous admissions serialize the index and reserve at most four parent slots", async () => {
+  const drafts = await Promise.all(
+    Array.from({ length: 5 }, () => controller.createThread("p")),
+  )
+  expect(new Set(drafts).size).toBe(5)
+  const results = await Promise.allSettled(
+    drafts.map((draft, i) =>
+      controller.send(
+        draft,
+        "parallel-slot-" + i,
+        undefined,
+        undefined,
+        "slot-" + i,
+      ),
+    ),
+  )
+  expect(results.filter((r) => r.status === "fulfilled")).toHaveLength(4)
+  expect(results.filter((r) => r.status === "rejected")).toHaveLength(1)
+  const overview = controller.snapshot(null)
+  expect(overview.runningCount).toBe(4)
+  expect(overview.threads).toHaveLength(4)
+  const index = JSON.parse(
+    await readFile(join(data, "threads.json"), "utf8"),
+  ) as { id: string }[]
+  expect(new Set(index.map((t) => t.id))).toEqual(
+    new Set(overview.threads.map((t) => t.id)),
+  )
+  for (let i = 0; i < drafts.length; i++) {
+    const state = controller.snapshot(drafts[i])
+    if (results[i].status === "fulfilled")
+      expect(state.activeTurnId).toBeTruthy()
+    else expect(state.draft?.id).toBe(drafts[i])
+  }
+  await Promise.all(overview.threads.map((t) => controller.interrupt(t.id)))
+  await until(() => controller.snapshot(null).runningCount === 0)
+})
+
+test("a terminal event from a previous native turn cannot corrupt a new turn or another running parent", async () => {
+  const a = await parallelTask("parallel-A")
+  const b = await parallelTask("parallel-B")
+  await controller.interrupt(a.id)
+  await until(() => !controller.snapshot(a.id).busy)
+  await controller.send(a.id, "parallel-A-next", undefined, undefined, "next-a")
+  const next = controller.snapshot(a.id).activeTurnId!
+  expect(next).not.toBe(a.turn)
+  await until(() => controller.snapshot(a.id).contextUsage?.usedTokens === 222)
+  const receiver = controller as unknown as {
+    receive(message: Record<string, unknown>): void
+  }
+  receiver.receive({
+    method: "item/agentMessage/delta",
+    params: {
+      threadId: a.id,
+      turnId: a.turn,
+      itemId: "same-reply",
+      delta: "PRIVATE_STALE_PARENT",
+    },
+  })
+  receiver.receive({
+    method: "turn/completed",
+    params: { threadId: a.id, turn: { id: a.turn, status: "completed" } },
+  })
+  receiver.receive({
+    method: "thread/tokenUsage/updated",
+    params: {
+      threadId: a.id,
+      turnId: a.turn,
+      tokenUsage: { last: { totalTokens: 999 }, modelContextWindow: 400000 },
+    },
+  })
+  expect(controller.snapshot(a.id).contextUsage?.usedTokens).toBe(222)
+  expect(controller.snapshot(a.id).activeTurnId).toBe(next)
+  await expect(controller.interrupt(a.id, a.turn)).rejects.toMatchObject({
+    code: "stale_turn",
+  })
+  expect(controller.snapshot(a.id).activeTurnId).toBe(next)
+  expect(controller.snapshot(b.id).activeTurnId).toBe(b.turn)
+  expect(JSON.stringify(controller.snapshot(a.id))).not.toContain(
+    "PRIVATE_STALE_PARENT",
+  )
+  expect(JSON.stringify(controller.snapshot(b.id))).not.toContain(
+    "PRIVATE_STALE_PARENT",
+  )
+  await controller.interrupt(a.id)
+  await controller.interrupt(b.id)
 })

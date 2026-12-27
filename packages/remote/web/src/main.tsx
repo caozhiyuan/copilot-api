@@ -169,6 +169,17 @@ function App() {
     uncertain: boolean
   } | null>(null)
   const currentThread = useRef<string | null>(null)
+  const [viewId, setViewId] = useState<string | null>(null)
+  const selectedView = useRef<string | null>(null)
+  const viewEpoch = useRef(0)
+  const selectView = useCallback((id: string | null) => {
+    if (selectedView.current !== id) {
+      selectedView.current = id
+      viewEpoch.current++
+      setViewId(id)
+      setLive(false)
+    }
+  }, [])
   const conversation = useRef<HTMLDivElement>(null)
   const keepBottom = useRef(true)
 
@@ -192,8 +203,10 @@ function App() {
     retry.current = null
     steerRetry.current = null
     currentThread.current = null
+    selectView(null)
+    viewEpoch.current++
     composing.current = false
-  }, [clearDraft])
+  }, [clearDraft, selectView])
 
   useEffect(() => {
     let cancelled = false
@@ -215,55 +228,108 @@ function App() {
 
   const authenticated = session?.authenticated === true
 
+  const applySnapshot = useCallback(
+    (received: Snapshot) => {
+      if (currentThread.current !== received.activeThreadId) {
+        setSelectedSubagent(null)
+        steerRetry.current = null
+        // A first send may promote our local draft to a native thread before
+        // its HTTP response arrives. Preserve the exact retry ID and input
+        // only for that server-confirmed promotion or its exact rollback,
+        // never for a real conversation switch.
+        const pending = retry.current
+        if (
+          pending
+          && received.activeThreadId
+          && pending.threadId === currentThread.current
+          && ((received.materializedDraftId === pending.originalDraftId
+            && pending.originalDraftId === currentThread.current)
+            || (received.draft?.id === received.activeThreadId
+              && received.activeThreadId === pending.originalDraftId))
+        ) {
+          retry.current = { ...pending, threadId: received.activeThreadId }
+        } else {
+          clearDraft()
+          retry.current = null
+        }
+        keepBottom.current = true
+        currentThread.current = received.activeThreadId
+        composing.current = false
+      }
+      // Revocation may retain the exact active turn ID for Stop only. Do not
+      // retain a private composer draft or uncertain retry for that view.
+      if (
+        received.activeThreadId
+        && received.draft?.id !== received.activeThreadId
+        && !received.threads.some(
+          (thread) => thread.id === received.activeThreadId,
+        )
+      ) {
+        clearDraft()
+        retry.current = null
+        steerRetry.current = null
+        setSelectedSubagent(null)
+      }
+      setSelectedSubagent((selected) =>
+        (
+          selected
+          && received.subagents?.some((agent) => agent.id === selected.childId)
+          && received.activeThreadId === selected.parentThreadId
+        ) ?
+          selected
+        : null,
+      )
+      setHistoryProjectId((id) =>
+        id && received.projects.some((item) => item.id === id) ? id : null,
+      )
+      setState(received)
+    },
+    [clearDraft],
+  )
+
   useEffect(() => {
     if (!authenticated) return
     let closed = false
-    const connection = new EventSource("/api/events")
+    const epoch = viewEpoch.current
+    const scopeIsCurrent = () =>
+      !closed && viewEpoch.current === epoch && selectedView.current === viewId
+    const query =
+      viewId ? "?" + new URLSearchParams({ threadId: viewId }).toString() : ""
+    const connection = new EventSource("/api/events" + query)
     connection.addEventListener("state", (event: MessageEvent<string>) => {
-      if (closed) return
+      if (!scopeIsCurrent()) return
       try {
         const received = JSON.parse(event.data) as Snapshot
-        if (currentThread.current !== received.activeThreadId) {
-          setSelectedSubagent(null)
-          steerRetry.current = null
-          // A first send may promote our local draft to a native thread before
-          // its HTTP response arrives. Preserve the exact retry ID and input
-          // only for that server-confirmed promotion or its exact rollback,
-          // never for a real conversation switch.
-          const pending = retry.current
-          if (
-            pending
-            && received.activeThreadId
-            && pending.threadId === currentThread.current
-            && ((received.materializedDraftId === pending.originalDraftId
-              && pending.originalDraftId === currentThread.current)
-              || (received.draft?.id === received.activeThreadId
-                && received.activeThreadId === pending.originalDraftId))
-          ) {
-            retry.current = { ...pending, threadId: received.activeThreadId }
-          } else {
-            clearDraft()
-            retry.current = null
-          }
-          keepBottom.current = true
-          currentThread.current = received.activeThreadId
-          composing.current = false
-        }
-        setSelectedSubagent((selected) =>
-          (
-            selected
-            && received.subagents?.some(
-              (agent) => agent.id === selected.childId,
+        if (
+          received.activeThreadId !== viewId
+          && received.activeThreadId !== null
+          && (!viewId || received.materializedDraftId !== viewId)
+          && !(
+            viewId
+            && received.activeThreadId === currentThread.current
+            && !received.draft
+            && !received.threads.some(
+              (thread) => thread.id === received.activeThreadId,
             )
-            && received.activeThreadId === selected.parentThreadId
-          ) ?
-            selected
-          : null,
-        )
-        setHistoryProjectId((id) =>
-          id && received.projects.some((item) => item.id === id) ? id : null,
-        )
-        setState(received)
+          )
+        ) {
+          // An unexpected scope must never leave stale private details visible.
+          setState(null)
+          clearDraft()
+          retry.current = null
+          steerRetry.current = null
+          currentThread.current = null
+          setSelectedSubagent(null)
+          selectView(null)
+          setLive(false)
+          return
+        }
+        applySnapshot(received)
+        if (viewId && received.activeThreadId === null) {
+          // Revoked, archived or unavailable selection. Never keep its details.
+          selectView(null)
+          return
+        }
         setLive(true)
       } catch {
         setSelectedSubagent(null)
@@ -272,19 +338,23 @@ function App() {
       }
     })
     connection.onerror = () => {
-      if (closed) return
+      if (!scopeIsCurrent()) return
       setSelectedSubagent(null)
       setHistoryProjectId(null)
       setLive(false)
       void api<Session>("session").then(
         (value) => {
-          if (!closed && !value.authenticated) {
+          if (scopeIsCurrent() && !value.authenticated) {
             resetSession()
             setError("Session expired. Sign in again.")
           }
         },
         (reason: unknown) => {
-          if (!closed && reason instanceof HttpError && reason.status === 401) {
+          if (
+            scopeIsCurrent()
+            && reason instanceof HttpError
+            && reason.status === 401
+          ) {
             resetSession()
           }
         },
@@ -294,7 +364,14 @@ function App() {
       closed = true
       connection.close()
     }
-  }, [authenticated, resetSession, clearDraft])
+  }, [
+    authenticated,
+    resetSession,
+    applySnapshot,
+    viewId,
+    selectView,
+    clearDraft,
+  ])
 
   useEffect(() => {
     const node = conversation.current
@@ -332,7 +409,9 @@ function App() {
       state?.subagents?.find((agent) => agent.id === selectedSubagent.childId)
     : null
   const canWrite = live && !working
-  const canSwitch = canWrite && !state?.busy && !steering
+  const stopTurnId = state?.activeTurnId ?? state?.stopTurnId
+  const canNavigate = canWrite && !steering
+  const canSwitch = canNavigate && !state?.busy
   const canSteer = Boolean(
     canWrite
     && !steering
@@ -354,10 +433,52 @@ function App() {
     actionPending.current = true
     setWorking(true)
     setError("")
+    const epoch = viewEpoch.current
+    const initiatedThread = currentThread.current
     try {
-      await api<unknown>(path, data, session.csrf)
+      const received = await api<Snapshot>(path, data, session.csrf)
+      if (path === "logout-all") return true
+      if (viewEpoch.current !== epoch) return false
+      if (
+        path === "threads"
+        || path === "threads/select"
+        || path === "history/resume"
+      ) {
+        if (
+          !received?.activeThreadId
+          || (path === "threads"
+            && received.draft?.id !== received.activeThreadId)
+          || (path !== "threads"
+            && (!("threadId" in data)
+              || data.threadId !== received.activeThreadId))
+        ) {
+          onError("Conversation is unavailable.")
+          return false
+        }
+        applySnapshot(received)
+        selectView(received.activeThreadId)
+      } else if (
+        path === "threads/archive"
+        && "threadId" in data
+        && data.threadId === initiatedThread
+      ) {
+        if (received) applySnapshot(received)
+        selectView(null)
+      } else if (
+        path === "messages"
+        && received?.activeThreadId
+        && selectedView.current
+        && received.materializedDraftId === selectedView.current
+      ) {
+        // Keep the draft-scoped stream throughout dispatch so an exact rollback
+        // can be observed. After acceptance adopt the native thread ID.
+        if (currentThread.current !== received.activeThreadId)
+          applySnapshot(received)
+        selectView(received.activeThreadId)
+      }
       return true
     } catch (reason: unknown) {
+      if (viewEpoch.current !== epoch) return false
       if (reason instanceof HttpError && reason.status === 401) resetSession()
       if (
         path === "messages"
@@ -700,7 +821,7 @@ function App() {
                 setHistoryProjectId(null)
                 setProject(event.target.value)
               }}
-              disabled={!canSwitch}
+              disabled={!canNavigate}
             >
               {!state?.projects.length && <option value="">No projects</option>}
               {state?.projects.map((item) => (
@@ -713,7 +834,7 @@ function App() {
           <button
             className="new-thread"
             ref={newThreadButton}
-            disabled={!selectedProject || !canSwitch}
+            disabled={!selectedProject || !canNavigate}
             onClick={() => {
               if (
                 hasDraft
@@ -736,7 +857,7 @@ function App() {
             type="button"
             className="history-entry-button"
             ref={historyButton}
-            disabled={!selectedProject || !canSwitch}
+            disabled={!selectedProject || !canNavigate}
             onClick={() => setHistoryProjectId(selectedProject)}
           >
             <Icon name="history" />
@@ -744,7 +865,14 @@ function App() {
           </button>
         </section>
         <section className="thread-list">
-          <h2>Recent conversations</h2>
+          <h2 className="recent-heading">
+            Recent conversations
+            {!!state?.runningCount && (
+              <span>
+                {state.runningCount}/{state.maxActiveThreads} running
+              </span>
+            )}
+          </h2>
           {state?.threads.length === 0 && (
             <p className="muted">No conversations yet.</p>
           )}
@@ -755,7 +883,7 @@ function App() {
                   thread.id === active?.id ? "thread selected" : "thread"
                 }
                 aria-current={thread.id === active?.id ? "true" : undefined}
-                disabled={!canSwitch}
+                disabled={!canNavigate}
                 onClick={() => {
                   if (thread.id === active?.id) {
                     setShowThreads(false)
@@ -771,11 +899,7 @@ function App() {
                   keepBottom.current = true
                   void action("threads/select", { threadId: thread.id }).then(
                     (ok) => {
-                      if (ok) {
-                        clearDraft()
-                        retry.current = null
-                        setShowThreads(false)
-                      }
+                      if (ok) setShowThreads(false)
                     },
                   )
                 }}
@@ -783,11 +907,22 @@ function App() {
                 <Icon name="chat" />
                 <span className="thread-name">
                   <strong>{thread.title || "New conversation"}</strong>
-                  <small>
-                    {
-                      state.projects.find(
-                        (item) => item.id === thread.projectId,
-                      )?.name
+                  <small className="thread-meta">
+                    <span>
+                      {
+                        state.projects.find(
+                          (item) => item.id === thread.projectId,
+                        )?.name
+                      }
+                    </span>
+                    {thread.approvalCount ?
+                      <span className="thread-approval">
+                        {thread.approvalCount} approval
+                        {thread.approvalCount > 1 ? "s" : ""}
+                      </span>
+                    : thread.busy && (
+                        <span className="thread-running">Running</span>
+                      )
                     }
                   </small>
                 </span>
@@ -796,7 +931,7 @@ function App() {
                 type="button"
                 className="archive-thread"
                 aria-label={`Archive ${thread.title || "New conversation"}`}
-                disabled={!canSwitch}
+                disabled={!canNavigate || thread.busy}
                 onClick={(event) => {
                   archiveTrigger.current = event.currentTarget
                   setArchiveTarget({
@@ -1208,12 +1343,14 @@ function App() {
                     className="send-action stop-action"
                     aria-label="Stop"
                     title="Stop"
-                    disabled={!canWrite}
-                    onClick={() =>
-                      void action("interrupt", {
-                        threadId: state.activeThreadId,
-                      })
-                    }
+                    disabled={!canWrite || !stopTurnId}
+                    onClick={() => {
+                      if (stopTurnId)
+                        void action("interrupt", {
+                          threadId: state.activeThreadId,
+                          expectedTurnId: stopTurnId,
+                        })
+                    }}
                   >
                     <Icon name="stop" />
                   </button>
@@ -1270,7 +1407,7 @@ function App() {
           key={historyProject.id}
           project={historyProject}
           csrf={session.csrf}
-          disabled={!canSwitch}
+          disabled={!canNavigate}
           discardsDraft={hasDraft}
           onUnauthorized={resetSession}
           onResume={(threadId, onError) =>
@@ -1284,8 +1421,6 @@ function App() {
             setHistoryProjectId(null)
             if (resumed) {
               setShowThreads(false)
-              clearDraft()
-              retry.current = null
               keepBottom.current = true
             } else {
               requestAnimationFrame(() => historyButton.current?.focus())
@@ -1309,8 +1444,10 @@ function App() {
           title={archiveTarget.title}
           discardsDraft={archiveTarget.id === active?.id && hasDraft}
           disabled={
-            !canSwitch
-            || !state?.threads.some((thread) => thread.id === archiveTarget.id)
+            !canNavigate
+            || !state?.threads.some(
+              (thread) => thread.id === archiveTarget.id && !thread.busy,
+            )
           }
           onConfirm={(onError) =>
             action("threads/archive", { threadId: archiveTarget.id }, onError)

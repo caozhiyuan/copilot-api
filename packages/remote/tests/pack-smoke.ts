@@ -193,10 +193,22 @@ createInterface({ input: process.stdin }).on("line", (line) => {
       turn.items.push(reply)
       event("item/completed", thread.id, {turnId:turn.id,item:reply})
       activeTurns.delete(thread.id)
+      thread.status = {type:"idle"}
       turn.status = "completed"
       thread.turns.push(turn)
       event("turn/completed", thread.id, {turn:{id:turn.id,status:"completed"}})
     }, 700)
+    return
+  }
+  if (method === "turn/interrupt") {
+    const turn=activeTurns.get(params.threadId)
+    if(!turn || params.turnId!==turn.id) return reject("Wrong active turn")
+    activeTurns.delete(params.threadId)
+    thread.status={type:"idle"}
+    turn.status="interrupted"
+    thread.turns.push(turn)
+    respond({})
+    event("turn/completed",thread.id,{turn:{id:turn.id,status:turn.status}})
     return
   }
   if (method === "turn/start") {
@@ -218,7 +230,8 @@ createInterface({ input: process.stdin }).on("line", (line) => {
     }
     event("turn/started", thread.id, { turn: { id: turnId } })
     respond({ turn: { id: turnId } })
-    if (params.input[0].text === "steer-base") {
+    if (params.input[0].text === "steer-base" || params.input[0].text === "parallel-hold") {
+      thread.status = {type:"active"}
       turn.status = "inProgress"
       turn.items.pop() // The turn is running, not yet persisted as completed.
       activeTurns.set(thread.id, turn)
@@ -555,6 +568,9 @@ process.stdin.resume()
     ).status,
     403,
   )
+  let viewThreadId: string | null = null
+  const scopedPath = (path: string, selected = viewThreadId) =>
+    selected ? path + "?threadId=" + encodeURIComponent(selected) : path
   const post = async (
     endpoint: string,
     body: object,
@@ -570,6 +586,14 @@ process.stdin.resume()
       body: JSON.stringify(body),
     })
     assert.equal(response.status, 200, endpoint)
+    if (
+      ["threads", "threads/select", "history/resume", "messages"].includes(
+        endpoint,
+      )
+    ) {
+      const view = (await response.clone().json()) as Snapshot
+      viewThreadId = view.activeThreadId
+    }
     return response
   }
   const login = await post("login", { password })
@@ -581,10 +605,10 @@ process.stdin.resume()
   const cookie = setCookie.split(";")[0]
   const csrf = ((await login.json()) as { csrf: string }).csrf
   const auth = { cookie, csrf }
-  const getState = () =>
-    request("/api/state", { headers: { Cookie: cookie ?? "" } }).then(
-      async (r) => (await r.json()) as Snapshot,
-    )
+  const getState = (selected = viewThreadId, viewer = cookie) =>
+    request(scopedPath("/api/state", selected), {
+      headers: { Cookie: viewer ?? "" },
+    }).then(async (r) => (await r.json()) as Snapshot)
   const initial = await getState()
   // A trusted Codex project is not implicitly Remote-authorized without the flag.
   assert.equal(initial.projects.length, 1)
@@ -688,6 +712,72 @@ process.stdin.resume()
   assert.equal(running.busy, true)
   assert.equal(running.activeThreadId, firstThread)
   assert.equal(running.activeTurnId, firstThread + "-turn-2")
+  // Another independently authenticated browser starts a native parent while
+  // the first is running, without changing the first browser's SSE selection.
+  const secondLogin = await post("login", { password })
+  const secondCookie = secondLogin.headers.get("set-cookie")!.split(";")[0]
+  const secondCsrf = ((await secondLogin.json()) as { csrf: string }).csrf
+  const otherAuth = { cookie: secondCookie, csrf: secondCsrf }
+  const aScope = firstThread
+  const bDraft = (
+    (await (await post("threads", { projectId }, otherAuth)).json()) as Snapshot
+  ).activeThreadId!
+  const bRunning = (await (
+    await post(
+      "messages",
+      { threadId: bDraft, text: "parallel-hold", requestId: "parallel-b" },
+      otherAuth,
+    )
+  ).json()) as Snapshot
+  const bId = bRunning.activeThreadId!
+  assert.notEqual(bId, aScope)
+  assert.ok(bRunning.activeTurnId)
+  const aView = await getState(aScope, cookie)
+  const bView = await getState(bId, secondCookie)
+  assert.equal(aView.runningCount, 2)
+  assert.equal(bView.runningCount, 2)
+  assert.equal(aView.activeTurnId, running.activeTurnId)
+  assert.ok(aView.messages.some((m) => m.text === "steer-base"))
+  assert.ok(!aView.messages.some((m) => m.text === "parallel-hold"))
+  assert.ok(bView.messages.some((m) => m.text === "parallel-hold"))
+  assert.ok(!bView.messages.some((m) => m.text === "steer-base"))
+  const aEvents = await request(scopedPath("/api/events", aScope), {
+    headers: { Cookie: cookie },
+    signal: abort.signal,
+  })
+  const bEvents = await request(scopedPath("/api/events", bId), {
+    headers: { Cookie: secondCookie },
+    signal: abort.signal,
+  })
+  assert.equal(aEvents.status, 200)
+  assert.equal(bEvents.status, 200)
+  const aReader = aEvents.body!.getReader(),
+    bReader = bEvents.body!.getReader()
+  const aFrame = new TextDecoder().decode((await aReader.read()).value)
+  const bFrame = new TextDecoder().decode((await bReader.read()).value)
+  assert.match(aFrame, /"activeThreadId":"fixture-thread-2"/)
+  assert.match(bFrame, new RegExp('"activeThreadId":"' + bId + '"'))
+  assert.match(aFrame, /steer-base/)
+  assert.match(bFrame, /parallel-hold/)
+  await aReader.cancel()
+  await bReader.cancel()
+  await post(
+    "interrupt",
+    { threadId: bId, expectedTurnId: bRunning.activeTurnId },
+    otherAuth,
+  )
+  for (let i = 0; i < 50 && (await getState(bId, secondCookie)).busy; i++)
+    await Bun.sleep(20)
+  assert.equal((await getState(bId, secondCookie)).busy, false)
+  assert.equal(
+    (await getState(aScope, cookie)).activeTurnId,
+    running.activeTurnId,
+  )
+  await post("threads/archive", { threadId: bId }, otherAuth)
+  assert.equal((await getState(aScope, cookie)).busy, true)
+  assert.equal((await getState(bId, secondCookie)).activeThreadId, null)
+  await post("logout", {}, otherAuth)
+  viewThreadId = aScope
   const steerBody = {
     threadId: firstThread,
     expectedTurnId: running.activeTurnId,
@@ -756,20 +846,12 @@ process.stdin.resume()
     firstSnapshot.threads.map((thread) => thread.id),
     [firstThread],
   )
-  const abandoned = await request("/api/threads/select", {
-    method: "POST",
-    headers: {
-      Origin: origin,
-      "Content-Type": "application/json",
-      Cookie: cookie,
-      "X-CSRF-Token": csrf,
-    },
-    body: JSON.stringify({ threadId: abandonedDraft }),
-  })
-  assert.equal(abandoned.status, 409)
+  const abandoned = await getState(abandonedDraft)
+  assert.equal(abandoned.draft?.id, abandonedDraft)
+  assert.ok(!abandoned.threads.some((thread) => thread.id === abandonedDraft))
   const secondDraft = await createThread()
   const secondThread = await send(secondDraft, "second", "fixture-request-2")
-  assert.equal(secondThread, "fixture-thread-3") // No RPC for an abandoned draft.
+  assert.equal(secondThread, "fixture-thread-4") // Transient concurrent B consumed ID 3; abandoned draft did not.
   const withAgents = await getState()
   assert.deepEqual(withAgents.contextUsage, {
     usedTokens: 120000,
@@ -964,10 +1046,12 @@ process.stdin.resume()
   )
   const restoredFirst = (await selectedSecond.json()) as Snapshot
   assert.equal(restoredFirst.activeThreadId, firstThread)
-  // The feed is scoped to its verified parent and must close on switching.
+  // A browser changing its selected view cannot close another browser's
+  // authorized child feed. The viewer closes its own stream when leaving.
   try {
-    const ended = await childFrame()
-    assert.equal(ended.event, "closed")
+    const stillParent = await getState(secondThread)
+    assert.equal(stillParent.activeThreadId, secondThread)
+    assert.deepEqual(stillParent.subagents, withAgents.subagents)
   } finally {
     clearTimeout(childTimeout)
     childAbort.abort()
@@ -1000,7 +1084,8 @@ process.stdin.resume()
     auth,
   )
   const archivedSnapshot = (await archived.json()) as Snapshot
-  assert.equal(archivedSnapshot.activeThreadId, secondThread)
+  assert.equal(archivedSnapshot.activeThreadId, null)
+  assert.equal((await getState()).activeThreadId, secondThread)
   assert.deepEqual(
     archivedSnapshot.threads.map((thread) => thread.id),
     [secondThread],
@@ -1016,7 +1101,7 @@ process.stdin.resume()
     body: JSON.stringify({ threadId: firstThread }),
   })
   assert.equal(rejectedSelect.status, 409)
-  const reconnected = await request("/api/events", {
+  const reconnected = await request(scopedPath("/api/events"), {
     headers: { Cookie: cookie },
     signal: abort.signal,
   })
