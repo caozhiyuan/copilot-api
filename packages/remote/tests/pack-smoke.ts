@@ -13,6 +13,7 @@ import { once } from "node:events"
 import assert from "node:assert/strict"
 import type {
   HistoryPage,
+  HistoryView,
   Snapshot,
   SubagentDetail,
   SubagentLiveUpdate,
@@ -47,6 +48,7 @@ try {
     mock,
     `#!/usr/bin/env bun
 const { createInterface } = require("node:readline")
+const fs = require("node:fs")
 const out = (message) => process.stdout.write(JSON.stringify(message) + "\\n")
 const threads = new Map()
 const fixtureProject = process.env.HOME + "/project"
@@ -65,13 +67,16 @@ for (const thread of [fixtureHistory("history-cli", "cli"), fixtureHistory("hist
   fixtureHistory("history-archived-exec", "exec", { archived: true }),
   fixtureHistory("history-foreign", "cli", { cwd: process.env.HOME + "/not-explicitly-registered", name: "Private other history" }),
   fixtureHistory("history-child", "cli", { parentThreadId: "history-cli" }),
-  fixtureHistory("history-active", "cli", { status: { type: "active" } }),
+  fixtureHistory("history-active", "cli", { status: { type: "active" }, historyMode: "paginated" }),
   fixtureHistory("history-archived", "cli", { archived: true })]) threads.set(thread.id, thread)
 let sequence = 0
 let rejectedBeforeDispatch = false
 const activeTurns = new Map()
 const childMetadataReads = new Map()
 createInterface({ input: process.stdin }).on("line", (line) => {
+  // This separate process rereads the external fixture's durable progress for
+  // every RPC, just as native read-only history looks up persisted state.
+  try { Object.assign(threads.get("history-active"),JSON.parse(fs.readFileSync(fixtureProject + "/external-progress.json","utf8"))) } catch {}
   const { id, method, params } = JSON.parse(line)
   const respond = (result) => out({ id, result })
   const reject = (message) => out({ id, error: { code: -32602, message } })
@@ -780,6 +785,78 @@ process.stdin.resume()
   assert.match(bFrame, /parallel-hold/)
   assert.ok(!bFrame.includes("MCP tool"))
   assert.ok(!bFrame.includes("Dynamic tool"))
+  const historyBody = { projectId, threadId: "history-active" }
+  const view = (await (
+    await post("history/view", historyBody, auth)
+  ).json()) as HistoryView
+  assert.equal(view.entry.status, "active")
+  assert.ok(
+    view.messages.some(
+      (m) => m.text === "Previously saved history history-active",
+    ),
+  )
+  const externalChange = {
+    updatedAt: 1798336900,
+    turns: [
+      {
+        id: "external-turn",
+        status: "inProgress",
+        items: [
+          {
+            id: "saved-reply",
+            type: "agentMessage",
+            text: "Latest saved external progress",
+          },
+          {
+            id: "saved-mcp",
+            type: "mcpToolCall",
+            server: "fixture",
+            tool: "search_files",
+            status: "completed",
+            durationMs: 25,
+            arguments: { token: "PRIVATE_EXTERNAL_ARG" },
+            result: "PRIVATE_EXTERNAL_RESULT",
+          },
+        ],
+      },
+    ],
+  }
+  const writer = Bun.spawn(
+    [
+      process.execPath,
+      "-e",
+      "const fs=require('node:fs');fs.writeFileSync(process.argv[1],fs.readFileSync(0));",
+      join(project, "external-progress.json"),
+    ],
+    {
+      stdin: Buffer.from(JSON.stringify(externalChange)),
+      stdout: "ignore",
+      stderr: "pipe",
+    },
+  )
+  assert.equal(await writer.exited, 0)
+  const latest = (await (
+    await post("history/view", historyBody, auth)
+  ).json()) as HistoryView
+  assert.equal(latest.entry.updatedAt, 1798336900)
+  assert.deepEqual(
+    latest.messages.map((m) => m.text),
+    [
+      "Latest saved external progress",
+      "MCP tool: completed\nfixture / search_files\n25 ms",
+    ],
+  )
+  assert.ok(!JSON.stringify(latest).includes("PRIVATE_EXTERNAL_"))
+  const sameA = await getState(aScope, cookie)
+  const sameB = await getState(bId, secondCookie)
+  assert.equal(sameA.activeTurnId, aView.activeTurnId)
+  assert.equal(sameB.activeTurnId, bView.activeTurnId)
+  assert.equal(sameA.runningCount, 2)
+  assert.equal(sameB.runningCount, 2)
+  assert.ok(!sameA.threads.some((entry) => entry.id === "history-active"))
+  assert.ok(
+    !sameA.messages.some((m) => m.text === "Latest saved external progress"),
+  )
   await bReader.cancel()
   await post(
     "interrupt",
@@ -1167,7 +1244,7 @@ process.stdin.resume()
   ).json()) as HistoryPage
   assert.deepEqual(
     historyFirst.entries.map((entry) => entry.id),
-    [secondThread, "history-cli", "history-exec"],
+    [secondThread, "history-cli", "history-exec", "history-active"],
   )
   const ownedHistory = historyFirst.entries[0]
   assert.equal(ownedHistory.source, "vscode")
@@ -1189,11 +1266,16 @@ process.stdin.resume()
   ).json()) as HistoryPage
   assert.deepEqual(
     historySecond.entries.map((entry) => entry.id),
-    ["history-desktop", "history-app-server", "history-unknown"],
+    [
+      "history-desktop",
+      "history-app-server",
+      "history-unknown",
+      "history-active-unknown",
+    ],
   )
   assert.deepEqual(
     historySecond.entries.map((entry) => entry.source),
-    ["vscode", "appServer", "unknown"],
+    ["vscode", "appServer", "unknown", "unknown"],
   )
   assert.equal(historySecond.nextCursor, null)
   assert.equal(
@@ -1212,6 +1294,17 @@ process.stdin.resume()
     body: JSON.stringify({ projectId, threadId: "history-foreign" }),
   })
   assert.equal(arbitraryImport.status, 409)
+  const foreignView = await request("/api/history/view", {
+    method: "POST",
+    headers: {
+      Origin: origin,
+      "Content-Type": "application/json",
+      Cookie: cookie,
+      "X-CSRF-Token": csrf,
+    },
+    body: JSON.stringify({ projectId, threadId: "history-foreign" }),
+  })
+  assert.equal(foreignView.status, 409)
   assert.equal((await getState()).activeThreadId, secondThread)
   const imported = (await (
     await post(
@@ -1357,6 +1450,7 @@ process.stdin.resume()
       ["/api/threads", { projectId: initial.projects[0].id }],
       ["/api/history/list", { projectId }],
       ["/api/history/resume", { projectId, threadId: "history-cli" }],
+      ["/api/history/view", { projectId, threadId: "history-active" }],
       ["/api/threads/select", { threadId: secondThread }],
       ["/api/compact", { threadId: "history-desktop" }],
       [

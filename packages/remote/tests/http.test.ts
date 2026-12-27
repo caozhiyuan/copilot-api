@@ -3,6 +3,7 @@ import { describe, expect, test } from "bun:test"
 import {
   RemoteActionError,
   type HistoryPage,
+  type HistoryView,
   type Snapshot,
   type SubagentDetail,
   type SubagentFeed,
@@ -114,6 +115,13 @@ const historyPage: HistoryPage = {
   nextCursor: historyCursor,
 }
 
+const historyView: HistoryView = {
+  entry: { ...historyPage.entries[0], status: "active" },
+  messages: [
+    { id: "saved-reply", role: "assistant", text: "Fixture saved reply" },
+  ],
+}
+
 async function fixture(configuredOrigin = origin) {
   let now = 1000
   let selectError: Error | undefined
@@ -126,6 +134,7 @@ async function fixture(configuredOrigin = origin) {
     Promise.reject(new RemoteActionError("unknown_thread", "Unknown child"))
 
   let listHistory = async (): Promise<HistoryPage> => historyPage
+  let viewHistory = (): Promise<HistoryView> => Promise.resolve(historyView)
   let resumeHistory = (): Promise<void> => Promise.resolve()
   let steerAction = (): Promise<void> => Promise.resolve()
   let dispatchMutation = (): Promise<void> => Promise.resolve()
@@ -182,6 +191,10 @@ async function fixture(configuredOrigin = origin) {
     listHistory: async (projectId: string, cursor?: string) => {
       calls.push(["history-list", projectId, cursor])
       return listHistory()
+    },
+    viewHistory: async (projectId: string, threadId: string) => {
+      calls.push(["history-view", projectId, threadId])
+      return viewHistory()
     },
     resumeHistory: async (projectId: string, threadId: string) => {
       calls.push(["history-resume", projectId, threadId])
@@ -276,6 +289,9 @@ async function fixture(configuredOrigin = origin) {
     },
     setListHistory(read: () => Promise<HistoryPage>) {
       listHistory = read
+    },
+    setViewHistory(view: () => Promise<HistoryView>) {
+      viewHistory = view
     },
     setResumeHistory(resume: () => Promise<void>) {
       resumeHistory = resume
@@ -916,6 +932,133 @@ describe("Remote HTTP boundaries", () => {
       })
     }
     f.close()
+  })
+
+  test("read-only history view requires exact authenticated scope and projects only safe fields", async () => {
+    const f = await fixture()
+    const path = "/api/history/view"
+    const body = { projectId: "p1", threadId: "old-thread" }
+    expect((await f.request(path, body)).status).toBe(401)
+    const auth = await f.login()
+    expect((await f.request(path, body, { cookie: auth.cookie })).status).toBe(
+      403,
+    )
+    expect(
+      (await f.request(path, body, { ...auth, origin: "https://evil.example" }))
+        .status,
+    ).toBe(403)
+    expect(
+      (await f.request(path, body, { ...auth, host: "evil.example" })).status,
+    ).toBe(403)
+    expect(
+      (await f.request(path, body, { ...auth, "sec-fetch-site": "cross-site" }))
+        .status,
+    ).toBe(403)
+    expect((await f.request(path, undefined, auth)).status).toBe(404)
+    for (const invalid of [
+      {},
+      { projectId: "p1" },
+      { threadId: "old-thread" },
+      { ...body, projectId: "" },
+      { ...body, projectId: "x".repeat(129) },
+      { ...body, threadId: " " },
+      { ...body, threadId: 15 },
+      { ...body, threadId: "x".repeat(257) },
+      { ...body, cwd: "/private" },
+      { ...body, cursor: "native cursor" },
+      { ...body, method: "thread/read" },
+    ]) {
+      expect((await f.request(path, invalid, auth)).status).toBe(400)
+    }
+    expect(f.calls).toEqual([])
+    const extra = {
+      ...historyView,
+      raw: "private RPC metadata",
+      entry: {
+        ...historyView.entry,
+        cwd: "/private",
+        preview: "private preview",
+      },
+      messages: historyView.messages.map((message) => ({
+        ...message,
+        raw: "private raw item",
+      })),
+    }
+    f.setViewHistory(() => Promise.resolve(extra))
+    const response = await f.request(path, body, auth)
+    expect(response.status).toBe(200)
+    expect(response.headers.get("cache-control")).toBe("no-store")
+    expect(await response.json()).toEqual(historyView)
+    expect(f.calls).toEqual([["history-view", "p1", "old-thread"]])
+    expect(f.scopes).toEqual([]) // No selection, resume or snapshot operation.
+    expect(f.snapshot.threads).toEqual([])
+    f.setListHistory(async () => ({
+      entries: [historyView.entry],
+      nextCursor: null,
+    }))
+    const list = await f.request("/api/history/list", { projectId: "p1" }, auth)
+    expect(await list.json()).toEqual({
+      entries: [historyView.entry],
+      nextCursor: null,
+    })
+    f.setViewHistory(() =>
+      Promise.resolve({
+        ...historyView,
+        entry: { ...historyView.entry, id: "other-thread" },
+      }),
+    )
+    const mismatched = await f.request(path, body, auth)
+    expect(mismatched.status).toBe(409)
+    expect(await mismatched.text()).not.toContain("Fixture saved reply")
+    f.setViewHistory(async () => {
+      throw new RemoteActionError(
+        "history_expired",
+        "private path and native metadata",
+      )
+    })
+    const stale = await f.request(path, body, auth)
+    expect(stale.status).toBe(409)
+    expect(await stale.json()).toEqual({
+      error: "This history listing expired. Refresh the list and try again.",
+      code: "history_expired",
+    })
+    f.close()
+  })
+
+  test("in-flight read-only history view does not return data or errors after session revocation", async () => {
+    for (const action of ["logout-all", "expire"] as const) {
+      for (const reject of [false, true]) {
+        const f = await fixture()
+        const auth = await f.login()
+        const started = Promise.withResolvers<void>()
+        const read = Promise.withResolvers<HistoryView>()
+        f.setViewHistory(() => {
+          started.resolve()
+          return read.promise
+        })
+        const pending = f.request(
+          "/api/history/view",
+          { projectId: "p1", threadId: "old-thread" },
+          auth,
+        )
+        await started.promise
+        if (action === "logout-all")
+          expect((await f.request("/api/logout-all", {}, auth)).status).toBe(
+            200,
+          )
+        else f.expire()
+        if (reject)
+          read.reject(
+            new RemoteActionError("read_rejected", "private RPC data"),
+          )
+        else read.resolve(historyView)
+        const response = await pending
+        expect(response.status).toBe(401)
+        expect(await response.json()).toEqual({ error: "Sign in required." })
+        expect(f.scopes).toEqual([])
+        f.close()
+      }
+    }
   })
 
   test("in-flight history list and resume responses cannot outlive authentication", async () => {

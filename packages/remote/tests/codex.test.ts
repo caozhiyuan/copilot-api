@@ -28,6 +28,13 @@ const fs = require("node:fs")
 const path = require("node:path")
 const historyPath = path.join(process.env.FIXTURE_PROJECT, "fixture-history.json")
 const tracePath = path.join(process.env.FIXTURE_PROJECT, "fixture-rpc.log")
+// An independent test process writes this durable history. The native fixture
+// deliberately rereads it per RPC instead of copying it into its live map.
+const externalPath = path.join(process.env.FIXTURE_PROJECT, "external-history.json")
+const externalHistory = () => {
+  try { return JSON.parse(fs.readFileSync(externalPath,"utf8")) } catch { return null }
+}
+const externalVisible = (value) => value && !value.thread.archived && value.provider === "current"
 let persisted = {}
 try { persisted = JSON.parse(fs.readFileSync(historyPath, "utf8")) } catch {}
 const live = new Map()
@@ -68,14 +75,14 @@ const nativeHistoryMeta=(id, overrides={})=>({
 const validHistory=[
   nativeHistoryMeta("history-cli",{name:"CLI conversation",preview:"Ignored preview"}),
   nativeHistoryMeta("history-desktop",{source:"vscode",status:{type:"idle"},preview:" Desktop   conversation "}),
-  ...["history-archived-now","history-active-now","history-moved","history-child-now","history-source-change","history-resume-fail","history-resume-active","history-turn-active"].map(id=>nativeHistoryMeta(id))
+  ...["history-archived-now","history-active-now","history-moved","history-child-now","history-source-change","history-resume-fail","history-resume-active","history-turn-active"].map(id=>nativeHistoryMeta(id)),
+  nativeHistoryMeta("history-active",{status:{type:"active"}})
 ]
 const hiddenHistory=[
   nativeHistoryMeta("history-other-project",{source:"unknown",cwd:path.dirname(process.env.FIXTURE_PROJECT)}),
   nativeHistoryMeta("history-child",{source:"unknown",parentThreadId:"other"}),
   nativeHistoryMeta("history-ephemeral",{ephemeral:true}),
   nativeHistoryMeta("history-archived",{source:"unknown",archived:true}),
-  nativeHistoryMeta("history-active",{status:{type:"active"}}),
   nativeHistoryMeta("history-error",{status:{type:"systemError"}}),
   nativeHistoryMeta("history-source",{source:{subAgent:"review"}}),
   nativeHistoryMeta("history-unknown-parent",{source:"unknown",parentThreadId:undefined}),
@@ -118,20 +125,27 @@ readline.createInterface({input:process.stdin}).on("line", line => {
           params.modelProviders!==undefined||params.sortKey!=="updated_at"||params.sortDirection!=="desc"||JSON.stringify([...params.sourceKinds].sort())!==JSON.stringify(["appServer","cli","exec","unknown","vscode"]))
         return errorResponse(id,"Unscoped history query",-32603)
       const owned=Object.values(persisted).filter(t=>t.id.startsWith("remote-thread")&&!t.archived).map(t=>metadata(t))
+      const external=externalHistory()
+      const externalEntries=externalVisible(external)?[external.thread]:[]
       if(params.includedThreadIds) {
         if(params.limit!==1||params.includedThreadIds.length!==1||params.cursor!==undefined)
           return errorResponse(id,"Invalid history recheck",-32603)
         const candidate=params.includedThreadIds[0]
         if(candidate==="history-archived-now") return respond(id,{data:[],nextCursor:null})
-        const found=[...owned,...validHistory,...page2].find(x=>x.id===candidate)
+        const found=[...owned,...validHistory,...page2,...externalEntries].find(x=>x.id===candidate)
         return respond(id,{data:found?[candidate==="history-active-now"?{...found,status:{type:"active"}}:found]:[],nextCursor:null})
       }
       if(params.limit!==20) return errorResponse(id,"Unbounded page",-32603)
       if(params.cursor==="PRIVATE_NATIVE_CURSOR") return respond(id,{data:[...page2,page2[2],...hiddenPage2],nextCursor:null})
       if(params.cursor!==undefined) return errorResponse(id,"Invalid native cursor",-32603)
-      return respond(id,{data:[...owned,...owned.slice(0,1),...validHistory,...hiddenHistory].slice(0,20),nextCursor:"PRIVATE_NATIVE_CURSOR"})
+      return respond(id,{data:[...owned,...owned.slice(0,1),...externalEntries,...validHistory,...hiddenHistory].slice(0,20),nextCursor:"PRIVATE_NATIVE_CURSOR"})
     }
     case "thread/read": {
+      if(params.threadId==="history-external") {
+        if(params.includeTurns!==false) return errorResponse(id,"External metadata only")
+        const external=externalHistory()
+        return external?respond(id,{thread:external.thread}):errorResponse(id,"Unknown external thread")
+      }
       if(params.threadId.startsWith("history-")) {
         if(params.includeTurns!==false) return errorResponse(id,"History metadata only",-32603)
         const found=[...validHistory,...page2].find(x=>x.id===params.threadId)
@@ -196,6 +210,22 @@ readline.createInterface({input:process.stdin}).on("line", line => {
       return respond(id,{thread:metadata(found)})
     }
     case "thread/items/list": {
+      if(params.threadId==="history-external") {
+        const external=externalHistory()
+        if(!external||external.thread.historyMode!=="paginated"||params.limit!==50||params.sortDirection!=="desc") return errorResponse(id,"Invalid external items request")
+        const result={data:external.items.slice().reverse().slice(0,params.limit).map(item=>({turnId:"external-turn",item})),nextCursor:null}
+        if(external.pause) {
+          const ready=path.join(process.env.FIXTURE_PROJECT,"external-read-started")
+          const release=path.join(process.env.FIXTURE_PROJECT,"external-read-release")
+          fs.writeFileSync(ready,"")
+          const timer=setInterval(()=>{
+            if(!fs.existsSync(release)) return
+            fs.unlinkSync(release); clearInterval(timer); respond(id,result)
+          },10)
+          return
+        }
+        return respond(id,result)
+      }
       if(params.threadId.startsWith("detail-parallel-")) {
         const child=parallelChildren.get(params.threadId)
         if(!child||params.limit!==50||params.sortDirection!=="desc") return errorResponse(id,"Invalid child history")
@@ -219,6 +249,11 @@ readline.createInterface({input:process.stdin}).on("line", line => {
       return respond(id,result)
     }
     case "thread/turns/list":
+      if(params.threadId==="history-external") {
+        const external=externalHistory()
+        if(!external||external.thread.historyMode!=="legacy"||params.limit>20||!params.limit||params.itemsView!=="full"||params.sortDirection!=="desc") return errorResponse(id,"Invalid external turns request")
+        return respond(id,{data:[{id:"external-turn",status:"interrupted",items:external.items}],nextCursor:null})
+      }
       if(params.threadId===current?.id) {
         if(params.itemsView!=="full"||params.sortDirection!=="desc"||params.limit>20||!params.limit)
           return errorResponse(id,"Expected bounded newest-first page",-32603)
@@ -2382,7 +2417,10 @@ test("lists only scoped idle native histories, uses an opaque page cursor and re
       status: "idle",
     },
   ])
-  expect(first.entries).toHaveLength(10)
+  expect(first.entries).toHaveLength(11)
+  expect(
+    first.entries.find((entry) => entry.id === "history-active")?.status,
+  ).toBe("active")
   expect(first.nextCursor).toMatch(/^[0-9a-f-]{36}$/)
   expect(JSON.stringify(first)).not.toContain("PRIVATE_NATIVE_CURSOR")
   expect(JSON.stringify(first)).not.toContain(project)
@@ -2435,6 +2473,228 @@ test("lists only scoped idle native histories, uses an opaque page cursor and re
   const trace = await readFile(join(project, "fixture-rpc.log"), "utf8")
   expect(trace.split("\n").filter((m) => m === "thread/resume")).toHaveLength(1)
   expect(trace).not.toContain("thread/start")
+})
+
+function externalFixture(
+  overrides: Record<string, unknown> = {},
+  items: unknown[] = [],
+) {
+  return {
+    thread: {
+      id: "history-external",
+      cwd: project,
+      name: "Independent CLI task",
+      source: "cli",
+      parentThreadId: null,
+      ephemeral: false,
+      status: { type: "notLoaded" },
+      updatedAt: 1760000000,
+      historyMode: "paginated",
+      ...overrides,
+    },
+    provider: "current",
+    items,
+    pause: false,
+  }
+}
+
+async function writeExternalHistory(value: ReturnType<typeof externalFixture>) {
+  // Separate executable/process writes the synthetic durable history while
+  // the original Remote fixture stays running, with no thread/resume RPC.
+  const writer = Bun.spawn(
+    [
+      process.execPath,
+      "-e",
+      "const fs=require('node:fs');fs.writeFileSync(process.argv[1],fs.readFileSync(0));",
+      join(project, "external-history.json"),
+    ],
+    {
+      stdin: Buffer.from(JSON.stringify(value)),
+      stdout: "ignore",
+      stderr: "pipe",
+    },
+  )
+  expect(await writer.exited).toBe(0)
+}
+
+test("views fresh independently persisted history without resuming or disturbing a running Remote thread", async () => {
+  await controller.createThread("p")
+  await controller.send(draftId(), "hold", undefined, undefined, "local-turn")
+  const initial = structuredClone(controller.snapshot())
+  expect(initial.busy).toBe(true)
+  const index = await readFile(join(data, "threads.json"), "utf8")
+  const items = [
+    {
+      id: "user",
+      type: "userMessage",
+      content: [{ type: "text", text: "Check build" }],
+    },
+    { id: "saved", type: "agentMessage", text: "First saved progress" },
+    {
+      id: "tool",
+      type: "mcpToolCall",
+      server: "workspace",
+      tool: "search_files",
+      status: "inProgress",
+      arguments: { token: "PRIVATE_TOOL_ARG" },
+    },
+    { id: "hidden", type: "reasoning", summary: ["PRIVATE_REASONING"] },
+  ]
+  await writeExternalHistory(externalFixture({}, items))
+  const list = await controller.listHistory("p")
+  expect(
+    list.entries.find((entry) => entry.id === "history-external")?.status,
+  ).toBe("notLoaded")
+  const first = await controller.viewHistory("p", "history-external")
+  expect(first.messages.map((message) => message.text)).toEqual([
+    "Check build",
+    "First saved progress",
+    "MCP tool: inProgress\nworkspace / search_files",
+  ])
+  expect(JSON.stringify(first)).not.toContain("PRIVATE_")
+  await writeExternalHistory(
+    externalFixture({ status: { type: "active" }, updatedAt: 1760000001 }, [
+      ...items.slice(0, 2),
+      {
+        ...items[2],
+        status: "completed",
+        durationMs: 20,
+        result: "PRIVATE_TOOL_RESULT",
+      },
+      { id: "new", type: "agentMessage", text: "Second saved progress" },
+    ]),
+  )
+  // Manual Refresh works independently of the original short-lived list entry.
+  const now = Date.now
+  const clock = spyOn(Date, "now").mockImplementation(() => now() + 180_000)
+  try {
+    const next = await controller.viewHistory("p", "history-external")
+    expect(next.entry).toMatchObject({
+      id: "history-external",
+      status: "active",
+      updatedAt: 1760000001,
+    })
+    expect(next.messages.map((message) => message.text)).toEqual([
+      "Check build",
+      "First saved progress",
+      "MCP tool: completed\nworkspace / search_files\n20 ms",
+      "Second saved progress",
+    ])
+    expect(JSON.stringify(next)).not.toContain("PRIVATE_")
+  } finally {
+    clock.mockRestore()
+  }
+  expect(controller.snapshot()).toEqual(initial)
+  expect(await readFile(join(data, "threads.json"), "utf8")).toBe(index)
+  const calls = (
+    await readFile(join(project, "fixture-rpc.log"), "utf8")
+  ).split("\n")
+  expect(calls.filter((method) => method === "thread/items/list")).toHaveLength(
+    2,
+  )
+  expect(calls.filter((method) => method === "thread/start")).toHaveLength(1)
+  expect(calls.filter((method) => method === "turn/start")).toHaveLength(1)
+  expect(calls).not.toContain("thread/resume")
+  expect(calls).not.toContain("thread/archive")
+  await controller.interrupt(initial.activeThreadId!)
+})
+
+test("views bounded legacy history, rejects unauthorized exact metadata and never resumes active external history", async () => {
+  const items = Array.from({ length: 70 }, (_, i) => ({
+    id: "item-" + i,
+    type: "agentMessage",
+    text: "Saved " + i,
+  }))
+  await writeExternalHistory(externalFixture({ historyMode: "legacy" }, items))
+  const legacy = await controller.viewHistory("p", "history-external")
+  expect(legacy.messages).toHaveLength(50)
+  expect(legacy.messages[0]?.text).toBe("Saved 20")
+  expect(legacy.messages.at(-1)?.text).toBe("Saved 69")
+  expect(controller.snapshot().threads).toEqual([])
+  for (const overrides of [
+    { archived: true },
+    { ephemeral: true },
+    { parentThreadId: "other" },
+    { cwd: root },
+    { source: { subAgent: "review" } },
+    { status: { type: "systemError" } },
+  ]) {
+    await writeExternalHistory(externalFixture(overrides, items))
+    await expect(
+      controller.viewHistory("p", "history-external"),
+    ).rejects.toThrow()
+  }
+  await writeExternalHistory({
+    ...externalFixture({}, items),
+    provider: "different",
+  })
+  await expect(
+    controller.viewHistory("p", "history-external"),
+  ).rejects.toThrow()
+  await writeExternalHistory(
+    externalFixture({ status: { type: "active" } }, items),
+  )
+  await controller.listHistory("p")
+  await expect(
+    controller.resumeHistory("p", "history-external"),
+  ).rejects.toMatchObject({ code: "thread_not_idle" })
+  await expect(
+    controller.viewHistory("missing", "history-external"),
+  ).rejects.toThrow()
+  const trace = await readFile(join(project, "fixture-rpc.log"), "utf8")
+  expect(trace).not.toContain("thread/resume")
+  expect(trace).not.toContain("thread/start")
+  await expect(readFile(join(data, "threads.json"), "utf8")).rejects.toThrow()
+})
+
+test("discards view results if external history is archived or imported project trust is revoked during native read", async () => {
+  const items = [
+    { id: "saved", type: "agentMessage", text: "PRIVATE_IN_FLIGHT_CONTENT" },
+  ]
+  const fixture = { ...externalFixture({}, items), pause: true }
+  const ready = join(project, "external-read-started")
+  const release = join(project, "external-read-release")
+  const waitForRead = async () => {
+    const deadline = Date.now() + 1000
+    while (Date.now() < deadline) {
+      try {
+        await readFile(ready)
+        await rm(ready)
+        return
+      } catch {
+        await Bun.sleep(10)
+      }
+    }
+    throw new Error("External fixture read did not start")
+  }
+  await writeExternalHistory(fixture)
+  const archived = controller.viewHistory("p", "history-external")
+  const archiveCheck = expect(archived).rejects.toThrow()
+  await waitForRead()
+  await writeExternalHistory(externalFixture({ archived: true }, items))
+  await writeFile(release, "")
+  await archiveCheck
+  await controller.close()
+  let trusted = true
+  controller = new CodexController({
+    ...fixtureCommand(),
+    dataDir: data,
+    projects: [],
+    getProjects: async () =>
+      trusted ? [{ id: "p", name: "Project", path: project }] : [],
+    onChange: () => {},
+    env: { ...process.env, FIXTURE_PROJECT: project },
+  })
+  await controller.start()
+  await writeExternalHistory(fixture)
+  const revoked = controller.viewHistory("p", "history-external")
+  const trustCheck = expect(revoked).rejects.toThrow()
+  await waitForRead()
+  trusted = false
+  await writeFile(release, "")
+  await trustCheck
+  expect(controller.snapshot().projects).toEqual([])
+  expect(controller.snapshot().threads).toEqual([])
 })
 
 test("lists and resumes both exec and unknown top-level histories without including protected sources", async () => {
@@ -2670,7 +2930,9 @@ test("history list and idle history adoption remain available during a different
   await controller.createThread("p")
   await controller.send(draftId(), "hold", undefined, undefined, "1")
   const page = await controller.listHistory("p")
-  expect(page.entries.some((e) => e.id === "remote-thread")).toBe(false)
+  expect(page.entries.find((e) => e.id === "remote-thread")?.status).toBe(
+    "active",
+  )
   expect(page.entries.some((e) => e.id === "history-cli")).toBe(true)
   await controller.resumeHistory("p", "history-cli")
   expect(controller.snapshot("history-cli").activeThreadId).toBe("history-cli")

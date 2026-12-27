@@ -422,3 +422,18 @@ h1, h2 { margin: 0; }
 .thread-running, .thread-approval { flex: none; font-size: 10px; font-weight: 600; }
 .thread-running { color: var(--muted); }
 .thread-approval { color: var(--warning); }
+
+.history-row-actions { display: flex; align-items: center; gap: 5px; flex: none; }
+.history-view { flex: none; display: flex; align-items: center; justify-content: center; gap: 5px; font-size: 12px; min-height: 35px; padding: 7px 9px; border: 1px solid var(--border); background: var(--panel); }
+.history-view svg { width: 15px; height: 15px; }
+.history-reported-active { color: var(--warning); }
+.history-preview { min-width: 0; }
+.history-preview-toolbar { position: sticky; top: -18px; z-index: 1; background: var(--panel); padding: 4px 0 1px; }
+.history-preview-toolbar h3 { font-size: 16px; font-weight: 650; overflow-wrap: anywhere; margin-top: 13px; }
+.history-preview-toolbar .history-intro { margin-top: 5px; }
+.history-preview-actions { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.history-preview .history-notice { margin: 12px 0; overflow-wrap: anywhere; }
+@media (max-width: 700px) {
+  .history-view { min-height: 43px; }
+  .history-preview-toolbar { top: -17px; }
+}
