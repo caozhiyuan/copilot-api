@@ -1,0 +1,267 @@
+#!/usr/bin/env bun
+import { createInterface } from "node:readline"
+import { createInterface as createAsyncInterface } from "node:readline/promises"
+import { Writable } from "node:stream"
+import { fileURLToPath } from "node:url"
+import { parseArgs } from "node:util"
+
+import { CodexController } from "./server/codex"
+import {
+  acquireLock,
+  changePassword,
+  createConfig,
+  loadConfig,
+  remoteHome,
+} from "./server/config"
+import { createApp, hashPassword, maxMessageBytes } from "./server/http"
+import { keepAwake } from "./server/keep-awake"
+import { readCodexProjects } from "./server/projects"
+import { loadTls } from "./server/tls"
+
+const usage = `Usage:
+  copilot-remote init --host <IPv4> [--project <directory>]... [--import-codex-projects]
+      [--port 4151] [--origin https://127.0.0.1:4151]
+      [--cert <certificate.pem> --key <private-key.pem>]
+      [--codex <absolute-path-to-codex>] [--password-stdin]
+  copilot-remote start [--keep-awake]
+  copilot-remote passwd [--password-stdin]
+
+Local URL: https://127.0.0.1:4151 (HTTPS only). Explicitly choose
+--host 127.0.0.1 for local-only access, or an authorized private IPv4.
+Supply --project directories or explicitly opt in to trusted Codex project
+import with --import-codex-projects. Supply TLS PEM files or generate a
+local private CA at initialization
+(requires OpenSSL). Optional --keep-awake requests an idle-sleep inhibitor
+while Remote runs (without keeping the screen on).
+`
+
+async function readPassword(fromStdin: boolean): Promise<string> {
+  if (fromStdin) {
+    const input = createInterface({
+      input: process.stdin,
+      crlfDelay: Infinity,
+      terminal: false,
+    })
+    for await (const line of input) {
+      input.close()
+      return line
+    }
+    throw new Error("No password supplied on stdin.")
+  }
+  if (!process.stdin.isTTY)
+    throw new Error("A terminal or --password-stdin is required.")
+  // Suppress readline's character echo; never print or write plaintext passwords.
+  const muted = new Writable({
+    write(_chunk, _encoding, callback) {
+      callback()
+    },
+  })
+  const input = createAsyncInterface({
+    input: process.stdin,
+    output: muted,
+    terminal: true,
+  })
+  const abort = new AbortController()
+  input.once("SIGINT", () => abort.abort())
+  try {
+    process.stderr.write("Remote password: ")
+    const password = await input.question("", { signal: abort.signal })
+    process.stderr.write("\nConfirm password: ")
+    const confirm = await input.question("", { signal: abort.signal })
+    process.stderr.write("\n")
+    if (password !== confirm) throw new Error("Passwords do not match.")
+    return password
+  } finally {
+    input.close()
+  }
+}
+
+async function start(home: string, preventSleep: boolean) {
+  const release = await acquireLock(home)
+  const config = await loadConfig(home).catch(async (error: unknown) => {
+    await release()
+    throw error
+  })
+  // Only the local operator may configure an explicitly validated private
+  // listener. There is no cleartext HTTP or wildcard listener.
+  let notify = () => {}
+  let updateTimer: ReturnType<typeof setTimeout> | undefined
+  const controller = new CodexController({
+    projects: config.projects,
+    getProjects:
+      config.importCodexProjects ? () => readCodexProjects() : undefined,
+    dataDir: home,
+    codexPath: config.codexPath,
+    onChange: () => {
+      // Coalesce token deltas into at most ~13 snapshots/sec, not one full
+      // transcript serialization per token.
+      if (updateTimer) return
+      updateTimer = setTimeout(() => {
+        updateTimer = undefined
+        notify()
+      }, 75)
+      updateTimer.unref()
+    },
+  })
+  let server: ReturnType<typeof Bun.serve> | undefined
+  let closeApp: (() => void) | undefined
+  let stopping = false
+  let awake: Promise<() => Promise<void>> | undefined
+  const shutdown = async () => {
+    if (stopping) return
+    stopping = true
+    clearTimeout(updateTimer)
+    const releaseAwake = await awake
+    await releaseAwake?.().catch(() => {
+      console.warn("Unable to release keep-awake helper; exiting Remote.")
+    })
+    closeApp?.()
+    await server?.stop(true)
+    await controller.close()
+    await release()
+  }
+  const onSignal = () => {
+    void shutdown()
+      .then(() => process.exit(0))
+      .catch(() => process.exit(1))
+  }
+  process.once("SIGINT", onSignal)
+  process.once("SIGTERM", onSignal)
+  try {
+    const tls = await loadTls(config.tls, config.origin)
+    await controller.start()
+    const app = createApp({
+      controller,
+      origin: config.origin,
+      passwordHash: config.passwordHash,
+      webDir: fileURLToPath(new URL("./web/", import.meta.url)),
+    })
+    notify = () => app.notify()
+    closeApp = () => app.close()
+    server = Bun.serve({
+      fetch: app.app.fetch,
+      hostname: config.host,
+      port: config.port,
+      tls: { ...tls, minVersion: "TLSv1.2" },
+      // SSE sends a heartbeat every 15 seconds; Bun's default 10-second
+      // idle timeout would otherwise close quiet connections.
+      idleTimeout: 60,
+      maxRequestBodySize: maxMessageBytes,
+    })
+    if (preventSleep) {
+      awake = keepAwake().catch(() => {
+        console.warn("Keep awake unavailable; Remote is still running.")
+        return async () => {}
+      })
+      await awake
+    }
+    console.log(
+      `Copilot Remote listening on https://${config.host}:${config.port} (origin: ${config.origin})`,
+    )
+  } catch (error) {
+    await shutdown()
+    throw error
+  }
+}
+
+async function main() {
+  const [command, ...args] = process.argv.slice(2)
+  if (!command || command === "--help" || command === "-h") {
+    console.log(usage)
+    return
+  }
+  const home = remoteHome()
+  if (command === "start") {
+    const { values } = parseArgs({
+      args,
+      options: { "keep-awake": { type: "boolean" } },
+      strict: true,
+    })
+    await start(home, values["keep-awake"] === true)
+    return
+  }
+  if (command === "init" || command === "passwd") {
+    const { values } = parseArgs({
+      args,
+      options:
+        command === "init" ?
+          {
+            project: { type: "string", multiple: true },
+            "import-codex-projects": { type: "boolean" },
+            host: { type: "string" },
+            port: { type: "string" },
+            cert: { type: "string" },
+            key: { type: "string" },
+            origin: { type: "string" },
+            codex: { type: "string" },
+            "password-stdin": { type: "boolean" },
+          }
+        : { "password-stdin": { type: "boolean" } },
+      strict: true,
+    })
+    const host = typeof values.host === "string" ? values.host : undefined
+    if (command === "init" && !host)
+      throw new Error(
+        "Supply --host with the exact listener IPv4 (127.0.0.1 for local-only access).",
+      )
+    const release = await acquireLock(home)
+    try {
+      const passwordHash = await hashPassword(
+        await readPassword(values["password-stdin"] === true),
+      )
+      if (command === "init") {
+        const paths =
+          Array.isArray(values.project) ?
+            values.project.filter(
+              (entry): entry is string => typeof entry === "string",
+            )
+          : []
+        const importCodexProjects = values["import-codex-projects"] === true
+        if (!paths.length && !importCodexProjects) {
+          throw new Error(
+            "Supply at least one --project directory or explicitly enable --import-codex-projects.",
+          )
+        }
+        const { config, generated } = await createConfig(home, {
+          paths,
+          importCodexProjects,
+          host: host!,
+          cert: typeof values.cert === "string" ? values.cert : undefined,
+          key: typeof values.key === "string" ? values.key : undefined,
+          port: values.port === undefined ? undefined : Number(values.port),
+          origin: typeof values.origin === "string" ? values.origin : undefined,
+          codexPath:
+            typeof values.codex === "string" ? values.codex : undefined,
+          passwordHash,
+        })
+        console.log(`Remote configured in ${home}. Run copilot-remote start.`)
+        console.log(`Browser URL: ${config.origin}`)
+        if (generated) {
+          console.log(
+            `Public CA certificate (transfer only this file): ${generated.ca}`,
+          )
+          console.log(`CA SHA-256 fingerprint: ${generated.fingerprint}`)
+          console.log(
+            "Trust this CA on your authorized device after verifying its fingerprint. Never share the private key.",
+          )
+        }
+      } else {
+        await changePassword(home, passwordHash)
+        console.log("Password updated.")
+      }
+    } finally {
+      await release()
+    }
+    return
+  }
+  throw new Error(usage)
+}
+
+main().catch((error: unknown) => {
+  // Error messages are local operator diagnostics only. Do not dump credentials,
+  // child stderr or upstream response bodies.
+  console.error(
+    error instanceof Error ? error.message : "Copilot Remote failed.",
+  )
+  process.exitCode = 1
+})

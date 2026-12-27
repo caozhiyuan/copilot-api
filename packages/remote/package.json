@@ -1,0 +1,45 @@
+{
+  "name": "@jeffreycao/copilot-remote",
+  "version": "0.1.0",
+  "type": "module",
+  "description": "Private, browser-based remote control for a local Codex app server",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/caozhiyuan/copilot-api",
+    "directory": "packages/remote"
+  },
+  "bin": {
+    "copilot-remote": "./dist/cli.js"
+  },
+  "files": [
+    "dist",
+    "README.zh-CN.md"
+  ],
+  "scripts": {
+    "build": "tsdown && vite build",
+    "typecheck": "bun check --noEmit -p tsconfig.json",
+    "test": "bun test --isolate tests",
+    "prepack": "bun run build"
+  },
+  "dependencies": {
+    "hono": "^4.13.27"
+  },
+  "devDependencies": {
+    "@types/bun": "1.5.0",
+    "@types/node": "^24.19.5",
+    "@types/react": "^18.3.33",
+    "@types/react-dom": "^18.3.7",
+    "react": "^18.3.1",
+    "react-dom": "^18.3.1",
+    "tsdown": "^0.23.10",
+    "typescript": "^5.9.3",
+    "vite": "^6.4.6"
+  },
+  "engines": {
+    "bun": ">=1.5.0"
+  },
+  "publishConfig": {
+    "access": "public"
+  }
+}

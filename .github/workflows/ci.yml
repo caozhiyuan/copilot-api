@@ -76,3 +76,26 @@ jobs:
 
       - name: Run tests
         run: bun run test:full
+
+  remote:
+    name: Remote package
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/setup-workspace
+
+      - name: Build and test the independent package
+        run: |
+          bun run typecheck:remote
+          bun run build:remote
+          bun run test:remote
+
+      - name: Verify published package boundaries
+        run: |
+          cd packages/remote
+          npm pack --ignore-scripts --pack-destination "$RUNNER_TEMP" --json > "$RUNNER_TEMP/remote-pack.json"
+          node -e 'const p = require(process.env.RUNNER_TEMP + "/remote-pack.json")[0]; const files = p.files.map(f => f.path); if (!files.includes("dist/cli.js") || !files.includes("dist/web/index.html") || !files.some(f => /^dist\/web\/assets\/.+\.js$/.test(f)) || files.some(f => /^(src|web|test|tests)\//.test(f))) process.exit(1)'
+          npm install --prefix "$RUNNER_TEMP/remote-installed" --ignore-scripts --no-audit --no-fund "$RUNNER_TEMP"/jeffreycao-copilot-remote-*.tgz
+          bun tests/pack-smoke.ts "$RUNNER_TEMP/remote-installed/node_modules/@jeffreycao/copilot-remote/dist/cli.js"
+          bun tests/pack-smoke.ts "$RUNNER_TEMP/remote-installed/node_modules/@jeffreycao/copilot-remote/dist/cli.js" --provided-cert --keep-awake
+          bun tests/pack-smoke.ts "$RUNNER_TEMP/remote-installed/node_modules/@jeffreycao/copilot-remote/dist/cli.js" --import-codex-projects

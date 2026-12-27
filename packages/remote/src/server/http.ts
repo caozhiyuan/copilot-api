@@ -1,0 +1,992 @@
+import { randomBytes, scrypt, timingSafeEqual } from "node:crypto"
+import { readFile } from "node:fs/promises"
+import { join } from "node:path"
+import { promisify } from "node:util"
+
+import { Hono, type Context } from "hono"
+import { maxImages, maxImageBytes, type MessageOptions } from "../composer"
+
+import {
+  RemoteActionError,
+  type HistoryPage,
+  type Snapshot,
+  type SubagentDetail,
+  type SubagentFeed,
+  type SubagentLiveUpdate,
+} from "./codex"
+
+interface Controller {
+  snapshot(threadId?: string | null): Snapshot
+  createThread(projectId: string): Promise<string>
+  selectThread(threadId: string): Promise<unknown>
+  archiveThread(threadId: string): Promise<unknown>
+  listHistory(projectId: string, cursor?: string): Promise<HistoryPage>
+  resumeHistory(projectId: string, threadId: string): Promise<void>
+  readSubagent(parentThreadId: string, childId: string): Promise<SubagentDetail>
+  watchSubagent(
+    parentThreadId: string,
+    childId: string,
+    notify: () => void,
+  ): Promise<SubagentFeed>
+  send(
+    threadId: string,
+    text: string,
+    model: string | undefined,
+    effort: string | undefined,
+    requestId: string,
+    options?: MessageOptions,
+  ): Promise<unknown>
+  steer(
+    threadId: string,
+    expectedTurnId: string,
+    text: string,
+    requestId: string,
+  ): Promise<void>
+  compact(threadId: string): Promise<unknown>
+  interrupt(threadId: string, expectedTurnId: string): Promise<unknown>
+  approve(
+    threadId: string,
+    approvalId: string,
+    decision: "accept" | "decline" | string[],
+  ): Promise<unknown>
+}
+
+const deriveKey = promisify(scrypt)
+const token = () => randomBytes(32).toString("hex")
+const cookieName = "copilot_remote_session"
+const sessionLifetime = 8 * 60 * 60 * 1000
+const maxBodyBytes = 128 * 1024
+export const maxMessageBytes = 12 * 1024 * 1024
+const maxSessions = 16
+const maxStreams = 4
+
+export async function hashPassword(password: string): Promise<string> {
+  if (password.length < 12 || Buffer.byteLength(password) > 1024) {
+    throw new Error(
+      "Password must have at least 12 characters and at most 1024 bytes.",
+    )
+  }
+  const salt = randomBytes(16)
+  const key = (await deriveKey(password, salt, 64)) as Buffer
+  return `scrypt:${salt.toString("hex")}:${key.toString("hex")}`
+}
+
+async function verifyPassword(
+  password: string,
+  hash: string,
+): Promise<boolean> {
+  if (Buffer.byteLength(password) > 1024) return false
+  const [, salt, stored] = hash.split(":")
+  const expected = Buffer.from(stored, "hex")
+  const actual = (await deriveKey(
+    password,
+    Buffer.from(salt, "hex"),
+    64,
+  )) as Buffer
+  return timingSafeEqual(expected, actual)
+}
+
+class BadRequest extends Error {}
+class InvalidSession extends Error {}
+
+// Only trusted, typed controller errors can select a fixed user-facing message.
+// Never forward Codex's raw RPC errors, exception messages, paths, or logs.
+const actionMessages: Record<RemoteActionError["code"], string> = {
+  busy: "A Codex operation is in progress. Wait for it to finish or stop the active turn.",
+  disconnected:
+    "The Codex connection is unavailable. Restart Remote and try again.",
+  unknown_thread:
+    "This conversation is no longer available to Remote. Refresh the recent conversations.",
+  unknown_project:
+    "This project is no longer available to Remote. Check the local project registration.",
+  project_changed:
+    "The registered project has changed or is no longer accessible. Check it on the host.",
+  thread_mismatch:
+    "The conversation does not match its registered project. Check the project registration on the host.",
+  thread_not_idle:
+    "This conversation is still active. Wait for it to finish before switching or archiving.",
+  thread_missing:
+    "Codex no longer has this conversation. Archive the stale entry or start a new conversation.",
+  history_expired:
+    "This history listing expired. Refresh the list and try again.",
+  unsupported_options:
+    "The selected model does not support these settings. Check the model, images and Fast mode.",
+  dispatch_unknown:
+    "Delivery could not be confirmed. Check the conversation before sending again.",
+  stale_turn:
+    "The active turn changed or finished. Check the conversation before sending again.",
+  history_too_large:
+    "The latest history is too large to display. Open it in Codex or select another conversation.",
+  draft_start_rejected:
+    "Codex dropped the new conversation before its first message. Your draft is still available; try sending it again.",
+  codex_rejected:
+    "Codex rejected the operation. Check the active conversation and try again.",
+  resume_rejected:
+    "Codex could not resume the saved conversation. Restart Remote and try selecting it again.",
+  read_rejected:
+    "Codex could not read the conversation. Restart Remote and try again, or start a new conversation.",
+  index_failed:
+    "Remote could not save or read its conversation list. Check the Remote data directory on the host.",
+}
+
+async function readJson(
+  request: Request,
+  limit = maxBodyBytes,
+): Promise<Record<string, unknown>> {
+  if (
+    !/^application\/json(?:\s*;|$)/i.test(
+      request.headers.get("content-type") ?? "",
+    )
+  ) {
+    throw new BadRequest("Expected JSON.")
+  }
+  if (Number(request.headers.get("content-length")) > limit) {
+    throw new BadRequest("Request is too large.")
+  }
+  const reader = request.body?.getReader()
+  if (!reader) throw new BadRequest("Missing request body.")
+  const chunks: Uint8Array[] = []
+  let timedOut = false
+  const timeout = setTimeout(() => {
+    timedOut = true
+    void reader.cancel().catch(() => undefined)
+  }, 10_000)
+  timeout.unref?.()
+  let length = 0
+  try {
+    for (;;) {
+      const { value, done } = await reader.read()
+      if (done) break
+      length += value.byteLength
+      if (length > limit) {
+        await reader.cancel()
+        throw new BadRequest("Request is too large.")
+      }
+      chunks.push(value)
+    }
+    if (timedOut) throw new BadRequest("Request body timed out.")
+    const value: unknown = JSON.parse(
+      Buffer.concat(chunks, length).toString("utf8"),
+    )
+    if (!value || typeof value !== "object" || Array.isArray(value)) {
+      throw new BadRequest("Expected a JSON object.")
+    }
+    return value as Record<string, unknown>
+  } catch (error) {
+    if (error instanceof BadRequest) throw error
+    throw new BadRequest("Invalid JSON.")
+  } finally {
+    clearTimeout(timeout)
+    reader.releaseLock()
+  }
+}
+
+function stringField(
+  body: Record<string, unknown>,
+  key: string,
+  max = 256,
+): string {
+  const value = body[key]
+  if (
+    typeof value !== "string"
+    || !value.trim()
+    || Buffer.byteLength(value) > max
+  ) {
+    throw new BadRequest(`Invalid ${key}.`)
+  }
+  return value
+}
+
+function messageOptions(body: Record<string, unknown>): MessageOptions {
+  const { plan, fast, images } = body
+  if (
+    (plan !== undefined && typeof plan !== "boolean")
+    || (fast !== undefined && typeof fast !== "boolean")
+  )
+    throw new BadRequest("Invalid mode.")
+  const options: MessageOptions = { plan, fast }
+  if (images === undefined) return options
+  if (!Array.isArray(images) || !images.length || images.length > maxImages)
+    throw new BadRequest("Attach up to four images.")
+  let total = 0
+  options.images = images.map((value: unknown) => {
+    if (typeof value !== "string") throw new BadRequest("Invalid image.")
+    const prefix = /^data:image\/(png|jpeg|webp);base64,/.exec(value)
+    if (!prefix) throw new BadRequest("Use inline PNG, JPEG or WebP images.")
+    const encoded = value.slice(prefix[0].length)
+    const data = Buffer.from(encoded, "base64")
+    total += data.length
+    if (total > maxImageBytes)
+      throw new BadRequest("Images must total at most 8 MiB.")
+    const matches =
+      prefix[1] === "png" ?
+        data.subarray(0, 8).toString("hex") === "89504e470d0a1a0a"
+      : prefix[1] === "jpeg" ?
+        data[0] === 255 && data[1] === 216 && data[2] === 255
+      : data.toString("latin1", 0, 4) === "RIFF"
+        && data.toString("latin1", 8, 12) === "WEBP"
+    if (!matches || data.toString("base64") !== encoded)
+      throw new BadRequest("Invalid image data.")
+    return value
+  })
+  return options
+}
+
+function optionalField(body: Record<string, unknown>, key: string) {
+  return body[key] === undefined ? undefined : stringField(body, key)
+}
+
+function publicSubagentDetail(detail: SubagentDetail): SubagentDetail {
+  return {
+    parentThreadId: detail.parentThreadId,
+    agent: {
+      id: detail.agent.id,
+      name: detail.agent.name,
+      status: detail.agent.status,
+      model: detail.agent.model,
+      effort: detail.agent.effort,
+      prompt: detail.agent.prompt,
+    },
+    available: detail.available,
+    messages:
+      detail.available ?
+        detail.messages.map(({ id, role, text }) => ({ id, role, text }))
+      : [],
+    ...(detail.available
+      && detail.legacyTurnId && { legacyTurnId: detail.legacyTurnId }),
+    ...(detail.reason && { reason: detail.reason }),
+  }
+}
+
+function publicSubagentActivity(
+  update: SubagentLiveUpdate,
+): SubagentLiveUpdate {
+  return {
+    parentThreadId: update.parentThreadId,
+    childId: update.childId,
+    revision: update.revision,
+    settled: update.settled,
+    items: update.items.map(
+      ({ id, turnId, role, text, partial, complete, revision }) => ({
+        id,
+        turnId,
+        role,
+        text,
+        partial,
+        complete,
+        revision,
+      }),
+    ),
+  }
+}
+
+interface Session {
+  csrf: string
+  expires: number
+  streams: Set<() => void>
+}
+
+type Environment = {
+  Variables: { sessionId: string; session: Session }
+}
+
+interface AppOptions {
+  controller: Controller
+  origin: string
+  passwordHash: string
+  webDir: string
+  // Injectable clock and lifetime keep expiry tests independent of wall time.
+  now?: () => number
+  lifetimeMs?: number
+}
+
+export function createApp(options: AppOptions) {
+  const {
+    controller,
+    passwordHash,
+    webDir,
+    now = Date.now,
+    lifetimeMs = sessionLifetime,
+  } = options
+  const expected = new URL(options.origin)
+  if (
+    expected.href !== expected.origin + "/"
+    || expected.username
+    || expected.password
+    || expected.protocol !== "https:"
+  ) {
+    throw new Error("Use an HTTPS origin.")
+  }
+  if (!/^scrypt:[a-f\d]{32}:[a-f\d]{128}$/.test(passwordHash)) {
+    throw new Error("Invalid password hash.")
+  }
+
+  const app = new Hono<Environment>()
+  const sessions = new Map<string, Session>()
+  const subscribers = new Set<() => void>()
+  const encoder = new TextEncoder()
+  let loginInProgress = false
+  let attempts: number[] = []
+
+  function revoke(id: string) {
+    const session = sessions.get(id)
+    sessions.delete(id)
+    session?.streams.forEach((end) => end())
+  }
+
+  function prune() {
+    for (const [id, session] of sessions) {
+      if (session.expires <= now()) revoke(id)
+    }
+  }
+
+  function sessionId(cookie: string | undefined): string {
+    const parts = (cookie ?? "")
+      .split(";")
+      .map((entry) => entry.trim())
+      .filter((entry) => entry.startsWith(cookieName + "="))
+    if (parts.length !== 1) return ""
+    const id = parts[0].slice(cookieName.length + 1)
+    return /^[a-f\d]{64}$/.test(id) ? id : ""
+  }
+
+  function cookie(id: string, age: number) {
+    return `${cookieName}=${id}; Max-Age=${age}; Path=/; HttpOnly; SameSite=Strict; Secure`
+  }
+
+  app.use("*", async (c, next) => {
+    c.header("Cache-Control", "no-store")
+    c.header("X-Content-Type-Options", "nosniff")
+    c.header("X-Frame-Options", "DENY")
+    c.header("Referrer-Policy", "no-referrer")
+    c.header(
+      "Content-Security-Policy",
+      "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; font-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'",
+    )
+    if (c.req.header("host")?.toLowerCase() !== expected.host.toLowerCase()) {
+      return c.json({ error: "Unexpected host." }, 403)
+    }
+    const originHeader = c.req.header("origin")
+    if (
+      c.req.path.startsWith("/api/")
+      && (c.req.header("sec-fetch-site") === "cross-site"
+        || (originHeader !== undefined && originHeader !== expected.origin))
+    ) {
+      return c.json({ error: "Unexpected origin." }, 403)
+    }
+    if (c.req.method === "POST" && originHeader !== expected.origin) {
+      return c.json({ error: "Unexpected origin." }, 403)
+    }
+    await next()
+  })
+
+  app.get("/api/session", (c) => {
+    prune()
+    const session = sessions.get(sessionId(c.req.header("cookie")))
+    return session ?
+        c.json({ authenticated: true, csrf: session.csrf })
+      : c.json({ authenticated: false })
+  })
+
+  app.post("/api/login", async (c) => {
+    const password = stringField(await readJson(c.req.raw), "password", 1024)
+    attempts = attempts.filter((time) => now() - time < 60_000)
+    // A global bound works behind a reverse proxy without trusting forwarded IPs.
+    if (loginInProgress || attempts.length >= 5) {
+      c.header("Retry-After", "60")
+      return c.json(
+        { error: "Too many login attempts. Try again shortly." },
+        429,
+      )
+    }
+    loginInProgress = true
+    attempts.push(now())
+    try {
+      if (!(await verifyPassword(password, passwordHash))) {
+        return c.json({ error: "Invalid password." }, 401)
+      }
+      prune()
+      revoke(sessionId(c.req.header("cookie")))
+      while (sessions.size >= maxSessions) {
+        const oldest = sessions.keys().next().value
+        if (oldest === undefined) break
+        revoke(oldest)
+      }
+      const id = token()
+      const session: Session = {
+        csrf: token(),
+        expires: now() + lifetimeMs,
+        streams: new Set(),
+      }
+      sessions.set(id, session)
+      c.header("Set-Cookie", cookie(id, Math.floor(lifetimeMs / 1000)))
+      return c.json({ authenticated: true, csrf: session.csrf })
+    } finally {
+      loginInProgress = false
+    }
+  })
+
+  app.use("/api/*", async (c, next) => {
+    prune()
+    const id = sessionId(c.req.header("cookie"))
+    const session = sessions.get(id)
+    if (!session) return c.json({ error: "Sign in required." }, 401)
+    if (
+      c.req.method === "POST"
+      && c.req.header("x-csrf-token") !== session.csrf
+    ) {
+      return c.json({ error: "Invalid CSRF token." }, 403)
+    }
+    c.set("sessionId", id)
+    c.set("session", session)
+    await next()
+  })
+
+  app.post("/api/logout", (c) => {
+    revoke(c.get("sessionId"))
+    c.header("Set-Cookie", cookie("", 0))
+    return c.json({ authenticated: false })
+  })
+
+  app.post("/api/logout-all", (c) => {
+    for (const id of sessions.keys()) revoke(id)
+    c.header("Set-Cookie", cookie("", 0))
+    return c.json({ authenticated: false })
+  })
+
+  function viewThread(c: Context<Environment>): string | null {
+    const query = new URL(c.req.url).searchParams
+    const fields = [...query]
+    if (!fields.length) return null
+    if (fields.length !== 1 || !query.has("threadId"))
+      throw new BadRequest("Expected optional threadId only.")
+    return stringField(Object.fromEntries(query), "threadId")
+  }
+
+  app.get("/api/state", (c) => c.json(controller.snapshot(viewThread(c))))
+
+  app.get("/api/events", (c) => {
+    // Each stream captures its own requested view. Never infer a selection
+    // from another authenticated browser or from a global active thread.
+    const threadId = viewThread(c)
+    const session = c.get("session")
+    if (session.streams.size >= maxStreams)
+      return c.json({ error: "Too many connections." }, 429)
+
+    let control: ReadableStreamDefaultController<Uint8Array>
+    let heartbeat: ReturnType<typeof setInterval> | undefined
+    let closed = false
+    let dirty = true
+    const end = (revoked = false) => {
+      if (closed) return
+      closed = true
+      subscribers.delete(send)
+      session.streams.delete(revokeStream)
+      c.req.raw.signal.removeEventListener("abort", revokeStream)
+      clearInterval(heartbeat)
+      try {
+        // Discard an unread private snapshot when authentication ends.
+        if (revoked && (control.desiredSize ?? 0) <= 0)
+          control.error(new Error("Stream closed."))
+        else control.close()
+      } catch {
+        /* already canceled */
+      }
+    }
+    const revokeStream = () => end(true)
+    const validSession = () => {
+      const id = c.get("sessionId")
+      if (sessions.get(id) === session && session.expires > now()) return true
+      if (sessions.get(id) === session) revoke(id)
+      else revokeStream()
+      return false
+    }
+    const flush = () => {
+      if (closed || !validSession()) return
+      // Retain only a dirty flag while the network reader catches up.
+      if (!dirty || (control.desiredSize ?? 0) <= 0) return
+      try {
+        dirty = false
+        control.enqueue(
+          encoder.encode(
+            `event: state\ndata: ${JSON.stringify(controller.snapshot(threadId))}\n\n`,
+          ),
+        )
+      } catch {
+        end()
+      }
+    }
+    const send = () => {
+      dirty = true
+      flush()
+    }
+    const stream = new ReadableStream<Uint8Array>({
+      start(controller) {
+        control = controller
+        session.streams.add(revokeStream)
+        subscribers.add(send)
+        c.req.raw.signal.addEventListener("abort", revokeStream, { once: true })
+        if (c.req.raw.signal.aborted) {
+          revokeStream()
+          return
+        }
+        send()
+        if (closed) return
+        heartbeat = setInterval(() => {
+          if (closed || !validSession()) return
+          if ((control.desiredSize ?? 0) <= 0) return
+          if (dirty) {
+            flush()
+            return
+          }
+          try {
+            control.enqueue(encoder.encode(": heartbeat\n\n"))
+          } catch {
+            end()
+          }
+        }, 15_000)
+        heartbeat.unref?.()
+      },
+      pull: flush,
+      cancel: revokeStream,
+    })
+    return c.body(stream, 200, {
+      "Content-Type": "text/event-stream; charset=utf-8",
+      "X-Accel-Buffering": "no",
+    })
+  })
+
+  function assertAuthorized(c: Context<Environment>) {
+    prune()
+    if (sessions.get(c.get("sessionId")) !== c.get("session"))
+      throw new InvalidSession()
+  }
+
+  async function authorizedBody(c: Context<Environment>, limit = maxBodyBytes) {
+    const body = await readJson(c.req.raw, limit)
+    assertAuthorized(c)
+    return body
+  }
+
+  app.post("/api/threads", async (c) => {
+    let threadId: string
+    try {
+      threadId = await controller.createThread(
+        stringField(await authorizedBody(c), "projectId"),
+      )
+    } finally {
+      assertAuthorized(c)
+    }
+    return c.json(controller.snapshot(threadId))
+  })
+  app.post("/api/threads/select", async (c) => {
+    const threadId = stringField(await authorizedBody(c), "threadId")
+    try {
+      await controller.selectThread(threadId)
+    } finally {
+      assertAuthorized(c)
+    }
+    return c.json(controller.snapshot(threadId))
+  })
+  app.post("/api/threads/archive", async (c) => {
+    try {
+      await controller.archiveThread(
+        stringField(await authorizedBody(c), "threadId"),
+      )
+    } finally {
+      assertAuthorized(c)
+    }
+    return c.json(controller.snapshot(null))
+  })
+  app.post("/api/history/list", async (c) => {
+    const body = await authorizedBody(c)
+    if (
+      Object.keys(body).some((key) => key !== "projectId" && key !== "cursor")
+    )
+      throw new BadRequest("Expected projectId and optional cursor only.")
+    const projectId = stringField(body, "projectId", 128)
+    const cursor = optionalField(body, "cursor")
+    // Pagination uses a locally issued opaque UUID, never a native RPC cursor.
+    if (
+      cursor
+      && !/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(
+        cursor,
+      )
+    )
+      throw new BadRequest("Invalid cursor.")
+    let page: HistoryPage
+    try {
+      page = await controller.listHistory(projectId, cursor)
+    } finally {
+      assertAuthorized(c)
+    }
+    return c.json({
+      entries: page.entries.map(
+        ({ id, projectId, title, updatedAt, source, status }) => ({
+          id,
+          projectId,
+          title,
+          updatedAt,
+          source,
+          status,
+        }),
+      ),
+      nextCursor: page.nextCursor,
+    } satisfies HistoryPage)
+  })
+  app.post("/api/history/resume", async (c) => {
+    const body = await authorizedBody(c)
+    if (Object.keys(body).length !== 2)
+      throw new BadRequest("Expected projectId and threadId only.")
+    const projectId = stringField(body, "projectId", 128)
+    const threadId = stringField(body, "threadId")
+    try {
+      await controller.resumeHistory(projectId, threadId)
+    } finally {
+      assertAuthorized(c)
+    }
+    return c.json(controller.snapshot(threadId))
+  })
+  app.get("/api/subagents/events", async (c) => {
+    // EventSource cannot attach CSRF headers; this is a same-origin, cookie-
+    // authenticated read. Reject same-site siblings too, if the browser
+    // supplies fetch metadata. Existing middleware handles Host and Origin.
+    if (c.req.header("sec-fetch-site") === "same-site")
+      return c.json({ error: "Unexpected origin." }, 403)
+    const query = new URL(c.req.url).searchParams
+    if ([...query].length !== 2)
+      throw new BadRequest("Expected parentThreadId and childId only.")
+    const fields = Object.fromEntries(query)
+    const parentThreadId = stringField(fields, "parentThreadId")
+    const childId = stringField(fields, "childId")
+    const session = c.get("session")
+    if (session.streams.size >= maxStreams)
+      return c.json({ error: "Too many connections." }, 429)
+
+    let feed: SubagentFeed | undefined
+    let control: ReadableStreamDefaultController<Uint8Array> | undefined
+    let heartbeat: ReturnType<typeof setInterval> | undefined
+    let timer: ReturnType<typeof setTimeout> | undefined
+    let dirty = true
+    let ended = false
+    const releaseFeed = () => {
+      const current = feed
+      feed = undefined
+      try {
+        current?.close()
+      } catch {
+        /* already closed */
+      }
+    }
+    const end = (discard = false) => {
+      if (ended) return
+      ended = true
+      session.streams.delete(revokeStream)
+      c.req.raw.signal.removeEventListener("abort", revokeStream)
+      clearInterval(heartbeat)
+      clearTimeout(timer)
+      releaseFeed()
+      try {
+        // Logout/expiry must drop a potentially unread queued detail or
+        // activity chunk, not let the revoked browser drain it later.
+        if (discard) control?.error(new Error("Stream closed."))
+        else control?.close()
+      } catch {
+        /* already canceled */
+      }
+    }
+    const revokeStream = () => end(true)
+    function validSession() {
+      if (
+        session.expires > now()
+        && sessions.get(c.get("sessionId")) === session
+      )
+        return true
+      if (sessions.get(c.get("sessionId")) === session)
+        revoke(c.get("sessionId"))
+      else revokeStream()
+      return false
+    }
+    const sendEvent = (event: string, data: unknown) =>
+      control?.enqueue(
+        encoder.encode(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`),
+      )
+    const flush = (checkScope = false) => {
+      if (ended || !feed || !control || !validSession()) return
+      if (!dirty && !checkScope) return
+      try {
+        const update = feed.snapshot()
+        if (
+          !update
+          || update.parentThreadId !== parentThreadId
+          || update.childId !== childId
+        ) {
+          // Do not let a browser drain previously queued private detail when
+          // the parent/scope has been invalidated. A normal closed event is
+          // safe only when there is no unread queued chunk.
+          if ((control.desiredSize ?? 0) <= 0) revokeStream()
+          else {
+            sendEvent("closed", {})
+            end()
+          }
+          return
+        }
+        if (!dirty || timer || (control.desiredSize ?? 0) <= 0) return
+        dirty = false
+        sendEvent("activity", publicSubagentActivity(update))
+      } catch {
+        revokeStream()
+      }
+    }
+    const notify = () => {
+      if (ended) return
+      dirty = true
+      if (!control) return
+      // Check scope immediately under backpressure: the browser must not be
+      // able to drain a private chunk during the coalescing window after a
+      // parent change. Activity itself remains throttled to 75 ms.
+      if ((control.desiredSize ?? 0) <= 0) flush(true)
+      if (ended || timer) return
+      timer = setTimeout(() => {
+        timer = undefined
+        flush()
+      }, 75)
+      timer.unref?.()
+    }
+
+    // Reserve the slot before the asynchronous native metadata read. Logout
+    // or request abort can revoke the reservation even during that read.
+    session.streams.add(revokeStream)
+    c.req.raw.signal.addEventListener("abort", revokeStream, { once: true })
+    if (c.req.raw.signal.aborted) revokeStream()
+    if (ended) return c.body(null, 204)
+    try {
+      feed = await controller.watchSubagent(parentThreadId, childId, notify)
+      assertAuthorized(c)
+      if (ended) {
+        releaseFeed()
+        return c.body(null, 204)
+      }
+      const initial = feed.snapshot()
+      if (
+        !initial
+        || initial.parentThreadId !== parentThreadId
+        || initial.childId !== childId
+        || feed.detail.parentThreadId !== parentThreadId
+        || feed.detail.agent.id !== childId
+      )
+        throw new RemoteActionError(
+          "thread_mismatch",
+          "Child detail scope mismatch",
+        )
+    } catch (error) {
+      releaseFeed()
+      revokeStream()
+      assertAuthorized(c)
+      throw error
+    }
+
+    const stream = new ReadableStream<Uint8Array>({
+      start(streamController) {
+        control = streamController
+        if (!validSession()) return
+        try {
+          sendEvent("detail", publicSubagentDetail(feed!.detail))
+          heartbeat = setInterval(() => {
+            if (!validSession() || ended) return
+            flush(true)
+            if (!ended && !dirty && (control?.desiredSize ?? 0) > 0)
+              control?.enqueue(encoder.encode(": heartbeat\n\n"))
+          }, 15_000)
+          heartbeat.unref?.()
+        } catch {
+          revokeStream()
+        }
+      },
+      pull: () => flush(),
+      cancel: revokeStream,
+    })
+    return c.body(stream, 200, {
+      "Content-Type": "text/event-stream; charset=utf-8",
+      "X-Accel-Buffering": "no",
+    })
+  })
+  app.post("/api/subagents/read", async (c) => {
+    const body = await authorizedBody(c)
+    if (Object.keys(body).length !== 2)
+      throw new BadRequest("Expected parentThreadId and childId only.")
+    const parentThreadId = stringField(body, "parentThreadId")
+    const childId = stringField(body, "childId")
+    let detail: SubagentDetail
+    try {
+      detail = await controller.readSubagent(parentThreadId, childId)
+    } finally {
+      // Child history may be sensitive. Never deliver the result (or an
+      // operation-specific error) to a session that expired or was revoked.
+      assertAuthorized(c)
+    }
+    return c.json(publicSubagentDetail(detail))
+  })
+  app.post("/api/messages", async (c) => {
+    const body = await authorizedBody(c, maxMessageBytes)
+    const options = messageOptions(body)
+    const text =
+      options.images?.length && (body.text === undefined || body.text === "") ?
+        ""
+      : stringField(body, "text", 64 * 1024)
+    const threadId = stringField(body, "threadId")
+    try {
+      await controller.send(
+        threadId,
+        text,
+        optionalField(body, "model"),
+        optionalField(body, "effort"),
+        stringField(body, "requestId"),
+        options,
+      )
+    } finally {
+      assertAuthorized(c)
+    }
+    return c.json(controller.snapshot(threadId))
+  })
+  app.post("/api/steer", async (c) => {
+    const body = await authorizedBody(c)
+    if (Object.keys(body).length !== 4)
+      throw new BadRequest(
+        "Expected threadId, expectedTurnId, text and requestId only.",
+      )
+    const threadId = stringField(body, "threadId")
+    try {
+      await controller.steer(
+        threadId,
+        stringField(body, "expectedTurnId"),
+        stringField(body, "text", 64 * 1024),
+        stringField(body, "requestId", 128),
+      )
+    } finally {
+      assertAuthorized(c)
+    }
+    return c.json(controller.snapshot(threadId))
+  })
+  app.post("/api/compact", async (c) => {
+    const body = await authorizedBody(c)
+    if (Object.keys(body).length !== 1)
+      throw new BadRequest("Expected threadId only.")
+    const threadId = stringField(body, "threadId")
+    try {
+      await controller.compact(threadId)
+    } finally {
+      assertAuthorized(c)
+    }
+    return c.json(controller.snapshot(threadId))
+  })
+  app.post("/api/answers", async (c) => {
+    const body = await authorizedBody(c)
+    const answers = body.answers
+    if (
+      !Array.isArray(answers)
+      || !answers.length
+      || answers.length > 8
+      || answers.some(
+        (value: unknown) =>
+          typeof value !== "string" || !value.trim() || value.length > 4096,
+      )
+    )
+      throw new BadRequest("Invalid answers.")
+    const threadId = stringField(body, "threadId")
+    try {
+      await controller.approve(
+        threadId,
+        stringField(body, "approvalId"),
+        answers as string[],
+      )
+    } finally {
+      assertAuthorized(c)
+    }
+    return c.json(controller.snapshot(threadId))
+  })
+  app.post("/api/interrupt", async (c) => {
+    const body = await authorizedBody(c)
+    if (Object.keys(body).length !== 2)
+      throw new BadRequest("Expected threadId and expectedTurnId only.")
+    const threadId = stringField(body, "threadId")
+    const expectedTurnId = stringField(body, "expectedTurnId")
+    try {
+      await controller.interrupt(threadId, expectedTurnId)
+    } finally {
+      assertAuthorized(c)
+    }
+    return c.json(controller.snapshot(threadId))
+  })
+  app.post("/api/approval", async (c) => {
+    const body = await authorizedBody(c)
+    const decision = body.decision
+    if (decision !== "accept" && decision !== "decline")
+      throw new BadRequest("Invalid approval decision.")
+    const threadId = stringField(body, "threadId")
+    try {
+      await controller.approve(
+        threadId,
+        stringField(body, "approvalId"),
+        decision,
+      )
+    } finally {
+      assertAuthorized(c)
+    }
+    return c.json(controller.snapshot(threadId))
+  })
+
+  app.get("/", async (c) => {
+    try {
+      return c.html(await readFile(join(webDir, "index.html"), "utf8"))
+    } catch {
+      return c.text("Remote UI is not built.", 503)
+    }
+  })
+  app.get("/assets/:file", async (c) => {
+    const name = c.req.param("file")
+    if (!/^[\w-]+\.(?:js|css)$/.test(name)) return c.notFound()
+    try {
+      const content = await readFile(join(webDir, "assets", name))
+      return c.body(new Uint8Array(content), 200, {
+        "Content-Type":
+          name.endsWith(".js") ?
+            "text/javascript; charset=utf-8"
+          : "text/css; charset=utf-8",
+      })
+    } catch {
+      return c.notFound()
+    }
+  })
+
+  app.onError((error, c) => {
+    if (error instanceof BadRequest)
+      return c.json({ error: error.message }, 400)
+    if (error instanceof InvalidSession)
+      return c.json({ error: "Sign in required." }, 401)
+    if (error instanceof RemoteActionError)
+      return c.json(
+        { error: actionMessages[error.code], code: error.code },
+        409,
+      )
+    return c.json(
+      {
+        error:
+          c.req.path === "/api/threads/select" ?
+            "Could not open this conversation. Refresh the list and try again. If the problem persists, restart Remote."
+          : "Operation failed. Check the current state and try again.",
+      },
+      409,
+    )
+  })
+
+  return {
+    app,
+    notify() {
+      subscribers.forEach((send) => send())
+    },
+    close() {
+      for (const id of sessions.keys()) revoke(id)
+    },
+  }
+}
