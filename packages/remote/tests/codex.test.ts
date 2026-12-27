@@ -269,19 +269,37 @@ readline.createInterface({input:process.stdin}).on("line", line => {
       current=live.get(params.threadId)
       prompt=current?.prompt
       if (Object.keys(params).length!==1 || !current || params.threadId!==current.id || prompt==="reject-compact") return errorResponse(id,"Cannot compact")
-      respond(id,{})
-      activeTurnId="turn"
       const thread=current
-      const item={type:"contextCompaction",id:"manual"}
+      const previousTurnId=thread.activeTurnId
+      const turnId="manual-turn-"+(++n)
+      const item={type:"contextCompaction",id:turnId+"-item"}
       thread.active=true
-      thread.activeTurnId="turn"
-      event("turn/started",{turn:{id:"turn"}})
-      event("item/started",{turnId:"turn",item})
-      return setTimeout(()=>{
-        parallelEvent(thread,"item/completed",{turnId:"turn",item})
+      thread.activeTurnId=turnId
+      respond(id,{})
+      // Each native compact has a new turn ID. The test releases the two
+      // phases explicitly so STARTED arrives after the RPC acknowledgement
+      // and completion cannot overtake the idle-only assertion under load.
+      const startPath=path.join(thread.cwd,thread.id+"-compact-start")
+      const finishPath=path.join(thread.cwd,thread.id+"-compact-finish")
+      let started=false
+      const timer=setInterval(()=>{
+        if(!started && fs.existsSync(startPath)) {
+          fs.unlinkSync(startPath)
+          started=true
+          // A delayed completion from the preceding turn must not settle
+          // the just-dispatched compact before its own start notification.
+          parallelEvent(thread,"turn/completed",{turn:{id:previousTurnId,status:"completed"}})
+          parallelEvent(thread,"turn/started",{turn:{id:turnId}})
+          parallelEvent(thread,"item/started",{turnId,item})
+        }
+        if(!started || !fs.existsSync(finishPath)) return
+        fs.unlinkSync(finishPath)
+        clearInterval(timer)
+        parallelEvent(thread,"item/completed",{turnId,item})
         thread.active=false; persist(thread)
-        parallelEvent(thread,"turn/completed",{turn:{id:"turn",status:"completed"}})
-      },75)
+        parallelEvent(thread,"turn/completed",{turn:{id:turnId,status:"completed"}})
+      },10)
+      return
     }
     case "turn/start":
       current=live.get(params.threadId)
@@ -2931,21 +2949,37 @@ test("manual compact is idle-only and uses the native item lifecycle", async () 
   expect(controller.snapshot().busy).toBe(false)
   await controller.send(id, "hello", undefined, undefined, "2")
   await until(() => !controller.snapshot().busy)
+  const finishCompact = async () => {
+    expect(controller.snapshot(id).activeTurnId).toBeNull()
+    await writeFile(join(project, id + "-compact-start"), "")
+    await until(() =>
+      controller
+        .snapshot(id)
+        .messages.some(
+          (m) =>
+            m.id.startsWith("manual-turn-") && m.text === "Compacting context…",
+        ),
+    )
+    const turnId = controller.snapshot(id).activeTurnId
+    expect(turnId).toMatch(/^manual-turn-/)
+    expect(controller.snapshot(id).busy).toBe(true)
+    await writeFile(join(project, id + "-compact-finish"), "")
+    await until(() => !controller.snapshot(id).busy)
+    expect(
+      controller.snapshot(id).messages.find((m) => m.id === turnId + "-item")
+        ?.text,
+    ).toBe("Context compaction completed")
+    return turnId
+  }
   await controller.compact(id)
-  expect(controller.snapshot().busy).toBe(true)
+  expect(controller.snapshot(id).busy).toBe(true)
   await expect(controller.compact(id)).rejects.toThrow()
-  await until(() => !controller.snapshot().busy)
-  expect(
-    controller
-      .snapshot()
-      .messages.filter((m) => m.id === "manual")
-      .map((m) => m.text),
-  ).toEqual(["Context compaction completed"])
+  const firstTurn = await finishCompact()
   const other = await parallelTask("parallel-compact")
   await controller.compact(id)
   expect(controller.snapshot(id).busy).toBe(true)
   expect(controller.snapshot(other.id).activeTurnId).toBe(other.turn)
-  await until(() => !controller.snapshot(id).busy)
+  expect(await finishCompact()).not.toBe(firstTurn)
   expect(controller.snapshot(other.id).busy).toBe(true)
   await controller.interrupt(other.id)
 })
