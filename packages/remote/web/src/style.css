@@ -13,6 +13,10 @@
   --accent: #27313d;
   --accent-hover: #3d4958;
   --button-text: #fff;
+  --login-accent: #42658e;
+  --login-accent-hover: #345578;
+  --login-disabled-bg: #dfeaf8;
+  --login-disabled-text: #3b5777;
   --danger: #a52a31;
   --warning: #805b14;
   --warning-bg: #fffaf0;
@@ -33,6 +37,10 @@
     --accent: #e9ecf0;
     --accent-hover: #cbd2db;
     --button-text: #20252b;
+    --login-accent: #91b5e2;
+    --login-accent-hover: #a9c7eb;
+    --login-disabled-bg: #30455f;
+    --login-disabled-text: #c3d5ed;
     --danger: #ffadb0;
     --warning: #f6cb84;
     --warning-bg: #30291e;
@@ -75,6 +83,12 @@ h1, h2 { margin: 0; }
 .login-card label { font-size: 13px; font-weight: 550; }
 .login-card input { min-height: 46px; }
 .login-card form button { min-height: 46px; margin-top: 7px; }
+.login-card form .primary { background: var(--login-accent); border-color: var(--login-accent); }
+.login-card form .primary:not(:disabled):hover { background: var(--login-accent-hover); border-color: var(--login-accent-hover); }
+.login-card form .primary:disabled {
+  opacity: 1; background: var(--login-disabled-bg); color: var(--login-disabled-text);
+  border-color: var(--login-disabled-bg);
+}
 .privacy-note { display: flex; align-items: center; justify-content: center; gap: 6px; font-size: 12px; }
 .privacy-note svg { width: 14px; height: 14px; }
 .error { color: var(--danger); font-size: 13px; overflow-wrap: anywhere; }
