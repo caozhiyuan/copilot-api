@@ -10,6 +10,7 @@ import {
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { CodexController } from "../src/server/codex"
+import { readCodexProjects } from "../src/server/projects"
 
 let root: string
 let project: string
@@ -198,4 +199,148 @@ test("restarts and restores only Remote-owned threads", async () => {
   await controller.selectThread("remote-thread")
   expect(controller.snapshot().messages[0]?.text).toBe("Saved reply")
   await expect(controller.selectThread("foreign-id")).rejects.toThrow()
+})
+
+test("refreshes imported project access and preserves only stop ability after in-flight revocation", async () => {
+  await controller.close()
+  let allow = true
+  const imported = { id: "imported", name: "Imported", path: project }
+  controller = new CodexController({
+    codexPath: join(root, "codex"),
+    dataDir: data,
+    projects: [],
+    getProjects: async () => (allow ? [imported] : []),
+    onChange: () => {},
+    env: { ...process.env, FIXTURE_PROJECT: project },
+  })
+  await controller.start()
+  expect(controller.snapshot().projects).toEqual([
+    { id: "imported", name: "Imported" },
+  ])
+  await controller.createThread("imported")
+  await controller.send("remote-thread", "hold", undefined, undefined, "1")
+  allow = false
+  await expect(
+    controller.send("remote-thread", "revoked", undefined, undefined, "2"),
+  ).rejects.toThrow("Unknown thread")
+  const revoked = controller.snapshot()
+  expect(revoked.projects).toEqual([])
+  expect(revoked.threads).toEqual([])
+  expect(revoked.messages).toEqual([])
+  expect(revoked.activeThreadId).toBe("remote-thread")
+  expect(revoked.busy).toBe(true)
+  await controller.interrupt("remote-thread")
+  await until(() => !controller.snapshot().busy)
+  expect(controller.snapshot().activeThreadId).toBeNull()
+  await expect(controller.selectThread("remote-thread")).rejects.toThrow(
+    "Unknown thread",
+  )
+  await expect(controller.createThread("imported")).rejects.toThrow(
+    "Unknown project",
+  )
+  allow = true
+  await controller.selectThread("remote-thread")
+  expect(controller.snapshot().messages[0]?.text).toBe("Saved reply")
+})
+test("declines pending approval when a fresh project check detects revoked access", async () => {
+  await controller.close()
+  let allow = true
+  controller = new CodexController({
+    codexPath: join(root, "codex"),
+    dataDir: data,
+    projects: [],
+    getProjects: async () =>
+      allow ? [{ id: "p", name: "Project", path: project }] : [],
+    onChange: () => {},
+    env: { ...process.env, FIXTURE_PROJECT: project },
+  })
+  await controller.start()
+  await controller.createThread("p")
+  await controller.send("remote-thread", "approval", undefined, undefined, "1")
+  await until(() => controller.snapshot().approvals.length === 1)
+  const pending = controller.snapshot().approvals[0]
+  allow = false
+  await expect(
+    controller.approve("remote-thread", pending.id, "accept"),
+  ).rejects.toThrow("Unknown thread")
+  await until(() => !controller.snapshot().busy)
+  expect(controller.snapshot().approvals).toEqual([])
+  expect(controller.snapshot().messages).toEqual([])
+})
+test("manual projects win over imported aliases and hidden persisted entries survive restart", async () => {
+  await controller.createThread("p")
+  await controller.close()
+  controller = new CodexController({
+    codexPath: join(root, "codex"),
+    dataDir: data,
+    projects: [],
+    getProjects: async () => [],
+    onChange: () => {},
+    env: { ...process.env, FIXTURE_PROJECT: project },
+  })
+  await controller.start()
+  expect(controller.snapshot().threads).toEqual([])
+  await controller.close()
+  controller = new CodexController({
+    codexPath: join(root, "codex"),
+    dataDir: data,
+    projects: [{ id: "p", name: "Manual", path: project }],
+    getProjects: async () => [
+      { id: "alias", name: "Imported alias", path: project },
+    ],
+    onChange: () => {},
+    env: { ...process.env, FIXTURE_PROJECT: project },
+  })
+  await controller.start()
+  expect(controller.snapshot().projects).toEqual([{ id: "p", name: "Manual" }])
+  expect(controller.snapshot().threads).toHaveLength(1)
+  await controller.selectThread("remote-thread")
+  expect(controller.snapshot().messages[0]?.text).toBe("Saved reply")
+})
+test("polls and revokes the imported project list without a browser action", async () => {
+  await controller.close()
+  let allow = true
+  controller = new CodexController({
+    codexPath: join(root, "codex"),
+    dataDir: data,
+    projects: [],
+    getProjects: async () =>
+      allow ? [{ id: "p", name: "Project", path: project }] : [],
+    onChange: () => {},
+    env: { ...process.env, FIXTURE_PROJECT: project },
+  })
+  await controller.start()
+  await controller.createThread("p")
+  allow = false
+  // Allow a real periodic refresh without any write or read action triggering it.
+  const deadline = Date.now() + 8000
+  while (controller.snapshot().projects.length && Date.now() < deadline)
+    await Bun.sleep(50)
+  expect(controller.snapshot().projects).toEqual([])
+  expect(controller.snapshot().threads).toEqual([])
+  expect(controller.snapshot().activeThreadId).toBeNull()
+}, 12_000)
+
+test("a malformed Codex configuration immediately revokes imports on action", async () => {
+  await controller.close()
+  const codexHome = join(root, "codex-home")
+  await mkdir(codexHome)
+  const config = join(codexHome, "config.toml")
+  await writeFile(
+    config,
+    `[projects.${JSON.stringify(project)}]\ntrust_level = "trusted"\n`,
+  )
+  controller = new CodexController({
+    codexPath: join(root, "codex"),
+    dataDir: data,
+    projects: [],
+    getProjects: () => readCodexProjects({ CODEX_HOME: codexHome }),
+    onChange: () => {},
+    env: { ...process.env, FIXTURE_PROJECT: project },
+  })
+  await controller.start()
+  const id = controller.snapshot().projects[0].id
+  await writeFile(config, "invalid = [")
+  await expect(controller.createThread(id)).rejects.toThrow("Unknown project")
+  expect(controller.snapshot().projects).toEqual([])
 })

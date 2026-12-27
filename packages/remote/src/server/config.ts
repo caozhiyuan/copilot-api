@@ -24,6 +24,7 @@ export interface RemoteConfig {
   codexPath: string
   passwordHash: string
   projects: Project[]
+  importCodexProjects: boolean
 }
 
 export function remoteHome(
@@ -143,11 +144,20 @@ export async function validateConfig(value: unknown): Promise<RemoteConfig> {
     throw new Error("Invalid password hash. Run copilot-remote init or passwd.")
   }
   if (
-    !Array.isArray(config.projects)
-    || !config.projects.length
-    || config.projects.length > 100
+    config.importCodexProjects !== undefined
+    && typeof config.importCodexProjects !== "boolean"
   ) {
-    throw new Error("Register between 1 and 100 projects.")
+    throw new Error("importCodexProjects must be a boolean.")
+  }
+  const importCodexProjects = config.importCodexProjects === true
+  if (
+    !Array.isArray(config.projects)
+    || config.projects.length > 100
+    || (!config.projects.length && !importCodexProjects)
+  ) {
+    throw new Error(
+      "Register 1–100 projects, or explicitly enable Codex project import.",
+    )
   }
   const ids = new Set<string>()
   const paths = new Set<string>()
@@ -184,6 +194,7 @@ export async function validateConfig(value: unknown): Promise<RemoteConfig> {
     codexPath: config.codexPath,
     passwordHash: config.passwordHash,
     projects,
+    importCodexProjects,
   }
 }
 
@@ -197,6 +208,7 @@ export async function createConfig(
   home: string,
   options: {
     paths: string[]
+    importCodexProjects?: boolean
     host: string
     origin?: string
     port?: number
@@ -250,6 +262,7 @@ export async function createConfig(
       codexPath: options.codexPath ?? "codex",
       passwordHash: options.passwordHash,
       projects,
+      importCodexProjects: options.importCodexProjects === true,
     })
     await loadTls(config.tls, config.origin)
     const handle = await open(file, "wx", 0o600)

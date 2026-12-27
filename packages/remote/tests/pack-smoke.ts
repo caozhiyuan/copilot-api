@@ -52,6 +52,16 @@ createInterface({ input: process.stdin }).on("line", (line) => {
     CODEX_HOME: join(root, "codex-home"),
     COPILOT_REMOTE_HOME: data,
   }
+  const importProjects = process.argv.includes("--import-codex-projects")
+  const otherProject = join(root, "not-explicitly-registered")
+  await mkdir(otherProject)
+  await mkdir(env.CODEX_HOME)
+  const codexConfig = join(env.CODEX_HOME, "config.toml")
+  const trustedPath = importProjects ? project : otherProject
+  const trustedConfig = `model = "fixture-model"\nsecret_fixture = "never-expose-test"\n[projects.${JSON.stringify(trustedPath)}]\ntrust_level = "trusted"\n`
+  await writeFile(codexConfig, trustedConfig)
+  const projectArgs =
+    importProjects ? ["--import-codex-projects"] : ["--project", project]
   const portProbe = Bun.serve({
     hostname: "127.0.0.1",
     port: 0,
@@ -81,8 +91,7 @@ createInterface({ input: process.stdin }).on("line", (line) => {
     [
       cli,
       "init",
-      "--project",
-      project,
+      ...projectArgs,
       "--codex",
       mock,
       "--port",
@@ -106,10 +115,12 @@ createInterface({ input: process.stdin }).on("line", (line) => {
     port: number
     origin: string
     tls: { cert: string; key: string }
+    importCodexProjects: boolean
   }
   assert.equal(config.host, "127.0.0.1")
   assert.equal(config.port, port)
   assert.equal(config.origin, origin)
+  assert.equal(config.importCodexProjects, importProjects)
   assert.ok(config.tls.cert)
   assert.ok(config.tls.key)
   const ca = await readFile(join(dirname(config.tls.cert), "ca.pem"), "utf8")
@@ -129,8 +140,7 @@ createInterface({ input: process.stdin }).on("line", (line) => {
       [
         cli,
         "init",
-        "--project",
-        project,
+        ...projectArgs,
         "--codex",
         mock,
         "--port",
@@ -272,6 +282,11 @@ createInterface({ input: process.stdin }).on("line", (line) => {
       async (r) => (await r.json()) as Snapshot,
     )
   const initial = await getState()
+  // A trusted Codex project is not implicitly Remote-authorized without the flag.
+  assert.equal(initial.projects.length, 1)
+  assert.equal(initial.projects[0].name, "project")
+  assert.ok(!JSON.stringify(initial).includes("never-expose-test"))
+  assert.ok(!JSON.stringify(initial).includes(project))
   assert.equal(
     (
       await request("/api/threads", {
@@ -330,13 +345,52 @@ createInterface({ input: process.stdin }).on("line", (line) => {
   )
   assert.match(replay, /event: state/)
   assert.match(replay, /fixture reply/)
+  if (importProjects) {
+    await writeFile(
+      codexConfig,
+      trustedConfig.replace(
+        'trust_level = "trusted"',
+        'trust_level = "untrusted"',
+      ),
+    )
+    const headers = {
+      Origin: origin,
+      "Content-Type": "application/json",
+      Cookie: cookie,
+      "X-CSRF-Token": csrf,
+    }
+    for (const [path, body] of [
+      ["/api/threads", { projectId: initial.projects[0].id }],
+      ["/api/threads/select", { threadId: "fixture-thread" }],
+      [
+        "/api/messages",
+        {
+          threadId: "fixture-thread",
+          text: "revoked",
+          requestId: "revoked-request",
+        },
+      ],
+    ] as const) {
+      const revoked = await request(path, {
+        method: "POST",
+        headers,
+        body: JSON.stringify(body),
+      })
+      assert.equal(revoked.status, 409, path)
+    }
+    assert.equal((await getState()).projects.length, 0)
+  }
   await post("logout-all", {}, auth)
   assert.equal(
     (await request("/api/state", { headers: { Cookie: cookie ?? "" } })).status,
     401,
   )
   console.log(
-    `Installed Bun Remote CLI (${provided ? "provided certificate" : "generated certificate"}), auth, assets, SSE and synthetic Codex turn: OK`,
+    `Installed Bun Remote CLI (${
+      importProjects ? "imported Codex projects"
+      : provided ? "provided certificate"
+      : "generated certificate"
+    }), auth, assets, SSE and synthetic Codex turn: OK`,
   )
 } finally {
   abort.abort()

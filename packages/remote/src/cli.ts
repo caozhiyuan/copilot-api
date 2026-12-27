@@ -14,10 +14,11 @@ import {
   remoteHome,
 } from "./server/config"
 import { createApp, hashPassword } from "./server/http"
+import { readCodexProjects } from "./server/projects"
 import { loadTls } from "./server/tls"
 
 const usage = `Usage:
-  copilot-remote init --host <IPv4> --project <directory> [--project <directory>]
+  copilot-remote init --host <IPv4> [--project <directory>]... [--import-codex-projects]
       [--port 4747] [--origin https://127.0.0.1:4747]
       [--cert <certificate.pem> --key <private-key.pem>]
       [--codex <absolute-path-to-codex>] [--password-stdin]
@@ -26,7 +27,9 @@ const usage = `Usage:
 
 Local URL: https://127.0.0.1:4747 (HTTPS only). Explicitly choose
 --host 127.0.0.1 for local-only access, or an authorized private IPv4.
-Supply TLS PEM files or generate a local private CA at initialization
+Supply --project directories or explicitly opt in to trusted Codex project
+import with --import-codex-projects. Supply TLS PEM files or generate a
+local private CA at initialization
 (requires OpenSSL).
 `
 
@@ -83,6 +86,8 @@ async function start(home: string) {
   let updateTimer: ReturnType<typeof setTimeout> | undefined
   const controller = new CodexController({
     projects: config.projects,
+    getProjects:
+      config.importCodexProjects ? () => readCodexProjects() : undefined,
     dataDir: home,
     codexPath: config.codexPath,
     onChange: () => {
@@ -164,6 +169,7 @@ async function main() {
         command === "init" ?
           {
             project: { type: "string", multiple: true },
+            "import-codex-projects": { type: "boolean" },
             host: { type: "string" },
             port: { type: "string" },
             cert: { type: "string" },
@@ -192,11 +198,15 @@ async function main() {
               (entry): entry is string => typeof entry === "string",
             )
           : []
-        if (!paths.length) {
-          throw new Error("Supply at least one --project directory.")
+        const importCodexProjects = values["import-codex-projects"] === true
+        if (!paths.length && !importCodexProjects) {
+          throw new Error(
+            "Supply at least one --project directory or explicitly enable --import-codex-projects.",
+          )
         }
         const { config, generated } = await createConfig(home, {
           paths,
+          importCodexProjects,
           host: host!,
           cert: typeof values.cert === "string" ? values.cert : undefined,
           key: typeof values.key === "string" ? values.key : undefined,

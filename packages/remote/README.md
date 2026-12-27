@@ -29,11 +29,26 @@ copilot-remote init --host 127.0.0.1 --project /path/to/project
 copilot-remote start
 ```
 
-Trust the generated public CA as described below. Open **https://127.0.0.1:4747** on the same computer, enter the independent Remote password (at least 12 characters; use a long unique password), choose a registered project and start a conversation. No browser-side API key is needed. Use multiple `--project` flags to register more directories. Models and reasoning efforts come from the host's Codex model catalog. Mobile and desktop browsers share one active conversation; only one turn runs at a time.
+Trust the generated public CA as described below. Open **https://127.0.0.1:4747** on the same computer, enter the independent Remote password (at least 12 characters; use a long unique password), choose a registered project and start a conversation. No browser-side API key is needed. Use multiple `--project` flags to register more directories, or explicitly enable the trusted Codex project import described below. Models and reasoning efforts come from the host's Codex model catalog. Mobile and desktop browsers share one active conversation; only one turn runs at a time.
 
 The service is HTTPS-only. You must explicitly select the listener IPv4 using `--host` during initialization (use `127.0.0.1` for local-only access); the address is persisted, and subsequent `start` reads it. The default port is 4747; `--port` changes it. Public or wildcard listen addresses and plain HTTP are not supported. The allowed network addresses are RFC 1918 private IPv4 and the Tailscale IPv4 range (`100.64.0.0/10`); loopback is for local access only. The expected HTTPS origin defaults to the configured host and port, and may be set explicitly with `--origin` (the certificate must match that origin).
 
 The CLI prompts locally without echoing the password. `--password-stdin` accepts one line from an authorized local secret manager or pipe; do not put the password in a shell argument, source file, or browser configuration.
+
+## Optional: import trusted Codex projects
+
+By default, Remote exposes only the directories that you explicitly register with `--project`. To also use projects already marked trusted in your local Codex configuration, opt in at initialization:
+
+```sh
+copilot-remote init --host 127.0.0.1 --import-codex-projects
+copilot-remote start
+```
+
+You can combine `--import-codex-projects` with one or more `--project` registrations. This setting is persisted locally as `importCodexProjects`; it can be changed in `config.json` while Remote is stopped. For remote access, substitute the approved private listener IPv4 as described below.
+
+When enabled, Remote reads `config.toml` from the same absolute local `CODEX_HOME` as Codex (default: `~/.codex`). It imports only existing absolute project directories in `[projects."…"]` with `trust_level = "trusted"`, deduplicated by resolved real path. It does not import other Codex settings, credentials, or unrelated session IDs. Missing or invalid configuration yields no imported projects; explicit manual registrations remain available.
+
+Imported projects are refreshed every five seconds while the service runs and checked again before creating/resuming a conversation, starting a turn or resolving an approval. Removing a project or changing its trust level removes imported authorization to that project; separately registered `--project` entries are still explicitly permitted. Revocation hides the imported conversation and its output, declines pending approvals, and prevents new turns; an in-progress turn can still be stopped. Codex's local trust setting is **not** remote authorization unless you explicitly opted in, and the authenticated browser cannot register arbitrary paths.
 
 ## Private configuration
 
@@ -44,7 +59,7 @@ Configuration, TLS material and a Remote-owned thread index are stored below a *
 - Linux/WSL: `${XDG_DATA_HOME:-$HOME/.local/share}/copilot-remote`
 - Override locally with `COPILOT_REMOTE_HOME`.
 
-`config.json` stores the listen address, port, expected HTTPS origin, TLS certificate/key locations, Codex executable and local project registrations, plus a salted scrypt password hash (never the plaintext password). The thread index contains thread IDs, project mappings and short titles. Conversation history remains in Codex's existing local storage.
+`config.json` stores the listen address, port, expected HTTPS origin, TLS certificate/key locations, Codex executable and local project registrations and optional Codex project-import flag, plus a salted scrypt password hash (never the plaintext password). The thread index contains thread IDs, project mappings and short titles. Conversation history remains in Codex's existing local storage.
 
 Stop Remote before editing this configuration or rotating the password with `copilot-remote passwd`. Keep project IDs stable; paths must resolve to the registered directories. Do not share this data directory with another user. On Unix files are created with restrictive permissions; on Windows keep the directory under your own user profile with suitable ACLs. After an unclean shutdown, remove `remote.lock` **only after confirming that no Remote process is running**.
 

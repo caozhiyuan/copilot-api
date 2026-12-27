@@ -154,6 +154,32 @@ test("requires both explicit PEM files and allows a certificate supplied by the 
   expect(result.config.tls).toEqual(config.tls)
 })
 
+test("Codex project import is explicitly opt-in; an empty manual allowlist otherwise fails", async () => {
+  const { config } = await createConfig(home, {
+    paths: [project],
+    host: "127.0.0.1",
+    passwordHash,
+  })
+  expect(config.importCodexProjects).toBe(false)
+  await expect(validateConfig({ ...config, projects: [] })).rejects.toThrow(
+    "explicitly enable",
+  )
+  await expect(
+    validateConfig({ ...config, importCodexProjects: "true" }),
+  ).rejects.toThrow("boolean")
+  const second = join(root, "import")
+  const imported = await createConfig(second, {
+    paths: [],
+    importCodexProjects: true,
+    host: "127.0.0.1",
+    passwordHash,
+    ...config.tls,
+  })
+  expect(imported.config.projects).toEqual([])
+  expect(imported.config.importCodexProjects).toBe(true)
+  expect((await loadConfig(second)).importCodexProjects).toBe(true)
+})
+
 test("exclusive process lock prevents parallel gateway instances and password changes", async () => {
   const release = await acquireLock(home)
   try {

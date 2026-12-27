@@ -98,3 +98,4 @@ jobs:
           npm install --prefix "$RUNNER_TEMP/remote-installed" --ignore-scripts --no-audit --no-fund "$RUNNER_TEMP"/jeffreycao-copilot-remote-*.tgz
           bun tests/pack-smoke.ts "$RUNNER_TEMP/remote-installed/node_modules/@jeffreycao/copilot-remote/dist/cli.js"
           bun tests/pack-smoke.ts "$RUNNER_TEMP/remote-installed/node_modules/@jeffreycao/copilot-remote/dist/cli.js" --provided-cert
+          bun tests/pack-smoke.ts "$RUNNER_TEMP/remote-installed/node_modules/@jeffreycao/copilot-remote/dist/cli.js" --import-codex-projects

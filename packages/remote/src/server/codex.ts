@@ -31,6 +31,7 @@ export type Snapshot = {
 type Options = {
   codexPath: string
   projects: Project[]
+  getProjects?: () => Promise<Project[]>
   dataDir: string
   onChange: () => void
   env?: NodeJS.ProcessEnv
@@ -85,6 +86,9 @@ function samePath(a: string, b: string): boolean {
 export class CodexController {
   private readonly options: Options
   private child: ChildProcessWithoutNullStreams | null = null
+  private projects: Project[]
+  private projectTimer: ReturnType<typeof setInterval> | undefined
+  private projectRefresh: Promise<void> | undefined
   private pending = new Map<number, Pending>()
   private nextId = 0
   private threads: SavedThread[] = []
@@ -102,20 +106,25 @@ export class CodexController {
 
   constructor(options: Options) {
     this.options = options
+    this.projects = [...options.projects]
   }
 
   snapshot(): Snapshot {
+    const activeAllowed =
+      this.activeThreadId !== null && this.allowedThread(this.activeThreadId)
     return structuredClone({
-      projects: this.options.projects.map(({ id, name }) => ({ id, name })),
-      threads: this.threads.map(({ id, projectId, title }) => ({
-        id,
-        projectId,
-        title,
-      })),
-      activeThreadId: this.activeThreadId,
+      projects: this.projects.map(({ id, name }) => ({ id, name })),
+      threads: this.threads
+        .filter((t) => this.threadAllowed(t))
+        .map(({ id, projectId, title }) => ({
+          id,
+          projectId,
+          title,
+        })),
+      activeThreadId: activeAllowed || this.busy ? this.activeThreadId : null,
       models: this.models,
-      messages: this.messages,
-      approvals: [...this.approvals.values()].map(
+      messages: activeAllowed ? this.messages : [],
+      approvals: (activeAllowed ? [...this.approvals.values()] : []).map(
         ({ id, threadId, kind, description }) => ({
           id,
           threadId,
@@ -133,20 +142,74 @@ export class CodexController {
   }
 
   private project(id: string): Project {
-    const project = this.options.projects.find((p) => p.id === id)
+    const project = this.projects.find((p) => p.id === id)
     if (!project) throw new Error("Unknown project")
     return project
   }
 
+  private threadAllowed(thread: SavedThread): boolean {
+    return this.projects.some(
+      (p) => p.id === thread.projectId && samePath(p.path, thread.path),
+    )
+  }
+
+  private allowedThread(id: string): boolean {
+    const thread = this.threads.find((t) => t.id === id)
+    return !!thread && this.threadAllowed(thread)
+  }
+
   private saved(id: string): SavedThread {
     const thread = this.threads.find((t) => t.id === id)
-    if (
-      !thread
-      || !samePath(thread.path, this.project(thread.projectId).path)
-    ) {
-      throw new Error("Unknown thread")
-    }
+    if (!thread || !this.allowedThread(id)) throw new Error("Unknown thread")
     return thread
+  }
+
+  private refreshProjects(fresh = true): Promise<void> {
+    if (!this.options.getProjects) return Promise.resolve()
+    if (this.projectRefresh) {
+      // An action arriving during a periodic read must check again, not reuse
+      // a potentially stale read that started before the action.
+      return fresh ?
+          this.projectRefresh.then(() => this.refreshProjects(false))
+        : this.projectRefresh
+    }
+    const getProjects = this.options.getProjects
+    const refresh = async () => {
+      const imported = await Promise.resolve()
+        .then(getProjects)
+        .catch(() => [])
+      const next = [...this.options.projects]
+      for (const project of imported) {
+        if (
+          !next.some(
+            (p) => p.id === project.id || samePath(p.path, project.path),
+          )
+        )
+          next.push(project)
+      }
+      const different = JSON.stringify(this.projects) !== JSON.stringify(next)
+      this.projects = next
+      if (this.activeThreadId && !this.allowedThread(this.activeThreadId)) {
+        this.messages = []
+        this.patches.clear()
+        // Revoked threads retain only the ability to stop an in-flight turn.
+        for (const approval of this.approvals.values()) {
+          this.approvals.delete(approval.id)
+          clearTimeout(approval.timer)
+          try {
+            this.write({ id: approval.rpcId, result: { decision: "decline" } })
+          } catch {
+            // Codex has already disconnected.
+          }
+        }
+        if (!this.busy) this.activeThreadId = null
+      }
+      if (different) this.changed()
+    }
+    this.projectRefresh = refresh().finally(() => {
+      this.projectRefresh = undefined
+    })
+    return this.projectRefresh
   }
 
   private get indexPath() {
@@ -163,15 +226,16 @@ export class CodexController {
       if (!Array.isArray(parsed)) throw new Error("Invalid thread index")
       this.threads = parsed.slice(0, MAX_THREADS).flatMap((entry: unknown) => {
         const t = object(entry)
-        const project = this.options.projects.find((p) => p.id === t.projectId)
+        const projectId = string(t.projectId)
         const id = string(t.id)
         const path = string(t.path)
-        return project && id && samePath(path, project.path) ?
+        // Preserve opaque entries even when project access has been revoked.
+        return projectId && id && path ?
             [
               {
                 id,
                 path,
-                projectId: project.id,
+                projectId,
                 title: clip(string(t.title), 120),
               },
             ]
@@ -200,6 +264,7 @@ export class CodexController {
   async start(): Promise<void> {
     if (this.child) throw new Error("Already started")
     await fs.mkdir(this.options.dataDir, { recursive: true, mode: 0o700 })
+    await this.refreshProjects()
     await this.loadIndex()
     // Do not use a shell: the operator chooses a real native Codex executable.
     const child = spawn(
@@ -271,6 +336,12 @@ export class CodexController {
               ]
             : []
         })
+      if (this.options.getProjects) {
+        this.projectTimer = setInterval(() => {
+          void this.refreshProjects(false)
+        }, 5000)
+        this.projectTimer.unref()
+      }
       this.changed()
     } catch (err) {
       this.failed("Unable to initialize Codex App Server")
@@ -279,6 +350,8 @@ export class CodexController {
   }
 
   private failed(message: string) {
+    clearInterval(this.projectTimer)
+    this.projectTimer = undefined
     const child = this.child
     this.child = null
     child?.kill()
@@ -462,8 +535,12 @@ export class CodexController {
     this.patches.clear()
     this.busy = false
     this.turnId = null
-    if (status)
+    if (this.activeThreadId && !this.allowedThread(this.activeThreadId)) {
+      this.activeThreadId = null
+      this.messages = []
+    } else if (status) {
       this.upsert({ id: randomUUID(), role: "status", text: "Turn " + status })
+    }
   }
 
   private receive(message: RecordValue) {
@@ -484,6 +561,13 @@ export class CodexController {
       return
     }
     if (params.threadId !== this.activeThreadId) return
+    if (
+      this.activeThreadId
+      && !this.allowedThread(this.activeThreadId)
+      && method !== "turn/started"
+      && method !== "turn/completed"
+    )
+      return
     switch (method) {
       case "turn/started":
         this.turnId = string(object(params.turn).id)
@@ -574,6 +658,7 @@ export class CodexController {
     if (
       !this.busy
       || threadId !== this.activeThreadId
+      || !this.allowedThread(threadId)
       || !turnId
       || (this.turnId && turnId !== this.turnId)
       || (command
@@ -632,10 +717,14 @@ export class CodexController {
 
   async createThread(projectId: string): Promise<void> {
     return this.exclusive(async () => {
+      await this.refreshProjects()
       const project = this.project(projectId)
       if (this.threads.length >= MAX_THREADS)
         throw new Error("Remote thread limit reached")
       if (!samePath(await fs.realpath(project.path), project.path))
+        throw new Error("Project path changed")
+      await this.refreshProjects()
+      if (!samePath(this.project(projectId).path, project.path))
         throw new Error("Project path changed")
       const result = object(
         await this.call("thread/start", {
@@ -660,6 +749,8 @@ export class CodexController {
         this.threads.shift()
         throw error
       }
+      await this.refreshProjects()
+      this.saved(id)
       this.activeThreadId = id
       this.messages = []
     })
@@ -667,11 +758,16 @@ export class CodexController {
 
   async selectThread(threadId: string): Promise<void> {
     return this.exclusive(async () => {
+      await this.refreshProjects()
       const entry = this.saved(threadId)
       if (!samePath(await fs.realpath(entry.path), entry.path))
         throw new Error("Project path changed")
       if (this.activeThreadId === threadId) return
+      await this.refreshProjects()
+      this.saved(threadId)
       const result = object(await this.call("thread/resume", { threadId }))
+      await this.refreshProjects()
+      this.saved(threadId)
       const thread = object(result.thread)
       if (thread.id !== threadId || !samePath(string(thread.cwd), entry.path))
         throw new Error("Codex thread project mismatch")
@@ -696,6 +792,7 @@ export class CodexController {
     effort: string | undefined,
     requestId: string,
   ): Promise<void> {
+    await this.refreshProjects()
     const entry = this.saved(threadId)
     const key = threadId + ":" + requestId
     if (!requestId || requestId.length > 128)
@@ -726,6 +823,10 @@ export class CodexController {
           throw error
         }
       }
+      await this.refreshProjects()
+      this.saved(threadId)
+      if (threadId !== this.activeThreadId)
+        throw new Error("Select the conversation first")
       this.requestIds.add(key)
       this.busy = true
       this.changed()
@@ -749,7 +850,6 @@ export class CodexController {
   }
 
   async interrupt(threadId: string): Promise<void> {
-    this.saved(threadId)
     if (threadId !== this.activeThreadId || !this.busy || !this.turnId)
       throw new Error("No active turn")
     await this.call("turn/interrupt", { threadId, turnId: this.turnId })
@@ -760,6 +860,11 @@ export class CodexController {
     approvalId: string,
     decision: "accept" | "decline",
   ): Promise<void> {
+    await this.refreshProjects()
+    const entry = this.saved(threadId)
+    if (!samePath(await fs.realpath(entry.path), entry.path))
+      throw new Error("Project path changed")
+    await this.refreshProjects()
     this.saved(threadId)
     const approval = this.approvals.get(approvalId)
     if (
