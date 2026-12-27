@@ -92,24 +92,31 @@ async function api<T>(
   return data as T
 }
 
-function turnActivity(value: unknown): TurnActivity | null {
-  return value === "working" || value === "thinking" || value === "responding" ?
-      value
-    : null
+type VisibleTurnActivity = Exclude<TurnActivity, "working">
+
+function turnActivity(value: unknown): VisibleTurnActivity | null {
+  return value === "thinking" || value === "responding" ? value : null
 }
 
-const activityLabels: Record<TurnActivity, string> = {
-  working: "Working…",
+const activityLabels: Record<VisibleTurnActivity, string> = {
   thinking: "Thinking…",
   responding: "Responding…",
 }
 
-function ActivityIndicator({ activity }: { activity: TurnActivity }) {
+function ActivityIndicator({ activity }: { activity: VisibleTurnActivity }) {
   return (
     <div className="turn-activity" role="status" aria-live="polite">
       <span className="activity-dot" aria-hidden="true" />
       {activityLabels[activity]}
     </div>
+  )
+}
+
+function ThoughtMarker({ detail = false }: { detail?: boolean }) {
+  return (
+    <article className={"message status" + (detail ? " detail-message" : "")}>
+      Thought
+    </article>
   )
 }
 
@@ -1049,35 +1056,37 @@ function App() {
             </div>
           )}
           {active
-            && state?.messages.map((message) => (
-              <article className={"message " + message.role} key={message.id}>
-                {message.role !== "user" && (
-                  <div className="message-label">
-                    <Icon
-                      name={
-                        message.role === "assistant" ? "terminal"
-                        : message.role === "tool" ?
-                          "command"
-                        : "status"
-                      }
-                    />
-                    {
+            && state?.messages.map((message) =>
+              message.role === "status" && message.text === "Thought" ?
+                <ThoughtMarker key={message.id} />
+              : <article className={"message " + message.role} key={message.id}>
+                  {message.role !== "user" && (
+                    <div className="message-label">
+                      <Icon
+                        name={
+                          message.role === "assistant" ? "terminal"
+                          : message.role === "tool" ?
+                            "command"
+                          : "status"
+                        }
+                      />
                       {
-                        user: "You",
-                        assistant: "Codex",
-                        tool: "Tool activity",
-                        status: "Status",
-                      }[message.role]
-                    }
+                        {
+                          user: "You",
+                          assistant: "Codex",
+                          tool: "Tool activity",
+                          status: "Status",
+                        }[message.role]
+                      }
+                    </div>
+                  )}
+                  <div className="message-content">
+                    {message.role === "assistant" ?
+                      <MessageText text={message.text} />
+                    : message.text}
                   </div>
-                )}
-                <div className="message-content">
-                  {message.role === "assistant" ?
-                    <MessageText text={message.text} />
-                  : message.text}
-                </div>
-              </article>
-            ))}
+                </article>,
+            )}
           {state?.approvals
             .filter((item) => item.threadId === active?.id)
             .map((item) =>
@@ -1666,7 +1675,8 @@ function SubagentDetails({
   const [detail, setDetail] = useState<SubagentDetail | null>(null)
   const [overlay, setOverlay] = useState<SubagentLiveItem[]>([])
   const [nativeLive, setNativeLive] = useState(false)
-  const [childActivity, setChildActivity] = useState<TurnActivity | null>(null)
+  const [childActivity, setChildActivity] =
+    useState<VisibleTurnActivity | null>(null)
   const [error, setError] = useState("")
   const [loading, setLoading] = useState(true)
   const [fetching, setFetching] = useState(true)
@@ -2098,36 +2108,38 @@ function SubagentDetails({
           {!loading && detail?.available && messages.length === 0 && (
             <p className="detail-placeholder">No activity reported yet.</p>
           )}
-          {messages.map((message) => (
-            <article
-              key={message.id}
-              className={"message detail-message " + message.role}
-            >
-              <div className="message-label">
-                <Icon
-                  name={
-                    message.role === "tool" ? "command"
-                    : message.role === "status" ?
-                      "status"
-                    : "terminal"
-                  }
-                />
-                {
+          {messages.map((message) =>
+            message.role === "status" && message.text === "Thought" ?
+              <ThoughtMarker key={message.id} detail />
+            : <article
+                key={message.id}
+                className={"message detail-message " + message.role}
+              >
+                <div className="message-label">
+                  <Icon
+                    name={
+                      message.role === "tool" ? "command"
+                      : message.role === "status" ?
+                        "status"
+                      : "terminal"
+                    }
+                  />
                   {
-                    user: "Parent input",
-                    assistant: "Subagent",
-                    tool: "Tool activity",
-                    status: "Status",
-                  }[message.role]
-                }
-              </div>
-              <div className="message-content">
-                {message.role === "assistant" ?
-                  <MessageText text={message.text} />
-                : message.text}
-              </div>
-            </article>
-          ))}
+                    {
+                      user: "Parent input",
+                      assistant: "Subagent",
+                      tool: "Tool activity",
+                      status: "Status",
+                    }[message.role]
+                  }
+                </div>
+                <div className="message-content">
+                  {message.role === "assistant" ?
+                    <MessageText text={message.text} />
+                  : message.text}
+                </div>
+              </article>,
+          )}
           {childActivity && <ActivityIndicator activity={childActivity} />}
         </div>
         <footer className="subagent-detail-footer">
@@ -2629,28 +2641,30 @@ function HistoryPreview({
       {result && result.messages.length === 0 && (
         <p className="history-empty">No saved messages to show.</p>
       )}
-      {result?.messages.map((message) => (
-        <article
-          className={`message detail-message ${message.role}`}
-          key={message.id}
-        >
-          <div className="message-label">
-            {
+      {result?.messages.map((message) =>
+        message.role === "status" && message.text === "Thought" ?
+          <ThoughtMarker key={message.id} detail />
+        : <article
+            className={`message detail-message ${message.role}`}
+            key={message.id}
+          >
+            <div className="message-label">
               {
-                user: "User",
-                assistant: "Codex",
-                tool: "Tool activity",
-                status: "Status",
-              }[message.role]
-            }
-          </div>
-          <div className="message-content">
-            {message.role === "assistant" ?
-              <MessageText text={message.text} />
-            : message.text}
-          </div>
-        </article>
-      ))}
+                {
+                  user: "User",
+                  assistant: "Codex",
+                  tool: "Tool activity",
+                  status: "Status",
+                }[message.role]
+              }
+            </div>
+            <div className="message-content">
+              {message.role === "assistant" ?
+                <MessageText text={message.text} />
+              : message.text}
+            </div>
+          </article>,
+      )}
     </section>
   )
 }

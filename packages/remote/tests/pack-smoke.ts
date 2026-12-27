@@ -131,11 +131,16 @@ createInterface({ input: process.stdin }).on("line", (line) => {
         const commandItem = { type: "commandExecution", id: thread.id + "-live-command", command: 'git log --oneline -- "src/sample file.ts"', status: "inProgress", aggregatedOutput: "PRIVATE_COMMAND_OUTPUT" }
         event("turn/started", thread.id, { turn: { id: childTurn.id } })
         const childReasoning = {type:"reasoning",id:"PRIVATE_CHILD_REASONING_ID",summary:["PRIVATE_CHILD_REASONING_SUMMARY"],content:["PRIVATE_CHILD_REASONING_BODY"]}
-        event("item/started",thread.id,{turnId:childTurn.id,item:{...childReasoning,summary:[],content:[]}})
-        event("item/reasoning/textDelta",thread.id,{turnId:childTurn.id,itemId:childReasoning.id,contentIndex:0,delta:"PRIVATE_CHILD_REASONING_DELTA"})
         setTimeout(() => {
-        event("item/completed",thread.id,{turnId:childTurn.id,item:childReasoning})
-        event("item/started", thread.id, { turnId: childTurn.id, item: commandItem })
+          event("item/started",thread.id,{turnId:childTurn.id,item:{...childReasoning,summary:[],content:[]}})
+          event("item/reasoning/textDelta",thread.id,{turnId:childTurn.id,itemId:childReasoning.id,contentIndex:0,delta:"PRIVATE_CHILD_REASONING_DELTA"})
+        }, 250)
+        setTimeout(() => {
+          event("item/completed",thread.id,{turnId:childTurn.id,item:childReasoning})
+          event("item/completed",thread.id,{turnId:childTurn.id,item:childReasoning})
+          event("item/started", thread.id, { turnId: childTurn.id, item: commandItem })
+        }, 550)
+        setTimeout(() => {
         event("item/started", thread.id, { turnId: childTurn.id, item: childItem })
         event("item/agentMessage/delta", thread.id, { turnId: childTurn.id, itemId: childItem.id, delta: "Streaming child" })
         event("item/agentMessage/delta", "unrelated-child", { turnId: "unrelated-turn", itemId: "unrelated-item", delta: "PRIVATE_UNRELATED_STREAM" })
@@ -150,7 +155,7 @@ createInterface({ input: process.stdin }).on("line", (line) => {
           event("item/completed", thread.id, { turnId: childTurn.id, item: complete })
           event("turn/completed", thread.id, { turn: { id: childTurn.id, status: "completed" } })
         }, 350)
-        }, 300)
+        }, 850)
       }, 300)
     }
   }
@@ -262,20 +267,21 @@ createInterface({ input: process.stdin }).on("line", (line) => {
         event("item/started", thread.id, {turnId,item:{...reasoning,summary:[],content:[]}})
         event("item/reasoning/summaryTextDelta", thread.id, {turnId,itemId:reasoning.id,summaryIndex:0,delta:"PRIVATE_PARENT_REASONING_DELTA"})
         event("item/reasoning/textDelta", thread.id, {turnId,itemId:reasoning.id,contentIndex:0,delta:"PRIVATE_PARENT_REASONING_TEXT_DELTA"})
-      }, 150)
+      }, 500)
       setTimeout(() => {
         event("item/completed", thread.id, {turnId,item:reasoning})
+        event("item/completed", thread.id, {turnId,item:reasoning})
         event("item/started", thread.id, {turnId,item:command})
-      }, 550)
+      }, 850)
       setTimeout(() => {
         event("item/completed", thread.id, {turnId,item:{...command,status:"completed",exitCode:0}})
         event("item/started", thread.id, {turnId,item:{...message,text:""}})
         event("item/agentMessage/delta", thread.id, {turnId,itemId:message.id,delta:"fixture"})
         event("item/agentMessage/delta", "unrelated-parent", {turnId,itemId:"PRIVATE_FOREIGN_PARENT_ID",delta:"PRIVATE_FOREIGN_PARENT_DELTA"})
-      }, 950)
+      }, 1200)
       setTimeout(() => {
         event("item/agentMessage/delta", thread.id, {turnId,itemId:message.id,delta:" reply"})
-      }, 2150)
+      }, 2400)
       setTimeout(() => {
         event("item/agentMessage/delta", thread.id, {turnId,itemId:message.id,delta:": hello"})
         event("item/completed", thread.id, {turnId,item:message})
@@ -283,7 +289,7 @@ createInterface({ input: process.stdin }).on("line", (line) => {
         thread.turns.push(turn)
         thread.status = {type:"idle"}
         event("turn/completed", thread.id, {turn:{id:turnId,status:"completed"}})
-      }, 3350)
+      }, 3600)
       return
     }
     if (params.input[0].text === "steer-base" || params.input[0].text === "parallel-hold") {
@@ -794,6 +800,7 @@ process.stdin.resume()
       },
       auth,
     )
+    let initialWait = false
     let thinking = false
     let workingAfterThinking = false
     let firstPartial = false
@@ -826,8 +833,30 @@ process.stdin.resume()
         (message) => message.role === "assistant",
       )
       assert.ok(assistant.length <= 1, "Duplicate assistant item")
+      const thoughts = snapshot.messages.filter(
+        (message) => message.role === "status" && message.text === "Thought",
+      )
+      assert.ok(thoughts.length <= 1, "Duplicate completed reasoning status")
+      if (thoughts.length) assert.ok(thoughts[0]?.id)
+      if (
+        snapshot.busy
+        && snapshot.activity === "working"
+        && !snapshot.messages.some((message) => message.role === "tool")
+        && !assistant[0]?.text
+        && !thinking
+      )
+        initialWait = true
       if (snapshot.activity === "thinking") {
+        assert.equal(
+          thoughts.length,
+          0,
+          "Thought shown before reasoning completion",
+        )
         assert.ok(snapshot.busy)
+        assert.ok(
+          initialWait,
+          "Model wait incorrectly inferred Thinking without a reasoning event",
+        )
         thinking = true
       }
       if (
@@ -838,6 +867,7 @@ process.stdin.resume()
             message.role === "tool" && message.text.includes("inProgress"),
         )
       ) {
+        assert.equal(thoughts.length, 1)
         workingAfterThinking = true
       }
       if (assistant[0]?.text === "fixture" && snapshot.busy) {
@@ -851,6 +881,7 @@ process.stdin.resume()
         secondPartial = true
       }
       if (!snapshot.busy && assistant[0]?.text === "fixture reply: hello") {
+        assert.equal(thoughts.length, 1)
         assert.equal(snapshot.activity, undefined)
         assert.ok(secondPartial, "The stream skipped an incremental update")
         finished = true
@@ -860,6 +891,12 @@ process.stdin.resume()
     const settled = await getState(firstDraft)
     assert.equal(settled.busy, false)
     assert.equal(settled.activity, undefined)
+    assert.equal(
+      settled.messages.filter(
+        (message) => message.role === "status" && message.text === "Thought",
+      ).length,
+      1,
+    )
     assert.ok(!JSON.stringify(settled).includes("PRIVATE_"))
     assert.equal(settled.draft, null)
     assert.ok(settled.activeThreadId)
@@ -903,6 +940,12 @@ process.stdin.resume()
   const bId = bRunning.activeThreadId!
   assert.notEqual(bId, aScope)
   assert.ok(bRunning.activeTurnId)
+  assert.equal(bRunning.activity, "working") // No native reasoning notifications.
+  assert.ok(
+    !bRunning.messages.some(
+      (message) => message.role === "status" && message.text === "Thought",
+    ),
+  )
   const aView = await getState(aScope, cookie)
   const bView = await getState(bId, secondCookie)
   assert.equal(aView.runningCount, 2)
@@ -1400,7 +1443,9 @@ process.stdin.resume()
   assert.equal(childDetail.agent.id, v2.id)
   assert.ok(childDetail.messages.some((m) => m.text === "Fixture child reply"))
   let sawPartial = false
+  let sawChildWait = false
   let sawChildThinking = false
+  let sawChildToolWorking = false
   let sawToolStart = false
   let sawSettled = false
   for (let i = 0; i < 20; i++) {
@@ -1412,10 +1457,38 @@ process.stdin.resume()
     assert.ok(!JSON.stringify(activity).includes("PRIVATE_"))
     const message = activity.items.find((m) => m.id === v2.id + "-live-item")
     const tool = activity.items.find((m) => m.id === v2.id + "-live-command")
-    if (activity.activity === "thinking") sawChildThinking = true
+    const thoughts = activity.items.filter(
+      (message) => message.role === "status" && message.text === "Thought",
+    )
+    assert.ok(thoughts.length <= 1, "Duplicate child reasoning status")
+    if (thoughts.length) {
+      assert.ok(thoughts[0]?.id)
+      assert.ok(thoughts[0]?.complete)
+    }
+    if (
+      activity.activity === "working"
+      && !tool
+      && !message?.text
+      && !sawChildThinking
+    )
+      sawChildWait = true
+    if (activity.activity === "thinking") {
+      assert.equal(thoughts.length, 0)
+      assert.ok(sawChildWait, "Child model wait must not infer Thinking")
+      sawChildThinking = true
+    }
+    if (
+      sawChildThinking
+      && activity.activity === "working"
+      && tool
+      && !tool.complete
+    ) {
+      assert.equal(thoughts.length, 1)
+      sawChildToolWorking = true
+    }
     if (message?.text === "Streaming child" && !message.complete) {
       assert.equal(activity.activity, "responding")
-      assert.ok(sawChildThinking)
+      assert.ok(sawChildThinking && sawChildToolWorking)
       sawPartial = true
     }
     if (
@@ -1425,6 +1498,7 @@ process.stdin.resume()
     )
       sawToolStart = true
     if (activity.settled > 0) {
+      assert.equal(thoughts.length, 1)
       assert.equal(activity.activity, undefined)
       assert.equal(
         tool?.text,

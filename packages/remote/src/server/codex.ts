@@ -1,5 +1,5 @@
 import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process"
-import { randomUUID } from "node:crypto"
+import { createHash, randomUUID } from "node:crypto"
 import { promises as fs } from "node:fs"
 import { join } from "node:path"
 
@@ -443,6 +443,34 @@ function userMessageText(value: unknown): string {
     .join("\n")
 }
 
+// Project only the existence of a completed native reasoning item. The
+// original ID, summaries and contents never leave the server. Saved history
+// must explicitly report a completion timestamp; a reasoning item alone does
+// not prove that it finished.
+function completedThought(
+  item: RecordValue,
+  observed = false,
+): Message | undefined {
+  const id = string(item.id)
+  if (
+    item.type !== "reasoning"
+    || !id
+    || id.length > 128
+    || (!observed
+      && !(
+        typeof item.completedAtMs === "number"
+        && Number.isSafeInteger(item.completedAtMs)
+        && item.completedAtMs > 0
+      ))
+  )
+    return undefined
+  return {
+    id: "thought:" + createHash("sha256").update(id).digest("hex"),
+    role: "status",
+    text: "Thought",
+  }
+}
+
 function historyMessages(
   items: unknown[],
   delegationParentId?: string,
@@ -451,11 +479,17 @@ function historyMessages(
   let size = 0
   for (const value of items) {
     const item = object(value)
-    const id = string(item.id)
+    const thought = completedThought(item)
+    const id = thought?.id ?? string(item.id)
     if (!id || id.length > 128) continue
     let role: Message["role"]
     let text: string
     switch (item.type) {
+      case "reasoning":
+        if (!thought) continue
+        role = thought.role
+        text = thought.text
+        break
       case "userMessage":
         role = "user"
         text = userMessageText(item.content)
@@ -1532,6 +1566,12 @@ export class CodexController {
       case "contextCompaction":
         this.contextCompaction(state, id, started, turnId)
         break
+      case "reasoning": {
+        // This path restores saved items; live reasoning is handled separately.
+        const thought = completedThought(item)
+        if (thought) this.upsert(state, thought)
+        break
+      }
       case "collabAgentToolCall":
       case "subAgentActivity":
         this.subagentItem(state, item)
@@ -1792,8 +1832,17 @@ export class CodexController {
     const trackActivity =
       !!state.busy && !!state.turnId && eventTurn === state.turnId
     if (reasoningEvent(method, params)) {
-      if (trackActivity && state.activity.observe(method, params))
-        this.changed()
+      if (trackActivity) {
+        const phaseChanged = state.activity.observe(method, params)
+        const thought =
+          method === "item/completed" ?
+            completedThought(object(params.item), true)
+          : undefined
+        if (thought && !state.messages.some((m) => m.id === thought.id)) {
+          this.upsert(state, thought)
+          this.changed()
+        } else if (phaseChanged) this.changed()
+      }
       return
     }
     if (trackActivity) {
@@ -3050,12 +3099,18 @@ export class CodexController {
       }
       const trackActivity =
         !!feed.turnId && string(params.turnId) === feed.turnId
+      let thought: Message | undefined
       if (reasoningEvent(method, params)) {
-        if (trackActivity && feed.activity.observe(method, params)) {
-          feed.revision++
-          this.notifyFeed(feed)
+        if (!trackActivity) continue
+        if (method === "item/completed")
+          thought = completedThought(object(params.item), true)
+        if (!thought) {
+          if (feed.activity.observe(method, params)) {
+            feed.revision++
+            this.notifyFeed(feed)
+          }
+          continue
         }
-        continue
       }
       if (
         method !== "item/started"
@@ -3067,7 +3122,7 @@ export class CodexController {
 
       const item = object(params.item)
       const lifecycle = method === "item/started" || method === "item/completed"
-      const id = string(lifecycle ? item.id : params.itemId)
+      const id = thought?.id ?? string(lifecycle ? item.id : params.itemId)
       if (!id || id.length > 128) continue
       const old = feed.items.get(id)
       // A late duplicate start/delta cannot overwrite a canonical completion.
@@ -3079,7 +3134,7 @@ export class CodexController {
       const phaseChanged =
         trackActivity && feed.activity.observe(method, params)
       if (lifecycle) {
-        message = historyMessages([item], feed.parent.id)[0]
+        message = thought ?? historyMessages([item], feed.parent.id)[0]
         if (!message && method === "item/started") {
           // Native text starts often have an empty prefix.
           if (item.type === "agentMessage")
@@ -3162,62 +3217,101 @@ export class CodexController {
       throw new RemoteActionError("unknown_thread", "Unknown subagent")
     const epoch = state.subagentEpoch
     const process = this.child
-    const detail = await this.readSubagent(parentThreadId, childId)
-    if (!detail.available)
-      throw new RemoteActionError(
-        "read_rejected",
-        "Subagent history unavailable",
+    let registered: LiveFeed | undefined
+    let ready = false
+    const register = (): LiveFeed => {
+      if (registered) return registered
+      if (
+        !process
+        || this.child !== process
+        || this.states.get(parentThreadId) !== state
+        || state.subagentEpoch !== epoch
       )
-    if (
-      !process
-      || this.child !== process
-      || this.states.get(parentThreadId) !== state
-      || state.subagentEpoch !== epoch
-    )
-      throw new RemoteActionError("unknown_thread", "Unknown subagent")
-    if (this.subagentFeeds.size >= MAX_SUBAGENT_FEEDS)
-      throw new RemoteActionError("busy", "Too many subagent feeds")
-    const feed: LiveFeed = {
-      parent: this.saved(parentThreadId),
-      childId,
-      epoch,
-      process,
-      notify,
-      revision: 0,
-      settled: 0,
-      turnId: null,
-      settledTurns: new Set(),
-      activity: new TurnActivityTracker(),
-      items: new Map(),
+        throw new RemoteActionError("unknown_thread", "Unknown subagent")
+      if (this.subagentFeeds.size >= MAX_SUBAGENT_FEEDS)
+        throw new RemoteActionError("busy", "Too many subagent feeds")
+      const feed: LiveFeed = {
+        parent: this.saved(parentThreadId),
+        childId,
+        epoch,
+        process,
+        // While initial history is being verified, receive native events but
+        // do not expose them or call the subscriber until verification ends.
+        notify: () => {
+          if (ready) notify()
+        },
+        revision: 0,
+        settled: 0,
+        turnId: null,
+        settledTurns: new Set(),
+        activity: new TurnActivityTracker(),
+        items: new Map(),
+      }
+      this.subagentFeeds.add(feed)
+      registered = feed
+      if (!this.feedAllowed(feed)) {
+        this.closeSubagentFeed(feed)
+        throw new RemoteActionError("unknown_thread", "Unknown subagent")
+      }
+      return feed
     }
-    this.subagentFeeds.add(feed)
-    if (!this.feedAllowed(feed)) {
-      this.closeSubagentFeed(feed)
-      throw new RemoteActionError("unknown_thread", "Unknown subagent")
-    }
-    return {
-      detail,
-      snapshot: () => {
-        if (!this.feedAllowed(feed)) {
-          this.closeSubagentFeed(feed)
-          return null
-        }
-        return {
-          parentThreadId,
-          childId,
-          revision: feed.revision,
-          settled: feed.settled,
-          ...(feed.turnId && { activity: feed.activity.phase }),
-          items: structuredClone([...feed.items.values()]),
-        }
-      },
-      close: () => this.closeSubagentFeed(feed),
+    try {
+      const detail = await this.readSubagentDetails(parentThreadId, childId, {
+        active: () => {
+          register()
+        },
+        seed: (turnId) => {
+          const feed = register()
+          // A native start or completion received while the read was in
+          // flight is newer than the queried snapshot. Never resurrect it.
+          if (this.feedAllowed(feed) && !feed.turnId && !feed.settled)
+            feed.turnId = turnId
+        },
+      })
+      if (!detail.available)
+        throw new RemoteActionError(
+          "read_rejected",
+          "Subagent history unavailable",
+        )
+      const feed = register()
+      if (!this.feedAllowed(feed))
+        throw new RemoteActionError("unknown_thread", "Unknown subagent")
+      ready = true
+      return {
+        detail,
+        snapshot: () => {
+          if (!this.feedAllowed(feed)) {
+            this.closeSubagentFeed(feed)
+            return null
+          }
+          return {
+            parentThreadId,
+            childId,
+            revision: feed.revision,
+            settled: feed.settled,
+            ...(feed.turnId && { activity: feed.activity.phase }),
+            items: structuredClone([...feed.items.values()]),
+          }
+        },
+        close: () => this.closeSubagentFeed(feed),
+      }
+    } catch (error) {
+      if (registered) this.closeSubagentFeed(registered)
+      throw error
     }
   }
 
   async readSubagent(
     parentThreadId: string,
     childId: string,
+  ): Promise<SubagentDetail> {
+    return this.readSubagentDetails(parentThreadId, childId)
+  }
+
+  private async readSubagentDetails(
+    parentThreadId: string,
+    childId: string,
+    initialize?: { active: () => void; seed: (turnId: string) => void },
   ): Promise<SubagentDetail> {
     const state = this.states.get(parentThreadId)
     if (!state?.loaded)
@@ -3308,6 +3402,8 @@ export class CodexController {
       if ("unavailable" in metadata) return metadata.unavailable
       const thread = validateMetadata(metadata.response)
       if (thread.ephemeral === true) return unavailable("history_unavailable")
+      const active = object(thread.status).type === "active"
+      if (active) initialize?.active()
 
       // Paginated stores support bounded items. Legacy stores explicitly reject
       // list_items; page only the latest turn instead of full includeTurns.
@@ -3347,6 +3443,23 @@ export class CodexController {
         : array(object(data[0]).items)
       const messages = historyMessages(items, parentThreadId)
       const legacyTurnId = !paginated && string(object(data[0]).id)
+      let activeTurn = active && !paginated ? object(data[0]) : undefined
+      if (active && paginated && initialize) {
+        // Optional metadata-only probe: item pages do not expose turn status.
+        // Older servers may reject this view; the history itself is still valid.
+        const latest = await read(
+          "thread/turns/list",
+          {
+            threadId: childId,
+            limit: 1,
+            sortDirection: "desc",
+            itemsView: "notLoaded",
+          },
+          "history_unavailable",
+        )
+        if ("response" in latest)
+          activeTurn = object(array(object(latest.response).data)[0])
+      }
 
       // Verify the child's own metadata again: its cwd must not have moved to
       // another project while a read was in flight.
@@ -3359,6 +3472,15 @@ export class CodexController {
       const finalThread = validateMetadata(finalMetadata.response)
       if (finalThread.ephemeral === true)
         return unavailable("history_unavailable")
+      const activeTurnId = string(activeTurn?.id)
+      if (
+        initialize
+        && object(finalThread.status).type === "active"
+        && activeTurn?.status === "inProgress"
+        && activeTurnId
+        && activeTurnId.length <= 128
+      )
+        initialize.seed(activeTurnId)
       return {
         parentThreadId,
         agent: structuredClone(state.subagents.get(childId)!.agent),
