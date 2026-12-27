@@ -65,12 +65,28 @@ class SubagentReadError extends Error {
     this.reason = reason
   }
 }
+// Codex v0.180 has no "all" or custom sourceKinds filter. Include every
+// explicitly queryable non-subagent source, not just its default interactive
+// sources. Still require a verified root parent relationship on every result.
+const HISTORY_SOURCE_KINDS = [
+  "cli",
+  "appServer",
+  "vscode",
+  "exec",
+  "unknown",
+] as const
+type HistorySourceKind = (typeof HISTORY_SOURCE_KINDS)[number]
+
+function isHistorySourceKind(value: unknown): value is HistorySourceKind {
+  return HISTORY_SOURCE_KINDS.some((kind) => kind === value)
+}
+
 export type HistoryEntry = {
   id: string
   projectId: string
   title: string
   updatedAt: number
-  source: "cli" | "appServer" | "vscode"
+  source: HistorySourceKind
   status: "idle" | "notLoaded"
 }
 
@@ -1853,7 +1869,7 @@ export class CodexController {
   private historyFilter(project: Project): RecordValue {
     return {
       cwd: project.path,
-      sourceKinds: ["cli", "appServer", "vscode"],
+      sourceKinds: [...HISTORY_SOURCE_KINDS],
       archived: false,
       sortKey: "updated_at",
       sortDirection: "desc",
@@ -1875,7 +1891,7 @@ export class CodexController {
       || thread.ephemeral !== false
       || thread.archived === true
       || !samePath(string(thread.cwd), project.path)
-      || (source !== "cli" && source !== "appServer" && source !== "vscode")
+      || !isHistorySourceKind(source)
       || (status !== "idle" && status !== "notLoaded")
       || typeof updatedAt !== "number"
       || !Number.isFinite(updatedAt)

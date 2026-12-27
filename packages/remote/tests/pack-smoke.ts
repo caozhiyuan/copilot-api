@@ -53,6 +53,11 @@ const fixtureHistory = (id, source, extra = {}) => ({
   ...extra,
 })
 for (const thread of [fixtureHistory("history-cli", "cli"), fixtureHistory("history-desktop", "vscode"), fixtureHistory("history-app-server", "appServer"),
+  fixtureHistory("history-exec", "exec", { name: "Saved exec task" }), fixtureHistory("history-unknown", "unknown", { name: "Saved unknown-source task" }),
+  fixtureHistory("history-foreign-exec", "exec", { cwd: process.env.HOME + "/not-explicitly-registered", name: "Private exec history" }),
+  fixtureHistory("history-child-unknown", "unknown", { parentThreadId: "history-cli" }),
+  fixtureHistory("history-active-unknown", "unknown", { status: { type: "active" } }),
+  fixtureHistory("history-archived-exec", "exec", { archived: true }),
   fixtureHistory("history-foreign", "cli", { cwd: process.env.HOME + "/not-explicitly-registered", name: "Private other history" }),
   fixtureHistory("history-child", "cli", { parentThreadId: "history-cli" }),
   fixtureHistory("history-active", "cli", { status: { type: "active" } }),
@@ -77,7 +82,7 @@ createInterface({ input: process.stdin }).on("line", (line) => {
     respond({ thread: fresh })
   }
   if (method === "thread/list") {
-    if (params.cwd !== fixtureProject || params.archived !== false || params.useStateDbOnly !== true || params.sortKey !== "updated_at" || params.sortDirection !== "desc" || JSON.stringify(params.sourceKinds) !== JSON.stringify(["cli", "appServer", "vscode"])) return reject("Unsafe history filter")
+    if (params.cwd !== fixtureProject || params.modelProviders !== undefined || params.archived !== false || params.useStateDbOnly !== true || params.sortKey !== "updated_at" || params.sortDirection !== "desc" || JSON.stringify(params.sourceKinds) !== JSON.stringify(["cli", "appServer", "vscode", "exec", "unknown"])) return reject("Unsafe history filter")
     const metadata = (id) => ({ ...threads.get(id), turns: [] })
     if (params.includedThreadIds) {
       const exact = threads.get(params.includedThreadIds[0])
@@ -94,9 +99,9 @@ createInterface({ input: process.stdin }).on("line", (line) => {
         !candidate.archived &&
         candidate.turns.length > 0
       ).sort((a, b) => b.updatedAt - a.updatedAt).map((candidate) => candidate.id)
-      return respond({ data: [...remote, "history-cli", "history-foreign", "history-child", "history-active"].map(metadata), nextCursor: "fixture-native-cursor" })
+      return respond({ data: [...remote, "history-cli", "history-exec", "history-foreign", "history-foreign-exec", "history-child", "history-active"].map(metadata), nextCursor: "fixture-native-cursor" })
     }
-    if (params.cursor === "fixture-native-cursor") return respond({ data: ["history-desktop", "history-app-server", "history-archived"].map(metadata), nextCursor: null })
+    if (params.cursor === "fixture-native-cursor") return respond({ data: ["history-desktop", "history-app-server", "history-unknown", "history-child-unknown", "history-active-unknown", "history-archived", "history-archived-exec"].map(metadata), nextCursor: null })
     return reject("Unexpected native cursor")
   }
   if (method === "thread/read") {
@@ -786,7 +791,7 @@ process.stdin.resume()
   ).json()) as HistoryPage
   assert.deepEqual(
     historyFirst.entries.map((entry) => entry.id),
-    [secondThread, "history-cli"],
+    [secondThread, "history-cli", "history-exec"],
   )
   const ownedHistory = historyFirst.entries[0]
   assert.equal(ownedHistory.source, "vscode")
@@ -808,13 +813,18 @@ process.stdin.resume()
   ).json()) as HistoryPage
   assert.deepEqual(
     historySecond.entries.map((entry) => entry.id),
-    ["history-desktop", "history-app-server"],
+    ["history-desktop", "history-app-server", "history-unknown"],
   )
   assert.deepEqual(
     historySecond.entries.map((entry) => entry.source),
-    ["vscode", "appServer"],
+    ["vscode", "appServer", "unknown"],
   )
   assert.equal(historySecond.nextCursor, null)
+  assert.equal(
+    historyFirst.entries.find((entry) => entry.id === "history-exec")?.source,
+    "exec",
+  )
+  assert.ok(!JSON.stringify(historyFirst).includes("Private exec history"))
   const arbitraryImport = await request("/api/history/resume", {
     method: "POST",
     headers: {
@@ -917,6 +927,42 @@ process.stdin.resume()
         m.id === "manual-item" && m.text === "Context compaction completed",
     ),
   )
+  // Exec and unknown are eligible native parent sources, but they never
+  // bypass the same project, parent, archived and idle eligibility checks.
+  for (const id of ["history-exec", "history-unknown"]) {
+    const resumed = (await (
+      await post("history/resume", { projectId, threadId: id }, auth)
+    ).json()) as Snapshot
+    assert.equal(resumed.activeThreadId, id)
+    assert.equal(resumed.threads.filter((thread) => thread.id === id).length, 1)
+    assert.ok(
+      resumed.messages.some(
+        (message) => message.text === "Previously saved history " + id,
+      ),
+    )
+    assert.deepEqual(resumed.subagents, [])
+  }
+  for (const id of [
+    "history-foreign-exec",
+    "history-child-unknown",
+    "history-active-unknown",
+    "history-archived-exec",
+  ]) {
+    const rejected = await request("/api/history/resume", {
+      method: "POST",
+      headers: {
+        Origin: origin,
+        "Content-Type": "application/json",
+        Cookie: cookie,
+        "X-CSRF-Token": csrf,
+      },
+      body: JSON.stringify({ projectId, threadId: id }),
+    })
+    assert.equal(rejected.status, 409, id)
+  }
+  assert.equal((await getState()).activeThreadId, "history-unknown")
+  assert.equal((await getState()).threads.length, 4)
+
   if (importProjects) {
     await writeFile(
       codexConfig,

@@ -56,17 +56,26 @@ const validHistory=[
   ...["history-archived-now","history-active-now","history-moved","history-child-now","history-source-change","history-resume-fail","history-resume-active","history-turn-active"].map(id=>nativeHistoryMeta(id))
 ]
 const hiddenHistory=[
-  nativeHistoryMeta("history-other-project",{source:"vscode",cwd:path.dirname(process.env.FIXTURE_PROJECT)}),
-  nativeHistoryMeta("history-child",{source:"vscode",parentThreadId:"other"}),
+  nativeHistoryMeta("history-other-project",{source:"unknown",cwd:path.dirname(process.env.FIXTURE_PROJECT)}),
+  nativeHistoryMeta("history-child",{source:"unknown",parentThreadId:"other"}),
   nativeHistoryMeta("history-ephemeral",{ephemeral:true}),
-  nativeHistoryMeta("history-archived",{archived:true}),
+  nativeHistoryMeta("history-archived",{source:"unknown",archived:true}),
   nativeHistoryMeta("history-active",{status:{type:"active"}}),
   nativeHistoryMeta("history-error",{status:{type:"systemError"}}),
-  nativeHistoryMeta("history-source",{source:"exec"}),
-  nativeHistoryMeta("history-unknown-parent",{parentThreadId:undefined}),
+  nativeHistoryMeta("history-source",{source:{subAgent:"review"}}),
+  nativeHistoryMeta("history-unknown-parent",{source:"unknown",parentThreadId:undefined}),
   nativeHistoryMeta("history-invalid-time",{updatedAt:"invalid"}),
 ]
-const page2=nativeHistoryMeta("history-page2",{source:"appServer",name:"Second page"})
+const page2=[
+  nativeHistoryMeta("history-page2",{source:"appServer",name:"Second page"}),
+  nativeHistoryMeta("history-exec",{source:"exec",name:"Exec conversation"}),
+  nativeHistoryMeta("history-unknown",{source:"unknown",name:"Unknown-source conversation"}),
+]
+const hiddenPage2=[
+  nativeHistoryMeta("history-subagent-null",{source:{subAgent:"compact"}}),
+  nativeHistoryMeta("history-nonenumerated-source",{source:"unexpectedSource"}),
+  nativeHistoryMeta("history-unknown-ephemeral",{source:"unknown",ephemeral:true}),
+]
 const metadata = (thread, turns=[]) => ({...nativeHistoryMeta(thread.id),id:thread.id,cwd:thread.cwd,source:"vscode",turns,status:{type:thread.active?"active":"idle"}})
 const event = (method, params) => send({ method, params: { threadId: current.id, ...params } })
 const usage = (last,window)=>({total:{totalTokens:999999},last:{totalTokens:last},modelContextWindow:window})
@@ -91,7 +100,7 @@ readline.createInterface({input:process.stdin}).on("line", line => {
     }
     case "thread/list": {
       if(params.cwd!==process.env.FIXTURE_PROJECT||params.useStateDbOnly!==true||params.archived!==false||
-          params.sortKey!=="updated_at"||params.sortDirection!=="desc"||JSON.stringify(params.sourceKinds)!==JSON.stringify(["cli","appServer","vscode"]))
+          params.modelProviders!==undefined||params.sortKey!=="updated_at"||params.sortDirection!=="desc"||JSON.stringify([...params.sourceKinds].sort())!==JSON.stringify(["appServer","cli","exec","unknown","vscode"]))
         return errorResponse(id,"Unscoped history query",-32603)
       const owned=Object.values(persisted).filter(t=>t.id.startsWith("remote-thread")&&!t.archived).map(t=>metadata(t))
       if(params.includedThreadIds) {
@@ -99,22 +108,22 @@ readline.createInterface({input:process.stdin}).on("line", line => {
           return errorResponse(id,"Invalid history recheck",-32603)
         const candidate=params.includedThreadIds[0]
         if(candidate==="history-archived-now") return respond(id,{data:[],nextCursor:null})
-        const found=[...owned,...validHistory,page2].find(x=>x.id===candidate)
+        const found=[...owned,...validHistory,...page2].find(x=>x.id===candidate)
         return respond(id,{data:found?[candidate==="history-active-now"?{...found,status:{type:"active"}}:found]:[],nextCursor:null})
       }
       if(params.limit!==20) return errorResponse(id,"Unbounded page",-32603)
-      if(params.cursor==="PRIVATE_NATIVE_CURSOR") return respond(id,{data:[page2],nextCursor:null})
+      if(params.cursor==="PRIVATE_NATIVE_CURSOR") return respond(id,{data:[...page2,page2[2],...hiddenPage2],nextCursor:null})
       if(params.cursor!==undefined) return errorResponse(id,"Invalid native cursor",-32603)
       return respond(id,{data:[...owned,...owned.slice(0,1),...validHistory,...hiddenHistory].slice(0,20),nextCursor:"PRIVATE_NATIVE_CURSOR"})
     }
     case "thread/read": {
       if(params.threadId.startsWith("history-")) {
         if(params.includeTurns!==false) return errorResponse(id,"History metadata only",-32603)
-        const found=[...validHistory,page2].find(x=>x.id===params.threadId)
+        const found=[...validHistory,...page2].find(x=>x.id===params.threadId)
         if(!found) return errorResponse(id,"thread not loaded: "+params.threadId)
         if(params.threadId==="history-moved") return respond(id,{thread:{...found,cwd:path.dirname(process.env.FIXTURE_PROJECT)}})
         if(params.threadId==="history-child-now") return respond(id,{thread:{...found,parentThreadId:"another"}})
-        if(params.threadId==="history-source-change") return respond(id,{thread:{...found,source:"exec"}})
+        if(params.threadId==="history-source-change") return respond(id,{thread:{...found,source:{subAgent:"review"}}})
         return respond(id,{thread:found})
       }
       if(params.threadId.startsWith("detail-")) {
@@ -174,7 +183,7 @@ readline.createInterface({input:process.stdin}).on("line", line => {
           tokenEvent(params.threadId,99999,100000)
           return errorResponse(id,"Native resume unavailable",-32603)
         }
-        const found=[...validHistory,page2].find(x=>x.id===params.threadId)
+        const found=[...validHistory,...page2].find(x=>x.id===params.threadId)
         if(!found) return errorResponse(id,"no rollout found for thread id "+params.threadId)
         current={id:found.id,cwd:found.cwd,active:false}
         live.set(current.id,current)
@@ -1285,6 +1294,8 @@ test("lists only scoped idle native histories, uses an opaque page cursor and re
   const second = await controller.listHistory("p", first.nextCursor!)
   expect(second.entries.map((e) => [e.id, e.source])).toEqual([
     ["history-page2", "appServer"],
+    ["history-exec", "exec"],
+    ["history-unknown", "unknown"],
   ])
   expect(second.nextCursor).toBeNull()
 
@@ -1321,6 +1332,54 @@ test("lists only scoped idle native histories, uses an opaque page cursor and re
   )
   const trace = await readFile(join(project, "fixture-rpc.log"), "utf8")
   expect(trace.split("\n").filter((m) => m === "thread/resume")).toHaveLength(1)
+  expect(trace).not.toContain("thread/start")
+})
+
+test("lists and resumes both exec and unknown top-level histories without including protected sources", async () => {
+  const first = await controller.listHistory("p")
+  expect(first.entries.some((e) => e.id === "history-other-project")).toBe(
+    false,
+  )
+  expect(first.entries.some((e) => e.id === "history-child")).toBe(false)
+  expect(first.entries.some((e) => e.id === "history-unknown-parent")).toBe(
+    false,
+  )
+  expect(first.entries.some((e) => e.id === "history-archived")).toBe(false)
+  expect(first.entries.some((e) => e.id === "history-source")).toBe(false)
+  const second = await controller.listHistory("p", first.nextCursor!)
+  expect(second.entries.map((e) => [e.id, e.source])).toEqual([
+    ["history-page2", "appServer"],
+    ["history-exec", "exec"],
+    ["history-unknown", "unknown"],
+  ])
+  for (const id of [
+    "history-subagent-null",
+    "history-nonenumerated-source",
+    "history-unknown-ephemeral",
+  ]) {
+    await expect(controller.resumeHistory("p", id)).rejects.toThrow(
+      "History listing expired",
+    )
+  }
+  for (const id of ["history-exec", "history-unknown"]) {
+    await controller.resumeHistory("p", id)
+    expect(controller.snapshot().activeThreadId).toBe(id)
+    expect(controller.snapshot().messages.map((m) => m.text)).toEqual([
+      "Prior user request",
+      "Prior Codex reply",
+    ])
+  }
+  await controller.resumeHistory("p", "history-unknown")
+  expect(controller.snapshot().threads.map((t) => t.id)).toEqual([
+    "history-unknown",
+    "history-exec",
+  ])
+  const stored = JSON.parse(
+    await readFile(join(data, "threads.json"), "utf8"),
+  ) as { id: string }[]
+  expect(stored.map((t) => t.id)).toEqual(["history-unknown", "history-exec"])
+  const trace = await readFile(join(project, "fixture-rpc.log"), "utf8")
+  expect(trace.split("\n").filter((m) => m === "thread/resume")).toHaveLength(2)
   expect(trace).not.toContain("thread/start")
 })
 
