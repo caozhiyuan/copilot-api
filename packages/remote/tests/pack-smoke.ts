@@ -189,6 +189,13 @@ createInterface({ input: process.stdin }).on("line", (line) => {
     event("item/completed", thread.id, {turnId:turn.id,item:user})
     respond({turnId:turn.id})
     setTimeout(() => {
+      for (const item of turn.items) {
+        if (item.type !== "mcpToolCall" && item.type !== "dynamicToolCall") continue
+        item.status = item.type === "mcpToolCall" ? "completed" : "failed"
+        item.durationMs = 250
+        item.result = { content: [{ type: "text", text: "PRIVATE_PARENT_TOOL_RESULT" }] }
+        event("item/completed", thread.id, { turnId: turn.id, item })
+      }
       const reply = {type:"agentMessage",id:turn.id + "-steered-reply",text:"fixture finished after steer"}
       turn.items.push(reply)
       event("item/completed", thread.id, {turnId:turn.id,item:reply})
@@ -236,6 +243,15 @@ createInterface({ input: process.stdin }).on("line", (line) => {
       turn.items.pop() // The turn is running, not yet persisted as completed.
       activeTurns.set(thread.id, turn)
       event("item/completed", thread.id, {turnId,item:turn.items[0]})
+      if (params.input[0].text === "steer-base") {
+        for (const item of [
+          {type:"mcpToolCall",id:turnId+"-mcp",server:"fixture",tool:"search_files",status:"inProgress",arguments:{secret:"PRIVATE_PARENT_TOOL_ARGUMENT"}},
+          {type:"dynamicToolCall",id:turnId+"-dynamic",tool:"run_check",status:"inProgress",arguments:{secret:"PRIVATE_PARENT_DYNAMIC_ARGUMENT"}}
+        ]) {
+          turn.items.push(item)
+          event("item/started",thread.id,{turnId,item})
+        }
+      }
       return
     }
     if (params.input[0].text === "second") {
@@ -758,8 +774,12 @@ process.stdin.resume()
   assert.match(aFrame, /"activeThreadId":"fixture-thread-2"/)
   assert.match(bFrame, new RegExp('"activeThreadId":"' + bId + '"'))
   assert.match(aFrame, /steer-base/)
+  assert.match(aFrame, /MCP tool: inProgress\\nfixture \/ search_files/)
+  assert.match(aFrame, /Dynamic tool: inProgress\\nrun_check/)
+  assert.ok(!aFrame.includes("PRIVATE_PARENT_"))
   assert.match(bFrame, /parallel-hold/)
-  await aReader.cancel()
+  assert.ok(!bFrame.includes("MCP tool"))
+  assert.ok(!bFrame.includes("Dynamic tool"))
   await bReader.cancel()
   await post(
     "interrupt",
@@ -809,6 +829,35 @@ process.stdin.resume()
   assert.ok(
     finished.messages.some((m) => m.text === "fixture finished after steer"),
   )
+  assert.deepEqual(
+    finished.messages.filter((m) => m.role === "tool").map((m) => m.text),
+    [
+      "MCP tool: completed\nfixture / search_files\n250 ms",
+      "Dynamic tool: failed\nrun_check\n250 ms",
+    ],
+  )
+  assert.ok(!JSON.stringify(finished).includes("PRIVATE_PARENT_"))
+  // The already-open parent SSE must carry the terminal tool states, not
+  // just a new snapshot after reconnecting.
+  const toolTimeout = setTimeout(() => void aReader.cancel(), 5000)
+  const toolDecoder = new TextDecoder()
+  let toolsFrame = ""
+  try {
+    const mcpDone = /MCP tool: completed\\nfixture \/ search_files\\n250 ms/
+    const dynamicDone = /Dynamic tool: failed\\nrun_check\\n250 ms/
+    while (!mcpDone.test(toolsFrame) || !dynamicDone.test(toolsFrame)) {
+      const { done, value } = await aReader.read()
+      assert.ok(
+        !done,
+        "Parent SSE closed before terminal MCP/dynamic tool state",
+      )
+      toolsFrame += toolDecoder.decode(value, { stream: true })
+      assert.ok(!toolsFrame.includes("PRIVATE_PARENT_"))
+    }
+  } finally {
+    clearTimeout(toolTimeout)
+    await aReader.cancel()
+  }
   const stale = await request("/api/steer", {
     method: "POST",
     headers: {

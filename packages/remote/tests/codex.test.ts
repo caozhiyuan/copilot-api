@@ -9,7 +9,11 @@ import {
 } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { CodexController, RemoteActionError } from "../src/server/codex"
+import {
+  CodexController,
+  RemoteActionError,
+  type Snapshot,
+} from "../src/server/codex"
 import { readCodexProjects } from "../src/server/projects"
 
 let root: string
@@ -254,7 +258,7 @@ readline.createInterface({input:process.stdin}).on("line", line => {
       live.set(current.id,current)
       if(current.contextUsage) tokenEvent(current.id,current.contextUsage.last,current.contextUsage.window)
       tokenEvent("foreign-context",777777,1)
-      restoredTurns=[{id:"done",status:"completed",items:[{type:"agentMessage",id:"a",text:"Saved reply"},...(current.subagentItems||[]),...(current.contextItems||[])]}]
+      restoredTurns=[{id:"done",status:"completed",items:[{type:"agentMessage",id:"a",text:"Saved reply"},...(current.subagentItems||[]),...(current.contextItems||[]),...(current.toolItems||[])]}]
       if(current.large) restoredTurns.push({id:"next",status:"completed",items:[{type:"agentMessage",id:"b",text:"Latest reply"}]})
       return respond(id,{thread:metadata(current),model:current.model,reasoningEffort:current.effort,collaborationMode:current.mode,serviceTier:current.tier})
     }
@@ -410,6 +414,22 @@ readline.createInterface({input:process.stdin}).on("line", line => {
         if(prompt==="context-pending") return
         if(prompt==="context-disconnected") return setTimeout(()=>process.exit(0),50)
         finish("failed");return
+      }
+      if(prompt==="mcp-activity") {
+        const tools=[
+          {id:"parent-mcp",type:"mcpToolCall",server:"workspace",tool:"search_files",status:"inProgress",arguments:{token:"PRIVATE_MCP_ARGUMENT"}},
+          {id:"parent-dynamic",type:"dynamicToolCall",tool:"run_check",status:"inProgress",arguments:{value:"PRIVATE_DYNAMIC_ARGUMENT"}}
+        ]
+        for(const item of tools) event("item/started",{turnId:activeTurnId,item})
+        event("item/mcpToolCall/progress",{turnId:activeTurnId,itemId:"parent-mcp",message:"PRIVATE_MCP_PROGRESS"})
+        current.toolItems=[
+          {...tools[0],status:"completed",durationMs:123,result:{content:[{type:"text",text:"PRIVATE_MCP_RESULT"}]}},
+          {...tools[1],status:"failed",durationMs:8,contentItems:[{type:"inputText",text:"PRIVATE_DYNAMIC_RESULT"}],error:"PRIVATE_DYNAMIC_ERROR"},
+          {id:"parent-unsafe",type:"mcpToolCall",server:"sk-PRIVATE_SERVER_KEY",tool:"lookup",status:"completed",result:"PRIVATE_EXTRA_RESULT"}
+        ]
+        for(const item of current.toolItems) event("item/completed",{turnId:activeTurnId,item})
+        event("item/completed",{turnId:activeTurnId,item:current.toolItems[0]})
+        send({method:"item/completed",params:{threadId:"unowned-parent",turnId:activeTurnId,item:{type:"mcpToolCall",id:"foreign-mcp",server:"foreign",tool:"unowned_tool",status:"completed"}}})
       }
       if(prompt==="subagents"||prompt.startsWith("child-details")) {
         const spawn = (id,receiver,model,reasoningEffort,status,prompt)=>({
@@ -638,6 +658,67 @@ test("lists models, whitelists projects, persists only the created thread, strea
     "Repeated",
   )
 })
+test("displays safe parent MCP and dynamic tool lifecycle in live and restored messages", async () => {
+  await controller.close()
+  const frames: Snapshot[] = []
+  const options = {
+    ...fixtureCommand(),
+    dataDir: data,
+    projects: [{ id: "p", name: "Project", path: project }],
+    env: { ...process.env, FIXTURE_PROJECT: project },
+  }
+  controller = new CodexController({
+    ...options,
+    onChange: () => frames.push(structuredClone(controller.snapshot())),
+  })
+  await controller.start()
+  await controller.createThread("p")
+  await controller.send(draftId(), "mcp-activity", undefined, undefined, "mcp")
+  await until(() => !controller.snapshot().busy)
+  for (const text of [
+    "MCP tool: inProgress\nworkspace / search_files",
+    "Dynamic tool: inProgress\nrun_check",
+  ]) {
+    expect(
+      frames.some((frame) =>
+        frame.messages.some(
+          (message) => message.role === "tool" && message.text === text,
+        ),
+      ),
+    ).toBe(true)
+  }
+  const expected: Snapshot["messages"] = [
+    {
+      id: "parent-mcp",
+      role: "tool",
+      text: "MCP tool: completed\nworkspace / search_files\n123 ms",
+    },
+    {
+      id: "parent-dynamic",
+      role: "tool",
+      text: "Dynamic tool: failed\nrun_check\n8 ms",
+    },
+    {
+      id: "parent-unsafe",
+      role: "tool",
+      text: "MCP tool: completed\nlookup",
+    },
+  ]
+  expect(
+    controller.snapshot().messages.filter((message) => message.role === "tool"),
+  ).toEqual(expected)
+  expect(JSON.stringify(frames)).not.toContain("PRIVATE_")
+  expect(JSON.stringify(frames)).not.toContain("unowned_tool")
+  await controller.close()
+  controller = new CodexController({ ...options, onChange: () => {} })
+  await controller.start()
+  await controller.selectThread("remote-thread")
+  expect(
+    controller.snapshot().messages.filter((message) => message.role === "tool"),
+  ).toEqual(expected)
+  expect(JSON.stringify(controller.snapshot())).not.toContain("PRIVATE_")
+})
+
 test("accepts one native command approval and rejects duplicate resolution", async () => {
   await controller.createThread("p")
   await controller.send(draftId(), "approval", undefined, undefined, "1")

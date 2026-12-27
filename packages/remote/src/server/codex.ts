@@ -588,7 +588,7 @@ function safeFileBasename(value: unknown): string | null {
   return name
 }
 
-function subagentToolSummary(item: RecordValue): string {
+function toolSummary(item: RecordValue): string {
   const status = string(item.status)
   const knownStatus = [
     "inProgress",
@@ -691,7 +691,7 @@ function subagentMessages(items: unknown[], parentThreadId: string): Message[] {
         // Summarize only approved command tokens and safe labels. Never
         // echo arbitrary arguments, paths, diffs, output, or tool payloads.
         role = "tool"
-        text = subagentToolSummary(item)
+        text = toolSummary(item)
         break
       }
       default:
@@ -1671,6 +1671,10 @@ export class CodexController {
         }
         break
       }
+      case "mcpToolCall":
+      case "dynamicToolCall":
+        this.upsert(state, { id, role: "tool", text: toolSummary(item) })
+        break
       case "commandExecution":
         this.upsert(state, {
           id,
