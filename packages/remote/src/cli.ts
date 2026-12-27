@@ -1,11 +1,9 @@
-#!/usr/bin/env node
+#!/usr/bin/env bun
 import { createInterface } from "node:readline"
 import { createInterface as createAsyncInterface } from "node:readline/promises"
 import { Writable } from "node:stream"
 import { fileURLToPath } from "node:url"
 import { parseArgs } from "node:util"
-
-import { serve } from "@hono/node-server"
 
 import { CodexController } from "./server/codex"
 import {
@@ -24,7 +22,7 @@ const usage = `Usage:
   copilot-remote start
   copilot-remote passwd [--password-stdin]
 
-Default bind: 127.0.0.1:4747. A corporate HTTPS reverse proxy is required
+Default bind: 127.0.0.1:4747. A private HTTPS reverse proxy is required
 for remote access. Use the host's existing Codex credentials and policies.
 `
 
@@ -94,7 +92,7 @@ async function start(home: string) {
       updateTimer.unref()
     },
   })
-  let server: ReturnType<typeof serve> | undefined
+  let server: ReturnType<typeof Bun.serve> | undefined
   let closeApp: (() => void) | undefined
   let stopping = false
   const shutdown = async () => {
@@ -102,7 +100,7 @@ async function start(home: string) {
     stopping = true
     clearTimeout(updateTimer)
     closeApp?.()
-    server?.close()
+    await server?.stop(true)
     await controller.close()
     await release()
   }
@@ -123,20 +121,18 @@ async function start(home: string) {
     })
     notify = () => app.notify()
     closeApp = () => app.close()
-    server = serve(
-      { fetch: app.app.fetch, hostname: "127.0.0.1", port: config.port },
-      () => {
-        console.log(
-          `Copilot Remote listening on 127.0.0.1:${config.port} (origin: ${config.origin})`,
-        )
-      },
-    )
-    server.once("error", () => {
-      console.error(
-        "Could not start the loopback HTTP server. Check the port and try again.",
-      )
-      void shutdown().finally(() => process.exit(1))
+    server = Bun.serve({
+      fetch: app.app.fetch,
+      hostname: "127.0.0.1",
+      port: config.port,
+      // SSE sends a heartbeat every 15 seconds; Bun's default 10-second
+      // idle timeout would otherwise close quiet connections.
+      idleTimeout: 60,
+      maxRequestBodySize: 128 * 1024,
     })
+    console.log(
+      `Copilot Remote listening on 127.0.0.1:${config.port} (origin: ${config.origin})`,
+    )
   } catch (error) {
     await shutdown()
     throw error

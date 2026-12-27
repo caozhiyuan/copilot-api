@@ -115,10 +115,10 @@
         "copilot-remote": "./dist/cli.js",
       },
       "dependencies": {
-        "@hono/node-server": "^2.1.13",
         "hono": "^4.13.27",
       },
       "devDependencies": {
+        "@types/bun": "1.5.0",
         "@types/node": "^24.19.5",
         "@types/react": "^18.3.33",
         "@types/react-dom": "^18.3.7",

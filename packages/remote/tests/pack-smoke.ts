@@ -3,7 +3,6 @@ import { mkdtemp, mkdir, realpath, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join, resolve } from "node:path"
 import { once } from "node:events"
-import { createServer } from "node:net"
 import assert from "node:assert/strict"
 import type { Snapshot } from "../src/server/codex"
 
@@ -20,7 +19,7 @@ try {
   const mock = join(root, "codex")
   await writeFile(
     mock,
-    `#!/usr/bin/env node
+    `#!/usr/bin/env bun
 const { createInterface } = require("node:readline")
 const out = (message) => process.stdout.write(JSON.stringify(message) + "\\n")
 createInterface({ input: process.stdin }).on("line", (line) => {
@@ -46,13 +45,23 @@ createInterface({ input: process.stdin }).on("line", (line) => {
     CODEX_HOME: join(root, "codex-home"),
     COPILOT_REMOTE_HOME: data,
   }
-  const portProbe = createServer()
-  portProbe.listen(0, "127.0.0.1")
-  await once(portProbe, "listening")
-  const address = portProbe.address()
-  assert.ok(address && typeof address !== "string")
-  const port = address.port
-  await new Promise<void>((done) => portProbe.close(() => done()))
+  const portProbe = Bun.serve({
+    hostname: "127.0.0.1",
+    port: 0,
+    fetch: () => new Response(),
+  })
+  const port = portProbe.port!
+  await portProbe.stop(true)
+  const proxy = process.argv.includes("--https-proxy")
+  const backend = `http://127.0.0.1:${port}`
+  // Exercise the exact Host/Origin preserved by a private HTTPS reverse proxy
+  // over the loopback HTTP hop, without requiring a real VPN or certificate.
+  const origin = proxy ? "https://fixture.example-tailnet.ts.net" : backend
+  const request = (path: string, init?: RequestInit) => {
+    const headers = new Headers(init?.headers)
+    if (!headers.has("Host")) headers.set("Host", new URL(origin).host)
+    return fetch(backend + path, { ...init, headers })
+  }
   const cli = resolve(process.argv[2] || "./dist/cli.js")
   const init = spawnSync(
     process.execPath,
@@ -65,6 +74,8 @@ createInterface({ input: process.stdin }).on("line", (line) => {
       mock,
       "--port",
       String(port),
+      "--origin",
+      origin,
       "--password-stdin",
     ],
     {
@@ -80,13 +91,12 @@ createInterface({ input: process.stdin }).on("line", (line) => {
     stdio: ["ignore", "pipe", "inherit"],
   })
   processHandle.stdout?.resume()
-  const origin = `http://127.0.0.1:${port}`
   let page: Response | undefined
   for (let i = 0; i < 100; i++) {
     if (processHandle.exitCode !== null)
       throw new Error("Remote exited before listening")
     try {
-      page = await fetch(origin)
+      page = await request("/")
       break
     } catch {
       await new Promise((done) => setTimeout(done, 50))
@@ -98,14 +108,32 @@ createInterface({ input: process.stdin }).on("line", (line) => {
   assert.match(html, /Copilot Remote/)
   const asset = html.match(/src="(\/assets\/[^"]+\.js)"/)?.[1]
   assert.ok(asset)
-  assert.equal((await fetch(origin + asset)).status, 200)
-  assert.equal((await fetch(origin + "/api/state")).status, 401)
+  assert.equal((await request(asset)).status, 200)
+  assert.equal((await request("/api/state")).status, 401)
+  assert.equal(
+    (await request("/", { headers: { Host: "unexpected.example.test" } }))
+      .status,
+    403,
+  )
+  assert.equal(
+    (
+      await request("/api/login", {
+        method: "POST",
+        headers: {
+          Origin: "https://unexpected.example.test",
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({ password }),
+      })
+    ).status,
+    403,
+  )
   const post = async (
     endpoint: string,
     body: object,
     auth?: { cookie: string; csrf: string },
   ) => {
-    const response = await fetch(origin + "/api/" + endpoint, {
+    const response = await request("/api/" + endpoint, {
       method: "POST",
       headers: {
         Origin: origin,
@@ -120,15 +148,32 @@ createInterface({ input: process.stdin }).on("line", (line) => {
   const login = await post("login", { password })
   const setCookie = login.headers.get("set-cookie")
   assert.ok(setCookie)
+  assert.match(setCookie, /HttpOnly/i)
+  assert.match(setCookie, /SameSite=Strict/i)
+  assert.equal(/(?:^|; )Secure(?:;|$)/i.test(setCookie), proxy)
   const cookie = setCookie.split(";")[0]
   const csrf = ((await login.json()) as { csrf: string }).csrf
   const auth = { cookie, csrf }
   const getState = () =>
-    fetch(origin + "/api/state", { headers: { Cookie: cookie ?? "" } }).then(
+    request("/api/state", { headers: { Cookie: cookie ?? "" } }).then(
       async (r) => (await r.json()) as Snapshot,
     )
   const initial = await getState()
-  const events = await fetch(origin + "/api/events", {
+  assert.equal(
+    (
+      await request("/api/threads", {
+        method: "POST",
+        headers: {
+          Origin: origin,
+          "Content-Type": "application/json",
+          Cookie: cookie,
+        },
+        body: JSON.stringify({ projectId: initial.projects[0].id }),
+      })
+    ).status,
+    403,
+  )
+  const events = await request("/api/events", {
     headers: { Cookie: cookie ?? "" },
     signal: abort.signal,
   })
@@ -161,14 +206,24 @@ createInterface({ input: process.stdin }).on("line", (line) => {
   assert.ok(snapshot)
   assert.equal(snapshot.busy, false)
   assert.ok(snapshot.messages.some((m) => m.text === "fixture reply"))
+  const reconnected = await request("/api/events", {
+    headers: { Cookie: cookie },
+    signal: abort.signal,
+  })
+  assert.equal(reconnected.status, 200)
+  assert.ok(reconnected.body)
+  const replay = new TextDecoder().decode(
+    (await reconnected.body.getReader().read()).value,
+  )
+  assert.match(replay, /event: state/)
+  assert.match(replay, /fixture reply/)
   await post("logout-all", {}, auth)
   assert.equal(
-    (await fetch(origin + "/api/state", { headers: { Cookie: cookie ?? "" } }))
-      .status,
+    (await request("/api/state", { headers: { Cookie: cookie ?? "" } })).status,
     401,
   )
   console.log(
-    "Installed Remote CLI, HTTP auth, assets, SSE and synthetic Codex turn: OK",
+    `Installed Bun Remote CLI (${proxy ? "private HTTPS proxy" : "loopback"}), auth, assets, SSE and synthetic Codex turn: OK`,
   )
 } finally {
   abort.abort()

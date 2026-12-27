@@ -1,10 +1,10 @@
 # Copilot Remote
 
-A small, independent browser client for a local Codex App Server. It is intended for a single trusted operator on a personal computer or an **IT-authorized** corporate network. This package does not run an AI gateway, relay traffic via a third party, or require a ChatGPT account for remote access.
+A small, independent browser client for a local Codex App Server. It is intended for a single trusted operator on a personal computer or an **IT-authorized** corporate network. This package does not run an AI gateway or a public relay, or require a ChatGPT account for remote access.
 
 ## Requirements
 
-- Node.js 22 or 24 (see the package's `engines`).
+- [Bun](https://bun.sh/) 1.5.0 or later (see the package's `engines`). Remote runs on Bun, not Node.js.
 - A working local Codex CLI with App Server support (target: Codex CLI 0.180.x). Configure and test Codex on the host first, using your existing API key/custom provider and your approved sandbox/approval settings.
 - The actual native Codex executable must be accessible to the host process. If Windows resolves `codex` to a batch shim rather than the executable, use `--codex C:\path\to\codex.exe`.
 - Run Remote as the same **non-administrator** user and in the same OS environment as Codex. For WSL, run Remote and Codex inside WSL.
@@ -16,14 +16,14 @@ From this repository:
 ```sh
 bun install --frozen-lockfile
 bun run --cwd packages/remote build
-node packages/remote/dist/cli.js init --project /path/to/project
-node packages/remote/dist/cli.js start
+bun packages/remote/dist/cli.js init --project /path/to/project
+bun packages/remote/dist/cli.js start
 ```
 
 Once the independent npm package has been published, the equivalent commands are:
 
 ```sh
-npm install -g @jeffreycao/copilot-remote
+bun install -g @jeffreycao/copilot-remote
 copilot-remote init --project /path/to/project
 copilot-remote start
 ```
@@ -45,7 +45,40 @@ Configuration and a Remote-owned thread index are stored below a **separate** lo
 
 Stop Remote before editing this configuration or rotating the password with `copilot-remote passwd`. Keep project IDs stable; paths must resolve to the registered directories. Do not share this data directory with another user. On Unix files are created with restrictive permissions; on Windows keep the directory under your own user profile with suitable ACLs. After an unclean shutdown, remove `remote.lock` **only after confirming that no Remote process is running**.
 
-## Access from a phone on an authorized private network
+## Personal devices: access through Tailscale Serve
+
+For a personal computer, [Tailscale Serve](https://tailscale.com/docs/features/tailscale-serve) provides a private HTTPS entry point without exposing the Remote port to the internet.
+
+1. Install Tailscale on your computer and phone (including Windows and Android) and sign in with the same personal account. Enable MFA on the identity provider and approve only your own devices.
+2. On the computer, open PowerShell (Administrator if required by your Windows installation; run only Tailscale there, **not** Codex or Remote as administrator). Configure Serve to forward to the loopback backend:
+
+   ```powershell
+   tailscale serve --bg http://127.0.0.1:4747
+   tailscale serve status
+   ```
+
+   Follow the official prompt to enable tailnet HTTPS if needed. Copy the exact HTTPS URL shown by Serve, for example `https://home-pc.example-tailnet.ts.net`. Serve must run where it can reach Remote at the specified loopback address; if Codex/Remote runs in WSL, verify that loopback access from the Tailscale host works first or run Tailscale in the same approved environment.
+3. Set that exact HTTPS origin when initializing Remote (use your actual project and URL):
+
+   ```powershell
+   copilot-remote init --project "D:\path\to\project" --origin https://home-pc.example-tailnet.ts.net
+   copilot-remote start
+   ```
+
+   If Remote was already initialized, stop it, change only `origin` in its local `config.json` as described above, and restart; keep the existing password and project registrations. With this origin configured, use the HTTPS URL in both phone and computer browsers. Plain loopback HTTP remains the backend transport, not a second browser origin. Tailscale Serve's HTTP reverse proxy preserves the incoming Host; the browser Origin is checked by Remote. Do not disable either check or use forwarded identity headers as a login substitute.
+4. Connect the phone to Tailscale, open the HTTPS URL, and enter the separate Remote password. The Codex process, project files and API key remain on your computer.
+
+Limit access with [Tailscale grants](https://tailscale.com/docs/features/access-control/grants) to your approved phone/device and the computer's HTTPS port (TCP 443 by default); review any existing broad grants or ACLs, as additional allow rules do not override them. No exit node is needed. Android normally allows only one active VPN, so a different VPN app may need to be disconnected before connecting to Tailscale. Do not use Tailscale Funnel or public port forwarding.
+
+When you no longer need this access, turn off the mapping using the corresponding command with `off`:
+
+```powershell
+tailscale serve --bg http://127.0.0.1:4747 off
+```
+
+Check `tailscale serve status`. If you intentionally want to remove **all** Serve mappings on that device, see `tailscale serve reset` in the [official Serve command reference](https://tailscale.com/docs/reference/tailscale-cli/serve). For corporate systems, use only the access method explicitly approved by IT.
+
+## Corporate devices: access through an authorized VPN and HTTPS proxy
 
 For a corporate computer, obtain explicit IT approval for remote access to the workspace and use the corporate VPN with its normal authentication/MFA. VPN connectivity alone is not authorization to reach the machine. Do not bypass the VPN, its access restrictions, organizational coding-agent policies, or endpoint controls.
 
