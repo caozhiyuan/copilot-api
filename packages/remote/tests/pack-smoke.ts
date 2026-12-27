@@ -46,7 +46,7 @@ createInterface({ input: process.stdin }).on("line", (line) => {
   }
   if (method === "thread/read") {
     if (!thread || thread.archived) return reject("Unknown thread")
-    if (params.includeTurns && !thread.turns.length) return reject("Empty thread history is not materialized")
+    if (!thread.turns.length) return reject("Empty thread history is not materialized")
     respond({ thread: { ...thread, turns: params.includeTurns ? thread.turns : [] } })
   }
   if (method === "thread/resume") {
@@ -372,8 +372,8 @@ createInterface({ input: process.stdin }).on("line", (line) => {
   assert.equal((await getState()).threads.length, 2)
 
   // A materialized conversation can restore its history. Returning to the
-  // new empty conversation must use the supported lightweight thread/read
-  // path, not thread/resume (the fixture rejects empty resume).
+  // new empty conversation uses its live ownership metadata; this fixture
+  // rejects both thread/read and thread/resume until its first turn.
   const selectedFirst = await post(
     "threads/select",
     { threadId: firstThread },

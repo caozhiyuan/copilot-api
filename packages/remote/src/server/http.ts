@@ -5,7 +5,7 @@ import { promisify } from "node:util"
 
 import { Hono, type Context } from "hono"
 
-import type { Snapshot } from "./codex"
+import { RemoteActionError, type Snapshot } from "./codex"
 
 interface Controller {
   snapshot(): Snapshot
@@ -63,6 +63,34 @@ async function verifyPassword(
 
 class BadRequest extends Error {}
 class InvalidSession extends Error {}
+
+// Only trusted, typed controller errors can select a fixed user-facing message.
+// Never forward Codex's raw RPC errors, exception messages, paths, or logs.
+const actionMessages: Record<RemoteActionError["code"], string> = {
+  busy: "A Codex operation is in progress. Wait for it to finish or stop the active turn.",
+  disconnected:
+    "The Codex connection is unavailable. Restart Remote and try again.",
+  unknown_thread:
+    "This conversation is no longer available to Remote. Refresh the recent conversations.",
+  unknown_project:
+    "This project is no longer available to Remote. Check the local project registration.",
+  project_changed:
+    "The registered project has changed or is no longer accessible. Check it on the host.",
+  thread_mismatch:
+    "The conversation does not match its registered project. Check the project registration on the host.",
+  thread_not_idle:
+    "This conversation is still active. Wait for it to finish before switching or archiving.",
+  thread_missing:
+    "Codex no longer has this conversation. Archive the stale entry or start a new conversation.",
+  codex_rejected:
+    "Codex rejected the operation. Check the active conversation and try again.",
+  resume_rejected:
+    "Codex could not resume the saved conversation. Restart Remote and try selecting it again.",
+  read_rejected:
+    "Codex could not read the conversation. Restart Remote and try again, or start a new conversation.",
+  index_failed:
+    "Remote could not save or read its conversation list. Check the Remote data directory on the host.",
+}
 
 async function readJson(request: Request): Promise<Record<string, unknown>> {
   if (
@@ -471,8 +499,18 @@ export function createApp(options: AppOptions) {
       return c.json({ error: error.message }, 400)
     if (error instanceof InvalidSession)
       return c.json({ error: "Sign in required." }, 401)
+    if (error instanceof RemoteActionError)
+      return c.json(
+        { error: actionMessages[error.code], code: error.code },
+        409,
+      )
     return c.json(
-      { error: "Operation failed. Check the current state and try again." },
+      {
+        error:
+          c.req.path === "/api/threads/select" ?
+            "Could not open this conversation. Refresh the list and try again. If the problem persists, restart Remote."
+          : "Operation failed. Check the current state and try again.",
+      },
       409,
     )
   })

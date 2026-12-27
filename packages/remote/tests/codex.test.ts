@@ -9,7 +9,7 @@ import {
 } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { CodexController } from "../src/server/codex"
+import { CodexController, RemoteActionError } from "../src/server/codex"
 import { readCodexProjects } from "../src/server/projects"
 
 let root: string
@@ -52,7 +52,9 @@ readline.createInterface({input:process.stdin}).on("line", line => {
       if(params.threadId==="broken-read") return errorResponse(id,"failed to read persisted history",-32603)
       const found=live.get(params.threadId)||persisted[params.threadId]
       if(!found) return errorResponse(id,"thread not loaded: "+params.threadId)
-      if(params.includeTurns && !persisted[params.threadId]) return errorResponse(id,"thread "+params.threadId+" is not materialized yet; includeTurns is unavailable before first user message")
+      // Some real Codex builds reject even metadata-only reads of blank
+      // threads. The controller must not depend on either read or resume.
+      if(!persisted[params.threadId]) return errorResponse(id,"failed to load pending thread metadata",-32603)
       return respond(id,{thread:metadata(found)})
     }
     case "thread/resume": {
@@ -139,9 +141,13 @@ test("lists models, whitelists projects, persists only the created thread, strea
     "Unknown project",
   )
   await controller.createThread("p")
-  await expect(controller.selectThread("unknown")).rejects.toThrow(
-    "Unknown thread",
-  )
+  try {
+    await controller.selectThread("unknown")
+    throw new Error("Expected rejection")
+  } catch (error) {
+    expect(error).toBeInstanceOf(RemoteActionError)
+    expect((error as RemoteActionError).code).toBe("unknown_thread")
+  }
   await expect(
     controller.send("remote-thread", "Hi", "other", undefined, "bad"),
   ).rejects.toThrow("Unsupported model")
@@ -389,7 +395,7 @@ test("a malformed Codex configuration immediately revokes imports on action", as
   expect(controller.snapshot().projects).toEqual([])
 })
 
-test("switches from existing A to empty B and back before B's first send", async () => {
+test("switches from existing A to empty B and back even when both read and resume reject B", async () => {
   await controller.createThread("p")
   await controller.send("remote-thread", "First A", undefined, undefined, "1")
   await until(() => !controller.snapshot().busy)
@@ -479,9 +485,13 @@ test("removes only an explicitly missing stale index entry and retains ambiguous
     env: { ...process.env, FIXTURE_PROJECT: project },
   })
   await controller.start()
-  await expect(controller.archiveThread("broken-read")).rejects.toThrow(
-    "Codex rejected",
-  )
+  try {
+    await controller.archiveThread("broken-read")
+    throw new Error("Expected rejection")
+  } catch (error) {
+    expect(error).toBeInstanceOf(RemoteActionError)
+    expect((error as RemoteActionError).code).toBe("read_rejected")
+  }
   expect(controller.snapshot().threads.map((t) => t.id)).toEqual([
     "stale",
     "broken-read",

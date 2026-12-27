@@ -52,7 +52,34 @@ type PendingApproval = Approval & {
   itemId: string
   timer: ReturnType<typeof setTimeout>
 }
-class MissingThreadError extends Error {}
+export type RemoteActionCode =
+  | "busy"
+  | "disconnected"
+  | "unknown_thread"
+  | "unknown_project"
+  | "project_changed"
+  | "thread_mismatch"
+  | "thread_not_idle"
+  | "thread_missing"
+  | "codex_rejected"
+  | "resume_rejected"
+  | "read_rejected"
+  | "index_failed"
+
+export class RemoteActionError extends Error {
+  readonly code: RemoteActionCode
+
+  constructor(code: RemoteActionCode, message: string) {
+    super(message)
+    this.code = code
+  }
+}
+
+class MissingThreadError extends RemoteActionError {
+  constructor() {
+    super("thread_missing", "Codex conversation not found")
+  }
+}
 
 const MAX_LINE = 16 * 1024 * 1024
 const MAX_TEXT = 64 * 1024
@@ -85,6 +112,17 @@ function samePath(a: string, b: string): boolean {
   return process.platform === "win32" ?
       a.toLowerCase() === b.toLowerCase()
     : a === b
+}
+
+async function assertProjectPath(path: string): Promise<void> {
+  let actual: string
+  try {
+    actual = await fs.realpath(path)
+  } catch {
+    throw new RemoteActionError("project_changed", "Project path changed")
+  }
+  if (!samePath(actual, path))
+    throw new RemoteActionError("project_changed", "Project path changed")
 }
 
 export class CodexController {
@@ -150,7 +188,8 @@ export class CodexController {
 
   private project(id: string): Project {
     const project = this.projects.find((p) => p.id === id)
-    if (!project) throw new Error("Unknown project")
+    if (!project)
+      throw new RemoteActionError("unknown_project", "Unknown project")
     return project
   }
 
@@ -167,7 +206,8 @@ export class CodexController {
 
   private saved(id: string): SavedThread {
     const thread = this.threads.find((t) => t.id === id)
-    if (!thread || !this.allowedThread(id)) throw new Error("Unknown thread")
+    if (!thread || !this.allowedThread(id))
+      throw new RemoteActionError("unknown_thread", "Unknown thread")
     return thread
   }
 
@@ -268,7 +308,10 @@ export class CodexController {
       await fs.rename(temp, this.indexPath)
     } catch {
       await fs.unlink(temp).catch(() => {})
-      throw new Error("Cannot save Remote thread index")
+      throw new RemoteActionError(
+        "index_failed",
+        "Cannot save Remote thread index",
+      )
     }
   }
 
@@ -366,10 +409,21 @@ export class CodexController {
     this.projectTimer = undefined
     const child = this.child
     this.child = null
+    this.threads = this.threads.filter(
+      (t) => this.freshThreads.get(t.id) !== "draft",
+    )
+    this.freshThreads.clear()
+    if (
+      this.activeThreadId
+      && !this.threads.some((t) => t.id === this.activeThreadId)
+    ) {
+      this.activeThreadId = null
+      this.messages = []
+    }
     child?.kill()
     for (const pending of this.pending.values()) {
       clearTimeout(pending.timer)
-      pending.reject(new Error(message))
+      pending.reject(new RemoteActionError("disconnected", message))
     }
     this.pending.clear()
     this.clearApprovals()
@@ -572,16 +626,21 @@ export class CodexController {
       if (message.error) {
         const error = object(message.error)
         const missing =
-          pending.method === "thread/read"
+          (pending.method === "thread/read"
+            || pending.method === "thread/resume")
           && pending.threadId
           && error.code === -32600
           && (error.message === "thread not loaded: " + pending.threadId
             || error.message
               === "no rollout found for thread id " + pending.threadId)
+        const code =
+          pending.method === "thread/resume" ? "resume_rejected"
+          : pending.method === "thread/read" ? "read_rejected"
+          : "codex_rejected"
         pending.reject(
           missing ?
-            new MissingThreadError("Codex conversation not found")
-          : new Error("Codex rejected the request"),
+            new MissingThreadError()
+          : new RemoteActionError(code, "Codex rejected the request"),
         )
       } else pending.resolve(message.result)
       return
@@ -734,8 +793,9 @@ export class CodexController {
 
   private async exclusive<T>(fn: () => Promise<T>): Promise<T> {
     if (this.busy || this.changing)
-      throw new Error("A Codex operation is in progress")
-    if (!this.child) throw new Error("Codex is disconnected")
+      throw new RemoteActionError("busy", "A Codex operation is in progress")
+    if (!this.child)
+      throw new RemoteActionError("disconnected", "Codex is disconnected")
     this.changing = true
     this.error = null
     this.changed()
@@ -753,21 +813,26 @@ export class CodexController {
       const project = this.project(projectId)
       if (this.threads.length >= MAX_THREADS)
         throw new Error("Remote thread limit reached")
-      if (!samePath(await fs.realpath(project.path), project.path))
-        throw new Error("Project path changed")
+      await assertProjectPath(project.path)
       await this.refreshProjects()
       if (!samePath(this.project(projectId).path, project.path))
-        throw new Error("Project path changed")
+        throw new RemoteActionError("project_changed", "Project path changed")
+      const child = this.child
       const result = object(
         await this.call("thread/start", {
           cwd: project.path,
           ephemeral: false,
         }),
       )
+      if (!child || this.child !== child)
+        throw new RemoteActionError("disconnected", "Codex is disconnected")
       const thread = object(result.thread)
       const id = string(thread.id)
       if (!id || !samePath(string(thread.cwd), project.path))
-        throw new Error("Codex thread project mismatch")
+        throw new RemoteActionError(
+          "thread_mismatch",
+          "Codex thread project mismatch",
+        )
       const entry = {
         id,
         projectId,
@@ -789,25 +854,45 @@ export class CodexController {
     return this.exclusive(async () => {
       await this.refreshProjects()
       const entry = this.saved(threadId)
-      if (!samePath(await fs.realpath(entry.path), entry.path))
-        throw new Error("Project path changed")
+      await assertProjectPath(entry.path)
       if (this.activeThreadId === threadId) return
       await this.refreshProjects()
       this.saved(threadId)
-      const fresh = this.freshThreads.has(threadId)
-      const result = object(
-        await (fresh ?
-          this.call("thread/read", { threadId, includeTurns: false })
-        : this.call("thread/resume", { threadId })),
-      )
+      // The successfully started draft belongs to this app-server process.
+      // No rollout or metadata RPC is necessary: some Codex versions cannot
+      // read/resume a thread before its first user message.
+      if (this.freshThreads.get(threadId) === "draft") {
+        this.activeThreadId = threadId
+        this.messages = []
+        this.patches.clear()
+        return
+      }
+      let result: RecordValue
+      try {
+        result = object(await this.call("thread/resume", { threadId }))
+      } catch (error) {
+        // A previously attempted first send may have failed before writing a
+        // rollout. Only a known live thread may use this local fallback.
+        if (
+          !(error instanceof MissingThreadError)
+          || !this.freshThreads.has(threadId)
+        )
+          throw error
+        await this.refreshProjects()
+        this.saved(threadId)
+        this.activeThreadId = threadId
+        this.messages = []
+        this.patches.clear()
+        return
+      }
       await this.refreshProjects()
       this.saved(threadId)
       const thread = object(result.thread)
       if (thread.id !== threadId || !samePath(string(thread.cwd), entry.path))
-        throw new Error("Codex thread project mismatch")
-      if (fresh && object(thread.status).type !== "idle") {
-        throw new Error("Fresh conversation is not idle")
-      }
+        throw new RemoteActionError(
+          "thread_mismatch",
+          "Codex thread project mismatch",
+        )
       this.activeThreadId = threadId
       this.messages = []
       this.patches.clear()
@@ -846,8 +931,7 @@ export class CodexController {
         || (effort && !selected?.efforts.includes(effort))
       )
         throw new Error("Unsupported model or effort")
-      if (!samePath(await fs.realpath(entry.path), entry.path))
-        throw new Error("Project path changed")
+      await assertProjectPath(entry.path)
       // Retain IDs even for uncertain outcomes. An HTTP retry must not start a second turn.
       if (this.requestIds.size >= 10_000)
         throw new Error("Request history limit reached; restart Remote")
@@ -913,36 +997,50 @@ export class CodexController {
     return this.exclusive(async () => {
       await this.refreshProjects()
       const entry = this.saved(threadId)
-      if (!samePath(await fs.realpath(entry.path), entry.path))
-        throw new Error("Project path changed")
+      await assertProjectPath(entry.path)
       await this.refreshProjects()
       this.saved(threadId)
       let archived = false
-      let metadata: RecordValue | undefined
-      try {
-        metadata = object(
-          await this.call("thread/read", { threadId, includeTurns: false }),
-        )
-      } catch (error) {
-        // Only an explicitly missing thread from the authoritative metadata
-        // read permits removing a stale Remote-owned index entry.
-        if (!(error instanceof MissingThreadError)) throw error
-      }
-      await this.refreshProjects()
-      this.saved(threadId)
-      if (metadata) {
-        const thread = object(metadata.thread)
-        if (thread.id !== threadId || !samePath(string(thread.cwd), entry.path))
-          throw new Error("Codex thread project mismatch")
-        if (
-          !["idle", "notLoaded", "systemError"].includes(
-            string(object(thread.status).type),
-          )
-        )
-          throw new Error("Conversation is not idle")
-        // Native archive preserves Codex history (including loaded empty threads).
+      if (this.freshThreads.get(threadId) === "draft") {
+        // Native archive materializes a loaded fresh thread itself.
         await this.call("thread/archive", { threadId })
         archived = true
+      } else {
+        let metadata: RecordValue | undefined
+        try {
+          metadata = object(
+            await this.call("thread/read", { threadId, includeTurns: false }),
+          )
+        } catch (error) {
+          // Only an explicitly missing thread from the authoritative metadata
+          // read permits removing a stale Remote-owned index entry.
+          if (!(error instanceof MissingThreadError)) throw error
+        }
+        await this.refreshProjects()
+        this.saved(threadId)
+        if (metadata) {
+          const thread = object(metadata.thread)
+          if (
+            thread.id !== threadId
+            || !samePath(string(thread.cwd), entry.path)
+          )
+            throw new RemoteActionError(
+              "thread_mismatch",
+              "Codex thread project mismatch",
+            )
+          if (
+            !["idle", "notLoaded", "systemError"].includes(
+              string(object(thread.status).type),
+            )
+          )
+            throw new RemoteActionError(
+              "thread_not_idle",
+              "Conversation is not idle",
+            )
+          // Native archive preserves Codex history.
+          await this.call("thread/archive", { threadId })
+          archived = true
+        }
       }
       const previous = this.threads
       this.threads = this.threads.filter((t) => t.id !== threadId)
@@ -975,8 +1073,7 @@ export class CodexController {
   ): Promise<void> {
     await this.refreshProjects()
     const entry = this.saved(threadId)
-    if (!samePath(await fs.realpath(entry.path), entry.path))
-      throw new Error("Project path changed")
+    await assertProjectPath(entry.path)
     await this.refreshProjects()
     this.saved(threadId)
     const approval = this.approvals.get(approvalId)

@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test"
 
+import { RemoteActionError } from "../src/server/codex"
 import { createApp, hashPassword } from "../src/server/http"
 
 const origin = "https://remote.example.test"
@@ -8,6 +9,7 @@ const passwordHash = await hashPassword(password)
 
 async function fixture(configuredOrigin = origin) {
   let now = 1000
+  let selectError: Error | undefined
   const calls: Array<unknown> = []
   const snapshot = {
     projects: [{ id: "p1", name: "Project 1" }],
@@ -26,6 +28,7 @@ async function fixture(configuredOrigin = origin) {
     },
     selectThread: async (id: string) => {
       calls.push(id)
+      if (selectError) throw selectError
     },
     archiveThread: async (id: string) => {
       calls.push(["archive", id])
@@ -80,6 +83,9 @@ async function fixture(configuredOrigin = origin) {
     login,
     calls,
     snapshot,
+    setSelectError(error: Error) {
+      selectError = error
+    },
     expire: () => {
       now += 1001
     },
@@ -210,6 +216,50 @@ describe("Remote HTTP boundaries", () => {
       ["t1", "hi", "m1", "high", "1"],
       ["t1", "a1", "decline"],
     ])
+    f.close()
+  })
+
+  test("recent selection returns fixed actionable errors without leaking RPC details", async () => {
+    const f = await fixture()
+    const auth = await f.login()
+    const source = "private /home/example/workspace token sk-private"
+    for (const [code, expected] of [
+      ["busy", "A Codex operation is in progress"],
+      ["thread_missing", "Codex no longer has this conversation"],
+      ["resume_rejected", "Codex could not resume the saved conversation"],
+      [
+        "thread_mismatch",
+        "The conversation does not match its registered project",
+      ],
+    ] as const) {
+      const error = new RemoteActionError(code, source)
+      f.setSelectError(error)
+      const response = await f.request(
+        "/api/threads/select",
+        { threadId: "t1" },
+        auth,
+      )
+      expect(response.status).toBe(409)
+      const body = (await response.json()) as { error: string; code: string }
+      expect(body.code).toBe(code)
+      expect(body.error).toContain(expected)
+      expect(JSON.stringify(body)).not.toContain(source)
+    }
+
+    // Unclassified failures and fake code fields cannot bypass the fixed mapping.
+    f.setSelectError(
+      Object.assign(new Error(source), { code: "thread_missing" }),
+    )
+    const response = await f.request(
+      "/api/threads/select",
+      { threadId: "t1" },
+      auth,
+    )
+    expect(response.status).toBe(409)
+    const body = (await response.json()) as { error: string; code?: string }
+    expect(body.code).toBeUndefined()
+    expect(body.error).toContain("Could not open this conversation")
+    expect(JSON.stringify(body)).not.toContain(source)
     f.close()
   })
 
