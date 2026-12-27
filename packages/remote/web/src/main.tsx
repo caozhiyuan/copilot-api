@@ -1,4 +1,4 @@
-import { StrictMode, useEffect, useRef, useState } from "react"
+import { StrictMode, useEffect, useId, useRef, useState } from "react"
 import type { FormEvent, ReactNode } from "react"
 import { createRoot } from "react-dom/client"
 
@@ -65,6 +65,12 @@ function App() {
   const [effort, setEffort] = useState("")
   const [draft, setDraft] = useState("")
   const [showThreads, setShowThreads] = useState(false)
+  const [archiveTarget, setArchiveTarget] = useState<{
+    id: string
+    title: string
+  } | null>(null)
+  const archiveTrigger = useRef<HTMLButtonElement | null>(null)
+  const newThreadButton = useRef<HTMLButtonElement>(null)
   const actionPending = useRef(false)
   const composing = useRef(false)
   const retry = useRef<{
@@ -83,6 +89,8 @@ function App() {
     setLive(false)
     setDraft("")
     setPassword("")
+    setArchiveTarget(null)
+    setShowThreads(false)
     retry.current = null
     currentThread.current = null
     composing.current = false
@@ -187,7 +195,11 @@ function App() {
   const canWrite = live && !working
   const canSwitch = canWrite && !state?.busy
 
-  async function action(path: string, data: object): Promise<boolean> {
+  async function action(
+    path: string,
+    data: object,
+    onError: (message: string) => void = setError,
+  ): Promise<boolean> {
     if (actionPending.current || working || !session?.csrf) return false
     actionPending.current = true
     setWorking(true)
@@ -197,7 +209,7 @@ function App() {
       return true
     } catch (reason: unknown) {
       if (reason instanceof HttpError && reason.status === 401) resetSession()
-      setError(reason instanceof Error ? reason.message : "Request failed")
+      onError(reason instanceof Error ? reason.message : "Request failed")
       return false
     } finally {
       actionPending.current = false
@@ -386,6 +398,7 @@ function App() {
           </div>
           <button
             className="new-thread"
+            ref={newThreadButton}
             disabled={!selectedProject || !canSwitch}
             onClick={() => {
               if (
@@ -460,19 +473,12 @@ function App() {
                 className="archive-thread"
                 aria-label={`Archive ${thread.title || "New conversation"}`}
                 disabled={!canSwitch}
-                onClick={() => {
-                  const suffix =
-                    thread.id === active?.id && draft ?
-                      " Your unsent draft will be discarded."
-                    : ""
-                  if (
-                    !window.confirm(
-                      "Archive this conversation? It will be removed from Recent conversations, but its history will not be deleted."
-                        + suffix,
-                    )
-                  )
-                    return
-                  void action("threads/archive", { threadId: thread.id })
+                onClick={(event) => {
+                  archiveTrigger.current = event.currentTarget
+                  setArchiveTarget({
+                    id: thread.id,
+                    title: thread.title || "New conversation",
+                  })
                 }}
               >
                 <Icon name="archive" />
@@ -653,44 +659,36 @@ function App() {
             />
             <div className="compose-controls">
               <div className="options">
-                <label>
-                  <span className="sr-only">Model</span>
-                  <select
-                    aria-label="Model"
-                    title={selectedModel?.name ?? "Default model"}
-                    value={selectedModel?.id ?? ""}
-                    disabled={!canSwitch}
-                    onChange={(event) => {
-                      setModel(event.target.value)
-                      setEffort("")
-                    }}
-                  >
-                    <option value="">Default model</option>
-                    {state?.models.map((item) => (
-                      <option key={item.id} value={item.id}>
-                        {item.name}
-                      </option>
-                    ))}
-                  </select>
-                </label>
+                <CompactSelect
+                  label="Model"
+                  value={selectedModel?.id ?? ""}
+                  disabled={!canSwitch}
+                  choices={[
+                    { value: "", label: "Default model" },
+                    ...(state?.models.map((item) => ({
+                      value: item.id,
+                      label: item.name,
+                    })) ?? []),
+                  ]}
+                  onChange={(value) => {
+                    setModel(value)
+                    setEffort("")
+                  }}
+                />
                 {selectedModel && selectedModel.efforts.length > 0 && (
-                  <label>
-                    <span className="sr-only">Reasoning</span>
-                    <select
-                      title="Reasoning effort"
-                      aria-label="Reasoning"
-                      value={selectedEffort}
-                      disabled={!canSwitch}
-                      onChange={(event) => setEffort(event.target.value)}
-                    >
-                      <option value="">Default</option>
-                      {selectedModel.efforts.map((value) => (
-                        <option key={value} value={value}>
-                          {value}
-                        </option>
-                      ))}
-                    </select>
-                  </label>
+                  <CompactSelect
+                    label="Reasoning"
+                    value={selectedEffort}
+                    disabled={!canSwitch}
+                    choices={[
+                      { value: "", label: "Default" },
+                      ...selectedModel.efforts.map((value) => ({
+                        value,
+                        label: value,
+                      })),
+                    ]}
+                    onChange={setEffort}
+                  />
                 )}
               </div>
               {state?.busy && active ?
@@ -722,6 +720,285 @@ function App() {
           </p>
         </div>
       </main>
+      {archiveTarget && (
+        <ArchiveDialog
+          title={archiveTarget.title}
+          discardsDraft={archiveTarget.id === active?.id && !!draft}
+          disabled={
+            !canSwitch
+            || !state?.threads.some((thread) => thread.id === archiveTarget.id)
+          }
+          onConfirm={(onError) =>
+            action("threads/archive", { threadId: archiveTarget.id }, onError)
+          }
+          onClose={(archived) => {
+            setArchiveTarget(null)
+            requestAnimationFrame(() => {
+              const trigger = archiveTrigger.current
+              const target =
+                !archived && trigger?.isConnected ?
+                  trigger
+                : newThreadButton.current
+              target?.focus()
+            })
+          }}
+        />
+      )}
+    </div>
+  )
+}
+
+function ArchiveDialog({
+  title,
+  discardsDraft,
+  disabled,
+  onConfirm,
+  onClose,
+}: {
+  title: string
+  discardsDraft: boolean
+  disabled: boolean
+  onConfirm: (onError: (message: string) => void) => Promise<boolean>
+  onClose: (archived: boolean) => void
+}) {
+  const dialog = useRef<HTMLDialogElement>(null)
+  const cancelButton = useRef<HTMLButtonElement>(null)
+  const pendingRef = useRef(false)
+  const [pending, setPending] = useState(false)
+  const [error, setError] = useState("")
+  const titleId = useId()
+  const descriptionId = useId()
+
+  useEffect(() => {
+    const node = dialog.current
+    node?.showModal()
+    cancelButton.current?.focus()
+    return () => {
+      if (node?.open) node.close()
+    }
+  }, [])
+
+  function dismiss() {
+    if (!pendingRef.current) onClose(false)
+  }
+
+  async function archive() {
+    if (pendingRef.current || disabled) return
+    pendingRef.current = true
+    setPending(true)
+    setError("")
+    const ok = await onConfirm(setError)
+    pendingRef.current = false
+    setPending(false)
+    if (ok) onClose(true)
+    else requestAnimationFrame(() => cancelButton.current?.focus())
+  }
+
+  return (
+    <dialog
+      className="archive-dialog"
+      ref={dialog}
+      aria-labelledby={titleId}
+      aria-describedby={descriptionId}
+      onCancel={(event) => {
+        event.preventDefault()
+        dismiss()
+      }}
+      onClick={(event) => {
+        if (event.target === event.currentTarget) dismiss()
+      }}
+    >
+      <div className="archive-dialog-content">
+        <div className="archive-dialog-icon">
+          <Icon name="archive" />
+        </div>
+        <h2 id={titleId}>Archive conversation?</h2>
+        <p className="archive-item-title" title={title}>
+          {title}
+        </p>
+        <p id={descriptionId}>
+          Remove this conversation from Recents. Its history will remain in
+          Codex.
+        </p>
+        {discardsDraft && (
+          <p className="archive-draft-warning">
+            Your unsent draft will be discarded.
+          </p>
+        )}
+        {error && (
+          <p role="alert" className="archive-dialog-error">
+            {error}
+          </p>
+        )}
+        <div className="archive-dialog-actions">
+          <button
+            type="button"
+            className="dialog-cancel"
+            ref={cancelButton}
+            disabled={pending}
+            onClick={dismiss}
+          >
+            Cancel
+          </button>
+          <button
+            type="button"
+            className="primary"
+            disabled={disabled || pending}
+            onClick={() => void archive()}
+          >
+            {pending ? "Archiving…" : "Archive"}
+          </button>
+        </div>
+      </div>
+    </dialog>
+  )
+}
+
+function CompactSelect({
+  label,
+  value,
+  choices,
+  disabled,
+  onChange,
+}: {
+  label: "Model" | "Reasoning"
+  value: string
+  choices: { value: string; label: string }[]
+  disabled: boolean
+  onChange: (value: string) => void
+}) {
+  const id = useId()
+  const container = useRef<HTMLDivElement>(null)
+  const list = useRef<HTMLDivElement>(null)
+  const trigger = useRef<HTMLButtonElement>(null)
+  const [open, setOpen] = useState(false)
+  const [highlight, setHighlight] = useState(0)
+  const selected = Math.max(
+    0,
+    choices.findIndex((choice) => choice.value === value),
+  )
+  const expanded = open && !disabled
+  const activeIndex = Math.min(highlight, choices.length - 1)
+
+  useEffect(() => {
+    if (disabled) setOpen(false)
+  }, [disabled])
+
+  useEffect(() => {
+    if (!expanded) return
+    const dismissOutside = (event: Event) => {
+      if (
+        event.target instanceof Node
+        && !container.current?.contains(event.target)
+      )
+        setOpen(false)
+    }
+    document.addEventListener("pointerdown", dismissOutside)
+    document.addEventListener("focusin", dismissOutside)
+    return () => {
+      document.removeEventListener("pointerdown", dismissOutside)
+      document.removeEventListener("focusin", dismissOutside)
+    }
+  }, [expanded])
+
+  useEffect(() => {
+    if (expanded)
+      list.current?.children
+        .item(activeIndex)
+        ?.scrollIntoView({ block: "nearest" })
+  }, [expanded, activeIndex])
+
+  function choose(index: number) {
+    if (disabled || !choices[index]) return
+    onChange(choices[index].value)
+    setOpen(false)
+    trigger.current?.focus()
+  }
+
+  return (
+    <div className={"compact-select " + label.toLowerCase()} ref={container}>
+      <button
+        type="button"
+        className="select-trigger"
+        ref={trigger}
+        role="combobox"
+        aria-label={label}
+        aria-haspopup="listbox"
+        aria-expanded={expanded}
+        aria-controls={expanded ? id : undefined}
+        aria-activedescendant={expanded ? id + "-" + activeIndex : undefined}
+        title={choices[selected]?.label}
+        disabled={disabled}
+        onClick={() => {
+          setHighlight(selected)
+          setOpen(!expanded)
+        }}
+        onKeyDown={(event) => {
+          if (event.key === "Escape" && expanded) {
+            event.preventDefault()
+            setOpen(false)
+          } else if (event.key === "Tab") {
+            setOpen(false)
+          } else if (
+            ["ArrowDown", "ArrowUp", "Home", "End"].includes(event.key)
+          ) {
+            event.preventDefault()
+            if (!expanded)
+              setHighlight(
+                event.key === "End" ? choices.length - 1
+                : event.key === "Home" ? 0
+                : selected,
+              )
+            else if (event.key === "Home") setHighlight(0)
+            else if (event.key === "End") setHighlight(choices.length - 1)
+            else
+              setHighlight(
+                Math.min(
+                  choices.length - 1,
+                  Math.max(
+                    0,
+                    activeIndex + (event.key === "ArrowDown" ? 1 : -1),
+                  ),
+                ),
+              )
+            setOpen(true)
+          } else if (expanded && (event.key === "Enter" || event.key === " ")) {
+            event.preventDefault()
+            choose(activeIndex)
+          }
+        }}
+      >
+        <span>{choices[selected]?.label}</span>
+        <Icon name="chevron" />
+      </button>
+      {expanded && (
+        <div
+          className="select-menu"
+          id={id}
+          ref={list}
+          role="listbox"
+          aria-label={label}
+        >
+          {choices.map((choice, index) => (
+            <div
+              id={id + "-" + index}
+              key={choice.value}
+              role="option"
+              aria-selected={choice.value === value}
+              className={
+                "select-option" + (index === activeIndex ? " active" : "")
+              }
+              title={choice.label}
+              onMouseMove={() => setHighlight(index)}
+              onMouseDown={(event) => event.preventDefault()}
+              onClick={() => choose(index)}
+            >
+              <span>{choice.label}</span>
+              {choice.value === value && <Icon name="check" />}
+            </div>
+          ))}
+        </div>
+      )}
     </div>
   )
 }
@@ -740,10 +1017,14 @@ type IconName =
   | "status"
   | "send"
   | "stop"
+  | "chevron"
+  | "check"
 
 function Icon({ name }: { name: IconName }) {
   const paths: Record<IconName, ReactNode> = {
     menu: <path d="M4 6h16M4 12h11M4 18h16" />,
+    chevron: <path d="m6 9 6 6 6-6" />,
+    check: <path d="m5 12 4 4L19 6" />,
     close: <path d="m6 6 12 12M18 6 6 18" />,
     folder: (
       <path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z" />
