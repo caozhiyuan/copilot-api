@@ -1,195 +1,70 @@
 import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process"
-import { createHash, randomUUID } from "node:crypto"
+import { randomUUID } from "node:crypto"
 import { promises as fs } from "node:fs"
 import { join } from "node:path"
+import type { MessageOptions } from "../composer"
+import type {
+  Project,
+  SavedThread,
+  Message,
+  Model,
+  SubagentDetail,
+  SubagentFeed,
+  HistoryPage,
+  HistoryView,
+  ContextUsage,
+  Snapshot,
+  Options,
+  RecordValue,
+  RpcId,
+} from "./codex-types"
+import {
+  SubagentReadError,
+  RemoteActionError,
+  MissingThreadError,
+} from "./codex-errors"
+import {
+  object,
+  string,
+  array,
+  rpcId,
+  samePath,
+  assertProjectPath,
+  MAX_THREADS,
+} from "./codex-values"
+import {
+  MAX_TEXT,
+  MAX_MESSAGES,
+  MAX_TRANSCRIPT,
+  clip,
+  toolSummary,
+  userMessageText,
+  completedThought,
+  parseQuestions,
+} from "./codex-messages"
+import { reasoningEvent, activityItemId } from "./codex-activity"
+import { type PendingContextResume, ConversationState } from "./codex-state"
+import { CodexHistory } from "./codex-history"
+import { CodexSubagents } from "./codex-subagents"
 
-import type { MessageOptions, Question } from "../composer"
-import { truncationSuffix } from "../subagent-history"
+export type {
+  Project,
+  SubagentStatus,
+  Subagent,
+  SubagentDetail,
+  SubagentLiveItem,
+  TurnActivity,
+  SubagentLiveUpdate,
+  SubagentFeed,
+  HistoryEntry,
+  HistoryPage,
+  HistoryView,
+  ContextUsage,
+  Snapshot,
+  RemoteActionCode,
+} from "./codex-types"
+export { RemoteActionError } from "./codex-errors"
 
-export type Project = { id: string; name: string; path: string }
-type Thread = { id: string; projectId: string; title: string }
-type SavedThread = Thread & { path: string }
-type Message = {
-  id: string
-  role: "user" | "assistant" | "tool" | "status"
-  text: string
-}
-type Approval = {
-  id: string
-  threadId: string
-  kind: string
-  description: string
-  questions?: Question[]
-}
-type Model = {
-  id: string
-  name: string
-  efforts: string[]
-  fast: boolean
-  images: boolean
-  isDefault: boolean
-}
-export type SubagentStatus =
-  | "unknown"
-  | "pendingInit"
-  | "running"
-  | "interrupted"
-  | "completed"
-  | "errored"
-  | "shutdown"
-  | "notFound"
-export type Subagent = {
-  id: string
-  name: string
-  status: SubagentStatus
-  model: string | null
-  effort: string | null
-  prompt: string | null
-}
-export type SubagentDetail = {
-  parentThreadId: string
-  agent: Subagent
-  available: boolean
-  messages: Message[]
-  legacyTurnId?: string
-  reason?: SubagentReadReason
-}
-export type SubagentLiveItem = Message & {
-  turnId?: string
-  partial: boolean
-  complete: boolean
-  revision: number
-}
-export type TurnActivity = "working" | "thinking" | "responding"
-export type SubagentLiveUpdate = {
-  parentThreadId: string
-  childId: string
-  revision: number
-  settled: number
-  activity?: TurnActivity
-  items: SubagentLiveItem[]
-}
-export type SubagentFeed = {
-  detail: SubagentDetail
-  snapshot: () => SubagentLiveUpdate | null
-  close: () => void
-}
-type LiveFeed = {
-  parent: SavedThread
-  childId: string
-  epoch: number
-  process: ChildProcessWithoutNullStreams
-  notify: () => void
-  revision: number
-  settled: number
-  turnId: string | null
-  settledTurns: Set<string>
-  activity: TurnActivityTracker
-  initializing?: {
-    turns: Map<string, TurnActivityTracker>
-    thoughts: Set<SubagentLiveItem>
-  }
-  items: Map<string, SubagentLiveItem>
-}
-type SubagentReadReason =
-  | "history_unavailable"
-  | "metadata_unavailable"
-  | "read_timeout"
-  | "history_too_large"
-
-class SubagentReadError extends Error {
-  readonly reason: SubagentReadReason
-  constructor(reason: SubagentReadReason) {
-    super("Subagent history read unavailable")
-    this.reason = reason
-  }
-}
-// Codex v0.180 has no "all" or custom sourceKinds filter. Include every
-// explicitly queryable non-subagent source, not just its default interactive
-// sources. Still require a verified root parent relationship on every result.
-const HISTORY_SOURCE_KINDS = [
-  "cli",
-  "appServer",
-  "vscode",
-  "exec",
-  "unknown",
-] as const
-type HistorySourceKind = (typeof HISTORY_SOURCE_KINDS)[number]
-
-function isHistorySourceKind(value: unknown): value is HistorySourceKind {
-  return HISTORY_SOURCE_KINDS.some((kind) => kind === value)
-}
-
-export type HistoryEntry = {
-  id: string
-  projectId: string
-  title: string
-  updatedAt: number
-  source: HistorySourceKind
-  status: "idle" | "notLoaded" | "active"
-}
-
-export type HistoryPage = {
-  entries: HistoryEntry[]
-  nextCursor: string | null
-}
-
-export type HistoryView = {
-  entry: HistoryEntry
-  messages: Message[]
-}
-
-type HistoryCandidate = { projectId: string; path: string; expiresAt: number }
-type HistoryCursor = HistoryCandidate & { native: string }
-
-export type ContextUsage = {
-  usedTokens: number
-  windowTokens: number | null
-}
-
-type PendingContextResume = {
-  threadId: string
-  projectId: string
-  path: string
-  usage: ContextUsage | null
-}
-
-export type Snapshot = {
-  projects: { id: string; name: string }[]
-  threads: (Thread & { busy?: boolean; approvalCount?: number })[]
-  runningCount?: number
-  maxActiveThreads?: number
-  draft: Thread | null
-  materializedDraftId?: string | null
-  activeThreadId: string | null
-  activeTurnId: string | null
-  stopTurnId?: string | null
-  activeModel: string | null
-  activeEffort: string | null
-  plan: boolean
-  fast: boolean
-  models: Model[]
-  messages: Message[]
-  contextUsage: ContextUsage | null
-  subagents: Subagent[]
-  approvals: Approval[]
-  busy: boolean
-  activity?: TurnActivity
-  error: string | null
-}
-type Options = {
-  codexPath: string
-  // Internal executable argument prefix for cross-platform protocol fixtures.
-  codexArgs?: readonly string[]
-  projects: Project[]
-  getProjects?: () => Promise<Project[]>
-  dataDir: string
-  onChange: (threadId?: string, draftId?: string | null) => void
-  env?: NodeJS.ProcessEnv
-}
-
-type RecordValue = Record<string, unknown>
-type RpcId = string | number
 type Pending = {
   method: string
   threadId: string
@@ -198,118 +73,13 @@ type Pending = {
   reject: (error: Error) => void
   timer: ReturnType<typeof setTimeout>
 }
-type PendingApproval = Approval & {
-  rpcId: RpcId
-  turnId: string
-  itemId: string
-  timer: ReturnType<typeof setTimeout>
-}
-export type RemoteActionCode =
-  | "busy"
-  | "disconnected"
-  | "unknown_thread"
-  | "unknown_project"
-  | "project_changed"
-  | "thread_mismatch"
-  | "thread_not_idle"
-  | "thread_missing"
-  | "draft_start_rejected"
-  | "dispatch_unknown"
-  | "stale_turn"
-  | "unsupported_options"
-  | "history_too_large"
-  | "codex_rejected"
-  | "resume_rejected"
-  | "read_rejected"
-  | "index_failed"
-  | "history_expired"
-
-export class RemoteActionError extends Error {
-  readonly code: RemoteActionCode
-
-  constructor(code: RemoteActionCode, message: string) {
-    super(message)
-    this.code = code
-  }
-}
-
-class MissingThreadError extends RemoteActionError {
-  constructor() {
-    super("thread_missing", "Codex conversation not found")
-  }
-}
-
 const MAX_LINE = 16 * 1024 * 1024
-const MAX_TEXT = 64 * 1024
-const MAX_COMMAND_TEXT = 4096
-const MAX_MESSAGES = 200
-const MAX_SUBAGENTS = 50
 const MAX_SUBAGENT_READ_LINE = 2 * 1024 * 1024
-const MAX_SUBAGENT_MESSAGES = 50
-const MAX_SUBAGENT_MESSAGE_TEXT = 16 * 1024
-const MAX_SUBAGENT_TRANSCRIPT = 128 * 1024
-const MAX_SUBAGENT_FEEDS = 8
 const MAX_READ_ONLY_CALLS = 8
 const SUBAGENT_READ_TIMEOUT = 6000
 const TURN_PROBE_TIMEOUT = 1000
-const MAX_TRANSCRIPT = 2 * 1024 * 1024
-const MAX_THREADS = 500
-const HISTORY_PAGE_SIZE = 20
-const HISTORY_TTL = 2 * 60_000
-const MAX_HISTORY_CANDIDATES = 200
-const MAX_HISTORY_CURSORS = 40
-const MAX_NATIVE_CURSOR = 4096
 const REQUEST_TIMEOUT = 60_000
 const APPROVAL_TIMEOUT = 5 * 60_000
-
-function object(value: unknown): RecordValue {
-  return typeof value === "object" && value !== null && !Array.isArray(value) ?
-      (value as RecordValue)
-    : {}
-}
-function string(value: unknown): string {
-  return typeof value === "string" ? value : ""
-}
-function array(value: unknown): unknown[] {
-  return Array.isArray(value) ? value : []
-}
-function clip(value: string, limit = MAX_TEXT): string {
-  if (value.length <= limit) return value
-  const last = value.charCodeAt(limit - 1)
-  const end = last >= 0xd800 && last <= 0xdbff ? limit - 1 : limit
-  return value.slice(0, end) + truncationSuffix
-}
-
-function clipLiveText(value: string): string {
-  if (Buffer.byteLength(value) <= MAX_SUBAGENT_MESSAGE_TEXT) return value
-  const bytes = Buffer.from(value)
-  let end = MAX_SUBAGENT_MESSAGE_TEXT - Buffer.byteLength(truncationSuffix)
-  // Exclude the entire last code point when the byte budget splits it.
-  while ((bytes[end] & 0xc0) === 0x80) end--
-  return bytes.toString("utf8", 0, end) + truncationSuffix
-}
-
-function subagentStatus(value: unknown): SubagentStatus | null {
-  switch (value) {
-    case "pendingInit":
-    case "running":
-    case "interrupted":
-    case "completed":
-    case "errored":
-    case "shutdown":
-    case "notFound":
-      return value
-    default:
-      return null
-  }
-}
-
-function preview(value: unknown, max: number): string | null {
-  const text = string(value).trim()
-  if (!text) return null
-  return text.length > max ? text.slice(0, max - 1) + "…" : text
-}
-
 function parseContextUsage(value: unknown): ContextUsage | null {
   const tokenUsage = object(value)
   // Codex last.totalTokens is the latest context use. Accumulated total is
@@ -335,391 +105,9 @@ function parseContextUsage(value: unknown): ContextUsage | null {
     windowTokens: typeof window === "number" ? window : null,
   }
 }
-
-// Labels are not arbitrary arguments: reject control characters, markup,
-// URLs, assignments and common credential shapes; never echo rejected input.
-function credentialLikeLabel(name: string): boolean {
-  if (
-    /(?:^|[._-])(?:sk[-_]|gh[pousr]_|github_pat_|xox[baprs]-|eyJ[A-Za-z0-9]|AKIA[A-Z0-9])/i.test(
-      name,
-    )
-  )
-    return true
-  // Reject long, uninterrupted mixed alphanumeric values as potential keys.
-  return (name.match(/[A-Za-z0-9]{24,}/g) ?? []).some(
-    (part) => /[0-9]/.test(part) && /[A-Za-z]/.test(part),
-  )
-}
-
-function safeToolIdentifier(value: unknown): string | null {
-  const name = string(value)
-  return (
-      /^[A-Za-z][A-Za-z0-9_.-]{0,47}$/.test(name) && !credentialLikeLabel(name)
-    ) ?
-      name
-    : null
-}
-
-function safeFileBasename(value: unknown): string | null {
-  const path = string(value)
-  if (
-    path.includes("://")
-    || [...path].some((c) => c.charCodeAt(0) < 32 || c.charCodeAt(0) === 127)
-  )
-    return null
-  const name = path.split(/[\\/]/).pop() ?? ""
-  if (
-    !/^[A-Za-z0-9_.-]{1,64}$/.test(name)
-    || name === "."
-    || name === ".."
-    || credentialLikeLabel(name)
-  )
-    return null
-  return name
-}
-
-function toolSummary(item: RecordValue): string {
-  const status = string(item.status)
-  const knownStatus = [
-    "inProgress",
-    "completed",
-    "failed",
-    "declined",
-  ].includes(status)
-  const label =
-    item.type === "commandExecution" ? "Command execution"
-    : item.type === "fileChange" ? "File change"
-    : item.type === "mcpToolCall" ? "MCP tool"
-    : "Dynamic tool"
-  const lines = [label + (knownStatus ? ": " + status : "")]
-  if (item.type === "commandExecution") {
-    // Match the parent conversation: show exactly the reported command text,
-    // including arguments, without substituting parsed actions or raw output.
-    const command = string(item.command)
-    if (command) lines.push(clip(command, MAX_COMMAND_TEXT))
-  } else if (item.type === "fileChange") {
-    const changes = array(item.changes)
-    const names: string[] = []
-    let omitted = changes.length > 5
-    for (const change of changes.slice(0, 5)) {
-      const name = safeFileBasename(object(change).path)
-      if (name) {
-        if (!names.includes(name)) names.push(name)
-      } else omitted = true
-    }
-    if (names.length) lines.push(names.join(", ") + (omitted ? ", …" : ""))
-  } else {
-    const server =
-      item.type === "mcpToolCall" ? safeToolIdentifier(item.server) : null
-    const tool = safeToolIdentifier(item.tool)
-    if (server || tool) lines.push([server, tool].filter(Boolean).join(" / "))
-  }
-  const metrics: string[] = []
-  if (
-    item.type === "commandExecution"
-    && typeof item.exitCode === "number"
-    && Number.isSafeInteger(item.exitCode)
-    && Math.abs(item.exitCode) <= 0x7fffffff
-  )
-    metrics.push("Exit " + item.exitCode)
-  if (
-    typeof item.durationMs === "number"
-    && Number.isSafeInteger(item.durationMs)
-    && item.durationMs >= 0
-  )
-    metrics.push(item.durationMs + " ms")
-  if (metrics.length) {
-    // Keep command metrics on the trusted heading, not a trailing line that
-    // could be indistinguishable from part of an arbitrary multiline command.
-    if (item.type === "commandExecution")
-      lines[0] += " · " + metrics.join(" · ")
-    else lines.push(metrics.join(" · "))
-  }
-  return lines.join("\n")
-}
-
-function userMessageText(value: unknown): string {
-  return array(value)
-    .flatMap((part) => {
-      const content = object(part)
-      if (["image", "localImage", "imageRef"].includes(string(content.type)))
-        return ["[Image]"]
-      return content.type === "text" ? [string(content.text)] : []
-    })
-    .join("\n")
-}
-
-// Project only the existence of a completed native reasoning item. The
-// original ID, summaries and contents never leave the server. Saved history
-// must explicitly report a completion timestamp; a reasoning item alone does
-// not prove that it finished.
-function completedThought(
-  item: RecordValue,
-  observed = false,
-): Message | undefined {
-  const id = string(item.id)
-  if (
-    item.type !== "reasoning"
-    || !id
-    || id.length > 128
-    || (!observed
-      && !(
-        typeof item.completedAtMs === "number"
-        && Number.isSafeInteger(item.completedAtMs)
-        && item.completedAtMs > 0
-      ))
-  )
-    return undefined
-  return {
-    id: "thought:" + createHash("sha256").update(id).digest("hex"),
-    role: "status",
-    text: "Thought",
-  }
-}
-
-function historyMessages(
-  items: unknown[],
-  delegationParentId?: string,
-): Message[] {
-  const messages: Message[] = []
-  let size = 0
-  for (const value of items) {
-    const item = object(value)
-    const thought = completedThought(item)
-    const id = thought?.id ?? string(item.id)
-    if (!id || id.length > 128) continue
-    let role: Message["role"]
-    let text: string
-    switch (item.type) {
-      case "reasoning":
-        if (!thought) continue
-        role = thought.role
-        text = thought.text
-        break
-      case "userMessage":
-        role = "user"
-        text = userMessageText(item.content)
-        break
-      case "agentMessage":
-        role = "assistant"
-        text = string(item.text)
-        break
-      case "plan":
-        role = "status"
-        if (!string(item.text)) continue
-        text = "Plan: " + string(item.text)
-        break
-      case "functionCallOutput": {
-        // Explicit native V2 delegation may carry the parent-issued task in
-        // an envelope. Show only its input, never source metadata or tool results.
-        if (
-          !delegationParentId
-          || item.kind !== "delegation"
-          || item.isSteer === true
-          || typeof item.output !== "string"
-        )
-          continue
-        const match =
-          /^<codex_delegation>\s*<source_thread_id>([^<]+)<\/source_thread_id>\s*<input>([\s\S]*)<\/input>\s*<\/codex_delegation>$/.exec(
-            item.output.trim(),
-          )
-        if (!match || match[1] !== delegationParentId) continue
-        role = "user"
-        text = match[2].trim()
-        break
-      }
-      case "commandExecution":
-      case "fileChange":
-      case "mcpToolCall":
-      case "dynamicToolCall": {
-        // Display bounded shell command text and safe labels only; never
-        // echo raw tool results, diffs, output, or non-shell tool payloads.
-        role = "tool"
-        text = toolSummary(item)
-        break
-      }
-      default:
-        continue
-    }
-    if (!text) continue
-    const message = { id, role, text: clip(text, MAX_SUBAGENT_MESSAGE_TEXT) }
-    messages.push(message)
-    size += message.text.length
-    while (
-      messages.length > MAX_SUBAGENT_MESSAGES
-      || size > MAX_SUBAGENT_TRANSCRIPT
-    ) {
-      size -= messages.shift()?.text.length ?? 0
-    }
-  }
-  return messages
-}
-
-function parseQuestions(value: unknown): Question[] | null {
-  const items = array(value)
-  if (
-    !items.length
-    || items.length > 8
-    || JSON.stringify(items).length > MAX_TEXT
-  )
-    return null
-  const questions: Question[] = []
-  for (const item of items) {
-    const q = object(item)
-    const id = string(q.id)
-    const question = string(q.question)
-    if (
-      !id
-      || !question
-      || q.isSecret !== false
-      || questions.some((entry) => entry.id === id)
-      || (q.options != null && !Array.isArray(q.options))
-    )
-      return null
-    const options = array(q.options).map((value) => ({
-      label: string(object(value).label),
-      description: string(object(value).description),
-    }))
-    if (options.length > 16 || options.some((o) => !o.label)) return null
-    questions.push({ id, question, options, isOther: q.isOther === true })
-  }
-  return questions
-}
-
-function rpcId(value: unknown): value is RpcId {
-  return typeof value === "string" || typeof value === "number"
-}
-function samePath(a: string, b: string): boolean {
-  return process.platform === "win32" ?
-      a.toLowerCase() === b.toLowerCase()
-    : a === b
-}
-
-async function assertProjectPath(path: string): Promise<void> {
-  let actual: string
-  try {
-    actual = await fs.realpath(path)
-  } catch {
-    throw new RemoteActionError("project_changed", "Project path changed")
-  }
-  if (!samePath(actual, path))
-    throw new RemoteActionError("project_changed", "Project path changed")
-}
-
 const MAX_ACTIVE_THREADS = 4
 const MAX_LOADED_THREADS = 64
 const MAX_DRAFTS = 32
-
-const reasoningMethods = new Set([
-  "item/reasoning/summaryTextDelta",
-  "item/reasoning/summaryPartAdded",
-  "item/reasoning/textDelta",
-])
-
-function itemLifecycle(method: string): boolean {
-  return method === "item/started" || method === "item/completed"
-}
-
-function reasoningEvent(method: string, params: RecordValue): boolean {
-  return (
-    reasoningMethods.has(method)
-    || (itemLifecycle(method) && object(params.item).type === "reasoning")
-  )
-}
-
-function activityItemId(method: string, params: RecordValue): string {
-  return string(itemLifecycle(method) ? object(params.item).id : params.itemId)
-}
-
-// Only track opaque bounded IDs and a coarse phase. Reading, storing or
-// exposing reasoning/summary text is intentionally not part of the tracker.
-class TurnActivityTracker {
-  private reasoning = new Set<string>()
-  private responding = new Set<string>()
-  private settled = new Set<string>()
-
-  get phase(): TurnActivity {
-    return (
-      this.responding.size ? "responding"
-      : this.reasoning.size ? "thinking"
-      : "working"
-    )
-  }
-
-  hasSettled(id: string) {
-    return this.settled.has(id)
-  }
-
-  reset() {
-    this.reasoning.clear()
-    this.responding.clear()
-    this.settled.clear()
-  }
-
-  private remember(set: Set<string>, id: string) {
-    set.add(id)
-    if (set.size > MAX_MESSAGES) set.delete(set.values().next().value!)
-  }
-
-  observe(method: string, params: RecordValue): boolean {
-    const item = object(params.item)
-    const id = activityItemId(method, params)
-    if (!id || id.length > 128 || this.hasSettled(id)) return false
-    const before = this.phase
-    const reasoning = reasoningEvent(method, params)
-    const publicText =
-      itemLifecycle(method) ?
-        item.type === "agentMessage" || item.type === "plan"
-      : method === "item/agentMessage/delta" || method === "item/plan/delta"
-    if (!reasoning && !publicText) return false
-    if (method === "item/completed") {
-      this.reasoning.delete(id)
-      this.responding.delete(id)
-      this.remember(this.settled, id)
-    } else if (reasoning) {
-      this.remember(this.reasoning, id)
-    } else if (string(itemLifecycle(method) ? item.text : params.delta)) {
-      this.remember(this.responding, id)
-    }
-    return this.phase !== before
-  }
-}
-
-class ConversationState {
-  id: string
-  draft: SavedThread | null
-  loaded: boolean
-  invalidated = false
-  materializedDraftId: string | null = null
-  activeModel: string | null = null
-  activeEffort: string | null = null
-  plan = false
-  fast = false
-  turnId: string | null = null
-  timedOutStartId: number | null = null
-  settledTurns = new Set<string>()
-  activity = new TurnActivityTracker()
-  messages: Message[] = []
-  contextUsage: ContextUsage | null = null
-  pendingCompactions = new Map<string, string | null>()
-  subagents = new Map<
-    string,
-    { agent: Subagent; resolvedModel: boolean; resolvedEffort: boolean }
-  >()
-  subagentEpoch = 0
-  approvals = new Map<string, PendingApproval>()
-  patches = new Map<string, string>()
-  busy = false
-  changing = false
-  reserved = false
-  readingSubagent = false
-  constructor(id: string, draft: SavedThread | null = null) {
-    this.id = id
-    this.draft = draft
-    this.loaded = draft !== null
-  }
-}
-
 export class CodexController {
   private readonly options: Options
   private child: ChildProcessWithoutNullStreams | null = null
@@ -729,9 +117,6 @@ export class CodexController {
   private pending = new Map<number, Pending>()
   // Retain per-request limits until late responses have drained, even after timeout.
   private readOnlyIds = new Map<number, number>()
-  private historyCandidates = new Map<string, HistoryCandidate>()
-  private historyCursors = new Map<string, HistoryCursor>()
-  private subagentFeeds = new Set<LiveFeed>()
   private nextId = 0
   private threads: SavedThread[] = []
   private states = new Map<string, ConversationState>()
@@ -751,6 +136,28 @@ export class CodexController {
   >()
   private error: string | null = null
 
+  private readonly history = new CodexHistory({
+    child: () => this.child,
+    threads: () => this.threads,
+    refreshProjects: () => this.refreshProjects(),
+    readOnlyCall: (method, params, resume) =>
+      this.readOnlyCall(method, params, resume),
+    projects: () => this.projects,
+    project: (id) => this.project(id),
+  })
+  private readonly subagents = new CodexSubagents({
+    child: () => this.child,
+    threads: () => this.threads,
+    refreshProjects: () => this.refreshProjects(),
+    readOnlyCall: (method, params) => this.readOnlyCall(method, params),
+    state: (id) => this.states.get(id),
+    saved: (id) => this.saved(id),
+    threadAllowed: (thread) => this.threadAllowed(thread),
+    invalidate: (state) => {
+      this.invalidateState(state)
+      this.changed()
+    },
+  })
   constructor(options: Options) {
     this.options = options
     this.projects = [...options.projects]
@@ -872,7 +279,7 @@ export class CodexController {
   private dropState(state: ConversationState) {
     if (this.states.get(state.id) !== state) return
     this.clearApprovals(state)
-    this.clearSubagentFeeds(state.id)
+    this.subagents.clearSubagentFeeds(state.id)
     this.states.delete(state.id)
     if (this.selectedId === state.id) this.selectedId = null
   }
@@ -983,7 +390,7 @@ export class CodexController {
         if (!this.contextResumeAllowed(pending))
           this.pendingContextResumes.delete(id)
       }
-      this.pruneHistory()
+      this.history.pruneHistory()
       for (const state of this.states.values()) {
         // Unpublished history import states are authorized by the candidate
         // and project checks in that operation, not the ownership index yet.
@@ -1186,7 +593,7 @@ export class CodexController {
     this.projectTimer = undefined
     const child = this.child
     this.child = null
-    this.clearSubagentFeeds()
+    this.subagents.clearSubagentFeeds()
     child?.kill()
     for (const pending of this.pending.values()) {
       clearTimeout(pending.timer)
@@ -1195,8 +602,7 @@ export class CodexController {
     this.pending.clear()
     this.readOnlyIds.clear()
     this.readOnlyResources.clear()
-    this.historyCandidates.clear()
-    this.historyCursors.clear()
+    this.history.clear()
     this.pendingContextResumes.clear()
     for (const state of this.states.values()) {
       this.finishCompactions(state, "")
@@ -1385,7 +791,7 @@ export class CodexController {
       ) || null
     state.subagents.clear()
     state.subagentEpoch++
-    this.clearSubagentFeeds(state.id)
+    this.subagents.clearSubagentFeeds(state.id)
     state.contextUsage = null
     state.pendingCompactions.clear()
     state.activity.reset()
@@ -1474,114 +880,6 @@ export class CodexController {
     state.pendingCompactions.clear()
   }
 
-  private updateSubagent(
-    state: ConversationState,
-    rawId: unknown,
-    update: Partial<Omit<Subagent, "id">>,
-    resolved = false,
-  ) {
-    const id = string(rawId)
-    if (!id || id.length > 128 || id === state.id) return
-    const entry = state.subagents.get(id)
-    const previous = entry?.agent ?? {
-      id,
-      name: id.slice(0, 8),
-      status: "unknown" as const,
-      model: null,
-      effort: null,
-      prompt: null,
-    }
-    // V1 spawn reports requested metadata; V2 lifecycle reports resolved
-    // fields. A late V1 tool completion must not overwrite resolved values.
-    const model =
-      !resolved && entry?.resolvedModel ?
-        previous.model
-      : (update.model ?? previous.model)
-    const effort =
-      !resolved && entry?.resolvedEffort ?
-        previous.effort
-      : (update.effort ?? previous.effort)
-    state.subagents.set(id, {
-      agent: { ...previous, ...update, model, effort },
-      resolvedModel: !!entry?.resolvedModel || (resolved && !!update.model),
-      resolvedEffort: !!entry?.resolvedEffort || (resolved && !!update.effort),
-    })
-    if (state.subagents.size > MAX_SUBAGENTS) {
-      const oldest = state.subagents.keys().next().value
-      if (oldest) {
-        state.subagents.delete(oldest)
-        for (const feed of this.subagentFeeds) {
-          if (feed.parent.id === state.id && feed.childId === oldest)
-            this.closeSubagentFeed(feed, true)
-        }
-      }
-    }
-  }
-
-  private subagentItem(state: ConversationState, item: RecordValue) {
-    if (item.type === "collabAgentToolCall") {
-      // Only calls issued by the active parent may describe its participants.
-      // Tool completion is not agent completion: use reported child states.
-      if (!state.id || item.senderThreadId !== state.id) return
-      const states = object(item.agentsStates)
-      const ids = new Set([
-        ...array(item.receiverThreadIds).slice(0, MAX_SUBAGENTS).map(string),
-        ...Object.keys(states).slice(0, MAX_SUBAGENTS),
-      ])
-      const model = item.tool === "spawnAgent" ? preview(item.model, 128) : null
-      const effort =
-        item.tool === "spawnAgent" ? preview(item.reasoningEffort, 32) : null
-      // The prompt was issued by the parent; never include agentsStates.message
-      // (it can contain the child transcript or result).
-      const prompt = preview(item.prompt, 256)
-      for (const id of ids) {
-        const status =
-          Object.hasOwn(states, id) ?
-            subagentStatus(object(states[id]).status)
-          : null
-        this.updateSubagent(state, id, {
-          ...(status ? { status } : {}),
-          ...(model ? { model } : {}),
-          ...(effort ? { effort } : {}),
-          ...(prompt ? { prompt } : {}),
-        })
-      }
-    } else if (item.type === "subAgentActivity") {
-      // V2 parent lifecycle records. Interacted is mailbox delivery, not proof
-      // that the receiving agent started running again.
-      const kind = item.kind
-      if (
-        kind !== "started"
-        && kind !== "completed"
-        && kind !== "interrupted"
-        && kind !== "interacted"
-      )
-        return
-      const status =
-        kind === "started" ? "running"
-        : kind === "completed" ? "completed"
-        : kind === "interrupted" ? "interrupted"
-        : null
-      const name = preview(
-        string(item.agentPath).split(/[\\/]/).filter(Boolean).at(-1),
-        128,
-      )
-      const model = preview(item.model, 128)
-      const effort = preview(item.reasoningEffort, 32)
-      this.updateSubagent(
-        state,
-        item.agentThreadId,
-        {
-          ...(name ? { name } : {}),
-          ...(status ? { status } : {}),
-          ...(model ? { model } : {}),
-          ...(effort ? { effort } : {}),
-        },
-        true,
-      )
-    }
-  }
-
   private item(
     state: ConversationState,
     value: unknown,
@@ -1603,7 +901,7 @@ export class CodexController {
       }
       case "collabAgentToolCall":
       case "subAgentActivity":
-        this.subagentItem(state, item)
+        this.subagents.subagentItem(state, item)
         break
       case "userMessage":
         this.upsert(state, {
@@ -1831,7 +1129,7 @@ export class CodexController {
       return
     }
     if (method === "thread/started" || method === "thread/settings/updated")
-      this.validateLiveFeedMetadata(method, params)
+      this.subagents.validateLiveFeedMetadata(method, params)
     const state = this.states.get(string(params.threadId))
     if (method === "thread/tokenUsage/updated") {
       const usage = parseContextUsage(params.tokenUsage)
@@ -1862,7 +1160,7 @@ export class CodexController {
     // The deprecated contextCompacted notification is intentionally ignored;
     // the canonical ContextCompaction item carries its own stable ID.
     if (!state || state.draft || !state.loaded) {
-      this.receiveSubagentEvent(method, params)
+      this.subagents.receiveSubagentEvent(method, params)
       return
     }
     if (
@@ -2153,66 +1451,6 @@ export class CodexController {
     return draft.id
   }
 
-  private async readRecentHistoryPage(
-    method: "thread/turns/list" | "thread/items/list",
-    threadId: string,
-    limit: number,
-    check?: () => Promise<void>,
-  ): Promise<unknown[]> {
-    const turns = method === "thread/turns/list"
-    // Both native page types can include very large images. Retain the same
-    // transport bounds, requesting fewer recent records instead of all history.
-    for (;;) {
-      await check?.()
-      try {
-        const page = object(
-          await this.readOnlyCall(
-            method,
-            {
-              threadId,
-              sortDirection: "desc",
-              limit,
-              deferImages: true,
-              ...(turns ? { itemsView: "full" } : {}),
-            },
-            turns,
-          ),
-        )
-        await check?.()
-        if (!Array.isArray(page.data))
-          throw new RemoteActionError(
-            "read_rejected",
-            "Missing conversation history",
-          )
-        return array(page.data).slice(0, limit).reverse()
-      } catch (error) {
-        if (!(error instanceof SubagentReadError)) throw error
-        if (error.reason !== "history_too_large")
-          throw new RemoteActionError(
-            "read_rejected",
-            "History read unavailable",
-          )
-        if (limit === 1)
-          throw new RemoteActionError(
-            "history_too_large",
-            turns ? "Latest turn too large" : "Latest item too large",
-          )
-        limit = Math.floor(limit / 2)
-      }
-    }
-  }
-
-  private async readRecentTurns(threadId: string, check?: () => Promise<void>) {
-    return (
-      await this.readRecentHistoryPage(
-        "thread/turns/list",
-        threadId,
-        HISTORY_PAGE_SIZE,
-        check,
-      )
-    ).map(object)
-  }
-
   async selectThread(threadId: string): Promise<void> {
     await this.refreshProjects()
     const cached = this.states.get(threadId)
@@ -2253,7 +1491,7 @@ export class CodexController {
               "thread_mismatch",
               "Codex thread project mismatch",
             )
-          const turns = await this.readRecentTurns(threadId)
+          const turns = await this.history.readRecentTurns(threadId)
           await this.refreshProjects()
           this.saved(threadId)
           await assertProjectPath(entry.path)
@@ -2617,300 +1855,41 @@ export class CodexController {
     )
   }
 
-  private pruneHistory() {
-    const now = Date.now()
-    const valid = (entry: HistoryCandidate) =>
-      entry.expiresAt > now
-      && this.projects.some(
-        (p) => p.id === entry.projectId && samePath(p.path, entry.path),
-      )
-    for (const [id, entry] of this.historyCandidates) {
-      if (!valid(entry)) this.historyCandidates.delete(id)
-    }
-    for (const [id, entry] of this.historyCursors) {
-      if (!valid(entry)) this.historyCursors.delete(id)
-    }
+  listHistory(projectId: string, cursor?: string): Promise<HistoryPage> {
+    return this.history.listHistory(projectId, cursor)
   }
 
-  private historyFilter(project: Project): RecordValue {
-    return {
-      cwd: project.path,
-      sourceKinds: [...HISTORY_SOURCE_KINDS],
-      archived: false,
-      sortKey: "updated_at",
-      sortDirection: "desc",
-      limit: HISTORY_PAGE_SIZE,
-      useStateDbOnly: true,
-    }
+  viewHistory(projectId: string, threadId: string): Promise<HistoryView> {
+    return this.history.viewHistory(projectId, threadId)
   }
 
-  private historyEntry(
-    value: unknown,
-    project: Project,
-    allowActive = false,
-  ): HistoryEntry | null {
-    const thread = object(value)
-    const id = string(thread.id)
-    const source = thread.source
-    const status = object(thread.status).type
-    const updatedAt = thread.updatedAt
-    if (
-      !id
-      || id.length > 128
-      || thread.parentThreadId !== null
-      || thread.ephemeral !== false
-      || thread.archived === true
-      || !samePath(string(thread.cwd), project.path)
-      || !isHistorySourceKind(source)
-      || (status !== "idle"
-        && status !== "notLoaded"
-        && (!allowActive || status !== "active"))
-      || typeof updatedAt !== "number"
-      || !Number.isFinite(updatedAt)
-      || updatedAt < 0
-    )
-      return null
-    const title =
-      preview(
-        (string(thread.name).trim() || string(thread.preview)).replace(
-          /\s+/g,
-          " ",
-        ),
-        120,
-      ) || "Conversation"
-    return { id, projectId: project.id, title, updatedAt, source, status }
+  watchSubagent(
+    parentThreadId: string,
+    childId: string,
+    notify: () => void,
+  ): Promise<SubagentFeed> {
+    return this.subagents.watchSubagent(parentThreadId, childId, notify)
   }
 
-  private rememberHistory<T>(
-    cache: Map<string, T>,
-    key: string,
-    value: T,
-    max: number,
-  ) {
-    cache.delete(key)
-    cache.set(key, value)
-    if (cache.size > max) {
-      const oldest = cache.keys().next().value
-      if (oldest) cache.delete(oldest)
-    }
-  }
-
-  private historyExpired(): RemoteActionError {
-    return new RemoteActionError("history_expired", "History listing expired")
-  }
-
-  private async historyRead(
-    method: "thread/list" | "thread/read",
-    params: RecordValue,
-  ): Promise<unknown> {
-    try {
-      return await this.readOnlyCall(method, params)
-    } catch (error) {
-      if (error instanceof SubagentReadError)
-        throw new RemoteActionError(
-          "read_rejected",
-          "Codex history read unavailable",
-        )
-      throw error
-    }
-  }
-
-  private async checkHistoryProject(
-    projectId: string,
-    child: ChildProcessWithoutNullStreams | null,
-    path?: string,
-  ): Promise<Project> {
-    await this.refreshProjects()
-    if (!child || this.child !== child)
-      throw new RemoteActionError("disconnected", "Codex is disconnected")
-    const project = this.project(projectId)
-    if (path && !samePath(project.path, path))
-      throw new RemoteActionError("project_changed", "Project path changed")
-    await assertProjectPath(project.path)
-    if (!child || this.child !== child)
-      throw new RemoteActionError("disconnected", "Codex is disconnected")
-    const current = this.project(projectId)
-    if (!samePath(current.path, project.path))
-      throw new RemoteActionError("project_changed", "Project path changed")
-    return current
-  }
-
-  async listHistory(projectId: string, cursor?: string): Promise<HistoryPage> {
-    const child = this.child
-    const check = (path?: string) =>
-      this.checkHistoryProject(projectId, child, path)
-    const project = await check()
-    this.pruneHistory()
-    let nativeCursor: string | undefined
-    if (cursor !== undefined) {
-      const cached = this.historyCursors.get(cursor)
-      if (
-        !cached
-        || cached.projectId !== projectId
-        || !samePath(cached.path, project.path)
-      )
-        throw this.historyExpired()
-      nativeCursor = cached.native
-    }
-    const result = object(
-      await this.historyRead("thread/list", {
-        ...this.historyFilter(project),
-        ...(nativeCursor ? { cursor: nativeCursor } : {}),
-      }),
-    )
-    await check(project.path)
-    if (!Array.isArray(result.data))
-      throw new RemoteActionError(
-        "read_rejected",
-        "Codex history read unavailable",
-      )
-    const entries: HistoryEntry[] = []
-    const seen = new Set<string>()
-    for (const value of array(result.data).slice(0, HISTORY_PAGE_SIZE)) {
-      const entry = this.historyEntry(value, project, true)
-      if (!entry || seen.has(entry.id)) continue
-      const owned = this.threads.find((t) => t.id === entry.id)
-      if (
-        owned
-        && (owned.projectId !== projectId
-          || !samePath(owned.path, project.path))
-      )
-        continue
-      seen.add(entry.id)
-      entries.push(entry)
-      this.rememberHistory(
-        this.historyCandidates,
-        entry.id,
-        {
-          projectId,
-          path: project.path,
-          expiresAt: Date.now() + HISTORY_TTL,
-        },
-        MAX_HISTORY_CANDIDATES,
-      )
-    }
-    let nextCursor: string | null = null
-    const next = string(result.nextCursor)
-    if (next && next.length <= MAX_NATIVE_CURSOR && next !== nativeCursor) {
-      nextCursor = randomUUID()
-      this.rememberHistory(
-        this.historyCursors,
-        nextCursor,
-        {
-          projectId,
-          path: project.path,
-          native: next,
-          expiresAt: Date.now() + HISTORY_TTL,
-        },
-        MAX_HISTORY_CURSORS,
-      )
-    }
-    return { entries, nextCursor }
-  }
-
-  async viewHistory(projectId: string, threadId: string): Promise<HistoryView> {
-    const child = this.child
-    const project = await this.checkHistoryProject(projectId, child)
-    const check = async () => {
-      await this.checkHistoryProject(projectId, child, project.path)
-      const owned = this.threads.find((thread) => thread.id === threadId)
-      if (
-        owned
-        && (owned.projectId !== projectId
-          || !samePath(owned.path, project.path))
-      )
-        throw new RemoteActionError(
-          "thread_mismatch",
-          "Codex history project mismatch",
-        )
-    }
-    const eligible = (value: unknown): HistoryEntry => {
-      const entry = this.historyEntry(value, project, true)
-      if (!entry || entry.id !== threadId)
-        throw new RemoteActionError(
-          "thread_mismatch",
-          "Codex history is no longer eligible",
-        )
-      return entry
-    }
-    const listed = async () => {
-      await check()
-      // The current provider and non-archived constraint are enforced by the
-      // exact native list filter. Native thread/read itself can read archived
-      // threads. Reapply the filter on every refresh, including after reading.
-      const page = object(
-        await this.historyRead("thread/list", {
-          ...this.historyFilter(project),
-          includedThreadIds: [threadId],
-          limit: 1,
-        }),
-      )
-      await check()
-      const entries = array(page.data)
-      if (entries.length !== 1) throw this.historyExpired()
-      return eligible(entries[0])
-    }
-    const readMetadata = async () => {
-      await check()
-      const response = object(
-        await this.historyRead("thread/read", {
-          threadId,
-          includeTurns: false,
-        }),
-      )
-      await check()
-      eligible(response.thread)
-      return object(response.thread)
-    }
-
-    // Unlike Resume, this never loads a thread in the local app server. An
-    // exact authorized list recheck lets a visible preview refresh even after
-    // the original list cursor/candidate expires. Do not infer the external
-    // client's activity from this app server's local status.
-    await listed()
-    const metadata = await readMetadata()
-    let items: unknown[]
-    if (metadata.historyMode === "paginated") {
-      items = (
-        await this.readRecentHistoryPage(
-          "thread/items/list",
-          threadId,
-          MAX_SUBAGENT_MESSAGES,
-          check,
-        )
-      ).map((entry) => object(entry).item)
-    } else {
-      // Legacy rollouts do not implement item pagination. Reuse the bounded
-      // newest-turn read with oversized-page fallback; never request all turns.
-      const turns = await this.readRecentTurns(threadId, check)
-      items = turns.flatMap((turn) =>
-        array(turn.items).slice(-MAX_SUBAGENT_MESSAGES),
-      )
-    }
-    await readMetadata()
-    const entry = await listed()
-    return { entry, messages: historyMessages(items) }
+  readSubagent(
+    parentThreadId: string,
+    childId: string,
+  ): Promise<SubagentDetail> {
+    return this.subagents.readSubagent(parentThreadId, childId)
   }
 
   async resumeHistory(projectId: string, threadId: string): Promise<void> {
     await this.refreshProjects()
     const existingState = this.states.get(threadId)
     const currentProject = this.project(projectId)
-    this.pruneHistory()
-    const candidate = this.historyCandidates.get(threadId)
-    if (
-      !candidate
-      || candidate.projectId !== projectId
-      || !samePath(candidate.path, currentProject.path)
-    )
-      throw this.historyExpired()
+    this.history.requireCandidate(threadId, currentProject)
     if (existingState?.loaded && existingState.busy) {
       const owned = this.saved(threadId)
       if (
         owned.projectId !== projectId
         || !samePath(owned.path, currentProject.path)
       )
-        throw this.historyExpired()
+        throw this.history.historyExpired()
       await this.selectThread(threadId)
       return
     }
@@ -2919,66 +1898,8 @@ export class CodexController {
       return await this.exclusive(state, async () => {
         let contextRestore: PendingContextResume | null = null
         try {
-          const child = this.child
-          const check = (path?: string) =>
-            this.checkHistoryProject(projectId, child, path)
-          const project = await check()
-          this.pruneHistory()
-          const cached = this.historyCandidates.get(threadId)
-          if (
-            !cached
-            || cached.projectId !== projectId
-            || !samePath(cached.path, project.path)
-          )
-            throw this.historyExpired()
-
-          // History may include Remote-owned conversations. Keep their existing
-          // ownership and title, and use the same native resume checks.
-          const existing = this.threads.find((t) => t.id === threadId)
-          if (
-            existing
-            && (existing.projectId !== projectId
-              || !samePath(existing.path, project.path))
-          )
-            throw this.historyExpired()
-          if (!existing && this.threads.length >= MAX_THREADS)
-            throw new Error("Remote thread limit reached")
-
-          const eligible = (value: unknown) => {
-            const thread = object(value)
-            const entry = this.historyEntry(thread, project)
-            if (thread.id !== threadId || !entry)
-              throw new RemoteActionError(
-                object(thread.status).type === "active" ?
-                  "thread_not_idle"
-                : "thread_mismatch",
-                "Codex history is no longer eligible",
-              )
-            return entry
-          }
-
-          // The indexed list filter is authoritative for archived=false (Thread
-          // has no archived field). Revalidate all other metadata independently.
-          await check(project.path)
-          const listed = object(
-            await this.historyRead("thread/list", {
-              ...this.historyFilter(project),
-              includedThreadIds: [threadId],
-              limit: 1,
-            }),
-          )
-          await check(project.path)
-          const listedEntries = array(listed.data)
-          if (listedEntries.length !== 1) throw this.historyExpired()
-          eligible(listedEntries[0])
-          const metadata = object(
-            await this.historyRead("thread/read", {
-              threadId,
-              includeTurns: false,
-            }),
-          )
-          await check(project.path)
-          eligible(metadata.thread)
+          const { project, existing, check, eligible } =
+            await this.history.prepareResume(projectId, threadId)
           // Recheck eligibility even on an already-active conversation. A
           // duplicate browser retry needs neither another resume nor an index write.
           if (existing && state.loaded) {
@@ -2996,7 +1917,7 @@ export class CodexController {
           await check(project.path)
           const thread = object(result.thread)
           const history = eligible(thread)
-          const turns = await this.readRecentTurns(threadId)
+          const turns = await this.history.readRecentTurns(threadId)
           await check(project.path)
           if (turns.some((turn) => turn.status === "inProgress"))
             throw new RemoteActionError(
@@ -3012,7 +1933,7 @@ export class CodexController {
                 this.threads.length >= MAX_THREADS
                 || this.threads.some((t) => t.id === threadId)
               )
-                throw this.historyExpired()
+                throw this.history.historyExpired()
               const next = [
                 {
                   id: threadId,
@@ -3041,541 +1962,6 @@ export class CodexController {
     } catch (error) {
       if (!existingState && !state.loaded) this.dropState(state)
       throw error
-    }
-  }
-
-  private feedAllowed(feed: LiveFeed): boolean {
-    const state = this.states.get(feed.parent.id)
-    return (
-      this.subagentFeeds.has(feed)
-      && this.child === feed.process
-      && state?.subagentEpoch === feed.epoch
-      && !state.invalidated
-      && state.subagents.has(feed.childId)
-      && this.threadAllowed(feed.parent)
-      && this.threads.some(
-        (parent) =>
-          parent.id === feed.parent.id
-          && parent.projectId === feed.parent.projectId
-          && samePath(parent.path, feed.parent.path),
-      )
-    )
-  }
-
-  private notifyFeed(feed: LiveFeed) {
-    // Consumer callbacks must never interrupt the native parent event loop.
-    try {
-      feed.notify()
-    } catch {
-      this.closeSubagentFeed(feed)
-    }
-  }
-
-  private closeSubagentFeed(feed: LiveFeed, notify = false) {
-    if (!this.subagentFeeds.delete(feed)) return
-    delete feed.initializing
-    feed.items.clear()
-    feed.settledTurns.clear()
-    feed.activity.reset()
-    if (notify) this.notifyFeed(feed)
-  }
-
-  private clearSubagentFeeds(parentId?: string) {
-    for (const feed of this.subagentFeeds) {
-      if (!parentId || feed.parent.id === parentId)
-        this.closeSubagentFeed(feed, true)
-    }
-  }
-
-  private validateLiveFeedMetadata(method: string, params: RecordValue) {
-    // Official v0.180 metadata notifications report actual cwd (and, on
-    // thread/started, the exact parent). Invalidate on a confirmed change.
-    const started = method === "thread/started"
-    const metadata = object(started ? params.thread : params.threadSettings)
-    const id = string(started ? metadata.id : params.threadId)
-    if (!id) return
-    const state = this.states.get(id)
-    const parent = this.threads.find((entry) => entry.id === id)
-    if (
-      state
-      && parent
-      && (("cwd" in metadata && !samePath(string(metadata.cwd), parent.path))
-        || (started
-          && "parentThreadId" in metadata
-          && metadata.parentThreadId !== null))
-    ) {
-      this.invalidateState(state)
-      this.changed()
-    }
-    for (const feed of this.subagentFeeds) {
-      if (id !== feed.childId && id !== feed.parent.id) continue
-      if (
-        ("cwd" in metadata && !samePath(string(metadata.cwd), feed.parent.path))
-        || (started
-          && id === feed.childId
-          && (("parentThreadId" in metadata
-            && metadata.parentThreadId !== feed.parent.id)
-            || metadata.ephemeral === true))
-      )
-        this.closeSubagentFeed(feed, true)
-    }
-  }
-
-  private receiveSubagentEvent(method: string, params: RecordValue) {
-    const childId = string(params.threadId)
-    if (!childId) return
-    for (const feed of this.subagentFeeds) {
-      if (feed.childId !== childId) continue
-      if (!this.feedAllowed(feed)) {
-        this.closeSubagentFeed(feed, true)
-        continue
-      }
-      if (method === "turn/started" || method === "turn/completed") {
-        const id = string(object(params.turn).id)
-        if (!id || id.length > 128 || feed.settledTurns.has(id)) continue
-        if (method === "turn/started") {
-          if (feed.turnId === id) continue
-          feed.activity =
-            feed.initializing?.turns.get(id) ?? new TurnActivityTracker()
-          feed.turnId = id
-        } else {
-          feed.settled++
-          feed.settledTurns.add(id)
-          if (feed.settledTurns.size > MAX_SUBAGENT_MESSAGES) {
-            const oldest = feed.settledTurns.values().next().value
-            if (oldest) feed.settledTurns.delete(oldest)
-          }
-          if (feed.turnId === id) {
-            feed.turnId = null
-            feed.activity.reset()
-          }
-        }
-        feed.revision++
-        this.notifyFeed(feed)
-        continue
-      }
-      const eventTurn = string(params.turnId)
-      let activity = feed.turnId === eventTurn ? feed.activity : undefined
-      // A late subscriber can receive deltas before the active turn query
-      // returns. Retain bounded phase trackers, never raw reasoning events.
-      const pending = !feed.turnId && !feed.settled && feed.initializing
-      if (pending && eventTurn && eventTurn.length <= 128) {
-        activity = pending.turns.get(eventTurn)
-        if (!activity && pending.turns.size < MAX_SUBAGENT_MESSAGES) {
-          activity = new TurnActivityTracker()
-          pending.turns.set(eventTurn, activity)
-        }
-      }
-      let thought: Message | undefined
-      if (reasoningEvent(method, params)) {
-        if (!activity) continue
-        if (method === "item/completed")
-          thought = completedThought(object(params.item), true)
-        if (!thought) {
-          if (activity.observe(method, params) && !pending) {
-            feed.revision++
-            this.notifyFeed(feed)
-          }
-          continue
-        }
-      }
-      if (
-        method !== "item/started"
-        && method !== "item/completed"
-        && method !== "item/agentMessage/delta"
-        && method !== "item/plan/delta"
-      )
-        continue
-
-      const item = object(params.item)
-      const lifecycle = method === "item/started" || method === "item/completed"
-      const id = thought?.id ?? string(lifecycle ? item.id : params.itemId)
-      if (!id || id.length > 128) continue
-      const old = feed.items.get(id)
-      // A late duplicate start/delta cannot overwrite a canonical completion.
-      if (old?.complete) continue
-      let message: Message | undefined
-      let partial = false
-      const complete = method === "item/completed"
-      if (!complete && feed.settledTurns.has(string(params.turnId))) continue
-      const phaseChanged = activity?.observe(method, params)
-      if (lifecycle) {
-        message = thought ?? historyMessages([item], feed.parent.id)[0]
-        if (!message && method === "item/started") {
-          // Native text starts often have an empty prefix.
-          if (item.type === "agentMessage")
-            message = { id, role: "assistant", text: "" }
-          if (item.type === "plan")
-            message = { id, role: "status", text: "Plan: " }
-        }
-        if (!message) {
-          if (phaseChanged) {
-            feed.revision++
-            this.notifyFeed(feed)
-          }
-          continue
-        }
-        // A replayed start must not erase already observed deltas.
-        if (method === "item/started" && old) {
-          if (phaseChanged) {
-            feed.revision++
-            this.notifyFeed(feed)
-          }
-          continue
-        }
-      } else {
-        const delta = string(params.delta)
-        if (!delta || old?.text.endsWith(truncationSuffix)) continue
-        const role = method === "item/plan/delta" ? "status" : "assistant"
-        if (old && old.role !== role) continue
-        partial = old?.partial ?? true
-        message = {
-          id,
-          role,
-          text: (old?.text ?? (role === "status" ? "Plan: " : "")) + delta,
-        }
-      }
-      const turnId = string(params.turnId) || old?.turnId || feed.turnId
-      const next: SubagentLiveItem = {
-        ...message,
-        ...(turnId && turnId.length <= 128 && { turnId }),
-        text: clipLiveText(message.text),
-        partial,
-        complete,
-        revision: feed.revision + 1,
-      }
-      if (
-        old
-        && old.text === next.text
-        && old.complete === next.complete
-        && old.partial === next.partial
-        && !phaseChanged
-      )
-        continue
-      feed.revision++
-      feed.items.set(id, next)
-      if (thought && pending) pending.thoughts.add(next)
-      let size = [...feed.items.values()].reduce(
-        (n, item) => n + Buffer.byteLength(item.text),
-        0,
-      )
-      for (const [key, item] of feed.items) {
-        if (
-          feed.items.size <= MAX_SUBAGENT_MESSAGES
-          && size <= MAX_SUBAGENT_TRANSCRIPT
-        )
-          break
-        feed.items.delete(key)
-        feed.initializing?.thoughts.delete(item)
-        size -= Buffer.byteLength(item.text)
-      }
-      this.notifyFeed(feed)
-    }
-  }
-
-  async watchSubagent(
-    parentThreadId: string,
-    childId: string,
-    notify: () => void,
-  ): Promise<SubagentFeed> {
-    if (this.subagentFeeds.size >= MAX_SUBAGENT_FEEDS)
-      throw new RemoteActionError("busy", "Too many subagent feeds")
-    const state = this.states.get(parentThreadId)
-    if (!state?.loaded)
-      throw new RemoteActionError("unknown_thread", "Unknown subagent")
-    const epoch = state.subagentEpoch
-    const process = this.child
-    let registered: LiveFeed | undefined
-    let ready = false
-    const register = (): LiveFeed => {
-      if (registered) return registered
-      if (
-        !process
-        || this.child !== process
-        || this.states.get(parentThreadId) !== state
-        || state.subagentEpoch !== epoch
-      )
-        throw new RemoteActionError("unknown_thread", "Unknown subagent")
-      if (this.subagentFeeds.size >= MAX_SUBAGENT_FEEDS)
-        throw new RemoteActionError("busy", "Too many subagent feeds")
-      const feed: LiveFeed = {
-        parent: this.saved(parentThreadId),
-        childId,
-        epoch,
-        process,
-        // While initial history is being verified, receive native events but
-        // do not expose them or call the subscriber until verification ends.
-        notify: () => {
-          if (ready) notify()
-        },
-        revision: 0,
-        settled: 0,
-        turnId: null,
-        settledTurns: new Set(),
-        activity: new TurnActivityTracker(),
-        items: new Map(),
-      }
-      this.subagentFeeds.add(feed)
-      registered = feed
-      if (!this.feedAllowed(feed)) {
-        this.closeSubagentFeed(feed)
-        throw new RemoteActionError("unknown_thread", "Unknown subagent")
-      }
-      return feed
-    }
-    try {
-      const detail = await this.readSubagentDetails(parentThreadId, childId, {
-        active: () => {
-          register().initializing = { turns: new Map(), thoughts: new Set() }
-        },
-        seed: (turnId) => {
-          const feed = register()
-          // A native start or completion received while the read was in
-          // flight is newer than the queried snapshot. Never resurrect it.
-          if (this.feedAllowed(feed) && !feed.turnId && !feed.settled) {
-            feed.turnId = turnId
-            feed.activity =
-              feed.initializing?.turns.get(turnId) ?? feed.activity
-            if (feed.activity.phase !== "working") feed.revision++
-          }
-        },
-      })
-      if (!detail.available)
-        throw new RemoteActionError(
-          "read_rejected",
-          "Subagent history unavailable",
-        )
-      const feed = register()
-      if (!this.feedAllowed(feed))
-        throw new RemoteActionError("unknown_thread", "Unknown subagent")
-      // Only publish provisional markers for the verified turn. A native
-      // completion during initialization wins over a stale query result.
-      if (feed.initializing) {
-        for (const thought of feed.initializing.thoughts) {
-          if (thought.turnId !== feed.turnId) feed.items.delete(thought.id)
-        }
-        // Rejected provisional events alone must not disable history polling.
-        if (
-          !feed.items.size
-          && feed.revision === feed.initializing.thoughts.size
-        )
-          feed.revision = 0
-        delete feed.initializing
-      }
-      ready = true
-      return {
-        detail,
-        snapshot: () => {
-          if (!this.feedAllowed(feed)) {
-            this.closeSubagentFeed(feed)
-            return null
-          }
-          return {
-            parentThreadId,
-            childId,
-            revision: feed.revision,
-            settled: feed.settled,
-            ...(feed.turnId && { activity: feed.activity.phase }),
-            items: structuredClone([...feed.items.values()]),
-          }
-        },
-        close: () => this.closeSubagentFeed(feed),
-      }
-    } catch (error) {
-      if (registered) this.closeSubagentFeed(registered)
-      throw error
-    }
-  }
-
-  async readSubagent(
-    parentThreadId: string,
-    childId: string,
-  ): Promise<SubagentDetail> {
-    return this.readSubagentDetails(parentThreadId, childId)
-  }
-
-  private async readSubagentDetails(
-    parentThreadId: string,
-    childId: string,
-    initialize?: { active: () => void; seed: (turnId: string) => void },
-  ): Promise<SubagentDetail> {
-    const state = this.states.get(parentThreadId)
-    if (!state?.loaded)
-      throw new RemoteActionError("unknown_thread", "Unknown subagent")
-    if (state.readingSubagent || state.changing)
-      throw new RemoteActionError("busy", "A history read is in progress")
-    state.readingSubagent = true
-    try {
-      const child = this.child
-      const epoch = state.subagentEpoch
-      const check = (parentPath?: string) => {
-        if (!child || this.child !== child)
-          throw new RemoteActionError("disconnected", "Codex is disconnected")
-        if (
-          this.states.get(parentThreadId) !== state
-          || state.subagentEpoch !== epoch
-          || state.invalidated
-          || childId === parentThreadId
-          || !state.subagents.has(childId)
-        )
-          throw new RemoteActionError("unknown_thread", "Unknown subagent")
-        const parent = this.saved(parentThreadId)
-        if (parentPath && !samePath(parent.path, parentPath))
-          throw new RemoteActionError("project_changed", "Project path changed")
-        return parent
-      }
-      const recheck = async (parentPath?: string) => {
-        await this.refreshProjects()
-        const parent = check(parentPath)
-        await assertProjectPath(parent.path)
-        return check(parent.path)
-      }
-      const parent = await recheck()
-      const unavailable = async (
-        reason: SubagentReadReason,
-      ): Promise<SubagentDetail> => {
-        await recheck(parent.path)
-        return {
-          parentThreadId,
-          agent: structuredClone(state.subagents.get(childId)!.agent),
-          available: false,
-          messages: [],
-          reason,
-        }
-      }
-      const validateMetadata = (response: unknown) => {
-        check(parent.path)
-        const thread = object(object(response).thread)
-        if (
-          thread.id !== childId
-          || thread.parentThreadId !== parentThreadId
-          || !samePath(string(thread.cwd), parent.path)
-        )
-          throw new RemoteActionError(
-            "thread_mismatch",
-            "Subagent thread project or parent mismatch",
-          )
-        // The last access check resolved the same canonical parent cwd.
-        return thread
-      }
-      const read = async (
-        method: "thread/read" | "thread/items/list" | "thread/turns/list",
-        params: RecordValue,
-        unavailableReason: SubagentReadReason,
-      ): Promise<{ response: unknown } | { unavailable: SubagentDetail }> => {
-        await recheck(parent.path)
-        let response: unknown
-        try {
-          response = await this.readOnlyCall(method, params)
-        } catch (error) {
-          // A concurrent switch/revocation must win over any read outcome.
-          return {
-            unavailable: await unavailable(
-              error instanceof SubagentReadError ?
-                error.reason
-              : unavailableReason,
-            ),
-          }
-        }
-        await recheck(parent.path)
-        return { response }
-      }
-      const metadata = await read(
-        "thread/read",
-        { threadId: childId, includeTurns: false },
-        "metadata_unavailable",
-      )
-      if ("unavailable" in metadata) return metadata.unavailable
-      const thread = validateMetadata(metadata.response)
-      if (thread.ephemeral === true) return unavailable("history_unavailable")
-      const active = object(thread.status).type === "active"
-      if (active) initialize?.active()
-
-      // Paginated stores support bounded items. Legacy stores explicitly reject
-      // list_items; page only the latest turn instead of full includeTurns.
-      const paginated = thread.historyMode === "paginated"
-      const history =
-        paginated ?
-          await read(
-            "thread/items/list",
-            {
-              threadId: childId,
-              limit: MAX_SUBAGENT_MESSAGES,
-              sortDirection: "desc",
-              deferImages: true,
-            },
-            "history_unavailable",
-          )
-        : await read(
-            "thread/turns/list",
-            {
-              threadId: childId,
-              limit: 1,
-              sortDirection: "desc",
-              itemsView: "full",
-              deferImages: true,
-            },
-            "history_unavailable",
-          )
-      if ("unavailable" in history) return history.unavailable
-      const data = object(history.response).data
-      if (!Array.isArray(data)) return unavailable("history_unavailable")
-      const items =
-        paginated ?
-          data
-            .slice(0, MAX_SUBAGENT_MESSAGES)
-            .reverse()
-            .map((entry: unknown) => object(entry).item)
-        : array(object(data[0]).items)
-      const messages = historyMessages(items, parentThreadId)
-      const legacyTurnId = !paginated && string(object(data[0]).id)
-      let activeTurn = active && !paginated ? object(data[0]) : undefined
-      if (active && paginated && initialize) {
-        // Optional metadata-only probe: item pages do not expose turn status.
-        // Older servers may reject this view; the history itself is still valid.
-        const latest = await read(
-          "thread/turns/list",
-          {
-            threadId: childId,
-            limit: 1,
-            sortDirection: "desc",
-            itemsView: "notLoaded",
-          },
-          "history_unavailable",
-        )
-        if ("response" in latest)
-          activeTurn = object(array(object(latest.response).data)[0])
-      }
-
-      // Verify the child's own metadata again: its cwd must not have moved to
-      // another project while a read was in flight.
-      const finalMetadata = await read(
-        "thread/read",
-        { threadId: childId, includeTurns: false },
-        "metadata_unavailable",
-      )
-      if ("unavailable" in finalMetadata) return finalMetadata.unavailable
-      const finalThread = validateMetadata(finalMetadata.response)
-      if (finalThread.ephemeral === true)
-        return unavailable("history_unavailable")
-      const activeTurnId = string(activeTurn?.id)
-      if (
-        initialize
-        && object(finalThread.status).type === "active"
-        && activeTurn?.status === "inProgress"
-        && activeTurnId
-        && activeTurnId.length <= 128
-      )
-        initialize.seed(activeTurnId)
-      return {
-        parentThreadId,
-        agent: structuredClone(state.subagents.get(childId)!.agent),
-        available: true,
-        ...(legacyTurnId && legacyTurnId.length <= 128 && { legacyTurnId }),
-        messages,
-      }
-    } finally {
-      state.readingSubagent = false
     }
   }
 
