@@ -13,7 +13,8 @@
     "copilot-remote": "./dist/cli.js"
   },
   "files": [
-    "dist"
+    "dist",
+    "README.zh-CN.md"
   ],
   "scripts": {
     "build": "tsdown && vite build",
