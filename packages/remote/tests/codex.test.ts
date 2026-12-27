@@ -9,12 +9,14 @@ import {
 } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
+import { deflateSync } from "node:zlib"
 import {
   CodexController,
   RemoteActionError,
   type Snapshot,
 } from "../src/server/codex"
 import { readCodexProjects } from "../src/server/projects"
+import { truncationSuffix } from "../src/subagent-history"
 
 let root: string
 let project: string
@@ -51,7 +53,7 @@ const parallelFinish = (task, status) => {
 }
 const detailItems = [
   {id:"child-user",type:"userMessage",content:[{type:"text",text:"Review task"},{type:"localImage",path:"PRIVATE_IMAGE_PATH"}]},
-  {id:"child-command",type:"commandExecution",status:"completed",command:"/bin/bash -lc 'PRIVATE_COMMAND'",commandActions:[{type:"unknown",command:"bun test --isolate --coverage PRIVATE_TEST_PATH"}],cwd:"PRIVATE_OTHER_PROJECT",aggregatedOutput:"PRIVATE_COMMAND_LOG",exitCode:0,durationMs:120},
+  {id:"child-command",type:"commandExecution",status:"completed",command:"bun test --isolate --coverage 'tests/example file.test.ts'",commandActions:[{type:"unknown",command:"PRIVATE_PARSED_ACTION"}],cwd:"PRIVATE_OTHER_PROJECT",aggregatedOutput:"PRIVATE_COMMAND_LOG",exitCode:0,durationMs:120},
   {id:"child-plan",type:"plan",text:"Check tests"},
   {id:"child-file",type:"fileChange",status:"failed",changes:[{path:"/PRIVATE_OTHER_PROJECT/config.ts",diff:"PRIVATE_DIFF"}]},
   {id:"child-thinking",type:"reasoning",summary:["PRIVATE_REASONING"],content:["PRIVATE_REASONING"]},
@@ -212,8 +214,10 @@ readline.createInterface({input:process.stdin}).on("line", line => {
     case "thread/items/list": {
       if(params.threadId==="history-external") {
         const external=externalHistory()
-        if(!external||external.thread.historyMode!=="paginated"||params.limit!==50||params.sortDirection!=="desc") return errorResponse(id,"Invalid external items request")
-        const result={data:external.items.slice().reverse().slice(0,params.limit).map(item=>({turnId:"external-turn",item})),nextCursor:null}
+        if(!external||external.thread.historyMode!=="paginated"||!Number.isInteger(params.limit)||params.limit<1||params.limit>50||params.sortDirection!=="desc"||params.deferImages!==true) return errorResponse(id,"Invalid external items request")
+        fs.appendFileSync(path.join(process.env.FIXTURE_PROJECT,"external-limits.log"),params.limit+"\n")
+        const items=external.items.slice().reverse().slice(0,params.limit).map(item=>external.supportsDeferImages&&item.type==="userMessage"?{...item,content:item.content.map(part=>part.type==="image"?{type:"image",imageRef:{id:"PRIVATE_IMAGE_REF",url:"PRIVATE_IMAGE_REF_URL"}}:part)}:item)
+        const result={data:items.map(item=>({turnId:"external-turn",item})),nextCursor:null}
         if(external.pause) {
           const ready=path.join(process.env.FIXTURE_PROJECT,"external-read-started")
           const release=path.join(process.env.FIXTURE_PROJECT,"external-read-release")
@@ -251,7 +255,7 @@ readline.createInterface({input:process.stdin}).on("line", line => {
     case "thread/turns/list":
       if(params.threadId==="history-external") {
         const external=externalHistory()
-        if(!external||external.thread.historyMode!=="legacy"||params.limit>20||!params.limit||params.itemsView!=="full"||params.sortDirection!=="desc") return errorResponse(id,"Invalid external turns request")
+        if(!external||external.thread.historyMode!=="legacy"||params.limit>20||!params.limit||params.itemsView!=="full"||params.sortDirection!=="desc"||params.deferImages!==true) return errorResponse(id,"Invalid external turns request")
         return respond(id,{data:[{id:"external-turn",status:"interrupted",items:external.items}],nextCursor:null})
       }
       if(params.threadId===current?.id) {
@@ -453,13 +457,15 @@ readline.createInterface({input:process.stdin}).on("line", line => {
       if(prompt==="mcp-activity") {
         const tools=[
           {id:"parent-mcp",type:"mcpToolCall",server:"workspace",tool:"search_files",status:"inProgress",arguments:{token:"PRIVATE_MCP_ARGUMENT"}},
-          {id:"parent-dynamic",type:"dynamicToolCall",tool:"run_check",status:"inProgress",arguments:{value:"PRIVATE_DYNAMIC_ARGUMENT"}}
+          {id:"parent-dynamic",type:"dynamicToolCall",tool:"run_check",status:"inProgress",arguments:{value:"PRIVATE_DYNAMIC_ARGUMENT"}},
+          {id:"parent-command",type:"commandExecution",command:"rg -n 'example phrase' src --glob '*.ts'",status:"inProgress",aggregatedOutput:"PRIVATE_COMMAND_OUTPUT",commandActions:[{type:"unknown",command:"PRIVATE_ACTION"}]}
         ]
         for(const item of tools) event("item/started",{turnId:activeTurnId,item})
         event("item/mcpToolCall/progress",{turnId:activeTurnId,itemId:"parent-mcp",message:"PRIVATE_MCP_PROGRESS"})
         current.toolItems=[
           {...tools[0],status:"completed",durationMs:123,result:{content:[{type:"text",text:"PRIVATE_MCP_RESULT"}]}},
           {...tools[1],status:"failed",durationMs:8,contentItems:[{type:"inputText",text:"PRIVATE_DYNAMIC_RESULT"}],error:"PRIVATE_DYNAMIC_ERROR"},
+          {...tools[2],status:"completed",exitCode:0,durationMs:11},
           {id:"parent-unsafe",type:"mcpToolCall",server:"sk-PRIVATE_SERVER_KEY",tool:"lookup",status:"completed",result:"PRIVATE_EXTRA_RESULT"}
         ]
         for(const item of current.toolItems) event("item/completed",{turnId:activeTurnId,item})
@@ -713,6 +719,7 @@ test("displays safe parent MCP and dynamic tool lifecycle in live and restored m
   for (const text of [
     "MCP tool: inProgress\nworkspace / search_files",
     "Dynamic tool: inProgress\nrun_check",
+    "Command execution: inProgress\nrg -n 'example phrase' src --glob '*.ts'",
   ]) {
     expect(
       frames.some((frame) =>
@@ -732,6 +739,11 @@ test("displays safe parent MCP and dynamic tool lifecycle in live and restored m
       id: "parent-dynamic",
       role: "tool",
       text: "Dynamic tool: failed\nrun_check\n8 ms",
+    },
+    {
+      id: "parent-command",
+      role: "tool",
+      text: "Command execution: completed · Exit 0 · 11 ms\nrg -n 'example phrase' src --glob '*.ts'",
     },
     {
       id: "parent-unsafe",
@@ -1594,8 +1606,8 @@ test("reads bounded paginated and legacy child details using verified parent met
   expect(result.parentThreadId).toBe("remote-thread")
   expect(result.agent.id).toBe("detail-v2")
   expect(result.messages.map((m) => m.text)).toEqual([
-    "Review task",
-    "Command execution: completed\nbun test --isolate --coverage …\nExit 0 · 120 ms",
+    "Review task\n[Image]",
+    "Command execution: completed · Exit 0 · 120 ms\nbun test --isolate --coverage 'tests/example file.test.ts'",
     "Plan: Check tests",
     "File change: failed\nconfig.ts",
     "Review complete",
@@ -1674,7 +1686,7 @@ test("streams only a verified open child feed, canonical item completion replace
     complete: true,
   })
   expect(done.items.find((item) => item.id === "live-tool")).toMatchObject({
-    text: "Command execution: completed\ngit status --short\nExit 0 · 25 ms",
+    text: "Command execution: completed · Exit 0 · 25 ms\ngit status --short",
     complete: true,
   })
   expect(JSON.stringify(done)).not.toContain("PRIVATE_")
@@ -1711,7 +1723,7 @@ function injectChild(
   })
 }
 
-test("child command summaries distinguish file reads and never join lines", async () => {
+test("child shell commands preserve native arguments, paths and line breaks within a fixed bound", async () => {
   await controller.createThread("p")
   await controller.send(
     draftId(),
@@ -1726,54 +1738,62 @@ test("child command summaries distinguish file reads and never join lines", asyn
     "detail-v2",
     () => {},
   )
-  const cases: [string, string, string?][] = [
-    ["cat src/config.ts", "cat config.ts", "/PRIVATE_DIR/src/config.ts"],
-    ["cat /PRIVATE_DIR/server.ts", "cat server.ts"],
-    [
-      "Get-Content -LiteralPath 'C:\\PRIVATE_DIR\\file.ts'",
-      "Get-Content file.ts",
-      "C:\\PRIVATE_DIR\\file.ts",
-    ],
-    ["Get-Content -Path src/server.ts", "Get-Content server.ts"],
-    [
-      "sed -n 1,5p /PRIVATE_DIR/README.md",
-      "sed … (README.md)",
-      "/PRIVATE_DIR/README.md",
-    ],
-    [
-      "cat /PRIVATE_DIR/sk-PRIVATE_KEY.txt",
-      "cat …",
-      "/PRIVATE_DIR/sk-PRIVATE_KEY.txt",
-    ],
-    ["cat $PRIVATE_NAME.txt", "cat …"],
-    ["cat first.ts && cat PRIVATE_NAME.txt", "cat …"],
-    ["cat https://example.invalid/PRIVATE_NAME.txt", "cat …"],
-    ["git\npush --dry-run", "git …"],
-    ["git status\r\n--short", "git status …"],
-    ["bun run\u2028test", "bun run …"],
-    ["git status --short\n", "git status --short"],
+  const cases = [
+    "cat src/config.ts",
+    "Get-Content -LiteralPath 'C:\\Example Folder\\file.ts'",
+    "sed -n 1,5p /example/README.md",
+    "cat first.ts && cat second.ts",
+    "rg -n 'example phrase' 'src/example file.ts'",
+    "git status\r\n--short",
+    "bun run\u2028test",
+    "printf 'example'\nExit 999 · 99 ms",
   ]
-  for (const [index, [command, summary, path]] of cases.entries()) {
-    const id = "cmd-" + index
-    const commandActions = path ? [{ type: "read", command, path }] : []
+  for (const [index, command] of cases.entries()) {
     injectChild("item/completed", {
       item: {
-        id,
+        id: "cmd-" + index,
         type: "commandExecution",
         status: "completed",
         command,
-        commandActions,
+        commandActions: [
+          {
+            type: "read",
+            command: "PRIVATE_PARSED_ACTION",
+            path: "PRIVATE_PATH",
+          },
+        ],
+        aggregatedOutput: "PRIVATE_COMMAND_OUTPUT",
+        cwd: "PRIVATE_CWD",
+        exitCode: 0,
+        durationMs: 25,
       },
     })
     expect(feed.snapshot()?.items.at(-1)?.text).toBe(
-      "Command execution: completed\n" + summary,
+      "Command execution: completed · Exit 0 · 25 ms\n" + command,
     )
   }
+  const prefix = "x".repeat(4095)
+  injectChild("item/completed", {
+    item: {
+      id: "bounded-command",
+      type: "commandExecution",
+      status: "completed",
+      command: prefix + "😀tail-not-visible",
+      exitCode: 0,
+      durationMs: 42,
+    },
+  })
+  expect(feed.snapshot()?.items.at(-1)?.text).toBe(
+    "Command execution: completed · Exit 0 · 42 ms\n"
+      + prefix
+      + truncationSuffix,
+  )
   expect(JSON.stringify(feed.snapshot())).not.toContain("PRIVATE_")
+  expect(JSON.stringify(feed.snapshot())).not.toContain("tail-not-visible")
   feed.close()
 })
 
-test("projects safe command prefixes and tool labels consistently for live and history without copying arbitrary arguments", async () => {
+test("shares complete shell text across live and history while keeping other tool payloads private", async () => {
   await controller.createThread("p")
   await controller.send(
     draftId(),
@@ -1793,32 +1813,31 @@ test("projects safe command prefixes and tool labels consistently for live and h
       id: "env",
       type: "commandExecution",
       status: "completed",
-      command: "API_KEY=PRIVATE_KEY bun test",
+      command: "DEMO_ENV=example bun test",
     },
     {
       id: "curl",
       type: "commandExecution",
       status: "failed",
-      command:
-        'curl -H "Authorization: Bearer PRIVATE_HEADER" https://example.invalid/PRIVATE_URL',
+      command: 'curl -H "X-Example: sample" https://example.invalid/demo',
     },
     {
       id: "script",
       type: "commandExecution",
       status: "completed",
-      command: 'node -e "PRIVATE_SCRIPT"',
+      command: 'node -e "console.log(123)"',
     },
     {
       id: "git-config",
       type: "commandExecution",
       status: "completed",
-      command: "git -c http.extraHeader=PRIVATE_HEADER status",
+      command: "git -c core.quotepath=false status",
     },
     {
       id: "custom-run",
       type: "commandExecution",
       status: "completed",
-      command: "bun run PRIVATE_SCRIPT --coverage",
+      command: "bun run demo-script --coverage",
     },
     {
       id: "known-run",
@@ -1830,7 +1849,7 @@ test("projects safe command prefixes and tool labels consistently for live and h
       id: "url",
       type: "commandExecution",
       status: "completed",
-      command: "https://PRIVATE_URL/bun",
+      command: "https://example.invalid/bun",
     },
     {
       id: "malformed",
@@ -1844,7 +1863,7 @@ test("projects safe command prefixes and tool labels consistently for live and h
       id: "wrapper",
       type: "commandExecution",
       status: "completed",
-      command: "bash -lc PRIVATE_SCRIPT",
+      command: "bash -lc 'bun test --coverage'",
       commandActions: [
         { type: "unknown", command: "bun test --isolate --coverage" },
         {
@@ -1897,13 +1916,13 @@ test("projects safe command prefixes and tool labels consistently for live and h
       id: "ps",
       type: "commandExecution",
       status: "completed",
-      command: "Get-ChildItem -Recurse PRIVATE_PATH",
+      command: "Get-ChildItem -Recurse 'C:\\Example Files'",
     },
     {
       id: "parsed-class",
       type: "commandExecution",
       status: "completed",
-      command: "pwsh -Command PRIVATE_SCRIPT",
+      command: "pwsh -Command Get-Location",
       commandActions: [
         {
           type: "read",
@@ -1950,7 +1969,7 @@ test("projects safe command prefixes and tool labels consistently for live and h
       id: "child-command",
       type: "commandExecution",
       status: "completed",
-      command: "/bin/bash -lc PRIVATE_COMMAND",
+      command: "bun test --isolate --coverage 'tests/example file.test.ts'",
       commandActions: [
         {
           type: "unknown",
@@ -1966,24 +1985,24 @@ test("projects safe command prefixes and tool labels consistently for live and h
     live.items.map((item) => [item.id, item.text]),
   )
   expect(byId).toMatchObject({
-    env: "Command execution: completed",
-    curl: "Command execution: failed\ncurl …",
-    script: "Command execution: completed\nnode …",
-    "git-config": "Command execution: completed\ngit …",
-    "custom-run": "Command execution: completed\nbun run …",
+    env: "Command execution: completed\nDEMO_ENV=example bun test",
+    curl: 'Command execution: failed\ncurl -H "X-Example: sample" https://example.invalid/demo',
+    script: 'Command execution: completed\nnode -e "console.log(123)"',
+    "git-config":
+      "Command execution: completed\ngit -c core.quotepath=false status",
+    "custom-run":
+      "Command execution: completed\nbun run demo-script --coverage",
     "known-run": "Command execution: completed\nbun run typecheck --noEmit",
-    url: "Command execution: completed",
+    url: "Command execution: completed\nhttps://example.invalid/bun",
     malformed: "Command execution",
-    wrapper:
-      "Command execution: completed\nbun test --isolate --coverage · rg … · …",
+    wrapper: "Command execution: completed\nbash -lc 'bun test --coverage'",
     files: "File change: completed\nok.ts, readme.md, …",
     mcp: "MCP tool: completed\nsearch_files",
     dynamic: "Dynamic tool: failed",
     "long-tool": "Dynamic tool: completed",
-    win: "Command execution: completed\ngit status --short",
-    ps: "Command execution: completed\nGet-ChildItem -Recurse …",
-    "parsed-class":
-      "Command execution: completed\nRead config.ts · Search · List files",
+    win: 'Command execution: completed\n"C:\\Program Files\\Git\\bin\\git.exe" status --short',
+    ps: "Command execution: completed\nGet-ChildItem -Recurse 'C:\\Example Files'",
+    "parsed-class": "Command execution: completed\npwsh -Command Get-Location",
     opaque: "MCP tool: completed\nsearch_files",
     "opaque-file": "File change: completed",
   })
@@ -2495,6 +2514,7 @@ function externalFixture(
     provider: "current",
     items,
     pause: false,
+    supportsDeferImages: false,
   }
 }
 
@@ -2520,6 +2540,9 @@ async function writeExternalHistory(value: ReturnType<typeof externalFixture>) {
 test("views fresh independently persisted history without resuming or disturbing a running Remote thread", async () => {
   await controller.createThread("p")
   await controller.send(draftId(), "hold", undefined, undefined, "local-turn")
+  await until(() =>
+    controller.snapshot().messages.some((m) => m.text === "Hello world"),
+  )
   const initial = structuredClone(controller.snapshot())
   expect(initial.busy).toBe(true)
   const index = await readFile(join(data, "threads.json"), "utf8")
@@ -2598,6 +2621,145 @@ test("views fresh independently persisted history without resuming or disturbing
   expect(calls).not.toContain("thread/archive")
   await controller.interrupt(initial.activeThreadId!)
 })
+
+test("History View preserves image-only, mixed content and complete shell commands without raw image or tool payloads", async () => {
+  const items = [
+    {
+      id: "image-only",
+      type: "userMessage",
+      content: [{ type: "image", url: "data:image/png;base64,PRIVATE_IMAGE" }],
+    },
+    {
+      id: "mixed",
+      type: "userMessage",
+      content: [
+        { type: "text", text: "Before" },
+        { type: "localImage", path: "PRIVATE_LOCAL_PATH" },
+        { type: "text", text: "After" },
+        { type: "image", url: "https://example.invalid/PRIVATE_URL" },
+        { type: "image", imageRef: { url: "PRIVATE_DEFERRED_REF" } },
+        { type: "imageRef", imageRef: "PRIVATE_STANDALONE_REF" },
+      ],
+    },
+    {
+      id: "shell",
+      type: "commandExecution",
+      status: "completed",
+      command: "rg -n 'example phrase' src --glob '*.ts'",
+      exitCode: 0,
+      durationMs: 11,
+      aggregatedOutput: "PRIVATE_OUTPUT",
+    },
+  ]
+  await writeExternalHistory(externalFixture({}, items))
+  const view = await controller.viewHistory("p", "history-external")
+  expect(view.messages.map((message) => message.text)).toEqual([
+    "[Image]",
+    "Before\n[Image]\nAfter\n[Image]\n[Image]\n[Image]",
+    "Command execution: completed · Exit 0 · 11 ms\nrg -n 'example phrase' src --glob '*.ts'",
+  ])
+  expect(JSON.stringify(view)).not.toContain("PRIVATE_")
+  expect(JSON.stringify(view)).not.toContain("base64")
+  expect(controller.snapshot().threads).toEqual([])
+})
+
+function largeSyntheticPngDataUrl(): string {
+  // Valid synthetic 1024x1024 RGB PNG. Uncompressed IDAT exceeds 3 MiB,
+  // with no user files, credentials, or image generation service involved.
+  const chunk = (type: string, bytes: Buffer) => {
+    const payload = Buffer.concat([Buffer.from(type), bytes])
+    const size = Buffer.alloc(4)
+    size.writeUInt32BE(bytes.length)
+    const checksum = Buffer.alloc(4)
+    checksum.writeUInt32BE(Bun.hash.crc32(payload) >>> 0)
+    return Buffer.concat([size, payload, checksum])
+  }
+  const header = Buffer.alloc(13)
+  header.writeUInt32BE(1024, 0)
+  header.writeUInt32BE(1024, 4)
+  header[8] = 8
+  header[9] = 2
+  const png = Buffer.concat([
+    Buffer.from("89504e470d0a1a0a", "hex"),
+    chunk("IHDR", header),
+    chunk(
+      "IDAT",
+      deflateSync(Buffer.alloc((1024 * 3 + 1) * 1024), { level: 0 }),
+    ),
+    chunk("IEND", Buffer.alloc(0)),
+  ])
+  expect(png.length).toBeGreaterThan(3 * 1024 * 1024)
+  return "data:image/png;base64," + png.toString("base64")
+}
+
+test("History View shrinks oversized native item pages and rejects an oversized newest item without interrupting a parent", async () => {
+  await controller.createThread("p")
+  await controller.send(
+    draftId(),
+    "hold",
+    undefined,
+    undefined,
+    "oversized-view-parent",
+  )
+  await until(() =>
+    controller.snapshot().messages.some((m) => m.text === "Hello world"),
+  )
+  const initial = structuredClone(controller.snapshot())
+  const image = {
+    id: "large-image",
+    type: "userMessage",
+    content: [{ type: "image", url: largeSyntheticPngDataUrl() }],
+  }
+  const latest = {
+    id: "latest",
+    type: "agentMessage",
+    text: "Latest saved answer",
+  }
+  const limits = join(project, "external-limits.log")
+  // A native server honoring image deferral returns the latest large image as
+  // a tiny imageRef. Even the newest image-only item can be shown safely.
+  await writeExternalHistory({
+    ...externalFixture({}, [latest, image]),
+    supportsDeferImages: true,
+  })
+  const deferred = await controller.viewHistory("p", "history-external")
+  expect(deferred.messages).toEqual([
+    { id: "latest", role: "assistant", text: "Latest saved answer" },
+    { id: "large-image", role: "user", text: "[Image]" },
+  ])
+  expect(JSON.stringify(deferred)).not.toContain("PRIVATE_IMAGE_REF")
+  expect(JSON.stringify(deferred)).not.toContain("base64")
+  expect((await readFile(limits, "utf8")).trim()).toBe("50")
+  // Older/other servers may ignore deferral; retain the shrinking fallback.
+  await writeFile(limits, "")
+  await writeExternalHistory(externalFixture({}, [image, latest]))
+  expect(
+    (await controller.viewHistory("p", "history-external")).messages,
+  ).toEqual([{ id: "latest", role: "assistant", text: "Latest saved answer" }])
+  expect((await readFile(limits, "utf8")).trim().split("\n")).toEqual([
+    "50",
+    "25",
+    "12",
+    "6",
+    "3",
+    "1",
+  ])
+  await writeFile(limits, "")
+  await writeExternalHistory(externalFixture({}, [latest, image]))
+  await expect(
+    controller.viewHistory("p", "history-external"),
+  ).rejects.toMatchObject({ code: "history_too_large" })
+  expect((await readFile(limits, "utf8")).trim().split("\n")).toEqual([
+    "50",
+    "25",
+    "12",
+    "6",
+    "3",
+    "1",
+  ])
+  expect(controller.snapshot()).toEqual(initial)
+  await controller.interrupt(initial.activeThreadId!)
+}, 15000)
 
 test("views bounded legacy history, rejects unauthorized exact metadata and never resumes active external history", async () => {
   const items = Array.from({ length: 70 }, (_, i) => ({

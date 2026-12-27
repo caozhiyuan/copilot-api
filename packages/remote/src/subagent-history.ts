@@ -2,14 +2,24 @@ import type { SubagentDetail, SubagentLiveItem } from "./server/codex"
 
 export const truncationSuffix = "\n[… display truncated]"
 
-// Only the server's final metrics line may supplement a completed tool.
-// Keep the live command, status and any values already reported.
+// Shell commands can contain arbitrary multiline text. Their metrics are in
+// the server-generated heading, never parsed out of the command itself.
 function splitToolSummary(text: string) {
-  const metrics = /\n(?:(Exit -?\d+)(?: · (\d+ ms))?|(\d+ ms))$/.exec(text)
+  const heading = text.split("\n", 1)[0]
+  const command =
+    heading === "Command execution" || heading.startsWith("Command execution: ")
+  const metrics =
+    command ?
+      / · (?:(Exit -?\d+)(?: · (\d+ ms))?|(\d+ ms))$/.exec(heading)
+    : /\n(?:(Exit -?\d+)(?: · (\d+ ms))?|(\d+ ms))$/.exec(text)
   return {
-    body: metrics ? text.slice(0, metrics.index) : text,
+    body:
+      !metrics ? text
+      : command ? heading.slice(0, metrics.index) + text.slice(heading.length)
+      : text.slice(0, metrics.index),
     exit: metrics?.[1],
     duration: metrics?.[2] ?? metrics?.[3],
+    command,
   }
 }
 
@@ -24,7 +34,12 @@ export function mergeToolMetrics(live: string, history: string) {
     current.exit ?? saved.exit,
     current.duration ?? saved.duration,
   ].filter(Boolean)
-  return metrics.length ? body + "\n" + metrics.join(" · ") : live
+  if (!metrics.length) return live
+  if (current.command) {
+    const heading = body.split("\n", 1)[0]
+    return heading + " · " + metrics.join(" · ") + body.slice(heading.length)
+  }
+  return body + "\n" + metrics.join(" · ")
 }
 
 function matchesText(item: SubagentLiveItem, text: string) {

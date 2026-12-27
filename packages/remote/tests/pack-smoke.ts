@@ -67,7 +67,7 @@ for (const thread of [fixtureHistory("history-cli", "cli"), fixtureHistory("hist
   fixtureHistory("history-archived-exec", "exec", { archived: true }),
   fixtureHistory("history-foreign", "cli", { cwd: process.env.HOME + "/not-explicitly-registered", name: "Private other history" }),
   fixtureHistory("history-child", "cli", { parentThreadId: "history-cli" }),
-  fixtureHistory("history-active", "cli", { status: { type: "active" }, historyMode: "paginated" }),
+  fixtureHistory("history-active", "cli", { status: { type: "active" }, historyMode: "paginated", turns: [{ id: "history-active-turn", status: "completed", items: [{type:"agentMessage",id:"history-active-reply",text:"Previously saved history history-active"},{type:"commandExecution",id:"history-active-command",command:'rg -n "saved phrase" "src/path with spaces" --glob "*.ts"',status:"completed",exitCode:0,durationMs:40,aggregatedOutput:"PRIVATE_EXTERNAL_INITIAL_OUTPUT"}] }] }),
   fixtureHistory("history-archived", "cli", { archived: true })]) threads.set(thread.id, thread)
 let sequence = 0
 let rejectedBeforeDispatch = false
@@ -128,7 +128,7 @@ createInterface({ input: process.stdin }).on("line", (line) => {
       if (reads === 4) setTimeout(() => {
         const childTurn = { id: thread.id + "-live-turn", status: "completed", items: [] }
         const childItem = { type: "agentMessage", id: thread.id + "-live-item", text: "" }
-        const commandItem = { type: "commandExecution", id: thread.id + "-live-command", command: "git status --short --token PRIVATE_COMMAND_SECRET", status: "inProgress", aggregatedOutput: "PRIVATE_COMMAND_OUTPUT" }
+        const commandItem = { type: "commandExecution", id: thread.id + "-live-command", command: 'git log --oneline -- "src/sample file.ts"', status: "inProgress", aggregatedOutput: "PRIVATE_COMMAND_OUTPUT" }
         event("turn/started", thread.id, { turn: { id: childTurn.id } })
         event("item/started", thread.id, { turnId: childTurn.id, item: commandItem })
         event("item/started", thread.id, { turnId: childTurn.id, item: childItem })
@@ -156,7 +156,11 @@ createInterface({ input: process.stdin }).on("line", (line) => {
   }
   if (method === "thread/items/list") {
     if (!thread || thread.historyMode !== "paginated" || !params.limit || params.limit > 50 || params.sortDirection !== "desc") return reject("Unsupported item page")
+    if (thread.id === "history-active" && params.deferImages !== true) return reject("Expected deferred history images")
     const data = thread.turns.flatMap((turn) => turn.items.map((item) => ({ turnId: turn.id, item }))).reverse().slice(0, params.limit)
+    if (thread.fixtureDeferImages && params.deferImages) for (const entry of data) {
+      if (entry.item.type === "userMessage") entry.item = { ...entry.item, content: entry.item.content.map((part) => part.type === "image" ? { type: "image", imageRef: { id: "PRIVATE_DEFERRED_REF", byteSize: part.url.length } } : part) }
+    }
     respond({ data, nextCursor: null, backwardsCursor: null })
   }
   if (method === "thread/turns/list") {
@@ -195,8 +199,9 @@ createInterface({ input: process.stdin }).on("line", (line) => {
     respond({turnId:turn.id})
     setTimeout(() => {
       for (const item of turn.items) {
-        if (item.type !== "mcpToolCall" && item.type !== "dynamicToolCall") continue
-        item.status = item.type === "mcpToolCall" ? "completed" : "failed"
+        if (item.type !== "mcpToolCall" && item.type !== "dynamicToolCall" && item.type !== "commandExecution") continue
+        item.status = item.type === "dynamicToolCall" ? "failed" : "completed"
+        if (item.type === "commandExecution") { item.exitCode = 0; item.aggregatedOutput = "PRIVATE_PARENT_COMMAND_OUTPUT" }
         item.durationMs = 250
         item.result = { content: [{ type: "text", text: "PRIVATE_PARENT_TOOL_RESULT" }] }
         event("item/completed", thread.id, { turnId: turn.id, item })
@@ -250,6 +255,7 @@ createInterface({ input: process.stdin }).on("line", (line) => {
       event("item/completed", thread.id, {turnId,item:turn.items[0]})
       if (params.input[0].text === "steer-base") {
         for (const item of [
+          {type:"commandExecution",id:turnId+"-command",command:'rg -n "example phrase" src --glob "*.ts"',status:"inProgress",aggregatedOutput:"PRIVATE_PARENT_COMMAND_OUTPUT"},
           {type:"mcpToolCall",id:turnId+"-mcp",server:"fixture",tool:"search_files",status:"inProgress",arguments:{secret:"PRIVATE_PARENT_TOOL_ARGUMENT"}},
           {type:"dynamicToolCall",id:turnId+"-dynamic",tool:"run_check",status:"inProgress",arguments:{secret:"PRIVATE_PARENT_DYNAMIC_ARGUMENT"}}
         ]) {
@@ -278,7 +284,7 @@ createInterface({ input: process.stdin }).on("line", (line) => {
         const childTurn = { id: id + "-turn", status: "completed", items: [
           { type: "userMessage", id: id + "-input", content: [{ type: "text", text: "Inspect the fixture" }] },
           { type: "plan", id: id + "-plan", text: "Review fixture tests" },
-          { type: "commandExecution", id: id + "-command", command: "bun test --isolate --coverage --token PRIVATE_COMMAND_SECRET", aggregatedOutput: "private result fixture", status: "completed", exitCode: 0, durationMs: 1800 },
+          { type: "commandExecution", id: id + "-command", command: 'bun test --isolate --coverage "tests/sample suite.test.ts"', aggregatedOutput: "private result fixture", status: "completed", exitCode: 0, durationMs: 1800 },
           { type: "fileChange", id: id + "-files", changes: [{ path: process.env.HOME + "/private-directory/config.ts", kind: {type:"update"}, diff: "PRIVATE_FILE_DIFF" }], status: "completed" },
           { type: "mcpToolCall", id: id + "-mcp", server: "fixture", tool: "search_files", arguments: { value: "PRIVATE_TOOL_ARG" }, result: "PRIVATE_TOOL_RESULT", status: "completed" },
           { type: "agentMessage", id: id + "-reply", text: "Fixture child reply" },
@@ -781,8 +787,23 @@ process.stdin.resume()
   assert.match(aFrame, /steer-base/)
   assert.match(aFrame, /MCP tool: inProgress\\nfixture \/ search_files/)
   assert.match(aFrame, /Dynamic tool: inProgress\\nrun_check/)
+  assert.ok(
+    aView.messages.some(
+      (m) =>
+        m.text
+        === 'Command execution: inProgress\nrg -n "example phrase" src --glob "*.ts"',
+    ),
+  )
+  assert.ok(
+    aFrame.includes(
+      JSON.stringify(
+        'Command execution: inProgress\nrg -n "example phrase" src --glob "*.ts"',
+      ).slice(1, -1),
+    ),
+  )
   assert.ok(!aFrame.includes("PRIVATE_PARENT_"))
   assert.match(bFrame, /parallel-hold/)
+  assert.ok(!bFrame.includes("Command execution"))
   assert.ok(!bFrame.includes("MCP tool"))
   assert.ok(!bFrame.includes("Dynamic tool"))
   const historyBody = { projectId, threadId: "history-active" }
@@ -795,6 +816,14 @@ process.stdin.resume()
       (m) => m.text === "Previously saved history history-active",
     ),
   )
+  assert.ok(
+    view.messages.some(
+      (m) =>
+        m.text
+        === 'Command execution: completed · Exit 0 · 40 ms\nrg -n "saved phrase" "src/path with spaces" --glob "*.ts"',
+    ),
+  )
+  assert.ok(!JSON.stringify(view).includes("PRIVATE_EXTERNAL_"))
   const externalChange = {
     updatedAt: 1798336900,
     turns: [
@@ -806,6 +835,15 @@ process.stdin.resume()
             id: "saved-reply",
             type: "agentMessage",
             text: "Latest saved external progress",
+          },
+          {
+            id: "saved-command",
+            type: "commandExecution",
+            command: 'git log --oneline -n 5 -- "src/example file.ts"',
+            status: "completed",
+            exitCode: 0,
+            durationMs: 75,
+            aggregatedOutput: "PRIVATE_EXTERNAL_COMMAND_OUTPUT",
           },
           {
             id: "saved-mcp",
@@ -843,10 +881,111 @@ process.stdin.resume()
     latest.messages.map((m) => m.text),
     [
       "Latest saved external progress",
+      'Command execution: completed · Exit 0 · 75 ms\ngit log --oneline -n 5 -- "src/example file.ts"',
       "MCP tool: completed\nfixture / search_files\n25 ms",
     ],
   )
   assert.ok(!JSON.stringify(latest).includes("PRIVATE_EXTERNAL_"))
+  const pureImage = {
+    id: "external-pure-image",
+    type: "userMessage",
+    content: [
+      { type: "image", url: "data:image/png;base64,PRIVATE_IMAGE_DATA" },
+    ],
+  }
+  const mixedImage = {
+    id: "external-mixed-image",
+    type: "userMessage",
+    content: [
+      { type: "text", text: "Inspect this image" },
+      { type: "localImage", path: "/private/PRIVATE_LOCAL_IMAGE.png" },
+    ],
+  }
+  const saveExternalItems = (items: unknown[], fixtureDeferImages = false) =>
+    writeFile(
+      join(project, "external-progress.json"),
+      JSON.stringify({
+        updatedAt: 1798336900,
+        fixtureDeferImages,
+        turns: [{ id: "external-images", status: "inProgress", items }],
+      }),
+    )
+  const deferredReference = {
+    id: "external-deferred-image",
+    type: "userMessage",
+    content: [{ type: "image", imageRef: { id: "PRIVATE_DEFERRED_REF" } }],
+  }
+  await saveExternalItems([pureImage, mixedImage, deferredReference])
+  const imageView = (await (
+    await post("history/view", historyBody, auth)
+  ).json()) as HistoryView
+  assert.deepEqual(
+    imageView.messages.map((m) => m.text),
+    ["[Image]", "Inspect this image\n[Image]", "[Image]"],
+  )
+  assert.ok(!JSON.stringify(imageView).includes("PRIVATE_"))
+  assert.ok(!JSON.stringify(imageView).includes("data:image"))
+  // This deliberately large synthetic base64 payload exercises the bounded
+  // native read transport, not image decoding or a real upload.
+  const largeImage = {
+    ...pureImage,
+    id: "external-large-image",
+    content: [
+      {
+        type: "image",
+        url:
+          "data:image/png;base64,"
+          + Buffer.alloc(2 * 1024 * 1024, 42).toString("base64"),
+      },
+    ],
+  }
+  const latestText = {
+    id: "latest-after-image",
+    type: "agentMessage",
+    text: "Latest text after large image",
+  }
+  // A native server honoring deferImages can safely describe even the newest
+  // large image without ever sending its base64 payload over stdio.
+  await saveExternalItems([latestText, largeImage], true)
+  const deferredView = (await (
+    await post("history/view", historyBody, auth)
+  ).json()) as HistoryView
+  assert.deepEqual(
+    deferredView.messages.map((m) => m.text),
+    [latestText.text, "[Image]"],
+  )
+  assert.ok(!JSON.stringify(deferredView).includes("PRIVATE_DEFERRED_REF"))
+  assert.ok(!JSON.stringify(deferredView).includes("imageRef"))
+  assert.ok(!JSON.stringify(deferredView).includes("data:image"))
+  // Older native behavior ignores deferImages: keep the adaptive fallback
+  // and bounded error tests using the deliberately unprojected mock response.
+  await saveExternalItems([largeImage, latestText])
+  const adaptive = (await (
+    await post("history/view", historyBody, auth)
+  ).json()) as HistoryView
+  assert.deepEqual(
+    adaptive.messages.map((m) => m.text),
+    [latestText.text],
+  )
+  assert.ok(!JSON.stringify(adaptive).includes("data:image"))
+  // The newest item now exceeds 2 MiB even by itself. A safe typed error
+  // is required without disconnecting either unrelated active parent.
+  await saveExternalItems([latestText, largeImage])
+  const oversized = await request("/api/history/view", {
+    method: "POST",
+    headers: {
+      Origin: origin,
+      "Content-Type": "application/json",
+      Cookie: cookie,
+      "X-CSRF-Token": csrf,
+    },
+    body: JSON.stringify(historyBody),
+  })
+  assert.equal(oversized.status, 409)
+  assert.equal(
+    ((await oversized.json()) as { code: string }).code,
+    "history_too_large",
+  )
   const sameA = await getState(aScope, cookie)
   const sameB = await getState(bId, secondCookie)
   assert.equal(sameA.activeTurnId, aView.activeTurnId)
@@ -909,6 +1048,7 @@ process.stdin.resume()
   assert.deepEqual(
     finished.messages.filter((m) => m.role === "tool").map((m) => m.text),
     [
+      'Command execution: completed · Exit 0 · 250 ms\nrg -n "example phrase" src --glob "*.ts"',
       "MCP tool: completed\nfixture / search_files\n250 ms",
       "Dynamic tool: failed\nrun_check\n250 ms",
     ],
@@ -922,7 +1062,14 @@ process.stdin.resume()
   try {
     const mcpDone = /MCP tool: completed\\nfixture \/ search_files\\n250 ms/
     const dynamicDone = /Dynamic tool: failed\\nrun_check\\n250 ms/
-    while (!mcpDone.test(toolsFrame) || !dynamicDone.test(toolsFrame)) {
+    const commandDone = JSON.stringify(
+      'Command execution: completed · Exit 0 · 250 ms\nrg -n "example phrase" src --glob "*.ts"',
+    ).slice(1, -1)
+    while (
+      !mcpDone.test(toolsFrame)
+      || !dynamicDone.test(toolsFrame)
+      || !toolsFrame.includes(commandDone)
+    ) {
       const { done, value } = await aReader.read()
       assert.ok(
         !done,
@@ -1029,7 +1176,8 @@ process.stdin.resume()
       detail.messages.some(
         (message) =>
           message.role === "tool"
-          && message.text.includes("bun test --isolate"),
+          && message.text
+            === 'Command execution: completed · Exit 0 · 1800 ms\nbun test --isolate --coverage "tests/sample suite.test.ts"',
       ),
     )
     assert.ok(
@@ -1120,10 +1268,17 @@ process.stdin.resume()
     const tool = activity.items.find((m) => m.id === v2.id + "-live-command")
     if (message?.text === "Streaming child" && !message.complete)
       sawPartial = true
-    if (tool?.text.includes("git status --short") && !tool.complete)
+    if (
+      tool?.text
+        === 'Command execution: inProgress\ngit log --oneline -- "src/sample file.ts"'
+      && !tool.complete
+    )
       sawToolStart = true
     if (activity.settled > 0) {
-      assert.ok(tool?.text.includes("git status --short"))
+      assert.equal(
+        tool?.text,
+        'Command execution: completed · Exit 0 · 275 ms\ngit log --oneline -- "src/sample file.ts"',
+      )
       assert.ok(tool?.complete)
       assert.equal(
         activity.items.filter((m) => m.id === v2.id + "-live-command").length,
@@ -1148,7 +1303,10 @@ process.stdin.resume()
   assert.ok(finalChild.messages.some((m) => m.text === "Streaming child reply"))
   assert.ok(
     finalChild.messages.some(
-      (m) => m.role === "tool" && m.text.includes("git status --short"),
+      (m) =>
+        m.role === "tool"
+        && m.text
+          === 'Command execution: completed · Exit 0 · 275 ms\ngit log --oneline -- "src/sample file.ts"',
     ),
   )
   assert.ok(!JSON.stringify(finalChild).includes("PRIVATE_"))
