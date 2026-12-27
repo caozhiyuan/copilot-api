@@ -188,7 +188,13 @@ h1, h2 { margin: 0; }
 .send-action svg { width: 20px; height: 20px; }
 .stop-action { border-color: var(--border); background: var(--surface); }
 .connection-warning { color: var(--warning); font-size: 12px; }
-.composer-hint { text-align: center; padding-top: 7px; color: var(--muted); font-size: 10px; }
+.composer-footer { display: grid; grid-template-columns: minmax(0,1fr) auto minmax(0,1fr); align-items: center; gap: 6px; width: min(100%, 760px); margin-inline: auto; min-height: 20px; padding-top: 5px; }
+.composer-hint { grid-column: 2; text-align: center; color: var(--muted); font-size: 10px; }
+.context-usage { grid-column: 3; justify-self: end; color: var(--muted); font-size: 11px; white-space: nowrap; font-variant-numeric: tabular-nums; }
+@media (min-width: 701px) and (max-width: 960px) {
+  .composer-footer { display: flex; justify-content: flex-end; }
+  .composer-hint { display: none; }
+}
 .mobile-only { display: none; }
 
 @media (max-width: 700px) {
@@ -224,7 +230,9 @@ h1, h2 { margin: 0; }
   .select-option { min-height: 43px; }
   .archive-dialog-content { padding: 22px; }
   .archive-dialog-actions button { min-height: 44px; flex: 1; }
+  .composer-footer { display: flex; justify-content: flex-end; min-height: 18px; padding: 3px 5px 0; }
   .composer-hint { display: none; }
+  .context-usage { font-size: 11px; }
   .project-select select, .login-card input { font-size: 16px; }
   .login-screen { padding: 25px; }
 }

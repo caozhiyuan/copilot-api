@@ -55,6 +55,7 @@ async function fixture(configuredOrigin = origin) {
     models: [],
     messages: [],
     subagents: [],
+    contextUsage: null,
     approvals: [],
     busy: false,
     error: null,

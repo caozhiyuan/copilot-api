@@ -76,6 +76,7 @@ createInterface({ input: process.stdin }).on("line", (line) => {
   }
   if (method === "thread/resume") {
     if (!thread || thread.archived || !thread.turns.length || thread.parentThreadId) return reject("Cannot resume an empty, unknown, archived, or child thread")
+    if (thread.fixtureTokenUsage) event("thread/tokenUsage/updated", thread.id, { turnId: thread.turns.at(-1).id, tokenUsage: thread.fixtureTokenUsage })
     respond({ thread })
   }
   if (method === "thread/items/list") {
@@ -110,6 +111,14 @@ createInterface({ input: process.stdin }).on("line", (line) => {
     if (params.input[0].text === "second") {
       const v1 = thread.id + "-v1-agent"
       const v2 = thread.id + "-v2-agent"
+      const compact = { type: "contextCompaction", id: turnId + "-compact" }
+      event("item/started", thread.id, { turnId, item: compact })
+      event("thread/tokenUsage/updated", thread.id, { turnId, tokenUsage: { total: { totalTokens: 900000 }, last: { totalTokens: 380000 }, modelContextWindow: 400000 } })
+      turn.items.push(compact)
+      event("item/completed", thread.id, { turnId, item: compact })
+      thread.fixtureTokenUsage = { total: { totalTokens: 1200000 }, last: { totalTokens: 120000 }, modelContextWindow: 400000 }
+      event("thread/tokenUsage/updated", thread.id, { turnId, tokenUsage: thread.fixtureTokenUsage })
+      event("thread/tokenUsage/updated", v1, { turnId, tokenUsage: { last: { totalTokens: 1 }, modelContextWindow: 400000 } })
       const spawn = { type: "collabAgentToolCall", id: turnId + "-spawn", tool: "spawnAgent", status: "completed", senderThreadId: thread.id, receiverThreadIds: [v1], prompt: "Review the fixture", model: "fixture-model", reasoningEffort: "high", agentsStates: { [v1]: { status: "running", message: null } } }
       const wait = { ...spawn, id: turnId + "-wait", tool: "wait", prompt: null, model: null, reasoningEffort: null, agentsStates: { [v1]: { status: "completed", message: "private child output fixture" } } }
       const activity = { type: "subAgentActivity", id: turnId + "-activity", kind: "started", agentThreadId: v2, agentPath: "/root/fixture-review", model: "fixture-model", reasoningEffort: "medium" }
@@ -413,6 +422,7 @@ createInterface({ input: process.stdin }).on("line", (line) => {
     )
     assert.equal(created.messages.length, 0)
     assert.deepEqual(created.subagents, [])
+    assert.equal(created.contextUsage, null)
     return created.activeThreadId
   }
   const send = async (threadId: string, text: string, requestId: string) => {
@@ -501,6 +511,21 @@ createInterface({ input: process.stdin }).on("line", (line) => {
   const secondThread = await send(secondDraft, "second", "fixture-request-2")
   assert.equal(secondThread, "fixture-thread-3") // No RPC for an abandoned draft.
   const withAgents = await getState()
+  assert.deepEqual(withAgents.contextUsage, {
+    usedTokens: 120000,
+    windowTokens: 400000,
+  })
+  assert.equal(
+    withAgents.messages.filter(
+      (message) => message.text === "Context compaction completed",
+    ).length,
+    1,
+  )
+  assert.ok(
+    !withAgents.messages.some(
+      (message) => message.text === "Compacting context…",
+    ),
+  )
   assert.equal(withAgents.subagents.length, 2)
   const v1 = withAgents.subagents.find(
     (agent) => agent.id === secondThread + "-v1-agent",
@@ -571,6 +596,7 @@ createInterface({ input: process.stdin }).on("line", (line) => {
   const restoredFirst = (await selectedSecond.json()) as Snapshot
   assert.equal(restoredFirst.activeThreadId, firstThread)
   assert.deepEqual(restoredFirst.subagents, [])
+  assert.equal(restoredFirst.contextUsage, null)
   const resumedSecond = await post(
     "threads/select",
     { threadId: secondThread },
@@ -579,6 +605,12 @@ createInterface({ input: process.stdin }).on("line", (line) => {
   const secondSnapshot = (await resumedSecond.json()) as Snapshot
   assert.equal(secondSnapshot.activeThreadId, secondThread)
   assert.deepEqual(secondSnapshot.subagents, withAgents.subagents)
+  assert.deepEqual(secondSnapshot.contextUsage, withAgents.contextUsage)
+  assert.ok(
+    secondSnapshot.messages.some(
+      (message) => message.text === "Context compaction completed",
+    ),
+  )
   assert.ok(
     secondSnapshot.messages.some(
       (message) => message.text === "fixture reply: second",
@@ -662,6 +694,7 @@ createInterface({ input: process.stdin }).on("line", (line) => {
     )
   ).json()) as Snapshot
   assert.equal(imported.activeThreadId, "history-desktop")
+  assert.equal(imported.contextUsage, null)
   assert.ok(
     imported.messages.some(
       (message) => message.text === "Previously saved history history-desktop",
@@ -723,6 +756,7 @@ createInterface({ input: process.stdin }).on("line", (line) => {
     const revokedState = await getState()
     assert.equal(revokedState.projects.length, 0)
     assert.deepEqual(revokedState.subagents, [])
+    assert.equal(revokedState.contextUsage, null)
   }
   await post("logout-all", {}, auth)
   assert.equal(

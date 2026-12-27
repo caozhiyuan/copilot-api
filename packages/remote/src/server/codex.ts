@@ -72,6 +72,18 @@ export type HistoryPage = {
 type HistoryCandidate = { projectId: string; path: string; expiresAt: number }
 type HistoryCursor = HistoryCandidate & { native: string }
 
+export type ContextUsage = {
+  usedTokens: number
+  windowTokens: number | null
+}
+
+type PendingContextResume = {
+  threadId: string
+  projectId: string
+  path: string
+  usage: ContextUsage | null
+}
+
 export type Snapshot = {
   projects: { id: string; name: string }[]
   threads: Thread[]
@@ -80,6 +92,7 @@ export type Snapshot = {
   activeThreadId: string | null
   models: Model[]
   messages: Message[]
+  contextUsage: ContextUsage | null
   subagents: Subagent[]
   approvals: Approval[]
   busy: boolean
@@ -194,6 +207,32 @@ function preview(value: unknown, max: number): string | null {
   const text = string(value).trim()
   if (!text) return null
   return text.length > max ? text.slice(0, max - 1) + "…" : text
+}
+
+function parseContextUsage(value: unknown): ContextUsage | null {
+  const tokenUsage = object(value)
+  // Codex last.totalTokens is the latest context use. Accumulated total is
+  // lifetime billing/activity and is not the context window occupancy.
+  const usedTokens = object(tokenUsage.last).totalTokens
+  const window = tokenUsage.modelContextWindow
+  if (
+    typeof usedTokens !== "number"
+    || !Number.isSafeInteger(usedTokens)
+    || usedTokens < 0
+  )
+    return null
+  if (
+    window !== null
+    && window !== undefined
+    && (typeof window !== "number"
+      || !Number.isSafeInteger(window)
+      || window <= 0)
+  )
+    return null
+  return {
+    usedTokens,
+    windowTokens: typeof window === "number" ? window : null,
+  }
 }
 
 function subagentMessages(items: unknown[], parentThreadId: string): Message[] {
@@ -322,6 +361,9 @@ export class CodexController {
   private activeThreadId: string | null = null
   private turnId: string | null = null
   private messages: Message[] = []
+  private contextUsage: ContextUsage | null = null
+  private pendingContextResume: PendingContextResume | null = null
+  private pendingCompactions = new Map<string, string | null>()
   private subagents = new Map<
     string,
     { agent: Subagent; resolvedModel: boolean; resolvedEffort: boolean }
@@ -363,6 +405,7 @@ export class CodexController {
       activeThreadId: activeAllowed || this.busy ? this.activeThreadId : null,
       models: this.models,
       messages: activeAllowed ? this.messages : [],
+      contextUsage: activeAllowed ? this.contextUsage : null,
       subagents:
         activeAllowed ?
           [...this.subagents.values()].map((entry) => entry.agent)
@@ -435,11 +478,16 @@ export class CodexController {
       }
       const different = JSON.stringify(this.projects) !== JSON.stringify(next)
       this.projects = next
+      if (
+        this.pendingContextResume
+        && !this.contextResumeAllowed(this.pendingContextResume)
+      )
+        this.pendingContextResume = null
       this.pruneHistory()
       if (this.draft && !this.threadAllowed(this.draft)) this.draft = null
       if (this.activeThreadId && !this.allowedThread(this.activeThreadId)) {
         this.messages = []
-        this.resetSubagents()
+        this.resetConversationMetadata()
         this.patches.clear()
         // Revoked threads retain only the ability to stop an in-flight turn.
         for (const approval of this.approvals.values()) {
@@ -641,6 +689,8 @@ export class CodexController {
     this.readOnlyIds.clear()
     this.historyCandidates.clear()
     this.historyCursors.clear()
+    this.pendingContextResume = null
+    this.finishCompactions("")
     this.clearApprovals()
     this.busy = false
     this.turnId = null
@@ -767,9 +817,77 @@ export class CodexController {
     }
   }
 
-  private resetSubagents() {
+  private resetConversationMetadata() {
     this.subagents.clear()
     this.subagentEpoch++
+    this.contextUsage = null
+    this.pendingCompactions.clear()
+  }
+
+  private contextResumeAllowed(pending: PendingContextResume): boolean {
+    return this.projects.some(
+      (p) => p.id === pending.projectId && samePath(p.path, pending.path),
+    )
+  }
+
+  private beginContextResume(
+    threadId: string,
+    projectId: string,
+    path: string,
+  ): PendingContextResume {
+    const pending = { threadId, projectId, path, usage: null }
+    this.pendingContextResume = pending
+    return pending
+  }
+
+  private applyContextResume(pending: PendingContextResume) {
+    if (
+      this.pendingContextResume === pending
+      && this.contextResumeAllowed(pending)
+    )
+      this.contextUsage = pending.usage
+  }
+
+  private endContextResume(pending: PendingContextResume) {
+    if (this.pendingContextResume === pending) this.pendingContextResume = null
+  }
+
+  private contextCompaction(id: string, started: boolean, turnId?: string) {
+    if (id.length > 128) return
+    if (started) {
+      // Ignore replayed start notifications for an already completed item.
+      if (
+        this.messages.some(
+          (m) => m.id === id && m.text === "Context compaction completed",
+        )
+      )
+        return
+      this.pendingCompactions.set(id, turnId || null)
+      if (this.pendingCompactions.size > MAX_MESSAGES)
+        this.pendingCompactions.delete(
+          this.pendingCompactions.keys().next().value!,
+        )
+      this.upsert({ id, role: "status", text: "Compacting context…" })
+    } else {
+      this.pendingCompactions.delete(id)
+      // Completion is the protocol item's lifecycle, not proof of a particular
+      // amount of compression (remote compaction may complete as a no-op).
+      this.upsert({ id, role: "status", text: "Context compaction completed" })
+    }
+  }
+
+  private finishCompactions(turnStatus: string, turnId?: string) {
+    for (const [id, itemTurnId] of this.pendingCompactions) {
+      this.upsert({
+        id,
+        role: "status",
+        text:
+          turnStatus === "interrupted" && turnId && itemTurnId === turnId ?
+            "Context compaction interrupted"
+          : "Context compaction ended without confirmation",
+      })
+    }
+    this.pendingCompactions.clear()
   }
 
   private updateSubagent(
@@ -873,11 +991,14 @@ export class CodexController {
     }
   }
 
-  private item(value: unknown, started = false) {
+  private item(value: unknown, started = false, turnId?: string) {
     const item = object(value)
     const id = string(item.id)
     if (!id) return
     switch (item.type) {
+      case "contextCompaction":
+        this.contextCompaction(id, started, turnId)
+        break
       case "collabAgentToolCall":
       case "subAgentActivity":
         this.subagentItem(item)
@@ -980,7 +1101,8 @@ export class CodexController {
     this.approvals.clear()
   }
 
-  private clearTurn(status: string) {
+  private clearTurn(status: string, turnId?: string) {
+    this.finishCompactions(status, turnId)
     this.clearApprovals()
     this.patches.clear()
     this.busy = false
@@ -989,7 +1111,7 @@ export class CodexController {
       this.materializedDraftId = null
       this.activeThreadId = null
       this.messages = []
-      this.resetSubagents()
+      this.resetConversationMetadata()
     } else if (status) {
       this.upsert({ id: randomUUID(), role: "status", text: "Turn " + status })
     }
@@ -1038,6 +1160,31 @@ export class CodexController {
       this.serverRequest(message.id, method, params)
       return
     }
+    if (method === "thread/tokenUsage/updated") {
+      const usage = parseContextUsage(params.tokenUsage)
+      if (!usage) return
+      const restoring = this.pendingContextResume
+      if (
+        restoring
+        && params.threadId === restoring.threadId
+        && this.contextResumeAllowed(restoring)
+      ) {
+        restoring.usage = usage
+        return
+      }
+      if (
+        params.threadId === this.activeThreadId
+        && this.threads.some(
+          (t) => t.id === this.activeThreadId && this.threadAllowed(t),
+        )
+      ) {
+        this.contextUsage = usage
+        this.changed()
+      }
+      return
+    }
+    // The deprecated contextCompacted notification is intentionally ignored;
+    // the canonical ContextCompaction item carries its own stable ID.
     if (params.threadId !== this.activeThreadId) return
     if (
       this.activeThreadId
@@ -1053,13 +1200,16 @@ export class CodexController {
         break
       case "turn/completed":
         if (this.turnId && object(params.turn).id !== this.turnId) return
-        this.clearTurn(string(object(params.turn).status))
+        this.clearTurn(
+          string(object(params.turn).status),
+          string(object(params.turn).id),
+        )
         break
       case "item/started":
-        this.item(params.item, true)
+        this.item(params.item, true, string(params.turnId))
         break
       case "item/completed":
-        this.item(params.item)
+        this.item(params.item, false, string(params.turnId))
         this.rejectItemApprovals(string(object(params.item).id))
         this.patches.delete(string(object(params.item).id))
         break
@@ -1213,7 +1363,7 @@ export class CodexController {
       }
       this.activeThreadId = this.draft.id
       this.messages = []
-      this.resetSubagents()
+      this.resetConversationMetadata()
       this.patches.clear()
     })
   }
@@ -1226,28 +1376,38 @@ export class CodexController {
       if (this.activeThreadId === threadId) return
       await this.refreshProjects()
       this.saved(threadId)
-      const result = object(await this.call("thread/resume", { threadId }))
-      await this.refreshProjects()
-      this.saved(threadId)
-      const thread = object(result.thread)
-      if (thread.id !== threadId || !samePath(string(thread.cwd), entry.path))
-        throw new RemoteActionError(
-          "thread_mismatch",
-          "Codex thread project mismatch",
-        )
-      this.draft = null
-      this.materializedDraftId = null
-      this.activeThreadId = threadId
-      this.messages = []
-      this.resetSubagents()
-      this.patches.clear()
-      for (const turn of array(thread.turns).slice(-MAX_MESSAGES)) {
-        for (const item of array(object(turn).items).slice(-MAX_MESSAGES))
-          this.item(item)
-        if (object(turn).status === "inProgress") {
-          this.busy = true
-          this.turnId = string(object(turn).id)
+      const contextRestore = this.beginContextResume(
+        threadId,
+        entry.projectId,
+        entry.path,
+      )
+      try {
+        const result = object(await this.call("thread/resume", { threadId }))
+        await this.refreshProjects()
+        this.saved(threadId)
+        const thread = object(result.thread)
+        if (thread.id !== threadId || !samePath(string(thread.cwd), entry.path))
+          throw new RemoteActionError(
+            "thread_mismatch",
+            "Codex thread project mismatch",
+          )
+        this.draft = null
+        this.materializedDraftId = null
+        this.activeThreadId = threadId
+        this.messages = []
+        this.resetConversationMetadata()
+        this.patches.clear()
+        for (const turn of array(thread.turns).slice(-MAX_MESSAGES)) {
+          for (const item of array(object(turn).items).slice(-MAX_MESSAGES))
+            this.item(item)
+          if (object(turn).status === "inProgress") {
+            this.busy = true
+            this.turnId = string(object(turn).id)
+          }
         }
+        this.applyContextResume(contextRestore)
+      } finally {
+        this.endContextResume(contextRestore)
       }
     })
   }
@@ -1349,7 +1509,7 @@ export class CodexController {
         this.materializedDraftId = draft.id
         this.activeThreadId = nativeThreadId
         this.messages = []
-        this.resetSubagents()
+        this.resetConversationMetadata()
         this.patches.clear()
       } else if (entry.title === "New conversation") {
         const originalTitle = entry.title
@@ -1407,7 +1567,7 @@ export class CodexController {
           this.draft = this.threadAllowed(draft) ? draft : null
           this.activeThreadId = this.draft?.id ?? null
           this.messages = []
-          this.resetSubagents()
+          this.resetConversationMetadata()
           this.clearTurn("")
           throw new RemoteActionError(
             "draft_start_rejected",
@@ -1624,6 +1784,7 @@ export class CodexController {
       if (this.readingHistory || this.readingSubagent || this.readOnlyIds.size)
         throw new RemoteActionError("busy", "A history read is in progress")
       this.readingHistory = true
+      let contextRestore: PendingContextResume | null = null
       try {
         const child = this.child
         const check = async (path?: string) => {
@@ -1717,6 +1878,11 @@ export class CodexController {
         )
         await check(project.path)
         eligible(metadata.thread)
+        contextRestore = this.beginContextResume(
+          threadId,
+          projectId,
+          project.path,
+        )
         const result = object(await this.call("thread/resume", { threadId }))
         await check(project.path)
         const thread = object(result.thread)
@@ -1749,13 +1915,15 @@ export class CodexController {
         this.materializedDraftId = null
         this.activeThreadId = threadId
         this.messages = []
-        this.resetSubagents()
+        this.resetConversationMetadata()
         this.patches.clear()
         for (const turn of array(thread.turns).slice(-MAX_MESSAGES)) {
           for (const item of array(object(turn).items).slice(-MAX_MESSAGES))
             this.item(item)
         }
+        this.applyContextResume(contextRestore)
       } finally {
+        if (contextRestore) this.endContextResume(contextRestore)
         this.readingHistory = false
       }
     })
@@ -1960,7 +2128,7 @@ export class CodexController {
         this.materializedDraftId = null
         this.activeThreadId = null
         this.messages = []
-        this.resetSubagents()
+        this.resetConversationMetadata()
         this.patches.clear()
       }
       return { archived }

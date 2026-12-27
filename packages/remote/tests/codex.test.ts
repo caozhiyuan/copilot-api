@@ -69,6 +69,8 @@ const hiddenHistory=[
 const page2=nativeHistoryMeta("history-page2",{source:"appServer",name:"Second page"})
 const metadata = (thread, turns=[]) => ({...nativeHistoryMeta(thread.id),id:thread.id,cwd:thread.cwd,turns,status:{type:thread.active?"active":"idle"}})
 const event = (method, params) => send({ method, params: { threadId: current.id, ...params } })
+const usage = (last,window)=>({total:{totalTokens:999999},last:{totalTokens:last},modelContextWindow:window})
+const tokenEvent = (threadId,last,window)=>send({method:"thread/tokenUsage/updated",params:{threadId,turnId:"turn",tokenUsage:usage(last,window)}})
 const finish = (status) => {
   current.active=false; persist(current)
   event("turn/completed", { turn: { id:"turn", status } })
@@ -160,7 +162,10 @@ readline.createInterface({input:process.stdin}).on("line", line => {
     case "thread/resume": {
       if(params.threadId.startsWith("history-")) {
         if(Object.keys(params).length!==1) return errorResponse(id,"No resume overrides allowed",-32603)
-        if(params.threadId==="history-resume-fail") return errorResponse(id,"Native resume unavailable",-32603)
+        if(params.threadId==="history-resume-fail") {
+          tokenEvent(params.threadId,99999,100000)
+          return errorResponse(id,"Native resume unavailable",-32603)
+        }
         const found=[...validHistory,page2].find(x=>x.id===params.threadId)
         if(!found) return errorResponse(id,"no rollout found for thread id "+params.threadId)
         current={id:found.id,cwd:found.cwd,active:false}
@@ -171,13 +176,19 @@ readline.createInterface({input:process.stdin}).on("line", line => {
           items:[{id:"historical-user",type:"userMessage",content:[{type:"text",text:"Prior user request"}]},
             {id:"historical-assistant",type:"agentMessage",text:"Prior Codex reply"}]
         }]
+        tokenEvent("foreign-context",777777,1)
+        tokenEvent(found.id,12345,400000)
+        if(process.env.FIXTURE_DELAY_HISTORY==="1")
+          return setTimeout(()=>respond(id,{thread:{...found,status,turns}}),250)
         return respond(id,{thread:{...found,status,turns}})
       }
       // Match real Codex: an empty loaded thread has no persisted rollout.
       if(!persisted[params.threadId]) return errorResponse(id,"no rollout found for thread id "+params.threadId)
       current=persisted[params.threadId]
       live.set(current.id,current)
-      return respond(id,{thread:metadata(current,[{id:"done",status:"completed",items:[{type:"agentMessage",id:"a",text:"Saved reply"},...(current.subagentItems||[])]}])})
+      if(current.contextUsage) tokenEvent(current.id,current.contextUsage.last,current.contextUsage.window)
+      tokenEvent("foreign-context",777777,1)
+      return respond(id,{thread:metadata(current,[{id:"done",status:"completed",items:[{type:"agentMessage",id:"a",text:"Saved reply"},...(current.subagentItems||[]),...(current.contextItems||[])]}])})
     }
     case "thread/archive": {
       const found=live.get(params.threadId)||persisted[params.threadId]
@@ -207,6 +218,29 @@ readline.createInterface({input:process.stdin}).on("line", line => {
         return send({id:"file-approval",method:"item/fileChange/requestApproval",params:{threadId:current.id,turnId:"turn",itemId:"file"}});
       }
       if(prompt==="hold") return;
+      if(prompt==="context") {
+        tokenEvent(current.id,35000,400000)
+        tokenEvent("child-context",999999,1)
+        tokenEvent(current.id,-4,400000)
+        tokenEvent(current.id,12345,-1)
+        const compact={id:"compact-item",type:"contextCompaction"}
+        event("item/started",{item:compact,turnId:"turn"})
+        event("thread/compacted",{turnId:"turn"})
+        event("contextCompacted",{turnId:"turn"})
+        event("item/completed",{item:compact,turnId:"turn"})
+        event("item/completed",{item:compact,turnId:"turn"})
+        event("item/started",{item:compact,turnId:"turn"})
+        current.contextUsage={last:35000,window:400000}
+        current.contextItems=[compact]
+      }
+      if(prompt==="context-null") tokenEvent(current.id,0,null)
+      if(prompt==="context-overflow") tokenEvent(current.id,410000,400000)
+      if(prompt==="context-pending"||prompt==="context-failed"||prompt==="context-disconnected") {
+        event("item/started",{item:{id:"pending-compact",type:"contextCompaction"},turnId:"turn"})
+        if(prompt==="context-pending") return
+        if(prompt==="context-disconnected") return setTimeout(()=>process.exit(0),50)
+        finish("failed");return
+      }
       if(prompt==="subagents"||prompt.startsWith("child-details")) {
         const spawn = (id,receiver,model,reasoningEffort,status,prompt)=>({
           id,type:"collabAgentToolCall",tool:"spawnAgent",status:"completed",senderThreadId:current.id,
@@ -1329,4 +1363,207 @@ test("history list and adoption do not run during an active parent turn", async 
   expect(controller.snapshot().activeThreadId).toBe("remote-thread")
   await controller.interrupt("remote-thread")
   await until(() => !controller.snapshot().busy)
+})
+
+test("reports latest real context instead of cumulative tokens and canonical compaction without duplicates", async () => {
+  await controller.createThread("p")
+  expect(controller.snapshot().contextUsage).toBeNull()
+  await controller.send(draftId(), "context", undefined, undefined, "ctx")
+  await until(() => !controller.snapshot().busy)
+  const snapshot = controller.snapshot()
+  expect(snapshot.contextUsage).toEqual({
+    usedTokens: 35000,
+    windowTokens: 400000,
+  })
+  expect(snapshot.messages.filter((m) => m.id === "compact-item")).toEqual([
+    {
+      id: "compact-item",
+      role: "status",
+      text: "Context compaction completed",
+    },
+  ])
+  expect(
+    snapshot.messages.filter((m) => m.text.includes("ompact")),
+  ).toHaveLength(1)
+
+  // Unknown context window and a legitimate zero token event remain distinct.
+  await controller.send(
+    "remote-thread",
+    "context-null",
+    undefined,
+    undefined,
+    "ctx-null",
+  )
+  await until(() => !controller.snapshot().busy)
+  expect(controller.snapshot().contextUsage).toEqual({
+    usedTokens: 0,
+    windowTokens: null,
+  })
+  // Do not cap or fabricate percentages when upstream reports above-window use.
+  await controller.send(
+    "remote-thread",
+    "context-overflow",
+    undefined,
+    undefined,
+    "ctx-over",
+  )
+  await until(() => !controller.snapshot().busy)
+  expect(controller.snapshot().contextUsage).toEqual({
+    usedTokens: 410000,
+    windowTokens: 400000,
+  })
+})
+
+test("compaction start updates only once and confirms interruption or missing completion accurately", async () => {
+  await controller.createThread("p")
+  await controller.send(
+    draftId(),
+    "context-pending",
+    undefined,
+    undefined,
+    "ctx",
+  )
+  await until(() =>
+    controller
+      .snapshot()
+      .messages.some((m) => m.text === "Compacting context…"),
+  )
+  expect(
+    controller.snapshot().messages.filter((m) => m.id === "pending-compact"),
+  ).toHaveLength(1)
+  await controller.interrupt("remote-thread")
+  await until(() => !controller.snapshot().busy)
+  expect(
+    controller.snapshot().messages.find((m) => m.id === "pending-compact")
+      ?.text,
+  ).toBe("Context compaction interrupted")
+  await controller.send(
+    "remote-thread",
+    "context-failed",
+    undefined,
+    undefined,
+    "ctx-failed",
+  )
+  await until(() => !controller.snapshot().busy)
+  expect(
+    controller.snapshot().messages.find((m) => m.id === "pending-compact")
+      ?.text,
+  ).toBe("Context compaction ended without confirmation")
+})
+
+test("connection failure ends pending compaction without claiming a compression result", async () => {
+  await controller.createThread("p")
+  await controller.send(
+    draftId(),
+    "context-disconnected",
+    undefined,
+    undefined,
+    "ctx",
+  )
+  await until(() => !!controller.snapshot().error)
+  expect(
+    controller.snapshot().messages.find((m) => m.id === "pending-compact")
+      ?.text,
+  ).toBe("Context compaction ended without confirmation")
+  expect(controller.snapshot().busy).toBe(false)
+})
+
+test("owned resume restores pre-response context event and historical compaction; switch/draft/archive reset usage", async () => {
+  await controller.createThread("p")
+  await controller.send(draftId(), "context", undefined, undefined, "ctx")
+  await until(() => !controller.snapshot().busy)
+  await controller.createThread("p")
+  expect(controller.snapshot().contextUsage).toBeNull()
+  await controller.selectThread("remote-thread")
+  expect(controller.snapshot().contextUsage).toEqual({
+    usedTokens: 35000,
+    windowTokens: 400000,
+  })
+  expect(
+    controller.snapshot().messages.find((m) => m.id === "compact-item")?.text,
+  ).toBe("Context compaction completed")
+  await controller.archiveThread("remote-thread")
+  expect(controller.snapshot().contextUsage).toBeNull()
+})
+
+test("history import buffers only verified native resume context and discards failed import context", async () => {
+  await controller.createThread("p")
+  await controller.listHistory("p")
+  await expect(
+    controller.resumeHistory("p", "history-resume-fail"),
+  ).rejects.toThrow()
+  expect(controller.snapshot().contextUsage).toBeNull()
+  await controller.resumeHistory("p", "history-desktop")
+  expect(controller.snapshot().contextUsage).toEqual({
+    usedTokens: 12345,
+    windowTokens: 400000,
+  })
+  await controller.createThread("p")
+  expect(controller.snapshot().contextUsage).toBeNull()
+})
+
+test("revoking the active project's trust clears context usage and compaction metadata", async () => {
+  await controller.close()
+  let allow = true
+  controller = new CodexController({
+    codexPath: join(root, "codex"),
+    dataDir: data,
+    projects: [],
+    getProjects: async () =>
+      allow ? [{ id: "p", name: "Project", path: project }] : [],
+    onChange: () => {},
+    env: { ...process.env, FIXTURE_PROJECT: project },
+  })
+  await controller.start()
+  await controller.createThread("p")
+  await controller.send(draftId(), "context", undefined, undefined, "ctx")
+  await until(() => !controller.snapshot().busy)
+  expect(controller.snapshot().contextUsage?.usedTokens).toBe(35000)
+  allow = false
+  await expect(
+    controller.send(
+      "remote-thread",
+      "revoked",
+      undefined,
+      undefined,
+      "blocked",
+    ),
+  ).rejects.toThrow("Unknown thread")
+  expect(controller.snapshot().contextUsage).toBeNull()
+  expect(controller.snapshot().messages).toEqual([])
+})
+
+test("dropping project trust while restored token usage is buffered never exposes the pending native context", async () => {
+  await controller.close()
+  let allow = true
+  controller = new CodexController({
+    codexPath: join(root, "codex"),
+    dataDir: data,
+    projects: [],
+    getProjects: async () =>
+      allow ? [{ id: "p", name: "Project", path: project }] : [],
+    onChange: () => {},
+    env: {
+      ...process.env,
+      FIXTURE_PROJECT: project,
+      FIXTURE_DELAY_HISTORY: "1",
+    },
+  })
+  await controller.start()
+  await controller.listHistory("p")
+  const pending = controller.resumeHistory("p", "history-desktop")
+  const observed = pending.then(
+    () => "unexpected",
+    (error: unknown) => String(error),
+  )
+  for (let i = 0; i < 100; i++) {
+    const trace = await readFile(join(project, "fixture-rpc.log"), "utf8")
+    if (trace.includes("thread/resume")) break
+    await Bun.sleep(10)
+  }
+  expect(controller.snapshot().contextUsage).toBeNull()
+  allow = false
+  expect(await observed).toContain("Unknown project")
+  expect(controller.snapshot().contextUsage).toBeNull()
+  expect(controller.snapshot().threads).toEqual([])
 })

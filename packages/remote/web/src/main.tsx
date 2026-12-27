@@ -799,9 +799,14 @@ function App() {
               }
             </div>
           </form>
-          <p className="composer-hint">
-            Enter to send · Shift+Enter for a new line
-          </p>
+          <div className="composer-footer">
+            <span className="composer-hint">
+              Enter to send · Shift+Enter for a new line
+            </span>
+            {active && state?.contextUsage && (
+              <ContextUsage usage={state.contextUsage} />
+            )}
+          </div>
         </div>
       </main>
       {historyProject && live && session?.csrf && (
@@ -885,6 +890,33 @@ const agentStatusLabels: Record<SubagentStatus, string> = {
   errored: "Failed",
   shutdown: "Shutdown",
   notFound: "Not found",
+}
+
+const compactTokens = new Intl.NumberFormat("en-US", {
+  notation: "compact",
+  maximumFractionDigits: 1,
+})
+const exactTokens = new Intl.NumberFormat("en-US")
+
+function ContextUsage({
+  usage,
+}: {
+  usage: NonNullable<Snapshot["contextUsage"]>
+}) {
+  const { usedTokens, windowTokens } = usage
+  const exact =
+    windowTokens === null ?
+      `Context: ${exactTokens.format(usedTokens)} tokens. Context window not reported by Codex.`
+    : `Context: ${exactTokens.format(usedTokens)} of ${exactTokens.format(windowTokens)} tokens, as reported by Codex.`
+  return (
+    <span className="context-usage" title={exact}>
+      <span aria-hidden="true">
+        Context {compactTokens.format(usedTokens)}
+        {windowTokens !== null && ` / ${compactTokens.format(windowTokens)}`}
+      </span>
+      <span className="sr-only">{exact}</span>
+    </span>
+  )
 }
 
 function SubagentPanel({
