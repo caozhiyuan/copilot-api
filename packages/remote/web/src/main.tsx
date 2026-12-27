@@ -1,5 +1,5 @@
 import { StrictMode, useEffect, useRef, useState } from "react"
-import type { FormEvent } from "react"
+import type { FormEvent, ReactNode } from "react"
 import { createRoot } from "react-dom/client"
 
 import type { Snapshot } from "../../src/server/codex"
@@ -232,13 +232,14 @@ function App() {
     }
   }
 
-  async function signOut(all: boolean) {
+  async function signOut() {
     if (
-      all
-      && !window.confirm("Sign out all devices? Running tasks will continue.")
+      !window.confirm(
+        "Sign out of Remote on all devices? Running tasks will continue.",
+      )
     )
       return
-    if (await action(all ? "logout-all" : "logout", {})) resetSession()
+    if (await action("logout-all", {})) resetSession()
   }
 
   if (!authenticated) {
@@ -246,8 +247,10 @@ function App() {
       <main className="login-screen">
         <div className="login-card">
           <Brand />
-          <h1>Connect to your workspace</h1>
-          <p>Sign in with the remote password configured on your computer.</p>
+          <div className="login-intro">
+            <h1>Connect to your workspace</h1>
+            <p>Sign in with the remote password configured on your computer.</p>
+          </div>
           {session === null ?
             <p role="status">Connecting…</p>
           : <form onSubmit={(event) => void login(event)}>
@@ -271,7 +274,9 @@ function App() {
               {error}
             </p>
           )}
-          <small>Private access · Your computer runs Codex</small>
+          <small className="privacy-note">
+            <Icon name="lock" /> Private access · Your computer runs Codex
+          </small>
         </div>
       </main>
     )
@@ -281,41 +286,72 @@ function App() {
     <div className="shell">
       <header className="topbar">
         <button
-          className="mobile-only"
+          type="button"
+          className="icon-button mobile-only menu-toggle"
           onClick={() => setShowThreads(!showThreads)}
+          aria-label={showThreads ? "Close" : "Sessions"}
           aria-expanded={showThreads}
           aria-controls="threads-panel"
         >
-          {showThreads ? "Close" : "Sessions"}
+          <Icon name={showThreads ? "close" : "menu"} />
         </button>
-        <Brand />
+        <div className="header-title">
+          <p className="eyebrow">
+            {active ?
+              (state?.projects.find((item) => item.id === active.projectId)
+                ?.name ?? "Workspace")
+            : "Workspace"}
+          </p>
+          <h1>{active?.title || "Your conversations"}</h1>
+        </div>
+        {state?.busy && (
+          <span className="badge" role="status">
+            Running
+          </span>
+        )}
         <div className="connection" role="status">
           <span className={live ? "dot online" : "dot"} />
-          {live ? "Connected" : "Reconnecting"}
+          <span>{live ? "Connected" : "Reconnecting"}</span>
         </div>
       </header>
+      {showThreads && (
+        <button
+          type="button"
+          aria-label="Dismiss sessions"
+          className="drawer-scrim mobile-only"
+          onClick={() => setShowThreads(false)}
+        />
+      )}
       <aside
         id="threads-panel"
         className={"sidebar" + (showThreads ? " open" : "")}
       >
-        <section>
+        <div className="sidebar-brand">
+          <Brand />
+        </div>
+        <section className="project-picker">
           <h2>Workspace</h2>
-          <label htmlFor="project">Project</label>
-          <select
-            id="project"
-            value={selectedProject}
-            onChange={(event) => setProject(event.target.value)}
-            disabled={!canSwitch}
-          >
-            {!state?.projects.length && <option value="">No projects</option>}
-            {state?.projects.map((item) => (
-              <option key={item.id} value={item.id}>
-                {item.name}
-              </option>
-            ))}
-          </select>
+          <label className="sr-only" htmlFor="project">
+            Project
+          </label>
+          <div className="project-select">
+            <Icon name="folder" />
+            <select
+              id="project"
+              value={selectedProject}
+              onChange={(event) => setProject(event.target.value)}
+              disabled={!canSwitch}
+            >
+              {!state?.projects.length && <option value="">No projects</option>}
+              {state?.projects.map((item) => (
+                <option key={item.id} value={item.id}>
+                  {item.name}
+                </option>
+              ))}
+            </select>
+          </div>
           <button
-            className="primary"
+            className="new-thread"
             disabled={!selectedProject || !canSwitch}
             onClick={() => {
               void action("threads", { projectId: selectedProject }).then(
@@ -325,7 +361,8 @@ function App() {
               )
             }}
           >
-            + New conversation
+            <Icon name="plus" />
+            New conversation
           </button>
         </section>
         <section className="thread-list">
@@ -365,13 +402,17 @@ function App() {
                   )
                 }}
               >
-                <strong>{thread.title || "New conversation"}</strong>
-                <small>
-                  {
-                    state.projects.find((item) => item.id === thread.projectId)
-                      ?.name
-                  }
-                </small>
+                <Icon name="chat" />
+                <span className="thread-name">
+                  <strong>{thread.title || "New conversation"}</strong>
+                  <small>
+                    {
+                      state.projects.find(
+                        (item) => item.id === thread.projectId,
+                      )?.name
+                    }
+                  </small>
+                </span>
               </button>
               <button
                 type="button"
@@ -393,38 +434,18 @@ function App() {
                   void action("threads/archive", { threadId: thread.id })
                 }}
               >
-                Archive
+                <Icon name="archive" />
               </button>
             </div>
           ))}
         </section>
         <section className="account">
-          <button disabled={working} onClick={() => void signOut(false)}>
-            Sign out
-          </button>
-          <button disabled={working} onClick={() => void signOut(true)}>
-            Sign out all devices
+          <button disabled={working} onClick={() => void signOut()}>
+            <Icon name="logout" /> Sign out
           </button>
         </section>
       </aside>
       <main className="workspace">
-        <div className="conversation-header">
-          <div>
-            <p className="eyebrow">
-              Codex /{" "}
-              {active ?
-                (state?.projects.find((item) => item.id === active.projectId)
-                  ?.name ?? "Workspace")
-              : "Workspace"}
-            </p>
-            <h1>{active?.title || "Your conversations"}</h1>
-          </div>
-          {state?.busy && (
-            <span className="badge" role="status">
-              Running
-            </span>
-          )}
-        </div>
         <div
           className="conversation"
           ref={conversation}
@@ -436,14 +457,15 @@ function App() {
         >
           {!active && (
             <div className="empty">
+              <div className="empty-icon">
+                <Icon name="terminal" />
+              </div>
               <h2>
-                {state ?
-                  "Make progress from anywhere private."
-                : "Connecting to Codex…"}
+                {state ? "Your workspace, anywhere." : "Connecting to Codex…"}
               </h2>
               <p>
                 {state ?
-                  "Choose an existing conversation or start a new one in an authorized project."
+                  "Start a new conversation or pick up where you left off."
                 : "Waiting for the workspace to connect."}
               </p>
               {state && (
@@ -458,6 +480,9 @@ function App() {
           )}
           {active && state?.messages.length === 0 && (
             <div className="empty">
+              <div className="empty-icon">
+                <Icon name="terminal" />
+              </div>
               <h2>What are we working on?</h2>
               <p>Send your first message to Codex.</p>
             </div>
@@ -465,24 +490,40 @@ function App() {
           {active
             && state?.messages.map((message) => (
               <article className={"message " + message.role} key={message.id}>
-                <div className="message-label">
-                  {
+                {message.role !== "user" && (
+                  <div className="message-label">
+                    <Icon
+                      name={
+                        message.role === "assistant" ? "terminal"
+                        : message.role === "tool" ?
+                          "command"
+                        : "status"
+                      }
+                    />
                     {
-                      user: "You",
-                      assistant: "Codex",
-                      tool: "Tool activity",
-                      status: "Status",
-                    }[message.role]
-                  }
+                      {
+                        user: "You",
+                        assistant: "Codex",
+                        tool: "Tool activity",
+                        status: "Status",
+                      }[message.role]
+                    }
+                  </div>
+                )}
+                <div className="message-content">
+                  {message.role === "assistant" ?
+                    <MessageText text={message.text} />
+                  : message.text}
                 </div>
-                <div className="message-content">{message.text}</div>
               </article>
             ))}
           {state?.approvals
             .filter((item) => item.threadId === active?.id)
             .map((item) => (
               <section className="approval" key={item.id}>
-                <h2>Approval required</h2>
+                <div className="approval-heading">
+                  <Icon name="lock" /> <h2>Approval required</h2>
+                </div>
                 <p>{item.kind}</p>
                 <pre>{item.description}</pre>
                 <div className="actions">
@@ -536,7 +577,8 @@ function App() {
               disabled={!active || working}
               value={draft}
               maxLength={32768}
-              rows={3}
+              rows={2}
+              enterKeyHint="send"
               onChange={(event) => setDraft(event.target.value)}
               onBlur={() => {
                 composing.current = false
@@ -571,9 +613,10 @@ function App() {
             <div className="compose-controls">
               <div className="options">
                 <label>
-                  <span>Model</span>
+                  <span className="sr-only">Model</span>
                   <select
                     aria-label="Model"
+                    title={selectedModel?.name ?? "Default model"}
                     value={selectedModel?.id ?? ""}
                     disabled={!canSwitch}
                     onChange={(event) => {
@@ -591,8 +634,9 @@ function App() {
                 </label>
                 {selectedModel && selectedModel.efforts.length > 0 && (
                   <label>
-                    <span>Reasoning</span>
+                    <span className="sr-only">Reasoning</span>
                     <select
+                      title="Reasoning effort"
                       aria-label="Reasoning"
                       value={selectedEffort}
                       disabled={!canSwitch}
@@ -611,38 +655,175 @@ function App() {
               {state?.busy && active ?
                 <button
                   type="button"
+                  className="send-action stop-action"
+                  aria-label="Stop"
+                  title="Stop"
                   disabled={!canWrite}
                   onClick={() =>
                     void action("interrupt", { threadId: active.id })
                   }
                 >
-                  Stop
+                  <Icon name="stop" />
                 </button>
               : <button
-                  className="primary"
+                  className="send-action primary"
+                  aria-label="Send"
+                  title="Send"
                   disabled={!active || !draft.trim() || !canSwitch}
                 >
-                  Send
+                  <Icon name="send" />
                 </button>
               }
             </div>
           </form>
+          <p className="composer-hint">
+            Enter to send · Shift+Enter for a new line
+          </p>
         </div>
       </main>
     </div>
   )
 }
 
+type IconName =
+  | "menu"
+  | "close"
+  | "folder"
+  | "plus"
+  | "chat"
+  | "archive"
+  | "logout"
+  | "lock"
+  | "terminal"
+  | "command"
+  | "status"
+  | "send"
+  | "stop"
+
+function Icon({ name }: { name: IconName }) {
+  const paths: Record<IconName, ReactNode> = {
+    menu: <path d="M4 6h16M4 12h11M4 18h16" />,
+    close: <path d="m6 6 12 12M18 6 6 18" />,
+    folder: (
+      <path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z" />
+    ),
+    plus: <path d="M12 5v14M5 12h14" />,
+    chat: (
+      <path d="M20 13a3 3 0 0 1-3 3H9l-5 4v-5a3 3 0 0 1-1-2V7a3 3 0 0 1 3-3h11a3 3 0 0 1 3 3Z" />
+    ),
+    archive: (
+      <>
+        <rect x="4" y="4" width="16" height="5" rx="1.5" />
+        <path d="M6 9v10h12V9M10 13h4" />
+      </>
+    ),
+    logout: (
+      <path d="M10 4H6a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h4m4-5 3-3-3-3m3 3H8" />
+    ),
+    lock: (
+      <>
+        <rect x="5" y="10" width="14" height="11" rx="2" />
+        <path d="M8 10V7a4 4 0 0 1 8 0v3M12 14v3" />
+      </>
+    ),
+    terminal: (
+      <>
+        <path d="m5 7 5 5-5 5m7 0h7" />
+      </>
+    ),
+    command: (
+      <>
+        <rect x="3" y="5" width="18" height="14" rx="3" />
+        <path d="m7 9 3 3-3 3m6 0h4" />
+      </>
+    ),
+    status: (
+      <>
+        <circle cx="12" cy="12" r="8" />
+        <path d="M12 8v4l3 2" />
+      </>
+    ),
+    send: <path d="M12 19V5M6 11l6-6 6 6" />,
+    stop: (
+      <rect
+        x="7"
+        y="7"
+        width="10"
+        height="10"
+        rx="1.5"
+        fill="currentColor"
+        stroke="none"
+      />
+    ),
+  }
+  return (
+    <svg
+      aria-hidden="true"
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.75"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+    >
+      {paths[name]}
+    </svg>
+  )
+}
+
 function Brand() {
   return (
     <div className="brand">
-      <span aria-hidden="true" className="brand-icon">
-        ↗
+      <span className="brand-icon">
+        <Icon name="terminal" />
       </span>
       <span>
         Copilot <strong>Remote</strong>
       </span>
     </div>
+  )
+}
+
+function MessageText({ text }: { text: string }) {
+  // Render fenced blocks as React text, not HTML. An unfinished fence can stream.
+  const chunks: { code: boolean; language: string; lines: string[] }[] = []
+  let chunk = { code: false, language: "", lines: [] as string[] }
+  for (const line of text.split("\n")) {
+    const fence = /^\s*`{3}(.*)$/.exec(line)
+    if (fence && (!chunk.code || !fence[1].trim())) {
+      if (chunk.lines.length) chunks.push(chunk)
+      chunk = {
+        code: !chunk.code,
+        language: chunk.code ? "" : fence[1].trim().slice(0, 40),
+        lines: [],
+      }
+    } else {
+      chunk.lines.push(line)
+    }
+  }
+  if (chunk.lines.length) chunks.push(chunk)
+  return chunks.map((part, index) =>
+    part.code ?
+      <div className="code-block" key={index}>
+        <span className="code-language">{part.language || "Text"}</span>
+        <pre>
+          <code>{part.lines.join("\n")}</code>
+        </pre>
+      </div>
+    : <div className="prose" key={index}>
+        {part.lines
+          .join("\n")
+          .split(/(`[^`\n]+`|\*\*[^*\n]+\*\*)/)
+          .map((piece, inner) =>
+            piece.startsWith("`") && piece.endsWith("`") && piece.length > 2 ?
+              <code key={inner}>{piece.slice(1, -1)}</code>
+            : (
+              piece.startsWith("**") && piece.endsWith("**") && piece.length > 4
+            ) ?
+              <strong key={inner}>{piece.slice(2, -2)}</strong>
+            : piece,
+          )}
+      </div>,
   )
 }
 

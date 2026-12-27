@@ -200,7 +200,7 @@ copilot-remote start
 
 Use a certificate trusted by the approved phone; if IT permits a generated private CA, follow the trust procedure above. Otherwise have IT provide a trusted certificate and key. Connect the authorized phone to the VPN and open `https://10.20.30.40:4747` (substitute the actual host address and port). An HTTPS reverse proxy is not required. Do not bypass VPN, endpoint restrictions, coding-agent policies or certificate requirements; do not expose any service port publicly.
 
-Remote still requires its separate password. Session cookies are Secure, HttpOnly and SameSite=Strict. Session expiry is eight hours, with explicit sign out and sign out of all devices. Every state-changing request validates the origin and an authenticated CSRF token. The client does not trust forwarded identity headers. A stolen authenticated browser session has coding-agent access; revoke it immediately if a device is lost.
+Remote still requires its separate password. Session cookies are Secure, HttpOnly and SameSite=Strict. Session expiry is eight hours. The Sign out action revokes all browser sessions and closes their event streams; it does not stop a running Codex task. Every state-changing request validates the origin and an authenticated CSRF token. The client does not trust forwarded identity headers. A stolen authenticated browser session has coding-agent access; revoke it immediately if a device is lost.
 
 ## Security boundaries and limitations
 
