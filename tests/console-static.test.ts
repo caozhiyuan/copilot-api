@@ -58,6 +58,32 @@ afterEach(() => {
 })
 
 describe("console static hosting", () => {
+  test("serves the website icon without credentials at the browser fallback URL", async () => {
+    const app = createServer({ networkExposed: true, consoleWebDir: webDir })
+    const icon = fs.readFileSync(
+      new URL("../desktop/assets/tray-icon-colored.svg", import.meta.url),
+      "utf8",
+    )
+    const html = fs.readFileSync(
+      new URL("../desktop/index.html", import.meta.url),
+      "utf8",
+    )
+    expect(html).toContain(
+      'rel="icon" type="image/svg+xml" href="/assets/tray-icon-colored.svg"',
+    )
+
+    const res = await app.request("/favicon.ico")
+    expect(res.status).toBe(200)
+    expect(res.headers.get("content-type")).toBe("image/svg+xml")
+    expect(await res.text()).toBe(icon)
+    expect((await app.request("/favicon.ico", { method: "HEAD" })).status).toBe(
+      200,
+    )
+    expect((await app.request("/favicon.ico", { method: "POST" })).status).toBe(
+      401,
+    )
+  })
+
   test("serves static console shell without auth while keeping APIs protected", async () => {
     const app = createServer({ networkExposed: true, consoleWebDir: webDir })
 

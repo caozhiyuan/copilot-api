@@ -38,19 +38,16 @@ function isSameOriginRotationRequest(c: Context): boolean {
 
 export const adminKeyRotationRoutes = new Hono()
 
-adminKeyRotationRoutes.use("/", async (c, next) => {
-  if (!usesSharedConfig()) return c.notFound()
-  c.header("Cache-Control", "no-store")
-  await next()
+// Only 204 confirms a shared key after a lost rotation response.
+adminKeyRotationRoutes.get("/", (c) => {
+  if (!usesSharedConfig()) return c.json({ supported: false })
+  return c.body(null, 204)
 })
-
-// Bare authenticated probe: feature discovery and read-only confirmation if
-// the response to a rotation was lost. Never return a key.
-adminKeyRotationRoutes.get("/", (c) => c.body(null, 204))
 
 adminKeyRotationRoutes.post(
   "/",
   async (c, next) => {
+    if (!usesSharedConfig()) return c.notFound()
     if (!isSameOriginRotationRequest(c))
       return c.json({ error: { type: "same_origin_required" } }, 403)
     const mediaType = c.req.header("Content-Type")?.split(";")[0]?.trim()

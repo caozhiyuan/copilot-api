@@ -10,6 +10,7 @@ export default defineConfig({
   format: ["esm"],
   target: "es2022",
   platform: "node",
+  loader: { ".svg": "text" },
 
   sourcemap: true,
   clean: true,

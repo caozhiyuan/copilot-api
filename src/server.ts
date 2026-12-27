@@ -28,6 +28,7 @@ import { Hono, type Context } from "hono"
 import { cors } from "hono/cors"
 import { logger } from "hono/logger"
 
+import favicon from "../desktop/assets/tray-icon-colored.svg" with { type: "text" }
 import {
   createAuthMiddleware,
   getConfiguredAdminApiKeys,
@@ -142,6 +143,9 @@ export function createServer(options: CreateServerOptions = {}): Hono {
         "X-RateLimit-Reset-Tokens",
       ],
     }),
+  )
+  server.get("/favicon.ico", (c) =>
+    c.body(favicon, 200, { "Content-Type": "image/svg+xml" }),
   )
   server.use(
     "*",
