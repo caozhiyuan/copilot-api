@@ -255,6 +255,71 @@ describe("createResponses", () => {
     expect(payload.include).toEqual(["output.encrypted_content"])
   })
 
+  test("reports HTTP context overflow without retrying or dropping error details", async () => {
+    const message = "Your input exceeds the context window of this model."
+    fetchMock.mockImplementationOnce(() =>
+      Promise.resolve(
+        Response.json(
+          { error: { code: "invalid_request_body", message, param: "input" } },
+          { status: 400 },
+        ),
+      ),
+    )
+    const error: unknown = await createResponses(
+      { input: structuredClone(replayedCopilotInput), model: "gpt-test" },
+      {
+        compactType: COMPACT_REQUEST,
+        initiator: "user",
+        requestId: "context-overflow",
+        vision: false,
+      },
+    ).catch((caught: unknown) => caught)
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+    expect(error).toBeInstanceOf(HTTPError)
+    const { response } = error as HTTPError
+    expect(response.status).toBe(400)
+    expect(await response.json()).toEqual({
+      error: { code: "context_length_exceeded", message, param: "input" },
+    })
+  })
+
+  test("normalizes streamed HTTP compaction failures and preserves other events", async () => {
+    const message = "Your input exceeds the context window of this model."
+    const error = { code: "invalid_request_body", message }
+    const events = [
+      { type: "response.output_text.delta", delta: "invalid_request_body" },
+      { type: "response.failed", response: { error } },
+    ]
+    fetchMock.mockImplementationOnce(() =>
+      Promise.resolve(
+        new Response(
+          events.map((e) => `data: ${JSON.stringify(e)}\n\n`).join(""),
+        ),
+      ),
+    )
+    const result = await createResponses(
+      { input: "hello", model: "gpt-test", stream: true },
+      {
+        compactType: COMPACT_REQUEST,
+        initiator: "user",
+        requestId: "streamed-overflow",
+        vision: false,
+      },
+    )
+    if (!(Symbol.asyncIterator in result)) throw new Error("Expected stream")
+    const chunks: unknown[] = []
+    for await (const chunk of result) {
+      chunks.push(JSON.parse(chunk.data ?? "") as unknown)
+    }
+    expect(chunks).toEqual([
+      events[0],
+      {
+        type: "response.failed",
+        response: { error: { code: "context_length_exceeded", message } },
+      },
+    ])
+  })
+
   const rejectedInputItemResponse = (message: string) =>
     new Response(JSON.stringify({ error: { message, code: "" } }), {
       headers: { "content-type": "application/json" },

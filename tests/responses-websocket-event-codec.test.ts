@@ -3,6 +3,7 @@ import { expect, test } from "bun:test"
 import { readResponsesStreamEvent } from "~/lib/http/responses-stream-event"
 import { createCodexResponsesWebSocketStreamChunk } from "~/services/codex/create-responses"
 import { createResponsesWebSocketStreamChunk } from "~/services/copilot/create-responses"
+import { createResponsesStreamTerminalTracker } from "~/services/execution/responses/stream-failure"
 import { getResponsesStreamTerminalDisposition } from "~/services/responses-websocket-helpers"
 
 const normalEvent =
@@ -70,6 +71,53 @@ test("Copilot websocket errors retain top-level code and message", () => {
     type: "error",
   })
   expect(getResponsesStreamTerminalDisposition(chunk)).toBe("discard")
+})
+
+const overflow =
+  "Your input exceeds the context window of this model. Please adjust your input and try again."
+
+test("Copilot context overflow reaches Codex as a terminal context error", () => {
+  const chunk = createResponsesWebSocketStreamChunk(
+    JSON.stringify({
+      type: "error",
+      error: { code: "invalid_request_body", message: overflow },
+    }),
+  )
+  const event = readResponsesStreamEvent(chunk)
+  const error = { code: "context_length_exceeded", message: overflow }
+  expect(event).toMatchObject({ ...error, error })
+  expect(JSON.parse(chunk.data ?? "") as unknown).toEqual(event)
+  const tracker = createResponsesStreamTerminalTracker("gpt-test")
+  tracker.observe(event)
+  expect(JSON.parse(tracker.finalize()!.sse.data) as unknown).toMatchObject({
+    type: "response.failed",
+    response: { error },
+  })
+})
+
+test("normalizes flat and already terminal Copilot overflow events", () => {
+  const error = { code: "invalid_request_body", message: overflow }
+  const expected = { ...error, code: "context_length_exceeded" }
+  const decode = (event: object) =>
+    readResponsesStreamEvent(
+      createResponsesWebSocketStreamChunk(JSON.stringify(event)),
+    )
+  expect(decode({ type: "error", ...error })).toMatchObject(expected)
+  expect(
+    decode({ type: "response.failed", response: { error } }),
+  ).toMatchObject({
+    response: { error: expected },
+  })
+})
+
+test.each([
+  { code: "invalid_request_body", message: "Invalid input" },
+  { code: "rate_limit_exceeded", message: overflow },
+])("does not reclassify other Copilot errors: %j", (error) => {
+  const chunk = createResponsesWebSocketStreamChunk(
+    JSON.stringify({ type: "error", error }),
+  )
+  expect(readResponsesStreamEvent(chunk)).toMatchObject({ ...error, error })
 })
 
 test("Copilot websocket image limit errors are reported as invalid_prompt", () => {
