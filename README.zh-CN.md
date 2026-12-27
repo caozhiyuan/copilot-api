@@ -69,6 +69,7 @@ bunx --bun @jeffreycao/copilot-api start
 - **一个地址，四种接口**，支持 OpenAI 兼容的 Chat Completions（`/v1/chat/completions`）、OpenAI Responses（`/v1/responses`）、Anthropic 兼容的 Messages（`/v1/messages`）和 Gemini REST（`/v1beta/models` 下的接口）。
 - **支持多家模型服务**：可使用 GitHub Copilot、内置 Codex 和 xAI，也可接入 Kimi、DeepSeek、阿里云百炼（DashScope）、OpenRouter、OpenCode Go、Google Gemini 等服务。先登录账号或填写 API Key，再启动网关。不使用 GitHub Copilot 也可以运行，只需配置并启用至少一个模型服务（provider）。
 - **方便接入编程助手**，提供 Claude Code、OpenCode、Codex、Antigravity CLI 和 DeepSeek Harness 的一键桌面接入与配置指南，支持模型自动发现，并提供可安装的联网搜索、图片与视频 [Agent Skills](docs/guides/zh-CN/integrations.md#install-agent-skills)。
+- **远程控制** 支持在私有 HTTPS 网络中通过受信任的浏览器控制本地 Codex App Server，并提供显式项目授权、历史会话、审批和最多四个并行任务。如果你有 ChatGPT 账号且公司允许，也可以使用官方方案。
 - **模型映射**：给兼容的上游模型设置同一个别名，再选择故障转移或会话均衡，无需在客户端更换模型名。
 - **请求追踪与用量**：在请求追踪中查看实际使用的模型、重试记录和首个 Token 耗时；按客户端密钥统计费用，或将筛选后的用量摘要导出为 PNG 分享。
 - **流式输出与 WebSocket**：四种接口都支持 SSE 流式输出，上游支持 WebSocket 时网关会自动使用。
@@ -142,6 +143,7 @@ https://github.com/user-attachments/assets/f8698a67-6a53-4446-934d-cd5748daf0b6
 | [Docker](docs/guides/zh-CN/docker.md) | Docker Compose 快速启动、`/data` 持久化挂载与属主修复、支持的环境变量，以及监听所有网卡地址 |
 | [多实例部署](docs/guides/zh-CN/cluster.md) | 使用 `-native-cluster` Docker 镜像运行多个网关，共享 PostgreSQL 和 Redis，并通过 NGINX 实现粘性路由 |
 | [桌面应用](docs/guides/zh-CN/desktop.md) | Copilot 登录、Codex OAuth 账号切换、API Key provider、一键启停、共享模型映射、高级设置与各平台安装包 |
+| [远程控制](packages/remote/README.zh-CN.md) | 使用 Bun 安装独立的 `@jeffreycao/copilot-remote` npm 包，配置 HTTPS/TLS 与本地 Codex 接入，注册项目并从受信任的浏览器远程控制 Codex |
 | [插件与工具搜索](docs/guides/zh-CN/integrations.md) | Responses `tool_search` MCP 桥接（opencode v2 已通过 Code Mode 延迟加载工具，不需要）、Claude Code 的 `agent-inject` 与 `tool-search` 市场插件，以及 OpenCode 会话追踪插件 |
 | [Agent Skills](docs/guides/zh-CN/integrations.md#install-agent-skills) | 将搜索、图片和视频技能安装到用户目录 |
 | [网关事件插件](docs/guides/zh-CN/gateway-plugins.md) | 编写服务端监控插件，获取请求状态、耗时和用量 |
