@@ -14,6 +14,7 @@ import {
   remoteHome,
 } from "./server/config"
 import { createApp, hashPassword } from "./server/http"
+import { keepAwake } from "./server/keep-awake"
 import { readCodexProjects } from "./server/projects"
 import { loadTls } from "./server/tls"
 
@@ -22,7 +23,7 @@ const usage = `Usage:
       [--port 4151] [--origin https://127.0.0.1:4151]
       [--cert <certificate.pem> --key <private-key.pem>]
       [--codex <absolute-path-to-codex>] [--password-stdin]
-  copilot-remote start
+  copilot-remote start [--keep-awake]
   copilot-remote passwd [--password-stdin]
 
 Local URL: https://127.0.0.1:4151 (HTTPS only). Explicitly choose
@@ -30,7 +31,8 @@ Local URL: https://127.0.0.1:4151 (HTTPS only). Explicitly choose
 Supply --project directories or explicitly opt in to trusted Codex project
 import with --import-codex-projects. Supply TLS PEM files or generate a
 local private CA at initialization
-(requires OpenSSL).
+(requires OpenSSL). Optional --keep-awake requests an idle-sleep inhibitor
+while Remote runs (without keeping the screen on).
 `
 
 async function readPassword(fromStdin: boolean): Promise<string> {
@@ -74,7 +76,7 @@ async function readPassword(fromStdin: boolean): Promise<string> {
   }
 }
 
-async function start(home: string) {
+async function start(home: string, preventSleep: boolean) {
   const release = await acquireLock(home)
   const config = await loadConfig(home).catch(async (error: unknown) => {
     await release()
@@ -104,10 +106,15 @@ async function start(home: string) {
   let server: ReturnType<typeof Bun.serve> | undefined
   let closeApp: (() => void) | undefined
   let stopping = false
+  let awake: Promise<() => Promise<void>> | undefined
   const shutdown = async () => {
     if (stopping) return
     stopping = true
     clearTimeout(updateTimer)
+    const releaseAwake = await awake
+    await releaseAwake?.().catch(() => {
+      console.warn("Unable to release keep-awake helper; exiting Remote.")
+    })
     closeApp?.()
     await server?.stop(true)
     await controller.close()
@@ -141,6 +148,13 @@ async function start(home: string) {
       idleTimeout: 60,
       maxRequestBodySize: 128 * 1024,
     })
+    if (preventSleep) {
+      awake = keepAwake().catch(() => {
+        console.warn("Keep awake unavailable; Remote is still running.")
+        return async () => {}
+      })
+      await awake
+    }
     console.log(
       `Copilot Remote listening on https://${config.host}:${config.port} (origin: ${config.origin})`,
     )
@@ -158,8 +172,12 @@ async function main() {
   }
   const home = remoteHome()
   if (command === "start") {
-    if (args.length) throw new Error(usage)
-    await start(home)
+    const { values } = parseArgs({
+      args,
+      options: { "keep-awake": { type: "boolean" } },
+      strict: true,
+    })
+    await start(home, values["keep-awake"] === true)
     return
   }
   if (command === "init" || command === "passwd") {

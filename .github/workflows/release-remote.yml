@@ -80,7 +80,7 @@ jobs:
           npm install --prefix "$RUNNER_TEMP/remote-installed" --ignore-scripts --no-audit --no-fund "$RUNNER_TEMP/remote-release.tgz"
           CLI="$RUNNER_TEMP/remote-installed/node_modules/@jeffreycao/copilot-remote/dist/cli.js"
           bun tests/pack-smoke.ts "$CLI"
-          bun tests/pack-smoke.ts "$CLI" --provided-cert
+          bun tests/pack-smoke.ts "$CLI" --provided-cert --keep-awake
           bun tests/pack-smoke.ts "$CLI" --import-codex-projects
 
       - name: Upload verified tarball

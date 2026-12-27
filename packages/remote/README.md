@@ -35,6 +35,26 @@ The service is HTTPS-only. You must explicitly select the listener IPv4 using `-
 
 The CLI prompts locally without echoing the password. `--password-stdin` accepts one line from an authorized local secret manager or pipe; do not put the password in a shell argument, source file, or browser configuration.
 
+## Optional: keep the computer awake
+
+If you need the host to remain available for remote access, start the local service with:
+
+```sh
+copilot-remote start --keep-awake
+# Source checkout:
+bun packages/remote/dist/cli.js start --keep-awake
+```
+
+The flag is **off by default** and applies only to this Remote process. It requests prevention of automatic idle sleep, not display sleep. The operating system releases the inhibitor when Remote and its helper exit, including unexpected termination. It does not change any system power settings or prevent manual sleep, shutdown, a lid-close policy, or critical-battery actions. Keeping a laptop awake consumes more battery; use external power when appropriate.
+
+- Windows uses the native [SetThreadExecutionState](https://learn.microsoft.com/en-us/windows/win32/api/winbase/nf-winbase-setthreadexecutionstate) API through the local Windows PowerShell helper.
+- macOS uses the built-in `caffeinate -i` command, tied to Remote's process lifetime.
+- Linux uses [systemd-inhibit](https://www.freedesktop.org/software/systemd/man/latest/systemd-inhibit.html) with an idle-only inhibitor and requires an accessible systemd-logind service. Desktop power managers may use different idle mechanisms. WSL can request a Linux-side inhibitor if supported; this does not prevent the Windows host from sleeping.
+
+If a helper or permission is unavailable, Remote reports a local warning and keeps serving normally. No administrator privilege, policy override, or browser-side power control is required. Only enable this on a device you are authorized to manage, and respect corporate IT power policies.
+
+**防止自动休眠（可选）：** 启动时使用 `copilot-remote start --keep-awake`，默认关闭，不需要重新初始化。仅在此次 Remote 运行期间请求防止空闲休眠，允许屏幕关闭，退出或进程异常结束后自动释放；不修改系统电源设置，不阻止手动睡眠、关机、合盖策略或低电量保护。Windows、macOS、受支持的 Linux 使用系统原生机制；WSL 不控制 Windows 宿主机的休眠。缺少组件或权限时会在本地提示，Remote 仍正常运行。请注意电池消耗并遵守企业 IT 策略。
+
 ## Optional: import trusted Codex projects
 
 By default, Remote exposes only the directories that you explicitly register with `--project`. To also use projects already marked trusted in your local Codex configuration, opt in at initialization:

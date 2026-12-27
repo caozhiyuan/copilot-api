@@ -8,7 +8,7 @@ import {
   writeFile,
 } from "node:fs/promises"
 import { tmpdir } from "node:os"
-import { dirname, join, resolve } from "node:path"
+import { delimiter, dirname, join, resolve } from "node:path"
 import { once } from "node:events"
 import assert from "node:assert/strict"
 import type { HistoryPage, Snapshot, SubagentDetail } from "../src/server/codex"
@@ -19,6 +19,20 @@ const root = await realpath(await mkdtemp(join(tmpdir(), "remote-pack-smoke-")))
 let processHandle: ChildProcess | undefined
 const abort = new AbortController()
 const password = "local-fixture-password"
+
+async function stopRemote() {
+  if (processHandle && processHandle.exitCode === null) {
+    const exit = once(processHandle, "exit")
+    processHandle.kill("SIGTERM")
+    const timer = setTimeout(() => processHandle?.kill("SIGKILL"), 5000)
+    try {
+      await exit
+    } finally {
+      clearTimeout(timer)
+    }
+  }
+  processHandle = undefined
+}
 try {
   const project = join(root, "project")
   const data = join(root, "remote")
@@ -164,8 +178,58 @@ createInterface({ input: process.stdin }).on("line", (line) => {
 })`,
     { mode: 0o700 },
   )
+  const verifyKeepAwake = process.argv.includes("--keep-awake")
+  assert.ok(
+    !verifyKeepAwake || process.platform === "linux",
+    "The keep-awake CLI smoke fixture requires Linux.",
+  )
+  const helperDir = join(root, "fixture-bin")
+  const helperLog = join(root, "helper-log.jsonl")
+  await mkdir(helperDir)
+  await writeFile(helperLog, "", { mode: 0o600 })
+  // Only a synthetic binary on the isolated PATH is ever used by this test.
+  // It records the idle inhibitor arguments and releases on stdin EOF.
+  await writeFile(
+    join(helperDir, "systemd-inhibit"),
+    `#!/usr/bin/env bun
+const { appendFileSync } = require("node:fs")
+const record = (event, args) => appendFileSync(process.env.REMOTE_SMOKE_HELPER_LOG, JSON.stringify({ event, args }) + "\\n")
+record("start", process.argv.slice(2))
+if (process.env.REMOTE_SMOKE_HELPER_MODE === "fail") {
+  record("failed")
+  process.exit(1)
+}
+process.on("exit", () => record("exit"))
+process.stdout.write("COPILOT_REMOTE_AWAKE\\n")
+process.stdin.on("end", () => {
+  record("release")
+  process.exit(0)
+})
+process.stdin.resume()
+`,
+    { mode: 0o700 },
+  )
+  const expectedHelperArgs = [
+    "--what=idle",
+    "--mode=block",
+    "--who=Copilot Remote",
+    "--why=Remote coding session",
+    "/bin/sh",
+    "-c",
+    "printf 'COPILOT_REMOTE_AWAKE\\n'; exec cat >/dev/null",
+  ]
+  async function helperRecords(): Promise<
+    Array<{ event: string; args?: string[] }>
+  > {
+    return (await readFile(helperLog, "utf8"))
+      .split("\n")
+      .filter(Boolean)
+      .map((line) => JSON.parse(line) as { event: string; args?: string[] })
+  }
   const env = {
-    PATH: process.env.PATH,
+    PATH: helperDir + delimiter + (process.env.PATH ?? ""),
+    REMOTE_SMOKE_HELPER_LOG: helperLog,
+    REMOTE_SMOKE_HELPER_MODE: "ok",
     HOME: root,
     CODEX_HOME: join(root, "codex-home"),
     COPILOT_REMOTE_HOME: data,
@@ -305,24 +369,58 @@ createInterface({ input: process.stdin }).on("line", (line) => {
   } finally {
     await writeFile(configFile, configText)
   }
-  processHandle = spawn(process.execPath, [cli, "start"], {
-    env,
-    stdio: ["ignore", "pipe", "inherit"],
-  })
-  processHandle.stdout?.resume()
-  let page: Response | undefined
-  for (let i = 0; i < 100; i++) {
-    if (processHandle.exitCode !== null)
-      throw new Error("Remote exited before listening")
-    try {
-      page = await request("/")
-      break
-    } catch {
-      await new Promise((done) => setTimeout(done, 50))
-    }
+  let cliOutput = ""
+  function launchRemote(mode: "off" | "ok" | "fail") {
+    cliOutput = ""
+    const child = spawn(
+      process.execPath,
+      [cli, "start", ...(mode === "off" ? [] : ["--keep-awake"])],
+      {
+        env: { ...env, REMOTE_SMOKE_HELPER_MODE: mode },
+        stdio: ["ignore", "pipe", "pipe"],
+      },
+    )
+    child.stdout.on("data", (chunk: Buffer) => {
+      cliOutput += chunk.toString()
+    })
+    child.stderr.on("data", (chunk: Buffer) => {
+      cliOutput += chunk.toString()
+    })
+    processHandle = child
   }
-  assert.ok(page)
+  async function waitForPage(): Promise<Response> {
+    for (let i = 0; i < 160; i++) {
+      if (!processHandle || processHandle.exitCode !== null)
+        throw new Error("Remote exited before listening: " + cliOutput)
+      try {
+        return await request("/")
+      } catch {
+        await new Promise((done) => setTimeout(done, 50))
+      }
+    }
+    throw new Error("Remote did not listen: " + cliOutput)
+  }
+  async function waitForOutput(expected: string) {
+    for (let i = 0; i < 240 && !cliOutput.includes(expected); i++)
+      await new Promise((done) => setTimeout(done, 25))
+    assert.ok(
+      cliOutput.includes(expected),
+      "Expected fixed CLI status: " + expected,
+    )
+  }
+  launchRemote(verifyKeepAwake ? "ok" : "off")
+  const page = await waitForPage()
   assert.equal(page.status, 200)
+  if (verifyKeepAwake) {
+    await waitForOutput(
+      "Keep-awake enabled while Remote runs (idle sleep only).",
+    )
+    assert.deepEqual(await helperRecords(), [
+      { event: "start", args: expectedHelperArgs },
+    ])
+  } else {
+    assert.deepEqual(await helperRecords(), [])
+  }
   // A client without the locally generated CA must not trust the server.
   await assert.rejects(
     fetch(origin + "/", {
@@ -820,6 +918,58 @@ createInterface({ input: process.stdin }).on("line", (line) => {
     (await request("/api/state", { headers: { Cookie: cookie ?? "" } })).status,
     401,
   )
+  // Default runs never spawn a helper. Opt-in runs prove actual CLI shutdown
+  // closes the helper's input, then prove a failed inhibitor is nonfatal.
+  abort.abort()
+  await stopRemote()
+  if (verifyKeepAwake) {
+    assert.deepEqual(await helperRecords(), [
+      { event: "start", args: expectedHelperArgs },
+      { event: "release" },
+      { event: "exit" },
+    ])
+    await writeFile(helperLog, "")
+    if (importProjects) await writeFile(codexConfig, trustedConfig)
+    launchRemote("fail")
+    const failedHelperPage = await waitForPage()
+    assert.equal(failedHelperPage.status, 200)
+    await waitForOutput(
+      "Keep-awake unavailable; Remote will continue without preventing idle sleep.",
+    )
+    assert.deepEqual(await helperRecords(), [
+      { event: "start", args: expectedHelperArgs },
+      { event: "failed" },
+    ])
+    await stopRemote()
+    // An abrupt termination is distinct from the normal signal handler. The
+    // synthetic inhibitor must observe EOF even when shutdown cannot run.
+    await writeFile(helperLog, "")
+    launchRemote("ok")
+    assert.equal((await waitForPage()).status, 200)
+    await waitForOutput(
+      "Keep-awake enabled while Remote runs (idle sleep only).",
+    )
+    const crashed = processHandle
+    assert.ok(crashed)
+    const exited = once(crashed, "exit")
+    crashed.kill("SIGKILL")
+    await exited
+    processHandle = undefined
+    for (let i = 0; i < 120; i++) {
+      if ((await helperRecords()).some(({ event }) => event === "exit")) break
+      await new Promise((done) => setTimeout(done, 25))
+    }
+    assert.deepEqual(await helperRecords(), [
+      { event: "start", args: expectedHelperArgs },
+      { event: "release" },
+      { event: "exit" },
+    ])
+    console.log(
+      "Keep-awake CLI opt-in, idle-only arguments, graceful and abrupt EOF release, nonfatal failure: OK",
+    )
+  } else {
+    assert.deepEqual(await helperRecords(), [])
+  }
   console.log(
     `Installed Bun Remote CLI (${
       importProjects ? "imported Codex projects"
@@ -829,15 +979,9 @@ createInterface({ input: process.stdin }).on("line", (line) => {
   )
 } finally {
   abort.abort()
-  if (processHandle && processHandle.exitCode === null) {
-    const exit = once(processHandle, "exit")
-    processHandle.kill("SIGTERM")
-    const timer = setTimeout(() => processHandle?.kill("SIGKILL"), 5000)
-    try {
-      await exit
-    } finally {
-      clearTimeout(timer)
-    }
+  try {
+    await stopRemote()
+  } finally {
+    await rm(root, { recursive: true, force: true })
   }
-  await rm(root, { recursive: true, force: true })
 }
