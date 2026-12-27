@@ -69,6 +69,7 @@ for (const thread of [fixtureHistory("history-cli", "cli"), fixtureHistory("hist
   fixtureHistory("history-archived", "cli", { archived: true })]) threads.set(thread.id, thread)
 let sequence = 0
 let rejectedBeforeDispatch = false
+const activeTurns = new Map()
 const childMetadataReads = new Map()
 createInterface({ input: process.stdin }).on("line", (line) => {
   const { id, method, params } = JSON.parse(line)
@@ -173,7 +174,33 @@ createInterface({ input: process.stdin }).on("line", (line) => {
     event("turn/completed", thread.id, {turn})
     return respond({})
   }
+  if (method === "turn/steer") {
+    const turn = activeTurns.get(params.threadId)
+    if (!turn || !thread || params.expectedTurnId !== turn.id)
+      return out({ id, error: { code: -32600, message: "no active turn to steer" } })
+    if (params.clientUserMessageId !== "fixture-steer-request" ||
+        JSON.stringify(params.input) !== JSON.stringify([{type:"text",text:"steer in the same turn",text_elements:[]}]))
+      return reject("Invalid steer input")
+    if (turn.steered) return reject("Duplicate native steer")
+    turn.steered = true
+    const user = { type: "userMessage", id: params.clientUserMessageId, content: params.input }
+    turn.items.push(user)
+    event("item/started", thread.id, {turnId:turn.id,item:user})
+    event("item/completed", thread.id, {turnId:turn.id,item:user})
+    respond({turnId:turn.id})
+    setTimeout(() => {
+      const reply = {type:"agentMessage",id:turn.id + "-steered-reply",text:"fixture finished after steer"}
+      turn.items.push(reply)
+      event("item/completed", thread.id, {turnId:turn.id,item:reply})
+      activeTurns.delete(thread.id)
+      turn.status = "completed"
+      thread.turns.push(turn)
+      event("turn/completed", thread.id, {turn:{id:turn.id,status:"completed"}})
+    }, 700)
+    return
+  }
   if (method === "turn/start") {
+    if (activeTurns.has(params.threadId)) return reject("Turn already running")
     if (params.input[0].text === "inspect" &&
       (params.serviceTier !== "priority" || params.collaborationMode?.mode !== "plan" ||
        params.input[1]?.type !== "image" || !params.input[1].url.startsWith("data:image/png;base64,") ||
@@ -191,6 +218,13 @@ createInterface({ input: process.stdin }).on("line", (line) => {
     }
     event("turn/started", thread.id, { turn: { id: turnId } })
     respond({ turn: { id: turnId } })
+    if (params.input[0].text === "steer-base") {
+      turn.status = "inProgress"
+      turn.items.pop() // The turn is running, not yet persisted as completed.
+      activeTurns.set(thread.id, turn)
+      event("item/completed", thread.id, {turnId,item:turn.items[0]})
+      return
+    }
     if (params.input[0].text === "second") {
       const v1 = thread.id + "-v1-agent"
       const v2 = thread.id + "-v2-agent"
@@ -642,6 +676,62 @@ process.stdin.resume()
   assert.equal(afterFailure.threads.length, 0)
   const firstThread = await send(firstDraft, "hello", "fixture-request-1")
   assert.equal(firstThread, "fixture-thread-2") // Retry creates one new native thread.
+  // The installed HTTPS service dispatches a steer to the exact native turn.
+  // The fixture produces the correlated user item through native notifications;
+  // an ordinary second turn/start cannot pass this check.
+  await post(
+    "messages",
+    { threadId: firstThread, text: "steer-base", requestId: "fixture-base" },
+    auth,
+  )
+  const running = await getState()
+  assert.equal(running.busy, true)
+  assert.equal(running.activeThreadId, firstThread)
+  assert.equal(running.activeTurnId, firstThread + "-turn-2")
+  const steerBody = {
+    threadId: firstThread,
+    expectedTurnId: running.activeTurnId,
+    text: "steer in the same turn",
+    requestId: "fixture-steer-request",
+  }
+  const steerResponse = (await (
+    await post("steer", steerBody, auth)
+  ).json()) as Snapshot
+  assert.equal(steerResponse.activeTurnId, running.activeTurnId)
+  assert.equal(steerResponse.busy, true)
+  assert.equal(
+    steerResponse.messages.filter(
+      (m) => m.role === "user" && m.text === steerBody.text,
+    ).length,
+    1,
+  )
+  await post("steer", steerBody, auth) // Same request must not dispatch twice.
+  for (let i = 0; i < 100 && (await getState()).busy; i++) await Bun.sleep(25)
+  const finished = await getState()
+  assert.equal(finished.busy, false)
+  assert.equal(finished.activeTurnId, null)
+  assert.equal(
+    finished.messages.filter(
+      (m) => m.role === "user" && m.text === steerBody.text,
+    ).length,
+    1,
+  )
+  assert.ok(
+    finished.messages.some((m) => m.text === "fixture finished after steer"),
+  )
+  const stale = await request("/api/steer", {
+    method: "POST",
+    headers: {
+      Origin: origin,
+      "Content-Type": "application/json",
+      Cookie: cookie,
+      "X-CSRF-Token": csrf,
+    },
+    body: JSON.stringify({ ...steerBody, requestId: "fixture-stale" }),
+  })
+  assert.equal(stale.status, 409)
+  assert.equal(((await stale.json()) as { code: string }).code, "stale_turn")
+  assert.equal((await getState()).activeTurnId, null)
   const abandonedDraft = await createThread()
   assert.notEqual(firstThread, abandonedDraft)
   assert.deepEqual(

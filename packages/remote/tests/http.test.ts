@@ -126,12 +126,14 @@ async function fixture(configuredOrigin = origin) {
 
   let listHistory = async (): Promise<HistoryPage> => historyPage
   let resumeHistory = (): Promise<void> => Promise.resolve()
+  let steerAction = (): Promise<void> => Promise.resolve()
   const calls: Array<unknown> = []
   const snapshot = {
     projects: [{ id: "p1", name: "Project 1" }],
     threads: [],
     draft: null,
     activeThreadId: null,
+    activeTurnId: null as string | null,
     activeModel: null,
     activeEffort: null,
     plan: false,
@@ -174,6 +176,15 @@ async function fixture(configuredOrigin = origin) {
     },
     send: async (...args: unknown[]) => {
       calls.push(args)
+    },
+    steer: async (
+      threadId: string,
+      expectedTurnId: string,
+      text: string,
+      requestId: string,
+    ) => {
+      calls.push(["steer", threadId, expectedTurnId, text, requestId])
+      await steerAction()
     },
     compact: async (id: string) => {
       calls.push(["compact", id])
@@ -247,6 +258,9 @@ async function fixture(configuredOrigin = origin) {
     },
     setResumeHistory(resume: () => Promise<void>) {
       resumeHistory = resume
+    },
+    setSteer(steer: () => Promise<void>) {
+      steerAction = steer
     },
     expire: () => {
       now += 1001
@@ -444,6 +458,126 @@ describe("Remote HTTP boundaries", () => {
       ["t", "a", ["yes"]],
     ])
     f.close()
+  })
+
+  test("steer dispatch requires exact text-only payload, authentication, origin and CSRF", async () => {
+    const f = await fixture()
+    const path = "/api/steer"
+    const body = {
+      threadId: "t1",
+      expectedTurnId: "turn1",
+      text: "Change the plan",
+      requestId: "r1",
+    }
+    expect((await f.request(path, body)).status).toBe(401)
+    const auth = await f.login()
+    expect((await f.request(path, body, { cookie: auth.cookie })).status).toBe(
+      403,
+    )
+    expect(
+      (await f.request(path, body, { ...auth, origin: "https://evil.example" }))
+        .status,
+    ).toBe(403)
+    expect(
+      (await f.request(path, body, { ...auth, host: "evil.example" })).status,
+    ).toBe(403)
+    expect(
+      (await f.request(path, body, { ...auth, "sec-fetch-site": "cross-site" }))
+        .status,
+    ).toBe(403)
+    expect((await f.request(path, undefined, auth)).status).toBe(404)
+    for (const invalid of [
+      {},
+      { ...body, threadId: " " },
+      { ...body, expectedTurnId: "" },
+      { ...body, expectedTurnId: "x".repeat(257) },
+      { ...body, text: "" },
+      { ...body, text: " ".repeat(8) },
+      { ...body, text: ["not", "text"] },
+      { ...body, text: "x".repeat(64 * 1024 + 1) },
+      { ...body, text: "中".repeat(22_000) },
+      { ...body, text: "x".repeat(128 * 1024) },
+      { ...body, requestId: "x".repeat(129) },
+      { ...body, model: "other" },
+      { ...body, effort: "high" },
+      { ...body, plan: true },
+      { ...body, fast: true },
+      { ...body, images: ["data:image/png;base64,fixture"] },
+      { ...body, attachments: ["fixture"] },
+      {
+        threadId: body.threadId,
+        turnId: body.expectedTurnId,
+        text: body.text,
+        requestId: body.requestId,
+      },
+    ]) {
+      expect((await f.request(path, invalid, auth)).status).toBe(400)
+    }
+    expect(f.calls).toEqual([])
+    f.snapshot.activeTurnId = "turn1"
+    const accepted = await f.request(path, body, auth)
+    expect(accepted.status).toBe(200)
+    expect(accepted.headers.get("cache-control")).toBe("no-store")
+    expect(await accepted.json()).toEqual(f.snapshot)
+    expect(f.calls).toEqual([["steer", "t1", "turn1", "Change the plan", "r1"]])
+    for (const [code, message] of [
+      [
+        "stale_turn",
+        "The active turn changed or finished. Check the conversation before sending again.",
+      ],
+      [
+        "dispatch_unknown",
+        "Delivery could not be confirmed. Check the conversation before sending again.",
+      ],
+    ] as const) {
+      f.setSteer(async () => {
+        throw new RemoteActionError(code, "private RPC payload /path and token")
+      })
+      const failed = await f.request(path, body, auth)
+      expect(failed.status).toBe(409)
+      expect(await failed.json()).toEqual({ error: message, code })
+    }
+    f.close()
+  })
+
+  test("in-flight steering response cannot outlive logout-all or session expiry", async () => {
+    for (const action of ["logout-all", "expire"] as const) {
+      for (const reject of [false, true]) {
+        const f = await fixture()
+        const auth = await f.login()
+        const started = Promise.withResolvers<void>()
+        const dispatched = Promise.withResolvers<void>()
+        f.setSteer(() => {
+          started.resolve()
+          return dispatched.promise
+        })
+        const pending = f.request(
+          "/api/steer",
+          {
+            threadId: "t1",
+            expectedTurnId: "turn1",
+            text: "Change the plan",
+            requestId: "r1",
+          },
+          auth,
+        )
+        await started.promise
+        if (action === "logout-all")
+          expect((await f.request("/api/logout-all", {}, auth)).status).toBe(
+            200,
+          )
+        else f.expire()
+        if (reject)
+          dispatched.reject(
+            new RemoteActionError("dispatch_unknown", "private upstream data"),
+          )
+        else dispatched.resolve()
+        const response = await pending
+        expect(response.status).toBe(401)
+        expect(await response.json()).toEqual({ error: "Sign in required." })
+        f.close()
+      }
+    }
   })
 
   test("recent selection returns fixed actionable errors without leaking RPC details", async () => {

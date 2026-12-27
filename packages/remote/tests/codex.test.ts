@@ -40,7 +40,7 @@ const detailItems = [
   {id:"child-other-delegation",type:"functionCallOutput",kind:"delegation",isSteer:false,output:"<codex_delegation><source_thread_id>foreign-parent</source_thread_id><input>PRIVATE_FOREIGN</input></codex_delegation>"},
   {id:"child-delegation",type:"functionCallOutput",kind:"delegation",isSteer:false,output:"<codex_delegation><source_thread_id>remote-thread</source_thread_id><input>Parent delegated task</input></codex_delegation>"}
 ]
-let current, prompt, n=0, next=0, restoredTurns=[]
+let current, prompt, n=0, next=0, restoredTurns=[], activeTurnId="turn"
 const send = (value) => process.stdout.write(JSON.stringify(value) + "\n")
 const respond = (id, result) => send({ id, result })
 const errorResponse = (id, message, code=-32600) => send({id,error:{code,message}})
@@ -82,7 +82,7 @@ const usage = (last,window)=>({total:{totalTokens:999999},last:{totalTokens:last
 const tokenEvent = (threadId,last,window)=>send({method:"thread/tokenUsage/updated",params:{threadId,turnId:"turn",tokenUsage:usage(last,window)}})
 const finish = (status) => {
   current.active=false; persist(current)
-  event("turn/completed", { turn: { id:"turn", status } })
+  event("turn/completed", { turn: { id:activeTurnId, status } })
 }
 readline.createInterface({input:process.stdin}).on("line", line => {
   const { id, method, params, result, error } = JSON.parse(line)
@@ -241,6 +241,7 @@ readline.createInterface({input:process.stdin}).on("line", line => {
     case "thread/compact/start": {
       if (Object.keys(params).length!==1 || params.threadId!==current.id || prompt==="reject-compact") return errorResponse(id,"Cannot compact")
       respond(id,{})
+      activeTurnId="turn"
       const item={type:"contextCompaction",id:"manual"}
       event("turn/started",{turn:{id:"turn"}})
       event("item/started",{turnId:"turn",item})
@@ -250,6 +251,7 @@ readline.createInterface({input:process.stdin}).on("line", line => {
       current=live.get(params.threadId)
       if(!current) return errorResponse(id,"thread not loaded: "+params.threadId)
       prompt=params.input[0].text||""
+      activeTurnId=prompt==="hold-next"?"turn-next":"turn"
       if (params.collaborationMode || "serviceTier" in params || params.input.some(v=>v.type==="image"))
         fs.writeFileSync(path.join(process.env.FIXTURE_PROJECT,"last-turn.json"),JSON.stringify(params))
       if (params.collaborationMode) {
@@ -266,8 +268,8 @@ readline.createInterface({input:process.stdin}).on("line", line => {
       current.failArchive=prompt==="archive-fail"
       persist(current)
       if(prompt==="turn-uncertain") return errorResponse(id,"turn dispatch failed",-32603)
-      event("turn/started",{turn:{id:"turn"}});
-      respond(id,{turn:{id:"turn"}});
+      event("turn/started",{turn:{id:activeTurnId}});
+      respond(id,{turn:{id:activeTurnId}});
       event("item/started",{item:{type:"userMessage",id:"u"+(++n),content:params.input}});
       event("item/agentMessage/delta",{itemId:"a"+n,delta:"Hello "});
       event("item/agentMessage/delta",{itemId:"a"+n,delta:"world"});
@@ -284,7 +286,7 @@ readline.createInterface({input:process.stdin}).on("line", line => {
         event("item/started",{item:{type:"fileChange",id:"file",changes:[{path:"hello.txt",kind:{type:"add"},diff:"+hello"}],status:"inProgress"}});
         return send({id:"file-approval",method:"item/fileChange/requestApproval",params:{threadId:current.id,turnId:"turn",itemId:"file"}});
       }
-      if(prompt==="hold") return;
+      if(prompt==="hold"||prompt==="hold-next") return;
       if(prompt==="context") {
         tokenEvent(current.id,35000,400000)
         tokenEvent("child-context",999999,1)
@@ -351,6 +353,29 @@ readline.createInterface({input:process.stdin}).on("line", line => {
       event("item/completed",{item:{type:"agentMessage",id:"a"+n,text:"Hello world"}});
       finish("completed");
       break;
+    case "turn/steer": {
+      if(Object.keys(params).sort().join(",")!=="clientUserMessageId,expectedTurnId,input,threadId"
+        ||params.threadId!==current?.id||typeof params.clientUserMessageId!=="string"
+        ||params.input.length!==1||params.input[0].type!=="text"||params.input[0].text_elements.length!==0)
+        return errorResponse(id,"Incorrect steer payload",-32603)
+      if(!current.active) return errorResponse(id,"no active turn to steer")
+      if(params.expectedTurnId!==activeTurnId)
+        return errorResponse(id,"expected active turn id \u0060"+params.expectedTurnId+"\u0060 but found \u0060"+activeTurnId+"\u0060")
+      const text=params.input[0].text
+      if(text==="native-stale") return errorResponse(id,"no active turn to steer")
+      if(text==="native-mismatch") return errorResponse(id,"expected active turn id \u0060"+activeTurnId+"\u0060 but found \u0060PRIVATE_NEW_TURN\u0060")
+      if(text==="native-compact") return errorResponse(id,"cannot steer a compact turn")
+      const item={type:"userMessage",id:"steered-"+params.clientUserMessageId,content:params.input}
+      event("item/started",{turnId:activeTurnId,item})
+      event("item/completed",{turnId:activeTurnId,item})
+      if(text==="native-unknown") return errorResponse(id,"PRIVATE_INTERNAL_ERROR",-32603)
+      if(text==="bad-ack") return respond(id,{turnId:"PRIVATE_WRONG_ACK"})
+      if(text==="delayed-ack") {
+        const idBefore=activeTurnId
+        return setTimeout(()=>respond(id,{turnId:idBefore}),250)
+      }
+      return respond(id,{turnId:activeTurnId})
+    }
     case "turn/interrupt":
       respond(id,{});finish("interrupted");break;
     case undefined:
@@ -524,6 +549,229 @@ test("interrupts a turn without allowing overlapping turns", async () => {
     "Turn interrupted",
   )
 })
+test("steers only the exact native active turn, uses native user item once, and does not start another turn", async () => {
+  await controller.createThread("p")
+  const draft = draftId()
+  expect(controller.snapshot().activeTurnId).toBeNull()
+  await expect(
+    controller.steer(draft, "turn", "text", "draft"),
+  ).rejects.toMatchObject({ code: "unknown_thread" })
+  await controller.send(draft, "hold", undefined, undefined, "start")
+  expect(controller.snapshot().activeTurnId).toBe("turn")
+  await expect(
+    controller.steer("remote-thread", "stale", "wrong turn", "wrong"),
+  ).rejects.toMatchObject({ code: "stale_turn" })
+  await expect(
+    controller.steer("child-v1", "turn", "child", "child"),
+  ).rejects.toMatchObject({ code: "unknown_thread" })
+  await expect(
+    controller.steer("remote-thread", "turn", "  ", "empty"),
+  ).rejects.toThrow()
+  await controller.steer(
+    "remote-thread",
+    "turn",
+    "Continue with this",
+    "steer-1",
+  )
+  await controller.steer(
+    "remote-thread",
+    "turn",
+    "Continue with this",
+    "steer-1",
+  )
+  expect(controller.snapshot().busy).toBe(true)
+  expect(controller.snapshot().activeTurnId).toBe("turn")
+  expect(
+    controller.snapshot().messages.filter((m) => m.id === "steered-steer-1"),
+  ).toEqual([
+    { id: "steered-steer-1", role: "user", text: "Continue with this" },
+  ])
+  await controller.interrupt("remote-thread")
+  await until(() => !controller.snapshot().busy)
+  expect(controller.snapshot().activeTurnId).toBeNull()
+  // Lost successful ACK replay is idempotent even after the turn completed.
+  await controller.steer(
+    "remote-thread",
+    "turn",
+    "Continue with this",
+    "steer-1",
+  )
+  await expect(
+    controller.steer("remote-thread", "turn", "too late", "new-request"),
+  ).rejects.toMatchObject({ code: "stale_turn" })
+  await controller.send(
+    "remote-thread",
+    "hold-next",
+    undefined,
+    undefined,
+    "start-next",
+  )
+  expect(controller.snapshot().activeTurnId).toBe("turn-next")
+  await expect(
+    controller.steer("remote-thread", "turn", "stale", "new-request"),
+  ).rejects.toMatchObject({ code: "stale_turn" })
+  await expect(
+    controller.steer("remote-thread", "turn-next", "reused request", "steer-1"),
+  ).rejects.toMatchObject({ code: "stale_turn" })
+  await controller.steer(
+    "remote-thread",
+    "turn-next",
+    "Next turn steer",
+    "steer-2",
+  )
+  const trace = (
+    await readFile(join(project, "fixture-rpc.log"), "utf8")
+  ).split("\n")
+  expect(trace.filter((m) => m === "turn/start")).toHaveLength(2)
+  expect(trace.filter((m) => m === "turn/steer")).toHaveLength(2)
+  expect(trace.filter((m) => m === "turn/interrupt")).toHaveLength(1)
+  await controller.interrupt("remote-thread")
+})
+
+test("steer preserves pending approval and Stop remains usable before ACK", async () => {
+  await controller.createThread("p")
+  await controller.send(draftId(), "approval", undefined, undefined, "start")
+  await until(() => controller.snapshot().approvals.length === 1)
+  const approval = controller.snapshot().approvals[0]
+  const pending = controller.steer(
+    "remote-thread",
+    "turn",
+    "delayed-ack",
+    "steer",
+  )
+  await until(() =>
+    controller.snapshot().messages.some((m) => m.id === "steered-steer"),
+  )
+  await expect(
+    controller.steer("remote-thread", "turn", "delayed-ack", "steer"),
+  ).rejects.toMatchObject({ code: "busy" })
+  expect(controller.snapshot().approvals).toEqual([approval])
+  await controller.approve("remote-thread", approval.id, "accept")
+  await until(() => !controller.snapshot().busy)
+  await pending
+  expect(controller.snapshot().activeTurnId).toBeNull()
+  expect(controller.snapshot().approvals).toEqual([])
+  await controller.send("remote-thread", "hold", undefined, undefined, "second")
+  const stopping = controller.steer(
+    "remote-thread",
+    "turn",
+    "delayed-ack",
+    "stop",
+  )
+  await until(() =>
+    controller.snapshot().messages.some((m) => m.id === "steered-stop"),
+  )
+  await controller.interrupt("remote-thread")
+  await until(() => !controller.snapshot().busy)
+  await stopping
+  expect(controller.snapshot().activeTurnId).toBeNull()
+  const trace = (
+    await readFile(join(project, "fixture-rpc.log"), "utf8")
+  ).split("\n")
+  expect(trace.filter((m) => m === "turn/steer")).toHaveLength(2)
+  expect(trace.filter((m) => m === "turn/interrupt")).toHaveLength(1)
+})
+
+test("native steer rejection is explicit but ambiguous delivery is never replayed or stops the turn", async () => {
+  await controller.createThread("p")
+  await controller.send(draftId(), "hold", undefined, undefined, "start")
+  for (const [text, code] of [
+    ["native-stale", "stale_turn"],
+    ["native-mismatch", "stale_turn"],
+    ["native-compact", "codex_rejected"],
+  ] as const) {
+    await expect(
+      controller.steer("remote-thread", "turn", text, "rejected"),
+    ).rejects.toMatchObject({ code })
+  }
+  await controller.steer("remote-thread", "turn", "accepted", "rejected")
+  for (const text of ["native-unknown", "bad-ack"]) {
+    await expect(
+      controller.steer("remote-thread", "turn", text, text),
+    ).rejects.toMatchObject({ code: "dispatch_unknown" })
+    await expect(
+      controller.steer("remote-thread", "turn", text, text),
+    ).rejects.toMatchObject({ code: "dispatch_unknown" })
+  }
+  expect(controller.snapshot().busy).toBe(true)
+  expect(controller.snapshot().activeTurnId).toBe("turn")
+  expect(
+    controller
+      .snapshot()
+      .messages.filter((m) => m.id === "steered-native-unknown"),
+  ).toHaveLength(1)
+  expect(JSON.stringify(controller.snapshot())).not.toContain("PRIVATE_")
+  const trace = (
+    await readFile(join(project, "fixture-rpc.log"), "utf8")
+  ).split("\n")
+  expect(trace.filter((m) => m === "turn/steer")).toHaveLength(6)
+  expect(trace.filter((m) => m === "turn/start")).toHaveLength(1)
+  expect(trace).not.toContain("turn/interrupt")
+  await controller.interrupt("remote-thread")
+})
+
+test("a timed-out steer ACK leaves the native parent alive and cannot be replayed", async () => {
+  await controller.createThread("p")
+  await controller.send(draftId(), "hold", undefined, undefined, "start")
+  const originalSetTimeout = globalThis.setTimeout
+  const clock = spyOn(globalThis, "setTimeout").mockImplementation(((
+    ...args: Parameters<typeof setTimeout>
+  ) => {
+    if (args[1] === 60_000) args[1] = 50
+    return originalSetTimeout(...args)
+  }) as typeof setTimeout)
+  try {
+    await expect(
+      controller.steer("remote-thread", "turn", "delayed-ack", "timeout"),
+    ).rejects.toMatchObject({ code: "dispatch_unknown" })
+  } finally {
+    clock.mockRestore()
+  }
+  expect(controller.snapshot().busy).toBe(true)
+  expect(controller.snapshot().activeTurnId).toBe("turn")
+  expect(controller.snapshot().error).toBeNull()
+  // Late success is intentionally not treated as a reason to replay.
+  await Bun.sleep(300)
+  await expect(
+    controller.steer("remote-thread", "turn", "delayed-ack", "timeout"),
+  ).rejects.toMatchObject({ code: "dispatch_unknown" })
+  expect(
+    controller.snapshot().messages.filter((m) => m.id === "steered-timeout"),
+  ).toHaveLength(1)
+  await controller.interrupt("remote-thread")
+  await until(() => !controller.snapshot().busy)
+  expect(controller.snapshot().activeTurnId).toBeNull()
+})
+
+test("revoked project hides native turn id and prevents steer without stopping an active turn", async () => {
+  await controller.close()
+  let allow = true
+  controller = new CodexController({
+    codexPath: join(root, "codex"),
+    dataDir: data,
+    projects: [],
+    getProjects: async () =>
+      allow ? [{ id: "p", name: "Project", path: project }] : [],
+    onChange: () => {},
+    env: { ...process.env, FIXTURE_PROJECT: project },
+  })
+  await controller.start()
+  await controller.createThread("p")
+  await controller.send(draftId(), "hold", undefined, undefined, "start")
+  expect(controller.snapshot().activeTurnId).toBe("turn")
+  allow = false
+  await expect(
+    controller.steer("remote-thread", "turn", "denied", "steer"),
+  ).rejects.toMatchObject({ code: "unknown_thread" })
+  expect(controller.snapshot().activeTurnId).toBeNull()
+  expect(controller.snapshot().busy).toBe(true)
+  expect(controller.snapshot().messages).toEqual([])
+  const trace = await readFile(join(project, "fixture-rpc.log"), "utf8")
+  expect(trace).not.toContain("turn/steer")
+  await controller.interrupt("remote-thread")
+  await until(() => !controller.snapshot().busy)
+})
+
 test("restarts and restores only Remote-owned threads", async () => {
   await controller.createThread("p")
   await controller.send(draftId(), "persist", undefined, undefined, "1")

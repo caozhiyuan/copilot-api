@@ -39,10 +39,13 @@ The CLI prompts locally without echoing the password. `--password-stdin` accepts
 
 Open **+** beside the model selector. Plan and Fast changes take effect with your next message. After Codex accepts the message, connected browsers see the new settings. Switching conversations clears unsent changes.
 
+- **Steer** sends an additional text message into the currently running Codex turn. Keep typing while Codex works, then click Steer or press Enter; Stop remains available separately. Remote uses Codex's native `turn/steer` operation with the exact active turn ID. It does not queue messages for a future turn, create a second turn, change the model or mode, or override Codex's configured interruption and approval behavior. Images and settings changes are available for the next ordinary message, not for steering. If the turn has ended, changed, or rejected the steer, the draft stays available; check the conversation before explicitly resending if delivery could not be confirmed.
 - **Plan mode** uses Codex's built-in planning instructions. Answer follow-up questions in the conversation. Questions marked secret are declined. Turn Plan off and send a follow-up when you want Codex to implement the plan.
 - **Fast mode** selects the priority service tier on supported models. The model catalog determines availability. Provider and organization settings still apply.
 - **Add images** accepts PNG, JPEG and WebP from the file picker or clipboard. Attach up to four images totaling 8 MiB, with or without text. Review the thumbnails and remove any unwanted images before sending. Remote sends the original files inline to Codex. The host and provider may retain them. Other browsers and resumed conversations show an image placeholder.
 - **Compact context** asks Codex to compact the selected idle conversation immediately. It leaves unsent text and images in the composer. New drafts need a first message before compaction is available. Progress and completion follow Codex events.
+
+**运行中补充消息（Steer）：** Codex 执行任务期间可继续输入文字，点击 Steer 或按 Enter 将消息发送到正在运行的同一个 turn；Stop 按钮仍可使用。Remote 不会新建 turn、排队或覆盖 Codex 自身的打断及审批策略。图片、模型和模式设置只能在发送下一条普通消息时使用。如果原 turn 已结束、切换或拒绝补充消息，输入保留；若发送结果未知，请先检查会话，避免重复发送。
 
 ## Optional: keep the computer awake
 
@@ -77,7 +80,7 @@ You can combine `--import-codex-projects` with one or more `--project` registrat
 
 When enabled, Remote reads `config.toml` from the same absolute local `CODEX_HOME` as Codex (default: `~/.codex`). It imports only existing absolute project directories in `[projects."…"]` with `trust_level = "trusted"`, deduplicated by resolved real path. It does not import other Codex settings, credentials, or unrelated session IDs. Missing or invalid configuration yields no imported projects; explicit manual registrations remain available.
 
-Imported projects are refreshed every five seconds while the service runs and checked again before creating/resuming a conversation, starting a turn or resolving an approval. Removing a project or changing its trust level removes imported authorization to that project; separately registered `--project` entries are still explicitly permitted. Revocation hides the imported conversation and its output, declines pending approvals, and prevents new turns; an in-progress turn can still be stopped. Codex's local trust setting is **not** remote authorization unless you explicitly opted in, and the authenticated browser cannot register arbitrary paths.
+Imported projects are refreshed every five seconds while the service runs and checked again before creating/resuming a conversation, starting or steering a turn, or resolving an approval. Removing a project or changing its trust level removes imported authorization to that project; separately registered `--project` entries are still explicitly permitted. Revocation hides the imported conversation and its output, declines pending approvals, and prevents new turns; an in-progress turn can still be stopped. Codex's local trust setting is **not** remote authorization unless you explicitly opted in, and the authenticated browser cannot register arbitrary paths.
 
 ## Private configuration
 

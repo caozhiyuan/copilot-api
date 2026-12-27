@@ -95,6 +95,8 @@ function App() {
   const [password, setPassword] = useState("")
   const [error, setError] = useState("")
   const [working, setWorking] = useState(false)
+  const [steering, setSteering] = useState(false)
+  const steerPending = useRef(false)
   const [state, setState] = useState<Snapshot | null>(null)
   const [live, setLive] = useState(false)
   const [project, setProject] = useState("")
@@ -159,6 +161,13 @@ function App() {
     requestId: string
     uncertain?: boolean
   } | null>(null)
+  const steerRetry = useRef<{
+    threadId: string
+    expectedTurnId: string
+    text: string
+    requestId: string
+    uncertain: boolean
+  } | null>(null)
   const currentThread = useRef<string | null>(null)
   const conversation = useRef<HTMLDivElement>(null)
   const keepBottom = useRef(true)
@@ -181,6 +190,7 @@ function App() {
     setSelectedSubagent(null)
     setShowThreads(false)
     retry.current = null
+    steerRetry.current = null
     currentThread.current = null
     composing.current = false
   }, [clearDraft])
@@ -215,6 +225,7 @@ function App() {
         const received = JSON.parse(event.data) as Snapshot
         if (currentThread.current !== received.activeThreadId) {
           setSelectedSubagent(null)
+          steerRetry.current = null
           // A first send may promote our local draft to a native thread before
           // its HTTP response arrives. Preserve the exact retry ID and input
           // only for that server-confirmed promotion or its exact rollback,
@@ -321,7 +332,18 @@ function App() {
       state?.subagents?.find((agent) => agent.id === selectedSubagent.childId)
     : null
   const canWrite = live && !working
-  const canSwitch = canWrite && !state?.busy
+  const canSwitch = canWrite && !state?.busy && !steering
+  const canSteer = Boolean(
+    canWrite
+    && !steering
+    && state?.busy
+    && state.activeTurnId
+    && state.activeThreadId
+    && !state.draft
+    && !reading
+    && !images.length
+    && draft.trim(),
+  )
 
   async function action(
     path: string,
@@ -370,7 +392,7 @@ function App() {
   }
 
   async function attach(files: File[]) {
-    if (!active || reading || working || !files.length) return
+    if (!active || reading || !canSwitch || !files.length) return
     if (
       selectedModel?.images === false
       || files.some((file) => !imageTypes.includes(file.type))
@@ -422,13 +444,22 @@ function App() {
 
   async function send(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
+    if (actionPending.current || steerPending.current || !state?.activeThreadId)
+      return
+    if (state.busy) {
+      if (canSteer && state.activeTurnId)
+        await steer(state.activeThreadId, state.activeTurnId)
+      return
+    }
+    if (!canSend || !canSwitch) return
     if (
-      actionPending.current
-      || !state?.activeThreadId
-      || !canSend
-      || !canSwitch
+      steerRetry.current?.uncertain
+      && !window.confirm(
+        "An earlier steering message may already have been delivered. Check the conversation. Send this as a new message?",
+      )
     )
       return
+    steerRetry.current = null
     const message = {
       threadId: state.activeThreadId,
       text: draft.trim() ? draft : "",
@@ -477,6 +508,84 @@ function App() {
     ) {
       clearDraft()
       retry.current = null
+    }
+  }
+
+  async function steer(threadId: string, expectedTurnId: string) {
+    if (steerPending.current || actionPending.current || !session?.csrf) return
+    if (typeof crypto.randomUUID !== "function") {
+      setError("Remote requires a secure browser context (HTTPS or loopback).")
+      return
+    }
+    const previous = steerRetry.current
+    const sameRequest =
+      previous?.threadId === threadId
+      && previous.expectedTurnId === expectedTurnId
+      && previous.text === draft
+    if (
+      previous?.uncertain
+      && !window.confirm(
+        sameRequest ?
+          "The steering message may already have been delivered. Retry the same request?"
+        : "An earlier steering message may already have been delivered. Send this new instruction anyway?",
+      )
+    )
+      return
+    const pending =
+      sameRequest ? previous : (
+        {
+          threadId,
+          expectedTurnId,
+          text: draft,
+          requestId: crypto.randomUUID(),
+          uncertain: false,
+        }
+      )
+    steerRetry.current = pending
+    keepBottom.current = true
+    steerPending.current = true
+    setSteering(true)
+    setError("")
+    try {
+      await api(
+        "steer",
+        {
+          threadId,
+          expectedTurnId,
+          text: pending.text,
+          requestId: pending.requestId,
+        },
+        session.csrf,
+      )
+      if (steerRetry.current === pending) {
+        setDraft("")
+        steerRetry.current = null
+      }
+    } catch (reason: unknown) {
+      if (steerRetry.current !== pending) return
+      if (reason instanceof HttpError && reason.status === 401) {
+        resetSession()
+      } else {
+        if (
+          !(reason instanceof HttpError)
+          || reason.status >= 500
+          || reason.code === "dispatch_unknown"
+        ) {
+          pending.uncertain = true
+          setError(
+            "Steering may already have been delivered. Check the conversation before retrying.",
+          )
+        } else if (reason.code === "stale_turn") {
+          setError(
+            "That turn has ended or changed. Your message was kept; review it before sending again.",
+          )
+        } else {
+          setError(reason.message)
+        }
+      }
+    } finally {
+      steerPending.current = false
+      setSteering(false)
     }
   }
 
@@ -870,6 +979,7 @@ function App() {
               multiple
               accept={imageTypes.join(",")}
               aria-label="Choose images"
+              disabled={!canSwitch}
               onChange={(event) => {
                 const files = Array.from(event.currentTarget.files ?? [])
                 event.currentTarget.value = ""
@@ -902,12 +1012,28 @@ function App() {
                 Select an image-capable model or remove the images.
               </p>
             )}
+            {state?.busy && (images.length > 0 || reading) && (
+              <p className="connection-warning">
+                Steering accepts text only. Remove attachments to steer, or keep
+                them for your next message.
+              </p>
+            )}
             <textarea
               aria-label="Message to Codex"
               placeholder={
-                active ? "Message Codex…" : "Choose a conversation first"
+                active ?
+                  state?.busy ?
+                    "Steer the current turn…"
+                  : "Message Codex…"
+                : "Choose a conversation first"
               }
-              disabled={!active || working}
+              disabled={
+                !active
+                || working
+                || steering
+                || !live
+                || (state?.busy && !state.activeTurnId)
+              }
               value={draft}
               maxLength={32768}
               rows={2}
@@ -916,6 +1042,12 @@ function App() {
                 const files = Array.from(event.clipboardData.files)
                 if (!files.length) return
                 event.preventDefault()
+                if (state?.busy) {
+                  setError(
+                    "Steering accepts text only. Attach images after the current turn ends.",
+                  )
+                  return
+                }
                 void attach(files)
               }}
               onChange={(event) => setDraft(event.target.value)}
@@ -941,8 +1073,7 @@ function App() {
                 if (
                   !event.repeat
                   && active
-                  && canSend
-                  && canSwitch
+                  && ((canSend && canSwitch) || canSteer)
                   && !actionPending.current
                 ) {
                   event.currentTarget.form?.requestSubmit()
@@ -977,7 +1108,7 @@ function App() {
                       type="button"
                       disabled={
                         !active
-                        || working
+                        || !canSwitch
                         || reading
                         || selectedModel?.images === false
                         || images.length >= maxImages
@@ -1071,18 +1202,30 @@ function App() {
                 )}
               </div>
               {state?.busy && state.activeThreadId ?
-                <button
-                  type="button"
-                  className="send-action stop-action"
-                  aria-label="Stop"
-                  title="Stop"
-                  disabled={!canWrite}
-                  onClick={() =>
-                    void action("interrupt", { threadId: state.activeThreadId })
-                  }
-                >
-                  <Icon name="stop" />
-                </button>
+                <div className="turn-actions">
+                  {state.activeTurnId && (
+                    <button
+                      className="steer-action primary"
+                      disabled={!canSteer}
+                    >
+                      {steering ? "Steering…" : "Steer"}
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    className="send-action stop-action"
+                    aria-label="Stop"
+                    title="Stop"
+                    disabled={!canWrite}
+                    onClick={() =>
+                      void action("interrupt", {
+                        threadId: state.activeThreadId,
+                      })
+                    }
+                  >
+                    <Icon name="stop" />
+                  </button>
+                </div>
               : <button
                   className="send-action primary"
                   aria-label="Send"
@@ -1120,7 +1263,8 @@ function App() {
               )}
             </div>
             <span className="composer-hint">
-              Enter to send · Shift+Enter for a new line
+              Enter to {state?.busy ? "steer" : "send"} · Shift+Enter for a new
+              line
             </span>
             {active && state?.contextUsage && (
               <ContextUsage usage={state.contextUsage} />

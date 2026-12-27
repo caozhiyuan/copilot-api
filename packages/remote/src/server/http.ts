@@ -36,6 +36,12 @@ interface Controller {
     requestId: string,
     options?: MessageOptions,
   ): Promise<unknown>
+  steer(
+    threadId: string,
+    expectedTurnId: string,
+    text: string,
+    requestId: string,
+  ): Promise<void>
   compact(threadId: string): Promise<unknown>
   interrupt(threadId: string): Promise<unknown>
   approve(
@@ -107,6 +113,8 @@ const actionMessages: Record<RemoteActionError["code"], string> = {
     "The selected model does not support these settings. Check the model, images and Fast mode.",
   dispatch_unknown:
     "Delivery could not be confirmed. Check the conversation before sending again.",
+  stale_turn:
+    "The active turn changed or finished. Check the conversation before sending again.",
   history_too_large:
     "The latest history is too large to display. Open it in Codex or select another conversation.",
   draft_start_rejected:
@@ -803,6 +811,24 @@ export function createApp(options: AppOptions) {
       options,
     )
     assertAuthorized(c)
+    return c.json(controller.snapshot())
+  })
+  app.post("/api/steer", async (c) => {
+    const body = await authorizedBody(c)
+    if (Object.keys(body).length !== 4)
+      throw new BadRequest(
+        "Expected threadId, expectedTurnId, text and requestId only.",
+      )
+    try {
+      await controller.steer(
+        stringField(body, "threadId"),
+        stringField(body, "expectedTurnId"),
+        stringField(body, "text", 64 * 1024),
+        stringField(body, "requestId", 128),
+      )
+    } finally {
+      assertAuthorized(c)
+    }
     return c.json(controller.snapshot())
   })
   app.post("/api/compact", async (c) => {

@@ -148,6 +148,7 @@ export type Snapshot = {
   draft: Thread | null
   materializedDraftId?: string | null
   activeThreadId: string | null
+  activeTurnId: string | null
   activeModel: string | null
   activeEffort: string | null
   plan: boolean
@@ -174,6 +175,7 @@ type RpcId = string | number
 type Pending = {
   method: string
   threadId: string
+  expectedTurnId?: string
   resolve: (value: unknown) => void
   reject: (error: Error) => void
   timer: ReturnType<typeof setTimeout>
@@ -195,6 +197,7 @@ export type RemoteActionCode =
   | "thread_missing"
   | "draft_start_rejected"
   | "dispatch_unknown"
+  | "stale_turn"
   | "unsupported_options"
   | "history_too_large"
   | "codex_rejected"
@@ -793,6 +796,13 @@ export class CodexController {
   // Only small, complete patch descriptions can be approved from this client.
   private patches = new Map<string, string>()
   private requests = new Map<string, "pending" | "sent" | "unknown">()
+  private steerRequests = new Map<
+    string,
+    {
+      turnId: string
+      status: "pending" | "sent" | "unknown"
+    }
+  >()
   private busy = false
   private changing = false
   private error: string | null = null
@@ -824,6 +834,15 @@ export class CodexController {
         : null,
       materializedDraftId: activeAllowed ? this.materializedDraftId : null,
       activeThreadId: activeAllowed || this.busy ? this.activeThreadId : null,
+      activeTurnId:
+        (
+          activeAllowed
+          && this.child
+          && this.busy
+          && this.threads.some((t) => t.id === this.activeThreadId)
+        ) ?
+          this.turnId || null
+        : null,
       models: this.models,
       plan: activeAllowed && this.plan,
       fast: activeAllowed && this.fast,
@@ -1239,12 +1258,27 @@ export class CodexController {
     return new Promise((resolve, reject) => {
       const id = ++this.nextId
       const timer = setTimeout(() => {
+        // Steer is an independent input to a running turn. An uncertain ACK
+        // must not stop the parent or prevent approval/interrupt.
+        if (method === "turn/steer") {
+          this.pending.delete(id)
+          reject(
+            new RemoteActionError(
+              "dispatch_unknown",
+              "Message delivery is uncertain",
+            ),
+          )
+          return
+        }
         // A timed-out RPC may already have applied its writes; do not retry.
         this.failed("Codex request timed out; restart Remote before continuing")
       }, REQUEST_TIMEOUT)
       this.pending.set(id, {
         method,
         threadId: string(params.threadId),
+        ...(method === "turn/steer" && {
+          expectedTurnId: string(params.expectedTurnId),
+        }),
         resolve,
         reject,
         timer,
@@ -1599,6 +1633,49 @@ export class CodexController {
     }
   }
 
+  private steerError(error: RecordValue, pending: Pending): RemoteActionError {
+    const message = string(error.message)
+    // The official v0.180 handler emits these exact pre-submission failures.
+    // Never expose arbitrary native errors, and treat unknown/internal errors
+    // as uncertain rather than letting a client replay accepted input.
+    if (error.code === -32600) {
+      const mismatch =
+        "expected active turn id `" + pending.expectedTurnId + "` but found `"
+      if (
+        message === "no active turn to steer"
+        || message === "thread not found: " + pending.threadId
+        || (message.startsWith(mismatch) && message.endsWith("`"))
+      )
+        return new RemoteActionError(
+          "stale_turn",
+          "The active turn has changed",
+        )
+      if (
+        [
+          "cannot steer a review turn",
+          "cannot steer a compact turn",
+          "input must not be empty",
+          "active turn uses a different output schema",
+          "expectedTurnId must not be empty",
+          "Server is draining; retry after reconnecting",
+        ].includes(message)
+      )
+        return new RemoteActionError(
+          "codex_rejected",
+          "Codex rejected the message",
+        )
+    }
+    if (error.code === -32601 || error.code === -32602)
+      return new RemoteActionError(
+        "codex_rejected",
+        "Codex rejected the message",
+      )
+    return new RemoteActionError(
+      "dispatch_unknown",
+      "Message delivery is uncertain",
+    )
+  }
+
   private receive(message: RecordValue) {
     const method = string(message.method)
     if (!method) {
@@ -1610,6 +1687,10 @@ export class CodexController {
       clearTimeout(pending.timer)
       if (message.error) {
         const error = object(message.error)
+        if (pending.method === "turn/steer") {
+          pending.reject(this.steerError(error, pending))
+          return
+        }
         const missing =
           pending.threadId
           && error.code === -32600
@@ -3014,6 +3095,102 @@ export class CodexController {
         throw error
       }
     })
+  }
+
+  async steer(
+    threadId: string,
+    expectedTurnId: string,
+    text: string,
+    requestId: string,
+  ): Promise<void> {
+    if (!expectedTurnId || expectedTurnId.length > 128)
+      throw new RemoteActionError("stale_turn", "The active turn has changed")
+    if (
+      !requestId
+      || requestId.length > 128
+      || !text.trim()
+      || text.length > MAX_TEXT
+    )
+      throw new Error("Invalid message or request ID")
+
+    const process = this.child
+    const key = JSON.stringify([threadId, requestId])
+    const stale = () =>
+      new RemoteActionError("stale_turn", "The active turn has changed")
+    const checkAccess = (path?: string) => {
+      if (!process || this.child !== process)
+        throw new RemoteActionError("disconnected", "Codex is disconnected")
+      const entry = this.saved(threadId)
+      if (path && !samePath(entry.path, path))
+        throw new RemoteActionError("project_changed", "Project path changed")
+      if (threadId !== this.activeThreadId) throw stale()
+      return entry
+    }
+    const checkRequest = () => {
+      const previous = this.steerRequests.get(key)
+      if (!previous) return false
+      if (previous.turnId !== expectedTurnId) throw stale()
+      if (previous.status === "pending")
+        throw new RemoteActionError("busy", "Message dispatch in progress")
+      if (previous.status === "unknown")
+        throw new RemoteActionError(
+          "dispatch_unknown",
+          "Message delivery is uncertain",
+        )
+      return true
+    }
+    await this.refreshProjects()
+    const entry = checkAccess()
+    await assertProjectPath(entry.path)
+    await this.refreshProjects()
+    checkAccess(entry.path)
+    await assertProjectPath(entry.path)
+    checkAccess(entry.path)
+    // Acknowledged retries remain idempotent even if that turn completed
+    // naturally. New messages must match the currently running native ID.
+    if (checkRequest()) return
+    if (!this.busy || this.turnId !== expectedTurnId) throw stale()
+    if (this.steerRequests.size >= 10_000)
+      throw new Error("Request history limit reached; restart Remote")
+    const record = {
+      turnId: expectedTurnId,
+      status: "pending" as "pending" | "sent" | "unknown",
+    }
+    // Do not use exclusive(): a steer adds input while the turn is running.
+    // Reserve this request synchronously before writing, so duplicate or
+    // concurrent retries cannot dispatch twice. No optimistic transcript item.
+    this.steerRequests.set(key, record)
+    try {
+      const result = object(
+        await this.call("turn/steer", {
+          threadId,
+          expectedTurnId,
+          input: [{ type: "text", text, text_elements: [] }],
+          clientUserMessageId: requestId,
+        }),
+      )
+      if (result.turnId !== expectedTurnId)
+        throw new RemoteActionError(
+          "dispatch_unknown",
+          "Message delivery is uncertain",
+        )
+      record.status = "sent"
+    } catch (error) {
+      if (
+        error instanceof RemoteActionError
+        && (error.code === "stale_turn" || error.code === "codex_rejected")
+      ) {
+        // Proven native rejection: the client may retain the text and retry
+        // explicitly, but Remote never falls back to starting/stopping a turn.
+        this.steerRequests.delete(key)
+        throw error
+      }
+      record.status = "unknown"
+      throw new RemoteActionError(
+        "dispatch_unknown",
+        "Message delivery is uncertain",
+      )
+    }
   }
 
   async interrupt(threadId: string): Promise<void> {

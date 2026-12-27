@@ -397,3 +397,7 @@ h1, h2 { margin: 0; }
 .subagent-detail-label:has(.subagent-live-indicator) { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .subagent-live-indicator { display: inline-flex; align-items: center; gap: 5px; color: var(--muted); text-transform: none; letter-spacing: 0; font-size: 11px; font-weight: 500; white-space: nowrap; }
 .subagent-live-indicator .dot { width: 6px; height: 6px; }
+
+.turn-actions { display: flex; flex: none; align-items: center; gap: 6px; }
+.steer-action { min-height: 37px; padding: 7px 12px; font-size: 13px; border-radius: 10px; font-weight: 650; }
+.compose-controls .options { min-width: 0; }
