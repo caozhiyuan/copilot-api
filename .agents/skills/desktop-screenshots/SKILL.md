@@ -23,7 +23,12 @@ For a full refresh, use these paths relative to `docs/screenshots/`. Keep the ex
 | Providers | `provider-management.png` |
 | API Keys | `desktop-api-keys.png` |
 | Client integrations | `desktop-client-integrations.png` |
+| Create | `desktop-create.png` |
 | Advanced configuration | `desktop-config-editor.png` |
+| Advanced configuration conflict | `desktop-config-editor-conflict.png` |
+| Settings, Startup, Server runtime | `desktop-server-runtime.png` |
+
+Capture the conflict banner from an existing conflict or reproduce it in an isolated preview with a disposable draft based on the current config. Identify the previewed conflict in the handoff. For Create, use the current page state or the default form when the live draft is unavailable.
 
 ## Verify
 
