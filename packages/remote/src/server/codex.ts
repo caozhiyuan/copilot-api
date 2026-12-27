@@ -85,6 +85,10 @@ type LiveFeed = {
   turnId: string | null
   settledTurns: Set<string>
   activity: TurnActivityTracker
+  initializing?: {
+    turns: Map<string, TurnActivityTracker>
+    thoughts: Set<SubagentLiveItem>
+  }
   items: Map<string, SubagentLiveItem>
 }
 type SubagentReadReason =
@@ -245,7 +249,9 @@ const MAX_SUBAGENT_MESSAGES = 50
 const MAX_SUBAGENT_MESSAGE_TEXT = 16 * 1024
 const MAX_SUBAGENT_TRANSCRIPT = 128 * 1024
 const MAX_SUBAGENT_FEEDS = 8
+const MAX_READ_ONLY_CALLS = 8
 const SUBAGENT_READ_TIMEOUT = 6000
+const TURN_PROBE_TIMEOUT = 1000
 const MAX_TRANSCRIPT = 2 * 1024 * 1024
 const MAX_THREADS = 500
 const HISTORY_PAGE_SIZE = 20
@@ -1258,12 +1264,22 @@ export class CodexController {
     resumePage = false,
   ): Promise<unknown> {
     // A previous conversation's child read may still be draining after a switch.
-    const resource = string(params.threadId) || "list:" + string(params.cwd)
+    // A slow optional probe must not occupy the child's mandatory metadata
+    // slot. Keep its ID and size bound until the late reply is drained.
+    const probe =
+      method === "thread/turns/list" && params.itemsView === "notLoaded"
+    const resource =
+      probe ?
+        "probe:" + string(params.threadId)
+      : string(params.threadId) || "list:" + string(params.cwd)
     const count = [...this.readOnlyResources.values()].filter(
       (value) => value === resource,
     ).length
-    if (this.readOnlyIds.size >= 8 || count >= (resumePage ? 2 : 1))
+    // Leave capacity for the final scope check even if the probe times out.
+    const limit = probe ? MAX_READ_ONLY_CALLS - 1 : MAX_READ_ONLY_CALLS
+    if (this.readOnlyIds.size >= limit || count >= (resumePage ? 2 : 1))
       return Promise.reject(new SubagentReadError("read_timeout"))
+    const timeout = probe ? TURN_PROBE_TIMEOUT : SUBAGENT_READ_TIMEOUT
     return new Promise((resolve, reject) => {
       const id = ++this.nextId
       this.readOnlyIds.set(id, resumePage ? MAX_LINE : MAX_SUBAGENT_READ_LINE)
@@ -1273,7 +1289,7 @@ export class CodexController {
         // parent turn just because a read-only detail request timed out.
         this.pending.delete(id)
         reject(new SubagentReadError("read_timeout"))
-      }, SUBAGENT_READ_TIMEOUT)
+      }, timeout)
       this.pending.set(id, {
         method,
         threadId: string(params.threadId),
@@ -3018,6 +3034,7 @@ export class CodexController {
 
   private closeSubagentFeed(feed: LiveFeed, notify = false) {
     if (!this.subagentFeeds.delete(feed)) return
+    delete feed.initializing
     feed.items.clear()
     feed.settledTurns.clear()
     feed.activity.reset()
@@ -3079,7 +3096,8 @@ export class CodexController {
         if (!id || id.length > 128 || feed.settledTurns.has(id)) continue
         if (method === "turn/started") {
           if (feed.turnId === id) continue
-          feed.activity.reset()
+          feed.activity =
+            feed.initializing?.turns.get(id) ?? new TurnActivityTracker()
           feed.turnId = id
         } else {
           feed.settled++
@@ -3097,15 +3115,25 @@ export class CodexController {
         this.notifyFeed(feed)
         continue
       }
-      const trackActivity =
-        !!feed.turnId && string(params.turnId) === feed.turnId
+      const eventTurn = string(params.turnId)
+      let activity = feed.turnId === eventTurn ? feed.activity : undefined
+      // A late subscriber can receive deltas before the active turn query
+      // returns. Retain bounded phase trackers, never raw reasoning events.
+      const pending = !feed.turnId && !feed.settled && feed.initializing
+      if (pending && eventTurn && eventTurn.length <= 128) {
+        activity = pending.turns.get(eventTurn)
+        if (!activity && pending.turns.size < MAX_SUBAGENT_MESSAGES) {
+          activity = new TurnActivityTracker()
+          pending.turns.set(eventTurn, activity)
+        }
+      }
       let thought: Message | undefined
       if (reasoningEvent(method, params)) {
-        if (!trackActivity) continue
+        if (!activity) continue
         if (method === "item/completed")
           thought = completedThought(object(params.item), true)
         if (!thought) {
-          if (feed.activity.observe(method, params)) {
+          if (activity.observe(method, params) && !pending) {
             feed.revision++
             this.notifyFeed(feed)
           }
@@ -3131,8 +3159,7 @@ export class CodexController {
       let partial = false
       const complete = method === "item/completed"
       if (!complete && feed.settledTurns.has(string(params.turnId))) continue
-      const phaseChanged =
-        trackActivity && feed.activity.observe(method, params)
+      const phaseChanged = activity?.observe(method, params)
       if (lifecycle) {
         message = thought ?? historyMessages([item], feed.parent.id)[0]
         if (!message && method === "item/started") {
@@ -3188,6 +3215,7 @@ export class CodexController {
         continue
       feed.revision++
       feed.items.set(id, next)
+      if (thought && pending) pending.thoughts.add(next)
       let size = [...feed.items.values()].reduce(
         (n, item) => n + Buffer.byteLength(item.text),
         0,
@@ -3199,6 +3227,7 @@ export class CodexController {
         )
           break
         feed.items.delete(key)
+        feed.initializing?.thoughts.delete(item)
         size -= Buffer.byteLength(item.text)
       }
       this.notifyFeed(feed)
@@ -3258,14 +3287,18 @@ export class CodexController {
     try {
       const detail = await this.readSubagentDetails(parentThreadId, childId, {
         active: () => {
-          register()
+          register().initializing = { turns: new Map(), thoughts: new Set() }
         },
         seed: (turnId) => {
           const feed = register()
           // A native start or completion received while the read was in
           // flight is newer than the queried snapshot. Never resurrect it.
-          if (this.feedAllowed(feed) && !feed.turnId && !feed.settled)
+          if (this.feedAllowed(feed) && !feed.turnId && !feed.settled) {
             feed.turnId = turnId
+            feed.activity =
+              feed.initializing?.turns.get(turnId) ?? feed.activity
+            if (feed.activity.phase !== "working") feed.revision++
+          }
         },
       })
       if (!detail.available)
@@ -3276,6 +3309,20 @@ export class CodexController {
       const feed = register()
       if (!this.feedAllowed(feed))
         throw new RemoteActionError("unknown_thread", "Unknown subagent")
+      // Only publish provisional markers for the verified turn. A native
+      // completion during initialization wins over a stale query result.
+      if (feed.initializing) {
+        for (const thought of feed.initializing.thoughts) {
+          if (thought.turnId !== feed.turnId) feed.items.delete(thought.id)
+        }
+        // Rejected provisional events alone must not disable history polling.
+        if (
+          !feed.items.size
+          && feed.revision === feed.initializing.thoughts.size
+        )
+          feed.revision = 0
+        delete feed.initializing
+      }
       ready = true
       return {
         detail,

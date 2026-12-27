@@ -41,6 +41,7 @@ let persisted = {}
 try { persisted = JSON.parse(fs.readFileSync(historyPath, "utf8")) } catch {}
 const live = new Map()
 const childReads = new Map()
+let lateProbe
 const parallelTurns = new Map()
 const parallelRequests = new Map()
 const parallelChildren = new Map()
@@ -173,6 +174,10 @@ readline.createInterface({input:process.stdin}).on("line", line => {
         if(params.threadId==="detail-missing") return errorResponse(id,"thread not loaded: "+params.threadId)
         const readCount=(childReads.get(params.threadId)||0)+1
         childReads.set(params.threadId,readCount)
+        if(params.threadId==="detail-late-slow" && lateProbe!==undefined) {
+          respond(lateProbe,{data:[{id:"expired-turn",status:"inProgress",items:[]}]})
+          lateProbe=undefined
+        }
         if(params.threadId==="detail-live" && readCount===2) {
           const childEvent=(method, fields, childId="detail-live")=>send({method,params:{threadId:childId,turnId:"live-turn",...fields}})
           // A pre-subscription event must not become a hidden child cache.
@@ -270,6 +275,23 @@ readline.createInterface({input:process.stdin}).on("line", line => {
         const legacy=params.threadId==="detail-late-legacy"
         if(params.limit!==1||params.sortDirection!=="desc"||params.itemsView!==(legacy?"full":"notLoaded")) return errorResponse(id,"Invalid active turn probe")
         if(params.threadId==="detail-late-unsupported") return errorResponse(id,"Unsupported turn probe",-32601)
+        if(params.threadId==="detail-late-slow") {
+          // Hold the probe until the final mandatory read has been sent.
+          send({method:"item/completed",params:{threadId:params.threadId,turnId:"expired-turn",item:{type:"reasoning",id:"unverified",summary:[],content:[]}}})
+          lateProbe=id
+          return
+        }
+        if(params.threadId.startsWith("detail-late-init-")) {
+          const emit=(method,fields,turnId="existing-turn")=>send({method,params:{threadId:params.threadId,turnId,...fields}})
+          const reason={type:"reasoning",id:"PRIVATE_INIT_ID",summary:["PRIVATE_INIT_SUMMARY"],content:[]}
+          emit("item/completed",{item:{...reason,id:"PRIVATE_OTHER_ID"}},"other-turn")
+          emit("item/reasoning/textDelta",{itemId:reason.id,delta:"PRIVATE_INIT_TEXT"})
+          if(params.threadId==="detail-late-init-reply") {
+            emit("item/completed",{item:reason})
+            emit("item/completed",{item:reason})
+            emit("item/agentMessage/delta",{itemId:"reply",delta:"Visible text"})
+          }
+        }
         if(params.threadId==="detail-late-race") send({method:"turn/completed",params:{threadId:params.threadId,turn:{id:"existing-turn",status:"completed"}}})
         return respond(id,{data:[{id:"existing-turn",status:"inProgress",items:legacy?detailItems:[]}],nextCursor:null})
       }
@@ -505,7 +527,7 @@ readline.createInterface({input:process.stdin}).on("line", line => {
         ]
         if(prompt.startsWith("child-details")) {
           const details=["detail-live","detail-v2","detail-legacy","detail-missing","detail-ephemeral","detail-wrong-parent","detail-wrong-cwd","detail-moved","detail-unsupported","detail-big","detail-timeout","detail-delay"]
-          if(prompt==="child-details-late") details.push("detail-late-paginated","detail-late-legacy","detail-late-unsupported","detail-late-race","detail-late-idle")
+          if(prompt==="child-details-late") details.push("detail-late-paginated","detail-late-legacy","detail-late-unsupported","detail-late-race","detail-late-idle","detail-late-init-thinking","detail-late-init-reply","detail-late-slow")
           for(const id of details) {
             current.subagentItems.push(v2("activity-"+id,id,"started","/root/"+id,"model-c","high"))
           }
@@ -2036,6 +2058,80 @@ test("late and reconnected child feeds seed only verified active turn IDs", asyn
     expect(feed.snapshot()?.activity).toBe("working")
     feed.close()
   }
+})
+
+test("late child subscriptions keep only verified activity received during initialization", async () => {
+  await controller.createThread("p")
+  await controller.send(
+    draftId(),
+    "child-details-late",
+    undefined,
+    undefined,
+    "init-child",
+  )
+  await until(() => !controller.snapshot().busy)
+  let notifications = 0
+  const watch = (id: string) =>
+    controller.watchSubagent("remote-thread", id, () => {
+      notifications++
+    })
+  const thinking = await watch("detail-late-init-thinking")
+  expect(thinking.snapshot()).toMatchObject({ activity: "thinking", items: [] })
+  expect(thinking.snapshot()?.revision).toBeGreaterThan(0)
+  const reply = await watch("detail-late-init-reply")
+  expect(notifications).toBe(0)
+  expect(reply.snapshot()).toMatchObject({
+    activity: "responding",
+    items: [
+      { role: "status", text: "Thought", complete: true },
+      { role: "assistant", text: "Visible text", partial: true },
+    ],
+  })
+  expect(JSON.stringify([thinking.snapshot(), reply.snapshot()])).not.toContain(
+    "PRIVATE_",
+  )
+  injectNative("detail-late-init-reply", "item/completed", {
+    turnId: "existing-turn",
+    item: { type: "agentMessage", id: "reply", text: "Final text" },
+  })
+  expect(reply.snapshot()?.activity).toBe("working")
+  expect(notifications).toBe(1)
+  thinking.close()
+  reply.close()
+})
+
+test("a timed-out optional turn probe cannot block the final child metadata check", async () => {
+  await controller.createThread("p")
+  await controller.send(
+    draftId(),
+    "child-details-late",
+    undefined,
+    undefined,
+    "probe-timeout",
+  )
+  await until(() => !controller.snapshot().busy)
+  const childId = "detail-late-slow"
+  const feed = await controller.watchSubagent(
+    "remote-thread",
+    childId,
+    () => {},
+  )
+  expect(feed.detail.available).toBe(true)
+  expect(feed.detail.messages.some((m) => m.text === "Review complete")).toBe(
+    true,
+  )
+  expect(feed.snapshot()?.activity).toBeUndefined()
+  expect(feed.snapshot()).toMatchObject({ revision: 0, items: [] })
+  injectNative(childId, "item/reasoning/textDelta", {
+    turnId: "expired-turn",
+    itemId: "late-item",
+    delta: "PRIVATE_LATE",
+  })
+  expect(feed.snapshot()?.activity).toBeUndefined()
+  expect(
+    (await controller.readSubagent("remote-thread", childId)).available,
+  ).toBe(true)
+  feed.close()
 })
 
 test("child shell commands preserve native arguments, paths and line breaks within a fixed bound", async () => {
