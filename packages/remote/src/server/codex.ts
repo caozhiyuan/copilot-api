@@ -1852,10 +1852,12 @@ export class CodexController {
       const seen = new Set<string>()
       for (const value of array(result.data).slice(0, HISTORY_PAGE_SIZE)) {
         const entry = this.historyEntry(value, project)
+        if (!entry || seen.has(entry.id)) continue
+        const owned = this.threads.find((t) => t.id === entry.id)
         if (
-          !entry
-          || seen.has(entry.id)
-          || this.threads.some((t) => t.id === entry.id)
+          owned
+          && (owned.projectId !== projectId
+            || !samePath(owned.path, project.path))
         )
           continue
         seen.add(entry.id)
@@ -1942,19 +1944,16 @@ export class CodexController {
         )
           throw this.historyExpired()
 
-        // An exact duplicate browser retry after successful adoption is harmless.
-        // Never overwrite a previously owned thread or create another index row.
+        // History may include Remote-owned conversations. Keep their existing
+        // ownership and title, and use the same native resume checks.
         const existing = this.threads.find((t) => t.id === threadId)
-        if (existing) {
-          if (
-            existing.projectId === projectId
-            && samePath(existing.path, project.path)
-            && this.activeThreadId === threadId
-          )
-            return
+        if (
+          existing
+          && (existing.projectId !== projectId
+            || !samePath(existing.path, project.path))
+        )
           throw this.historyExpired()
-        }
-        if (this.threads.length >= MAX_THREADS)
+        if (!existing && this.threads.length >= MAX_THREADS)
           throw new Error("Remote thread limit reached")
 
         const eligible = (value: unknown) => {
@@ -1992,6 +1991,9 @@ export class CodexController {
         )
         await check(project.path)
         eligible(metadata.thread)
+        // Recheck eligibility even on an already-active conversation. A
+        // duplicate browser retry needs neither another resume nor an index write.
+        if (existing && this.activeThreadId === threadId) return
         contextRestore = this.beginContextResume(
           threadId,
           projectId,
@@ -2013,18 +2015,25 @@ export class CodexController {
 
         // Adopt the same native ID only after the successful verified resume.
         // Failed import leaves the current draft/conversation and index intact.
-        const next = [
-          { id: threadId, projectId, title: history.title, path: project.path },
-          ...this.threads,
-        ]
-        await this.saveIndex(next)
-        try {
-          await check(project.path)
-        } catch (error) {
-          await this.saveIndex()
-          throw error
+        if (!existing) {
+          const next = [
+            {
+              id: threadId,
+              projectId,
+              title: history.title,
+              path: project.path,
+            },
+            ...this.threads,
+          ]
+          await this.saveIndex(next)
+          try {
+            await check(project.path)
+          } catch (error) {
+            await this.saveIndex()
+            throw error
+          }
+          this.threads = next
         }
-        this.threads = next
         this.restoreConversation(contextRestore, result, turns)
       } finally {
         if (contextRestore) this.endContextResume(contextRestore)

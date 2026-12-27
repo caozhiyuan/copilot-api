@@ -54,7 +54,11 @@ createInterface({ input: process.stdin }).on("line", (line) => {
   if (method === "initialize") respond({})
   if (method === "model/list") respond({ data: [{ id: "fixture-model", model: "fixture-model" }] })
   if (method === "thread/start") {
-    const fresh = { id: "fixture-thread-" + (++sequence), cwd: params.cwd, status: { type: "idle" }, turns: [] }
+    const fresh = {
+      id: "fixture-thread-" + (++sequence), cwd: params.cwd, source: "vscode",
+      parentThreadId: null, ephemeral: false, updatedAt: 1798336800 + sequence,
+      status: { type: "idle" }, turns: [],
+    }
     threads.set(fresh.id, fresh)
     respond({ thread: fresh })
   }
@@ -65,7 +69,19 @@ createInterface({ input: process.stdin }).on("line", (line) => {
       const exact = threads.get(params.includedThreadIds[0])
       return respond({ data: exact && !exact.archived ? [metadata(exact.id)] : [], nextCursor: null })
     }
-    if (params.cursor === undefined) return respond({ data: ["history-cli", "history-foreign", "history-child", "history-active"].map(metadata), nextCursor: "fixture-native-cursor" })
+    if (params.cursor === undefined) {
+      // Native Codex lists materialized Remote-created threads with the vscode
+      // source too, but never an unsaved draft, archived thread or child.
+      const remote = [...threads.values()].filter((candidate) =>
+        candidate.source === "vscode" &&
+        candidate.id.startsWith("fixture-thread-") &&
+        candidate.cwd === fixtureProject &&
+        candidate.parentThreadId === null &&
+        !candidate.archived &&
+        candidate.turns.length > 0
+      ).sort((a, b) => b.updatedAt - a.updatedAt).map((candidate) => candidate.id)
+      return respond({ data: [...remote, "history-cli", "history-foreign", "history-child", "history-active"].map(metadata), nextCursor: "fixture-native-cursor" })
+    }
     if (params.cursor === "fixture-native-cursor") return respond({ data: ["history-desktop", "history-app-server", "history-archived"].map(metadata), nextCursor: null })
     return reject("Unexpected native cursor")
   }
@@ -141,6 +157,7 @@ createInterface({ input: process.stdin }).on("line", (line) => {
     }
     event("item/agentMessage/delta", thread.id, { itemId: message.id, delta: message.text })
     event("item/completed", thread.id, { item: message })
+    if (!thread.turns.length) thread.name = params.input[0].text
     thread.turns.push(turn)
     event("turn/completed", thread.id, { turn: { id: turnId, status: "completed" } })
   }
@@ -657,7 +674,14 @@ createInterface({ input: process.stdin }).on("line", (line) => {
   ).json()) as HistoryPage
   assert.deepEqual(
     historyFirst.entries.map((entry) => entry.id),
-    ["history-cli"],
+    [secondThread, "history-cli"],
+  )
+  const ownedHistory = historyFirst.entries[0]
+  assert.equal(ownedHistory.source, "vscode")
+  assert.equal(ownedHistory.title, "second")
+  assert.ok(!historyFirst.entries.some((entry) => entry.id === firstThread))
+  assert.ok(
+    !historyFirst.entries.some((entry) => entry.id === "fixture-thread-1"),
   )
   assert.ok(historyFirst.nextCursor)
   assert.notEqual(historyFirst.nextCursor, "fixture-native-cursor")
@@ -711,12 +735,40 @@ createInterface({ input: process.stdin }).on("line", (line) => {
   )
   await post("history/resume", { projectId, threadId: "history-desktop" }, auth)
   assert.equal((await getState()).threads.length, 2)
-  await post("threads/select", { threadId: secondThread }, auth)
+
+  // Importing native history does not hide it from History. Both the adopted
+  // native thread and the Remote-created thread remain selectable from it.
+  const refreshedFirst = (await (
+    await post("history/list", { projectId }, auth)
+  ).json()) as HistoryPage
+  assert.ok(refreshedFirst.entries.some((entry) => entry.id === secondThread))
+  assert.ok(refreshedFirst.nextCursor)
+  const refreshedSecond = (await (
+    await post(
+      "history/list",
+      { projectId, cursor: refreshedFirst.nextCursor },
+      auth,
+    )
+  ).json()) as HistoryPage
   assert.ok(
-    (await getState()).messages.some(
+    refreshedSecond.entries.some((entry) => entry.id === "history-desktop"),
+  )
+  const resumedOwned = (await (
+    await post("history/resume", { projectId, threadId: secondThread }, auth)
+  ).json()) as Snapshot
+  assert.equal(resumedOwned.activeThreadId, secondThread)
+  assert.equal(resumedOwned.threads.length, 2)
+  assert.equal(
+    resumedOwned.threads.filter((thread) => thread.id === secondThread).length,
+    1,
+  )
+  assert.ok(
+    resumedOwned.messages.some(
       (message) => message.text === "fixture reply: second",
     ),
   )
+  assert.deepEqual(resumedOwned.subagents, withAgents.subagents)
+  assert.deepEqual(resumedOwned.contextUsage, withAgents.contextUsage)
   await post("threads/select", { threadId: "history-desktop" }, auth)
   assert.ok(
     (await getState()).messages.some(

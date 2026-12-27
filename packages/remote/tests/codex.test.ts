@@ -67,7 +67,7 @@ const hiddenHistory=[
   nativeHistoryMeta("history-invalid-time",{updatedAt:"invalid"}),
 ]
 const page2=nativeHistoryMeta("history-page2",{source:"appServer",name:"Second page"})
-const metadata = (thread, turns=[]) => ({...nativeHistoryMeta(thread.id),id:thread.id,cwd:thread.cwd,turns,status:{type:thread.active?"active":"idle"}})
+const metadata = (thread, turns=[]) => ({...nativeHistoryMeta(thread.id),id:thread.id,cwd:thread.cwd,source:"vscode",turns,status:{type:thread.active?"active":"idle"}})
 const event = (method, params) => send({ method, params: { threadId: current.id, ...params } })
 const usage = (last,window)=>({total:{totalTokens:999999},last:{totalTokens:last},modelContextWindow:window})
 const tokenEvent = (threadId,last,window)=>send({method:"thread/tokenUsage/updated",params:{threadId,turnId:"turn",tokenUsage:usage(last,window)}})
@@ -93,18 +93,19 @@ readline.createInterface({input:process.stdin}).on("line", line => {
       if(params.cwd!==process.env.FIXTURE_PROJECT||params.useStateDbOnly!==true||params.archived!==false||
           params.sortKey!=="updated_at"||params.sortDirection!=="desc"||JSON.stringify(params.sourceKinds)!==JSON.stringify(["cli","appServer","vscode"]))
         return errorResponse(id,"Unscoped history query",-32603)
+      const owned=Object.values(persisted).filter(t=>t.id.startsWith("remote-thread")&&!t.archived).map(t=>metadata(t))
       if(params.includedThreadIds) {
         if(params.limit!==1||params.includedThreadIds.length!==1||params.cursor!==undefined)
           return errorResponse(id,"Invalid history recheck",-32603)
         const candidate=params.includedThreadIds[0]
         if(candidate==="history-archived-now") return respond(id,{data:[],nextCursor:null})
-        const found=[...validHistory,page2].find(x=>x.id===candidate)
+        const found=[...owned,...validHistory,page2].find(x=>x.id===candidate)
         return respond(id,{data:found?[candidate==="history-active-now"?{...found,status:{type:"active"}}:found]:[],nextCursor:null})
       }
       if(params.limit!==20) return errorResponse(id,"Unbounded page",-32603)
       if(params.cursor==="PRIVATE_NATIVE_CURSOR") return respond(id,{data:[page2],nextCursor:null})
       if(params.cursor!==undefined) return errorResponse(id,"Invalid native cursor",-32603)
-      return respond(id,{data:[...validHistory,...hiddenHistory],nextCursor:"PRIVATE_NATIVE_CURSOR"})
+      return respond(id,{data:[...owned,...owned.slice(0,1),...validHistory,...hiddenHistory].slice(0,20),nextCursor:"PRIVATE_NATIVE_CURSOR"})
     }
     case "thread/read": {
       if(params.threadId.startsWith("history-")) {
@@ -1268,7 +1269,7 @@ test("lists only scoped idle native histories, uses an opaque page cursor and re
   await controller.resumeHistory("p", "history-desktop")
   expect(controller.snapshot().threads).toHaveLength(1)
   const refreshed = await controller.listHistory("p")
-  expect(refreshed.entries.some((e) => e.id === "history-desktop")).toBe(false)
+  expect(refreshed.entries.some((e) => e.id === "history-desktop")).toBe(true)
   await controller.send(
     "history-desktop",
     "Continue original",
@@ -1283,6 +1284,95 @@ test("lists only scoped idle native histories, uses an opaque page cursor and re
   const trace = await readFile(join(project, "fixture-rpc.log"), "utf8")
   expect(trace.split("\n").filter((m) => m === "thread/resume")).toHaveLength(1)
   expect(trace).not.toContain("thread/start")
+})
+
+test("lists Remote-created native history and resumes its existing ownership without duplicating or renaming it", async () => {
+  await controller.createThread("p")
+  const blank = draftId()
+  const empty = await controller.listHistory("p")
+  expect(empty.entries.some((e) => e.id === blank)).toBe(false)
+  await controller.send(blank, "Original title", undefined, undefined, "owned")
+  await until(() => !controller.snapshot().busy)
+  const [original] = controller.snapshot().threads
+  expect(original?.id).toBe("remote-thread")
+  const indexBefore = await readFile(join(data, "threads.json"), "utf8")
+  const page = await controller.listHistory("p")
+  const owned = page.entries.filter((e) => e.id === original.id)
+  expect(owned).toHaveLength(1)
+  expect(owned[0]?.source).toBe("vscode")
+  expect(owned[0]?.projectId).toBe("p")
+  expect(page.entries.some((e) => e.id === "history-other-project")).toBe(false)
+
+  await controller.createThread("p")
+  expect(controller.snapshot().draft).not.toBeNull()
+  await controller.resumeHistory("p", original.id)
+  expect(controller.snapshot().activeThreadId).toBe(original.id)
+  expect(controller.snapshot().draft).toBeNull()
+  expect(controller.snapshot().threads).toEqual([original])
+  expect(controller.snapshot().messages.map((m) => m.text)).toContain(
+    "Saved reply",
+  )
+  expect(await readFile(join(data, "threads.json"), "utf8")).toBe(indexBefore)
+  await controller.resumeHistory("p", original.id)
+  expect(controller.snapshot().threads).toEqual([original])
+  const trace = await readFile(join(project, "fixture-rpc.log"), "utf8")
+  expect(
+    trace.split("\n").filter((method) => method === "thread/resume"),
+  ).toHaveLength(1)
+  expect(
+    trace.split("\n").filter((method) => method === "thread/start"),
+  ).toHaveLength(1)
+  await controller.archiveThread(original.id)
+  expect(
+    (await controller.listHistory("p")).entries.some(
+      (e) => e.id === original.id,
+    ),
+  ).toBe(false)
+  await expect(controller.resumeHistory("p", original.id)).rejects.toThrow(
+    "History listing expired",
+  )
+  expect(controller.snapshot().threads).toEqual([])
+})
+
+test("ignores a native history ID already owned by another project", async () => {
+  await controller.close()
+  const other = join(root, "other-project")
+  await mkdir(other)
+  await writeFile(
+    join(data, "threads.json"),
+    JSON.stringify([
+      {
+        id: "history-desktop",
+        projectId: "q",
+        title: "Other project owner",
+        path: other,
+      },
+    ]),
+  )
+  controller = new CodexController({
+    codexPath: join(root, "codex"),
+    dataDir: data,
+    projects: [
+      { id: "p", name: "Project", path: project },
+      { id: "q", name: "Other project", path: other },
+    ],
+    onChange: () => {},
+    env: { ...process.env, FIXTURE_PROJECT: project },
+  })
+  await controller.start()
+  expect(
+    (await controller.listHistory("p")).entries.some(
+      (entry) => entry.id === "history-desktop",
+    ),
+  ).toBe(false)
+  await expect(
+    controller.resumeHistory("p", "history-desktop"),
+  ).rejects.toThrow("History listing expired")
+  expect(controller.snapshot().threads).toEqual([
+    { id: "history-desktop", projectId: "q", title: "Other project owner" },
+  ])
+  const trace = await readFile(join(project, "fixture-rpc.log"), "utf8")
+  expect(trace).not.toContain("thread/resume")
 })
 
 test("fresh list and metadata rechecks reject archived, active, wrong-project, child and failed resumes without discarding draft", async () => {
