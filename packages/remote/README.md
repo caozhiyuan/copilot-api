@@ -51,6 +51,8 @@ The CLI prompts locally without echoing the password. `--password-stdin` accepts
 
 ## Conversation tools
 
+Assistant messages in the main conversation, saved history and subagent details render Markdown, including tables and task lists. Use **Copy** on a code block to copy its contents. Wide tables and code blocks scroll horizontally. Only HTTP and HTTPS links open in a new tab. Remote skips raw HTML and shows image descriptions without downloading images. [Mobile preview](https://github.com/caozhiyuan/copilot-api/blob/dev/docs/screenshots/remote-markdown.png)
+
 Open **+** beside the model selector. Plan and Fast changes take effect with your next message. After Codex accepts the message, connected browsers see the new settings. Switching conversations clears unsent changes.
 
 - **Steer** sends an additional text message into the currently running Codex turn. Keep typing while Codex works, then use the normal Send button or press Enter. Remote automatically steers the running turn; no separate mode or button is needed. Stop remains available separately. Remote uses Codex's native `turn/steer` operation with the exact active turn ID. It does not queue messages for a future turn, create a second turn, change the model or mode, or override Codex's configured interruption and approval behavior. Images and settings changes are available for the next ordinary message, not for steering. If the turn has ended, changed, or rejected the steer, the draft stays available; check the conversation before explicitly resending if delivery could not be confirmed.

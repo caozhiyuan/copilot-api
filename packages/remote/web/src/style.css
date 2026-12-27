@@ -146,9 +146,31 @@ h1, h2 { margin: 0; }
 .message.tool, .message.status { font-size: 12px; line-height: 1.55; color: var(--muted); margin-bottom: 17px; }
 .message.tool .message-content { font-family: ui-monospace, SFMono-Regular, Consolas, monospace; background: var(--surface); border-radius: 8px; padding: 9px 11px; max-height: 28vh; overflow: auto; }
 .message.tool .message-label, .message.status .message-label { color: var(--muted); margin-bottom: 5px; font-weight: 550; font-size: 12px; }
-.prose code { background: var(--surface); padding: 1px 4px; border-radius: 4px; font-size: .88em; font-family: ui-monospace, SFMono-Regular, Consolas, monospace; }
-.code-block { background: var(--surface); border-radius: 10px; overflow: hidden; margin: 10px 0; }
-.code-language { display: block; padding: 8px 13px; border-bottom: 1px solid var(--border); color: var(--muted); font-size: 11px; font-family: ui-monospace, SFMono-Regular, Consolas, monospace; }
+.prose { white-space: normal; }
+.prose :is(p, ul, ol, blockquote, hr, .table-scroll, .code-block) { margin: .75em 0; }
+.prose :is(h1, h2, h3, h4, h5, h6) { line-height: 1.35; font-weight: 650; margin: 1.2em 0 .5em; font-size: 1em; }
+.prose h1 { font-size: 1.45em; }
+.prose h2 { font-size: 1.25em; }
+.prose h3 { font-size: 1.1em; }
+.prose :is(ul, ol) { padding-inline-start: 1.55em; }
+.prose li > :is(ul, ol, p) { margin: .25em 0; }
+.prose .task-list-item { list-style: none; }
+.prose input[type=checkbox] { width: 1em; margin: 0 .45em 0 -1.45em; vertical-align: middle; }
+.prose blockquote { border-inline-start: 3px solid var(--border); padding-inline-start: 1em; color: var(--muted); }
+.prose hr { border: 0; border-top: 1px solid var(--border); }
+.prose a { color: var(--login-accent); text-underline-offset: 3px; }
+.prose > :first-child, .prose blockquote > :first-child { margin-top: 0; }
+.prose > :last-child, .prose blockquote > :last-child { margin-bottom: 0; }
+.prose .table-scroll { overflow-x: auto; border: 1px solid var(--border); border-radius: 9px; }
+.prose table { border-collapse: collapse; width: 100%; font-size: .93em; text-align: start; }
+.prose :is(th, td) { padding: 7px 11px; border-bottom: 1px solid var(--border); overflow-wrap: normal; vertical-align: top; }
+.prose th { background: var(--surface); font-weight: 600; white-space: nowrap; text-align: inherit; }
+.prose tbody tr:last-child td { border-bottom: 0; }
+.prose :not(pre) > code { background: var(--surface); padding: 1px 4px; border-radius: 4px; font-size: .88em; font-family: ui-monospace, SFMono-Regular, Consolas, monospace; }
+.code-block { background: var(--surface); border-radius: 10px; overflow: hidden; }
+.code-header { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 3px 6px 3px 13px; border-bottom: 1px solid var(--border); color: var(--muted); }
+.code-language { font-size: 11px; font-family: ui-monospace, SFMono-Regular, Consolas, monospace; }
+.code-header button { flex: none; min-height: 32px; padding: 4px 9px; font-size: 12px; border-radius: 6px; }
 .code-block pre { margin: 0; padding: 11px 13px; overflow-x: auto; font-size: 12px; line-height: 1.6; white-space: pre; }
 .code-block code, .approval pre { font-family: ui-monospace, SFMono-Regular, Consolas, monospace; }
 .approval { background: var(--warning-bg); border: 1px solid color-mix(in srgb, var(--warning) 25%, transparent); border-radius: 12px; padding: 14px; }
