@@ -1,9 +1,10 @@
 import { randomBytes, scrypt, timingSafeEqual } from "node:crypto"
 import { readFile } from "node:fs/promises"
 import { join } from "node:path"
-import { promisify } from "node:util"
+import { isDeepStrictEqual, promisify } from "node:util"
 
 import { Hono, type Context } from "hono"
+import type { SnapshotPatch } from "../snapshot-patch"
 import { maxImages, maxImageBytes, type MessageOptions } from "../composer"
 
 import {
@@ -15,6 +16,57 @@ import {
   type SubagentFeed,
   type SubagentLiveUpdate,
 } from "./codex"
+
+// Diff only the public snapshots. A dropped or reordered history prefix
+// invalidates every index, so the next event must replace the entire view.
+function snapshotPatch(
+  previous: Snapshot,
+  next: Snapshot,
+  sequence: number,
+): SnapshotPatch | null {
+  const threadId = next.activeThreadId
+  if (
+    !threadId
+    || previous.activeThreadId !== threadId
+    || !next.threads.some((thread) => thread.id === threadId)
+    || next.messages.length < previous.messages.length
+    || Object.keys(previous).some(
+      (key) => key !== "activity" && !Object.hasOwn(next, key),
+    )
+  )
+    return null
+
+  const patch: SnapshotPatch = { threadId, sequence }
+  for (const key of Object.keys(next) as (keyof Snapshot)[]) {
+    if (key === "messages" || key === "activeThreadId") continue
+    if (!isDeepStrictEqual(previous[key], next[key]))
+      Object.assign((patch.fields ??= {}), { [key]: next[key] })
+  }
+  if (previous.activity && !next.activity) patch.clearActivity = true
+
+  for (const [index, message] of next.messages.entries()) {
+    const old = previous.messages[index]
+    if (old && (old.id !== message.id || old.role !== message.role)) return null
+    if (old && message.text === old.text) continue
+    const changes = (patch.messages ??= [])
+    if (
+      old
+      && message.role === "assistant"
+      && message.text.startsWith(old.text)
+    ) {
+      changes.push({
+        index,
+        id: message.id,
+        offset: old.text.length,
+        append: message.text.slice(old.text.length),
+      })
+    } else {
+      // New messages, tool updates and authoritative text corrections.
+      changes.push({ index, message })
+    }
+  }
+  return patch
+}
 
 interface Controller {
   snapshot(threadId?: string | null): Snapshot
@@ -457,8 +509,7 @@ export function createApp(options: AppOptions) {
     return c.json({ authenticated: false })
   })
 
-  function viewThread(c: Context<Environment>): string | null {
-    const query = new URL(c.req.url).searchParams
+  function viewThread(query: URLSearchParams): string | null {
     const fields = [...query]
     if (!fields.length) return null
     if (fields.length !== 1 || !query.has("threadId"))
@@ -466,12 +517,21 @@ export function createApp(options: AppOptions) {
     return stringField(Object.fromEntries(query), "threadId")
   }
 
-  app.get("/api/state", (c) => c.json(controller.snapshot(viewThread(c))))
+  app.get("/api/state", (c) =>
+    c.json(controller.snapshot(viewThread(new URL(c.req.url).searchParams))),
+  )
 
   app.get("/api/events", (c) => {
     // Each stream captures its own requested view. Never infer a selection
     // from another authenticated browser or from a global active thread.
-    const threadId = viewThread(c)
+    // Older tabs still understand only state events.
+    const query = new URL(c.req.url).searchParams
+    const patches =
+      query.get("patch") === "1" && query.getAll("patch").length === 1
+    if (patches && query.has("threadId")) query.delete("patch")
+    const threadId = viewThread(query)
+    let previous: Snapshot | undefined
+    let sequence = 0
     const session = c.get("session")
     if (session.streams.size >= maxStreams)
       return c.json({ error: "Too many connections." }, 429)
@@ -483,6 +543,7 @@ export function createApp(options: AppOptions) {
     const end = (revoked = false) => {
       if (closed) return
       closed = true
+      previous = undefined
       subscribers.delete(send)
       session.streams.delete(revokeStream)
       c.req.raw.signal.removeEventListener("abort", revokeStream)
@@ -510,11 +571,20 @@ export function createApp(options: AppOptions) {
       if (!dirty || (control.desiredSize ?? 0) <= 0) return
       try {
         dirty = false
+        const snapshot = controller.snapshot(threadId)
+        const patch =
+          previous && snapshotPatch(previous, snapshot, sequence + 1)
+        if (patch && !patch.messages && !patch.fields && !patch.clearActivity)
+          return
+        const event = patch ? "patch" : "state"
         control.enqueue(
           encoder.encode(
-            `event: state\ndata: ${JSON.stringify(controller.snapshot(threadId))}\n\n`,
+            `event: ${event}\ndata: ${JSON.stringify(patch ?? snapshot)}\n\n`,
           ),
         )
+        // Advance only after enqueue. Backpressure may coalesce many changes.
+        if (patches) previous = snapshot
+        sequence = patch?.sequence ?? 0
       } catch {
         end()
       }

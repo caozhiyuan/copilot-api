@@ -767,7 +767,7 @@ export class CodexController {
       : undefined
     const allowed = !!state && this.allowedThread(state.id) && state.loaded
     const stopping = !!state?.busy && !allowed
-    return structuredClone({
+    const metadata = structuredClone({
       projects: this.projects.map(({ id, name }) => ({ id, name })),
       threads: this.threads
         .filter((t) => this.threadAllowed(t))
@@ -810,7 +810,6 @@ export class CodexController {
       fast: !!allowed && state.fast,
       activeModel: allowed ? state.activeModel : null,
       activeEffort: allowed ? state.activeEffort : null,
-      messages: allowed ? state.messages : [],
       contextUsage: allowed ? state.contextUsage : null,
       subagents:
         allowed ?
@@ -837,6 +836,13 @@ export class CodexController {
       : {}),
       error: this.error,
     })
+    // Flat message records contain only strings. Copy the records while
+    // sharing immutable text with each stream's last enqueued snapshot.
+    return {
+      ...metadata,
+      messages:
+        allowed ? state.messages.map((message) => ({ ...message })) : [],
+    }
   }
 
   private runningCount() {

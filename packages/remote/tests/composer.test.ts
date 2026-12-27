@@ -35,13 +35,15 @@ test("lost message responses require confirmation before steering a promoted dra
     busy: true,
     activeTurnId: "turn",
   }
-  let emit: (state: object) => void
+  const streams: string[] = []
+  let emit: (state: object, event?: string) => void
   class Stream extends EventTarget {
-    constructor() {
+    constructor(url: string) {
       super()
-      emit = (state) =>
+      streams.push(url)
+      emit = (state, event = "state") =>
         this.dispatchEvent(
-          new MessageEvent("state", { data: JSON.stringify(state) }),
+          new MessageEvent(event, { data: JSON.stringify(state) }),
         )
     }
     close() {}
@@ -102,6 +104,53 @@ test("lost message responses require confirmation before steering a promoted dra
       )
     await typeMessage()
     await send()
+    // Multiple SSE frames in one render must preserve both the draft and text.
+    expect(streams.at(-1)).toBe("/api/events?threadId=draft&patch=1")
+    await act(async () => {
+      emit(
+        {
+          threadId: "native",
+          sequence: 1,
+          fields: { activity: "responding" },
+          messages: [
+            {
+              index: 0,
+              message: { id: "a", role: "assistant", text: "first" },
+            },
+          ],
+        },
+        "patch",
+      )
+      emit(
+        {
+          threadId: "native",
+          sequence: 2,
+          messages: [{ index: 0, id: "a", offset: 5, append: " part" }],
+        },
+        "patch",
+      )
+    })
+    expect(win.document.body.textContent).toContain("first part")
+    expect(win.document.body.textContent).toContain("Responding")
+    const previousStream = emit!
+    const count = streams.length
+    await act(async () =>
+      emit(
+        { threadId: "native", sequence: 4, fields: { activity: "thinking" } },
+        "patch",
+      ),
+    )
+    expect(streams).toHaveLength(count + 1)
+    expect(input.disabled).toBe(true)
+    await act(async () => {
+      emit(running)
+      previousStream(
+        { threadId: "native", sequence: 3, fields: { activity: "thinking" } },
+        "patch",
+      )
+    })
+    expect(win.document.body.textContent).not.toContain("first part")
+    expect(win.document.body.textContent).not.toContain("Thinking")
     await send()
     expect(calls).toEqual(["/api/messages"])
     expect(prompts).toBe(1)

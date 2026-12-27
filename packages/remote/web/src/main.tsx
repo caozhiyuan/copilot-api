@@ -28,6 +28,10 @@ import {
   maxImages,
   type Question,
 } from "../../src/composer"
+import {
+  applySnapshotPatch,
+  type SnapshotPatch,
+} from "../../src/snapshot-patch"
 import { mergeToolMetrics, replayedItems } from "../../src/subagent-history"
 import "./style.css"
 
@@ -208,6 +212,7 @@ function App() {
   } | null>(null)
   const currentThread = useRef<string | null>(null)
   const [viewId, setViewId] = useState<string | null>(null)
+  const [streamEpoch, setStreamEpoch] = useState(0)
   const selectedView = useRef<string | null>(null)
   const viewEpoch = useRef(0)
   const selectView = useCallback((id: string | null) => {
@@ -332,8 +337,14 @@ function App() {
     const scopeIsCurrent = () =>
       !closed && viewEpoch.current === epoch && selectedView.current === viewId
     const query =
-      viewId ? "?" + new URLSearchParams({ threadId: viewId }).toString() : ""
+      viewId ?
+        "?" + new URLSearchParams({ threadId: viewId, patch: "1" }).toString()
+      : ""
     const connection = new EventSource("/api/events" + query)
+    // Each new EventSource starts with a full snapshot. Keep its baseline
+    // synchronous even when React batches several frames into one render.
+    let base: Snapshot | null = null
+    let sequence = 0
     connection.addEventListener("state", (event: MessageEvent<string>) => {
       if (!scopeIsCurrent()) return
       try {
@@ -362,6 +373,8 @@ function App() {
           setLive(false)
           return
         }
+        base = received
+        sequence = 0
         applySnapshot(received)
         if (viewId && received.activeThreadId === null) {
           // Revoked, archived or unavailable selection. Never keep its details.
@@ -370,13 +383,34 @@ function App() {
         }
         setLive(true)
       } catch {
+        base = null
         setSelectedSubagent(null)
         setHistoryProjectId(null)
         setLive(false)
       }
     })
+    connection.addEventListener("patch", (event: MessageEvent<string>) => {
+      if (!scopeIsCurrent()) return
+      try {
+        const patch = JSON.parse(event.data) as SnapshotPatch
+        const next = base && applySnapshotPatch(base, patch, sequence + 1)
+        if (next && next.activeThreadId === currentThread.current) {
+          base = next
+          sequence++
+          applySnapshot(next)
+          return
+        }
+      } catch {
+        // A malformed or out-of-sequence update requires a fresh baseline.
+      }
+      closed = true
+      connection.close()
+      setLive(false)
+      setStreamEpoch((value) => value + 1)
+    })
     connection.onerror = () => {
       if (!scopeIsCurrent()) return
+      base = null
       setSelectedSubagent(null)
       setHistoryProjectId(null)
       setLive(false)
@@ -404,6 +438,7 @@ function App() {
     }
   }, [
     authenticated,
+    streamEpoch,
     resetSession,
     applySnapshot,
     viewId,
