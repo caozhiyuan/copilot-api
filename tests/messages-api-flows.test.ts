@@ -32,6 +32,7 @@ import { closeUsageStore, getTokenUsageEventsPage } from "~/lib/token-usage"
 import { modelsDevCatalogFixture } from "@copilot-api/runtime/testing/models-dev-catalog"
 
 import { createResponsesResult } from "./fixtures/responses"
+import { createResponsesWebSocketStreamChunk } from "~/services/copilot/create-responses"
 
 const DB_PATH_ENV = "COPILOT_API_SQLITE_DB_PATH"
 
@@ -1622,6 +1623,54 @@ test.each([false, true])(
     }
   },
 )
+
+test("messages translates each WebSocket frame with a single JSON parse", async () => {
+  const response = createResponsesResult("gpt-test")
+  const frames = [
+    { type: "response.created", response, sequence_number: 1 },
+    {
+      type: "response.output_text.delta",
+      delta: "cached text",
+      content_index: 0,
+      output_index: 0,
+      item_id: "item-1",
+      sequence_number: 2,
+    },
+    { type: "response.completed", response, sequence_number: 3 },
+  ].map((event) => JSON.stringify(event))
+  createResponses.mockImplementationOnce(() =>
+    Promise.resolve(
+      createResponsesStream(frames.map(createResponsesWebSocketStreamChunk)),
+    ),
+  )
+  const app = new Hono()
+  app.post("/", (c) =>
+    handleWithResponsesApi(
+      c,
+      {
+        model: "gpt-test",
+        max_tokens: 128,
+        stream: true,
+        messages: [{ role: "user", content: "hello" }],
+      },
+      { logger, requestId: "request-cached", transport: "websocket" },
+    ),
+  )
+
+  const parse = spyOn(JSON, "parse")
+  try {
+    const body = await (await app.request("/", { method: "POST" })).text()
+    expect(body).toContain("cached text")
+    expect(body).toContain("event: message_stop")
+    for (const frame of frames) {
+      expect(parse.mock.calls.filter(([data]) => data === frame)).toHaveLength(
+        1,
+      )
+    }
+  } finally {
+    parse.mockRestore()
+  }
+})
 
 test("messages Responses flow stops on invalid JSON, emits an error, and records usage", async () => {
   const warnings: Array<Array<unknown>> = []

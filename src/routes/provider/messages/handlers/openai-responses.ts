@@ -110,8 +110,8 @@ export const handleOpenAIResponsesProviderWebSearchMessages = async (
     if (isResponsesStream(upstreamResponse)) {
       const body = await collectResponsesStreamResult({
         errorMessagePrefix: `${provider} web search responses stream`,
-        parseEvent: (data) =>
-          parseResponsesProviderStreamChunk(data, providerConfig),
+        parseEvent: (chunk) =>
+          parseResponsesProviderStreamChunk(chunk, providerConfig),
         upstreamResponse,
         logger,
       })
@@ -161,8 +161,8 @@ export const handleOpenAIResponsesProviderWebSearchMessages = async (
   if (contentType.includes("text/event-stream")) {
     const body = await collectResponsesStreamResult({
       errorMessagePrefix: `${provider} web search responses stream`,
-      parseEvent: (data) =>
-        parseResponsesProviderStreamChunk(data, providerConfig),
+      parseEvent: (chunk) =>
+        parseResponsesProviderStreamChunk(chunk, providerConfig),
       upstreamResponse: observeProviderResponsesQuota(
         createResponsesHttpEventStream(upstreamResponse),
         upstreamResponse,
@@ -282,8 +282,8 @@ export const handleOpenAIResponsesProviderMessages = async (
 
       const body = await collectResponsesStreamResult({
         errorMessagePrefix: `${provider} messages responses stream`,
-        parseEvent: (data) =>
-          parseResponsesProviderStreamChunk(data, providerConfig),
+        parseEvent: (chunk) =>
+          parseResponsesProviderStreamChunk(chunk, providerConfig),
         upstreamResponse,
         logger,
       })
@@ -503,10 +503,9 @@ export const streamResponsesProviderMessages = async ({
 }
 
 export const parseResponsesProviderStreamChunk = (
-  input: string | ResponsesStreamChunk,
+  chunk: ResponsesStreamChunk,
   providerConfig: ResolvedProviderConfig,
 ): ResponseStreamEvent | null => {
-  const chunk = typeof input === "string" ? { data: input } : input
   try {
     const parsed = readResponsesStreamEvent(chunk)
     if (providerConfig.name === "codex") {

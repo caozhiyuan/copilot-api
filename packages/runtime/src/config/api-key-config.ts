@@ -194,6 +194,19 @@ export function normalizeApiKeyRecords(
   return result
 }
 
+/** Keep the policies of retained keys when replacing the plain key list. */
+export function reconcileApiKeyRecords(
+  existing: GatewayApiKeyConfig[] | undefined,
+  apiKeys: string[],
+): GatewayApiKeyConfig[] {
+  const existingByKey = new Map(
+    normalizeApiKeyRecords(existing).map((entry) => [entry.key, entry]),
+  )
+  return normalizeApiKeys(apiKeys).map(
+    (key) => existingByKey.get(key) ?? normalizeApiKeyRecord(key),
+  )
+}
+
 export function isApiKeyActive(
   key: GatewayApiKeyConfig,
   now = Date.now(),

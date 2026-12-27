@@ -30,9 +30,9 @@ export function useTokenUsage({
   api = window.electronAPI,
   initialPeriod = 'today',
 }: UseTokenUsageOptions) {
-  const [tokenUsage, setTokenUsage] = useState<TokenUsageSummary | null>(null)
-  const [tokenUsageDaily, setTokenUsageDaily] =
-    useState<TokenUsageDailySummary | null>(null)
+  const [tokenUsage, setTokenUsage] = useState<
+    TokenUsageSummary | TokenUsageDailySummary | null
+  >(null)
   const [tokenUsageEvents, setTokenUsageEvents] =
     useState<TokenUsageEventsPage | null>(null)
   const [tokenUsageEventsPage, setTokenUsageEventsPage] = useState(1)
@@ -138,25 +138,27 @@ export function useTokenUsage({
     setTokenUsageLoading(true)
     setTokenUsageEventsLoading(true)
     try {
-      const [tokenUsageData, tokenUsageDailyData, tokenUsageEventsData] =
-        await Promise.all([
-          api.fetchTokenUsage(period, ...filterArgs()),
-          api.fetchTokenUsageDaily(period, ...filterArgs()),
-          api.fetchTokenUsageEvents(
-            period,
-            page,
-            TOKEN_USAGE_EVENTS_PAGE_SIZE,
-            ...filterArgs(),
-          ),
-          fetchTokenUsageSessions(period, sessionsPage),
-        ])
+      const filters = filterArgs()
+      const fetchSummary = () => api.fetchTokenUsage(period, ...filters)
+      const [tokenUsageData, tokenUsageEventsData] = await Promise.all([
+        period === 'today' ? fetchSummary() : (
+          api
+            .fetchTokenUsageDaily(period, ...filters)
+            .then((daily) => daily ?? fetchSummary())
+        ),
+        api.fetchTokenUsageEvents(
+          period,
+          page,
+          TOKEN_USAGE_EVENTS_PAGE_SIZE,
+          ...filters,
+        ),
+        fetchTokenUsageSessions(period, sessionsPage),
+      ])
       if (requestId === tokenUsageRequestId.current && tokenUsageData) {
-        const summary = tokenUsageData as TokenUsageSummary
+        const summary = tokenUsageData as
+          TokenUsageSummary | TokenUsageDailySummary
         setTokenUsage(summary)
         setUpstreamCredentials(summary.upstreamCredentials ?? [])
-      }
-      if (requestId === tokenUsageRequestId.current && tokenUsageDailyData) {
-        setTokenUsageDaily(tokenUsageDailyData as TokenUsageDailySummary)
       }
       if (
         eventsRequestId === tokenUsageEventsRequestId.current
@@ -180,7 +182,6 @@ export function useTokenUsage({
   const resetTokenUsageState = () => {
     setTokenUsage(null)
     setUpstreamCredentials([])
-    setTokenUsageDaily(null)
     setTokenUsageEvents(null)
     setTokenUsageEventsPage(1)
     setTokenUsageSessions(null)
@@ -196,7 +197,6 @@ export function useTokenUsage({
     setTokenUsageEventsPage(1)
     setTokenUsageSessionsPage(1)
     setTokenUsage(null)
-    setTokenUsageDaily(null)
     setTokenUsageEvents(null)
     setTokenUsageSessions(null)
     if (serverActive) void fetchTokenUsageData(tokenUsagePeriod, 1, 1)
@@ -218,6 +218,7 @@ export function useTokenUsage({
 
   const handleTokenUsagePeriodChange = (nextPeriod: TokenUsagePeriod) => {
     setTokenUsagePeriod(nextPeriod)
+    setTokenUsage(null)
     setTokenUsageEventsPage(1)
     tokenUsageSessionsRequestId.current += 1
     setTokenUsageSessions(null)
@@ -249,7 +250,7 @@ export function useTokenUsage({
       tokenUsageLoading || tokenUsageEventsLoading || tokenUsageSessionsLoading,
     resetTokenUsageState,
     tokenUsage,
-    tokenUsageDaily,
+    tokenUsageDaily: tokenUsage && 'days' in tokenUsage ? tokenUsage : null,
     tokenUsageEvents,
     tokenUsageEventsLoading,
     tokenUsageEventsPage,

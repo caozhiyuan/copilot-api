@@ -477,9 +477,7 @@ describe("token usage storage", () => {
         { provider, credential },
       ],
     })
-    expect(daily).toMatchObject({
-      totals: { request_count: 1, input_tokens: 12 },
-    })
+    expect(daily).toMatchObject(summary as TokenUsageSummary)
     const dailyUsage = daily as TokenUsageDailySummary
     expect(
       dailyUsage.days.reduce(
@@ -514,6 +512,11 @@ describe("token usage storage", () => {
     ).json()
     expect(publicSummary).toMatchObject({ totals: { request_count: 8 } })
     expect(publicSummary).not.toHaveProperty("upstreamCredentials")
+    const publicDaily = await (
+      await app.request(`/token-usage/daily?${query.toString()}`)
+    ).json()
+    expect(publicDaily).not.toHaveProperty("upstreamCredentials")
+    expect(publicDaily).toMatchObject(publicSummary as TokenUsageSummary)
   })
 
   test("does not write zero-token usage events", async () => {

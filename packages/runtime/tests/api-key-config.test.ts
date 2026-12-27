@@ -6,6 +6,7 @@ import {
   legacyApiKeyId,
   normalizeApiKeyRecord,
   normalizeApiKeyRecords,
+  reconcileApiKeyRecords,
 } from "@copilot-api/runtime/config/api-key-config"
 import { migrateApiKeyConfig } from "@copilot-api/runtime/config/config-store"
 
@@ -38,6 +39,20 @@ describe("API key configuration", () => {
       migrateApiKeyConfig({ auth: { adminApiKey: "admin" } }).auth
         ?.apiKeyConfigs,
     ).toBeUndefined()
+  })
+  test("reconciles the key list in order and keeps only retained policies", () => {
+    const retained: GatewayApiKeyConfig = {
+      id: "retained",
+      key: "existing",
+      enabled: false,
+      quota: { period: "month", amount: 10 },
+      rateLimit: { rpm: 20 },
+    }
+    const existing = [retained, { id: "removed", key: "old" }]
+    expect(
+      reconcileApiKeyRecords(existing, [" new ", "existing", "new"]),
+    ).toEqual([{ id: legacyApiKeyId("new"), key: "new" }, retained])
+    expect(reconcileApiKeyRecords(existing, [])).toEqual([])
   })
   test("normalizes policy fields and preserves identity during rotation", () => {
     const input: GatewayApiKeyConfig = {

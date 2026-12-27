@@ -585,7 +585,7 @@ describe('provider management UI', () => {
       upstream.dispatchEvent(new Event('change', { bubbles: true }))
     })
     expect(fetchUsage).toHaveBeenLastCalledWith('today', 'team', selected)
-    expect(fetchDaily).toHaveBeenLastCalledWith('today', 'team', selected)
+    expect(fetchDaily).not.toHaveBeenCalled()
     expect(fetchEvents).toHaveBeenLastCalledWith(
       'today',
       1,
@@ -617,6 +617,14 @@ describe('provider management UI', () => {
       upstream.dispatchEvent(new Event('change', { bubbles: true }))
     })
     expect(fetchUsage).toHaveBeenLastCalledWith('today', 'team')
+    const summaryCalls = fetchUsage.mock.calls.length
+    await act(async () => {
+      period.value = 'last_7_days'
+      period.dispatchEvent(new Event('change', { bubbles: true }))
+    })
+    expect(fetchDaily).toHaveBeenLastCalledWith('last_7_days', 'team')
+    expect(fetchUsage).toHaveBeenCalledTimes(summaryCalls)
+    expect(upstream.options).toHaveLength(3)
   })
 
   test('falls back to a single cost metric when no costs are recorded', async () => {

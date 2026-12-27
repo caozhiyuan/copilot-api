@@ -212,16 +212,7 @@ export interface TokenUsageDailyBucket {
   byModel: TokenUsageModelSummary[]
 }
 
-export interface TokenUsageDailySummary {
-  period: TokenUsagePeriod
-  range: {
-    start_ms: number
-    end_ms: number
-    start_utc: string
-    end_utc: string
-  }
-  totals: TokenUsageTotals
-  byModel: TokenUsageModelSummary[]
+export interface TokenUsageDailySummary extends TokenUsageSummary {
   days: TokenUsageDailyBucket[]
 }
 

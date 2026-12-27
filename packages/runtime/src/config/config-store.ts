@@ -16,6 +16,7 @@ import { writeFileAtomically } from "../storage/atomic-file"
 import {
   normalizeApiKeyRecord,
   normalizeApiKeyRecords,
+  reconcileApiKeyRecords,
   type GatewayApiKeyConfig,
 } from "./api-key-config"
 import { PATHS } from "../storage/paths"
@@ -223,26 +224,17 @@ export function writeConfigToDisk(config: AppConfig): void {
 }
 
 export function setConfiguredApiKeys(apiKeys: Array<string>): Array<string> {
-  const normalizedKeys = apiKeys
-    .map((key) => key.trim())
-    .filter((key) => key.length > 0)
-  const uniqueKeys = [...new Set(normalizedKeys)]
-
   const editableConfig = readEditableConfigFromDisk()
+  const apiKeyConfigs =
+    apiKeys.length === 0 ?
+      []
+    : reconcileApiKeyRecords(editableConfig.auth?.apiKeyConfigs, apiKeys)
   writeConfigToDisk({
     ...editableConfig,
-    auth: {
-      ...editableConfig.auth,
-      apiKeyConfigs: uniqueKeys.map(
-        (key) =>
-          normalizeApiKeyRecords(editableConfig.auth?.apiKeyConfigs).find(
-            (entry) => entry.key === key,
-          ) ?? normalizeApiKeyRecord(key),
-      ),
-    },
+    auth: { ...editableConfig.auth, apiKeyConfigs },
   })
   reloadConfig()
-  return [...uniqueKeys]
+  return apiKeyConfigs.map((entry) => entry.key)
 }
 
 function mergeDefaultConfig(inputConfig: AppConfig): {

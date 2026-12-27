@@ -169,11 +169,13 @@ OpenCode Go 使用已配置的 provider API key 和 base URL 查询 `GET /v1/usa
 | 端点 | 方法 | 说明 |
 | --- | --- | --- |
 | `/token-usage` | `GET` | 查询所选时间范围的用量汇总。 |
-| `/token-usage/daily` | `GET` | 按日期查询用量汇总。 |
+| `/token-usage/daily` | `GET` | 返回所选时间范围的用量汇总和按天统计的 `days` 列表。 |
 | `/token-usage/events` | `GET` | 分页查询请求事件。 |
 | `/token-usage/sessions` | `GET` | 分页查询会话汇总。 |
 
 四个接口都支持 `period`：`today`（默认）、`this_week`、`last_7_days`、`this_month`、`last_30_days`、`lifetime`。旧值 `day`、`week`、`month` 也可使用。分页接口另支持 `page`（默认 `1`）和 `page_size`（默认 `20`）。接口使用普通网关 API Key 认证，路径不带 `/v1`。指标口径见[用量监控](usage.md#request-timing)。
+
+只有管理员接口 `/admin/token-usage` 和 `/admin/token-usage/daily` 会返回上游凭据筛选选项 `upstreamCredentials`。
 
 ### Admin / 配置端点
 

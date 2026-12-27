@@ -1,7 +1,10 @@
 import type { ConsolaInstance } from "consola"
 
+import {
+  readResponsesStreamEvent,
+  type ResponsesStreamChunk,
+} from "~/lib/http/responses-stream-event"
 import type {
-  CopilotUsage,
   ResponseStreamEvent,
   ResponsesResult,
   ResponsesStream,
@@ -21,7 +24,7 @@ export const collectResponsesStreamResult = async ({
   logger,
 }: {
   errorMessagePrefix?: string
-  parseEvent?: (data: string) => ResponseStreamEvent | null
+  parseEvent?: typeof readResponsesStreamEvent
   upstreamResponse: ResponsesStream
   logger: ConsolaInstance
 }): Promise<ResponsesResult> => {
@@ -50,10 +53,10 @@ const collectResponsesStreamChunk = ({
   parseEvent,
   state,
 }: {
-  chunk: { data?: string; event?: string }
+  chunk: ResponsesStreamChunk
   errorMessagePrefix: string
   logger: ConsolaInstance
-  parseEvent: (data: string) => ResponseStreamEvent | null
+  parseEvent: typeof readResponsesStreamEvent
   state: ResponsesStreamCollection
 }): ResponsesResult | undefined => {
   debugJson(logger, "Received responses stream chunk:", chunk)
@@ -61,7 +64,7 @@ const collectResponsesStreamChunk = ({
     return
   }
 
-  const parsed = parseEvent(chunk.data)
+  const parsed = parseEvent(chunk)
   if (!parsed) {
     return
   }
@@ -91,10 +94,10 @@ const collectResponsesStreamChunk = ({
 }
 
 const parseResponsesStreamEvent = (
-  data: string,
+  chunk: ResponsesStreamChunk,
 ): ResponseStreamEvent | null => {
   try {
-    return JSON.parse(data) as ResponseStreamEvent
+    return readResponsesStreamEvent(chunk)
   } catch {
     return null
   }
@@ -115,12 +118,12 @@ const collectResponsesStreamEvent = (
       if (!response) {
         throw new Error("Responses stream ended without a response")
       }
-      response.copilot_usage ??= event.copilot_usage as CopilotUsage
       const output = [...state.outputItemsByIndex.entries()]
         .sort(([leftIndex], [rightIndex]) => leftIndex - rightIndex)
         .map(([, item]) => item)
       return {
         ...response,
+        copilot_usage: response.copilot_usage ?? event.copilot_usage,
         output: output.length > 0 ? output : response.output,
       }
     }

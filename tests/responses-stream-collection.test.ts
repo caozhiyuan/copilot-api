@@ -1,14 +1,14 @@
 import { describe, expect, test } from "bun:test"
 import consola from "consola"
 
+import {
+  decodedResponsesEvent,
+  readResponsesStreamEvent,
+  type ResponsesStreamChunk,
+} from "~/lib/http/responses-stream-event"
 import type { ResponsesResult, ResponsesStream } from "~/lib/types/responses"
 
 import { collectResponsesStreamResult } from "~/routes/messages/responses-stream-collection"
-
-type StreamChunk = {
-  data?: string
-  event?: string
-}
 
 const makeResult = (
   overrides: Partial<ResponsesResult> = {},
@@ -47,7 +47,7 @@ const makeResult = (
   ...overrides,
 })
 
-const makeStream = (chunks: Array<StreamChunk>): ResponsesStream =>
+const makeStream = (chunks: Array<ResponsesStreamChunk>): ResponsesStream =>
   (async function* () {
     for (const chunk of chunks) {
       await Promise.resolve()
@@ -55,13 +55,37 @@ const makeStream = (chunks: Array<StreamChunk>): ResponsesStream =>
     }
   })()
 
-const collect = (chunks: Array<StreamChunk>) =>
+const collect = (chunks: Array<ResponsesStreamChunk>) =>
   collectResponsesStreamResult({
     upstreamResponse: makeStream(chunks),
     logger: consola,
   })
 
 describe("responses stream collection", () => {
+  test("reuses decoded chunks without changing the cached response", async () => {
+    const response = makeResult()
+    const event = {
+      type: "response.completed" as const,
+      response,
+      sequence_number: 1,
+      copilot_usage: { total_nano_aiu: 9 },
+    }
+    const chunk = {
+      data: JSON.stringify(event),
+      [decodedResponsesEvent]: event,
+    }
+    for (const parseEvent of [undefined, readResponsesStreamEvent]) {
+      const result = await collectResponsesStreamResult({
+        upstreamResponse: makeStream([chunk]),
+        logger: consola,
+        parseEvent,
+      })
+      expect(result.output).toBe(response.output)
+      expect(result.copilot_usage).toEqual(event.copilot_usage)
+      expect(response).not.toHaveProperty("copilot_usage")
+    }
+  })
+
   test("collects output items by index and returns the terminal response", async () => {
     const result = makeResult({ output: [], output_text: "" })
     const firstItem = makeResult().output[0]

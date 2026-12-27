@@ -23,6 +23,7 @@ import {
 } from "~/lib/http/first-token"
 import { GITHUB_COPILOT_PROVIDER } from "@copilot-api/runtime/providers/github-copilot-provider"
 import { debugJson, debugLazy } from "~/lib/logger"
+import { readResponsesStreamEvent } from "~/lib/http/responses-stream-event"
 import { writeSSEIfConnected } from "~/lib/http/sse"
 import { resolveResponsesToolSearchName } from "~/lib/cli/tool-search"
 import {
@@ -380,9 +381,9 @@ export const handleWithResponsesApi = async (
 
           debugLazy(logger, () => ["Responses raw stream event:", data])
 
-          let responseEvent: ResponseStreamEvent
+          let responseEvent: ResponseStreamEvent | null
           try {
-            responseEvent = JSON.parse(data) as ResponseStreamEvent
+            responseEvent = readResponsesStreamEvent(chunk)
           } catch (error) {
             logger.warn(
               "Responses stream event is not valid JSON; stopping translation",
@@ -391,6 +392,7 @@ export const handleWithResponsesApi = async (
             break
           }
 
+          if (!responseEvent) continue
           recordResponsesFirstToken(responseEvent)
           const nextUsage = usageFromResponsesStreamEvent(responseEvent)
           if (nextUsage) {

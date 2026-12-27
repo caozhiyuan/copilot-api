@@ -79,6 +79,62 @@ afterEach(async () => {
 })
 
 describe('useTokenUsage', () => {
+  test('uses the daily summary for trends and drops it when returning to today', async () => {
+    const credential = { provider: 'xai', credential: 'account' }
+    const daily: TokenUsageDailySummary = {
+      ...sampleDaily,
+      period: 'last_7_days',
+      upstreamCredentials: [credential],
+    }
+    const api = {
+      fetchTokenUsage: mock(async () => sampleSummary),
+      fetchTokenUsageDaily: mock(
+        async (): Promise<TokenUsageDailySummary | null> => daily,
+      ),
+      fetchTokenUsageEvents: async () => makeEventsPage(1),
+      fetchTokenUsageSessions: async () => sampleSessions,
+    }
+    let latest!: ReturnType<typeof useTokenUsage>
+    function Harness() {
+      latest = useTokenUsage({ serverActive: true, api })
+      return null
+    }
+    await act(async () => {
+      dom.root.render(createElement(Harness))
+    })
+    await act(async () => latest.handleUpstreamCredentialChange(credential))
+    expect(api.fetchTokenUsageDaily).not.toHaveBeenCalled()
+    await act(async () => latest.handleTokenUsagePeriodChange('last_7_days'))
+    expect(api.fetchTokenUsageDaily).toHaveBeenCalledWith(
+      'last_7_days',
+      undefined,
+      credential,
+    )
+    expect(api.fetchTokenUsage).toHaveBeenCalledTimes(1)
+    expect(latest.tokenUsage).toBe(daily)
+    expect(latest.tokenUsageDaily).toBe(daily)
+    expect(latest.upstreamCredentials).toEqual([credential])
+
+    await act(async () => latest.handleTokenUsagePeriodChange('today'))
+    expect(api.fetchTokenUsageDaily).toHaveBeenCalledTimes(1)
+    expect(latest.tokenUsage).toBe(sampleSummary)
+    expect(latest.tokenUsageDaily).toBeNull()
+
+    api.fetchTokenUsageDaily.mockResolvedValueOnce(null)
+    api.fetchTokenUsage.mockResolvedValueOnce({
+      ...sampleSummary,
+      period: 'lifetime',
+    })
+    await act(async () => latest.handleTokenUsagePeriodChange('lifetime'))
+    expect(api.fetchTokenUsage).toHaveBeenLastCalledWith(
+      'lifetime',
+      undefined,
+      credential,
+    )
+    expect(latest.tokenUsage?.period).toBe('lifetime')
+    expect(latest.tokenUsageDaily).toBeNull()
+  })
+
   test('filters by API key, paginates events while discarding stale responses, and resets state', async () => {
     const firstEvents = deferred<TokenUsageEventsPage>()
     const secondEvents = deferred<TokenUsageEventsPage>()

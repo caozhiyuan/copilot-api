@@ -604,15 +604,25 @@ async function readPeriodRange(
 export async function queryTokenUsageSummary(
   period: TokenUsagePeriod,
   nowMs: number,
-  query: TokenUsageQuery = {},
+  query?: TokenUsageQuery,
   db?: SqliteDatabase | UsageQueryReader,
 ): Promise<TokenUsageSummary> {
   const reader = await resolveQueryReader(db)
+  const { summary } = await readPeriodSummary(reader, period, nowMs, query)
+  return summary
+}
+
+async function readPeriodSummary(
+  reader: UsageQueryReader,
+  period: TokenUsagePeriod,
+  nowMs: number,
+  query: TokenUsageQuery = {},
+) {
   const now = new Date(nowMs)
   const range = await readPeriodRange(reader, period, now, query)
   const totalsRow = await getTotalsRow(reader, range)
 
-  return {
+  const summary: TokenUsageSummary = {
     byModel: await getModelSummaries(reader, range),
     period,
     range: rangePayload(range),
@@ -630,6 +640,7 @@ export async function queryTokenUsageSummary(
       }
     : {}),
   }
+  return { range, summary }
 }
 
 async function listUpstreamCredentials(
@@ -662,20 +673,19 @@ export async function queryTokenUsageDailySummary(
   db?: SqliteDatabase | UsageQueryReader,
 ): Promise<TokenUsageDailySummary> {
   const reader = await resolveQueryReader(db)
-  const range = await readPeriodRange(reader, period, new Date(nowMs), query)
+  const { range, summary } = await readPeriodSummary(
+    reader,
+    period,
+    nowMs,
+    query,
+  )
   const intervals = createDailyIntervals(range)
   const dailySummaries = await getDailyModelSummaries(reader, intervals)
 
   return {
-    byModel: await getModelSummaries(reader, range),
+    ...summary,
     days: intervals.map((interval) =>
       createDailyBucket(interval, dailySummaries.get(interval.date) ?? []),
-    ),
-    period,
-    range: rangePayload(range),
-    totals: totalsFromRow(
-      await getTotalsRow(reader, range),
-      await getCostRows(reader, range),
     ),
   }
 }

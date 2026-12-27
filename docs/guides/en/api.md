@@ -165,11 +165,13 @@ These endpoints query request usage, costs, and performance saved by the gateway
 | Endpoint | Method | Description |
 | --- | --- | --- |
 | `/token-usage` | `GET` | Usage summary for the selected period. |
-| `/token-usage/daily` | `GET` | Daily usage summaries. |
+| `/token-usage/daily` | `GET` | The period summary plus daily breakdowns in `days`. |
 | `/token-usage/events` | `GET` | Paginated request events. |
 | `/token-usage/sessions` | `GET` | Paginated session summaries. |
 
 All four accept `period`: `today` (default), `this_week`, `last_7_days`, `this_month`, `last_30_days`, or `lifetime`. Legacy `day`, `week`, and `month` values remain accepted. Paginated endpoints also accept `page` (default `1`) and `page_size` (default `20`). These paths have no `/v1` prefix and use regular gateway API key authentication. See [usage monitoring](usage.md#request-timing) for metric definitions.
+
+Only the admin variants `/admin/token-usage` and `/admin/token-usage/daily` include the `upstreamCredentials` filter options.
 
 ### Admin / Configuration Endpoints
 
