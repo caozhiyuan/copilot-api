@@ -1,0 +1,140 @@
+import { expect, test } from "bun:test"
+import { Window, type HTMLButtonElement } from "happy-dom"
+import { act } from "react"
+
+test("lost message responses require confirmation before steering a promoted draft", async () => {
+  const win = new Window({ url: "https://remote.example.test" })
+  win.document.body.innerHTML = '<div id="root"></div>'
+  const calls: string[] = []
+  let lostResponse = true
+  let confirmed = false
+  let prompts = 0
+  Object.assign(win, {
+    confirm: () => {
+      prompts++
+      return confirmed
+    },
+  })
+  const draft = { id: "draft", projectId: "p", title: "New conversation" }
+  const initial = {
+    projects: [{ id: "p", name: "Project" }],
+    threads: [],
+    models: [],
+    messages: [],
+    approvals: [],
+    activeThreadId: null,
+    draft: null,
+    busy: false,
+  }
+  const selected = { ...initial, activeThreadId: draft.id, draft }
+  const running = {
+    ...initial,
+    activeThreadId: "native",
+    materializedDraftId: draft.id,
+    threads: [{ ...draft, id: "native", busy: true }],
+    busy: true,
+    activeTurnId: "turn",
+  }
+  let emit: (state: object) => void
+  class Stream extends EventTarget {
+    constructor() {
+      super()
+      emit = (state) =>
+        this.dispatchEvent(
+          new MessageEvent("state", { data: JSON.stringify(state) }),
+        )
+    }
+    close() {}
+  }
+  const globals = {
+    window: win,
+    document: win.document,
+    EventSource: Stream,
+    IS_REACT_ACT_ENVIRONMENT: true,
+    fetch: (path: string) => {
+      if (path === "/api/session")
+        return Response.json({ authenticated: true, csrf: "test" })
+      if (path === "/api/threads") return Response.json(selected)
+      calls.push(path)
+      if (path === "/api/messages") {
+        emit(running)
+        if (lostResponse) throw new TypeError("Response lost")
+        return Response.json({ code: "dispatch_unknown" }, { status: 409 })
+      }
+      if (!lostResponse)
+        return Response.json({ code: "stale_turn" }, { status: 409 })
+      return Response.json(running)
+    },
+  }
+  const previous = Object.getOwnPropertyDescriptors(globalThis)
+  try {
+    for (const [name, value] of Object.entries(globals))
+      Object.defineProperty(globalThis, name, {
+        configurable: true,
+        value,
+        writable: true,
+      })
+    await act(async () => {
+      await import("../web/src/main")
+    })
+    await act(async () => emit(initial))
+    await act(async () =>
+      win.document
+        .querySelector<HTMLButtonElement>("button.new-thread")!
+        .click(),
+    )
+    await act(async () => emit(selected))
+    const input = win.document.querySelector("textarea")!
+    const typeMessage = () =>
+      act(async () => {
+        const descriptor = Object.getOwnPropertyDescriptor(
+          win.HTMLTextAreaElement.prototype,
+          "value",
+        )!
+        descriptor.set!.call(input, "hello")
+        input.dispatchEvent(new win.Event("input", { bubbles: true }))
+      })
+    const send = () =>
+      act(async () =>
+        win.document
+          .querySelector<HTMLButtonElement>("button.send-action.primary")!
+          .click(),
+      )
+    await typeMessage()
+    await send()
+    await send()
+    expect(calls).toEqual(["/api/messages"])
+    expect(prompts).toBe(1)
+    expect(input.value).toBe("hello")
+    confirmed = true
+    await send()
+    expect(prompts).toBe(2)
+    expect(calls).toEqual(["/api/messages", "/api/steer"])
+    expect(input.value).toBe("")
+
+    // A typed uncertain response on an existing thread needs the same guard.
+    // The target may finish while the operator is confirming the steer.
+    lostResponse = false
+    confirmed = false
+    calls.length = 0
+    await act(async () => emit({ ...running, busy: false, activeTurnId: null }))
+    await typeMessage()
+    await send()
+    await send()
+    expect(calls).toEqual(["/api/messages"])
+    expect(prompts).toBe(3)
+    confirmed = true
+    await send()
+    expect(calls).toEqual(["/api/messages", "/api/steer"])
+    expect(input.value).toBe("hello")
+    expect(win.document.body.textContent).toContain("That turn has ended")
+  } finally {
+    await win.happyDOM.close()
+    for (const name of Object.keys(globals)) {
+      const descriptor = Reflect.get(previous, name) as
+        PropertyDescriptor | undefined
+      if (descriptor) Object.defineProperty(globalThis, name, descriptor)
+      else Reflect.deleteProperty(globalThis, name)
+    }
+  }
+})
