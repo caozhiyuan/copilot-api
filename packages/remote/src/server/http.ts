@@ -11,6 +11,7 @@ interface Controller {
   snapshot(): Snapshot
   createThread(projectId: string): Promise<unknown>
   selectThread(threadId: string): Promise<unknown>
+  archiveThread(threadId: string): Promise<unknown>
   send(
     threadId: string,
     text: string,
@@ -404,6 +405,12 @@ export function createApp(options: AppOptions) {
   })
   app.post("/api/threads/select", async (c) => {
     await controller.selectThread(
+      stringField(await authorizedBody(c), "threadId"),
+    )
+    return c.json(controller.snapshot())
+  })
+  app.post("/api/threads/archive", async (c) => {
+    await controller.archiveThread(
       stringField(await authorizedBody(c), "threadId"),
     )
     return c.json(controller.snapshot())

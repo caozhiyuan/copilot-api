@@ -19,13 +19,21 @@ let controller: CodexController
 const fixture = String.raw`
 #!/usr/bin/env node
 const readline = require("node:readline")
+const fs = require("node:fs")
+const path = require("node:path")
+const historyPath = path.join(process.env.FIXTURE_PROJECT, "fixture-history.json")
+let persisted = {}
+try { persisted = JSON.parse(fs.readFileSync(historyPath, "utf8")) } catch {}
+const live = new Map()
+let current, prompt, n=0, next=0
 const send = (value) => process.stdout.write(JSON.stringify(value) + "\n")
 const respond = (id, result) => send({ id, result })
-let cwd, prompt, n=0;
-const messages=[]
-const thread = () => ({ id: "remote-thread", cwd, turns: messages })
-const event = (method, params) => send({ method, params: { threadId: "remote-thread", ...params } })
+const errorResponse = (id, message, code=-32600) => send({id,error:{code,message}})
+const persist = (thread) => { persisted[thread.id] = thread; fs.writeFileSync(historyPath,JSON.stringify(persisted)) }
+const metadata = (thread, turns=[]) => ({id:thread.id,cwd:thread.cwd,turns,status:{type:thread.active?"active":"idle"}})
+const event = (method, params) => send({ method, params: { threadId: current.id, ...params } })
 const finish = (status) => {
+  current.active=false; persist(current)
   event("turn/completed", { turn: { id:"turn", status } })
 }
 readline.createInterface({input:process.stdin}).on("line", line => {
@@ -33,25 +41,51 @@ readline.createInterface({input:process.stdin}).on("line", line => {
   switch(method) {
     case "initialize": return respond(id, {})
     case "model/list": return respond(id, { data: [{id:"m",model:"m",displayName:"Model",supportedReasoningEfforts:[{reasoningEffort:"high"}]}] })
-    case "thread/start":
-      cwd=params.cwd;
-      return respond(id, {thread:thread()})
-    case "thread/resume":
-      cwd=process.env.FIXTURE_PROJECT;
-      messages.push({id:"done",status:"completed",items:[{type:"agentMessage",id:"a",text:"Saved reply"}]});
-      return respond(id, {thread:thread()})
+    case "thread/start": {
+      let threadId
+      do { next++; threadId=next===1?"remote-thread":"remote-thread-"+next } while (persisted[threadId])
+      current={id:threadId,cwd:params.cwd,active:false}
+      live.set(threadId,current)
+      return respond(id,{thread:metadata(current)})
+    }
+    case "thread/read": {
+      if(params.threadId==="broken-read") return errorResponse(id,"failed to read persisted history",-32603)
+      const found=live.get(params.threadId)||persisted[params.threadId]
+      if(!found) return errorResponse(id,"thread not loaded: "+params.threadId)
+      if(params.includeTurns && !persisted[params.threadId]) return errorResponse(id,"thread "+params.threadId+" is not materialized yet; includeTurns is unavailable before first user message")
+      return respond(id,{thread:metadata(found)})
+    }
+    case "thread/resume": {
+      // Match real Codex: an empty loaded thread has no persisted rollout.
+      if(!persisted[params.threadId]) return errorResponse(id,"no rollout found for thread id "+params.threadId)
+      current=persisted[params.threadId]
+      live.set(current.id,current)
+      return respond(id,{thread:metadata(current,[{id:"done",status:"completed",items:[{type:"agentMessage",id:"a",text:"Saved reply"}]}])})
+    }
+    case "thread/archive": {
+      const found=live.get(params.threadId)||persisted[params.threadId]
+      if(!found||found.active||found.failArchive) return errorResponse(id,"failed to archive session",-32603)
+      persist({...found,archived:true})
+      live.delete(found.id)
+      return respond(id,{})
+    }
     case "turn/start":
+      current=live.get(params.threadId)
+      if(!current) return errorResponse(id,"thread not loaded: "+params.threadId)
+      current.active=true
       prompt=params.input[0].text;
+      current.failArchive=prompt==="archive-fail"
+      persist(current)
       event("turn/started",{turn:{id:"turn"}});
       respond(id,{turn:{id:"turn"}});
       event("item/started",{item:{type:"userMessage",id:"u"+(++n),content:params.input}});
       event("item/agentMessage/delta",{itemId:"a"+n,delta:"Hello "});
       event("item/agentMessage/delta",{itemId:"a"+n,delta:"world"});
       if(prompt==="approval") return eventApproval();
-      if(prompt==="unsupported") return send({id:"server-request",method:"item/permissions/requestApproval",params:{threadId:"remote-thread",turnId:"turn"}});
+      if(prompt==="unsupported") return send({id:"server-request",method:"item/permissions/requestApproval",params:{threadId:current.id,turnId:"turn"}});
       if(prompt==="file") {
         event("item/started",{item:{type:"fileChange",id:"file",changes:[{path:"hello.txt",kind:{type:"add"},diff:"+hello"}],status:"inProgress"}});
-        return send({id:"file-approval",method:"item/fileChange/requestApproval",params:{threadId:"remote-thread",turnId:"turn",itemId:"file"}});
+        return send({id:"file-approval",method:"item/fileChange/requestApproval",params:{threadId:current.id,turnId:"turn",itemId:"file"}});
       }
       if(prompt==="hold") return;
       event("item/completed",{item:{type:"agentMessage",id:"a"+n,text:"Hello world"}});
@@ -67,7 +101,7 @@ readline.createInterface({input:process.stdin}).on("line", line => {
   }
 })
 function eventApproval() {
-  return send({ id:"approval",method:"item/commandExecution/requestApproval",params:{threadId:"remote-thread",turnId:"turn",itemId:"cmd",command:"echo hi",cwd} })
+  return send({ id:"approval",method:"item/commandExecution/requestApproval",params:{threadId:current.id,turnId:"turn",itemId:"cmd",command:"echo hi",cwd:current.cwd} })
 }
 `.trimStart()
 async function until(predicate: () => boolean) {
@@ -179,6 +213,9 @@ test("interrupts a turn without allowing overlapping turns", async () => {
   await expect(
     controller.send("remote-thread", "overlap", undefined, undefined, "2"),
   ).rejects.toThrow()
+  await expect(controller.archiveThread("remote-thread")).rejects.toThrow(
+    "in progress",
+  )
   await controller.interrupt("remote-thread")
   await until(() => !controller.snapshot().busy)
   expect(controller.snapshot().messages.map((m) => m.text)).toContain(
@@ -187,6 +224,8 @@ test("interrupts a turn without allowing overlapping turns", async () => {
 })
 test("restarts and restores only Remote-owned threads", async () => {
   await controller.createThread("p")
+  await controller.send("remote-thread", "persist", undefined, undefined, "1")
+  await until(() => !controller.snapshot().busy)
   await controller.close()
   controller = new CodexController({
     codexPath: join(root, "codex"),
@@ -235,6 +274,9 @@ test("refreshes imported project access and preserves only stop ability after in
   await expect(controller.selectThread("remote-thread")).rejects.toThrow(
     "Unknown thread",
   )
+  await expect(controller.archiveThread("remote-thread")).rejects.toThrow(
+    "Unknown thread",
+  )
   await expect(controller.createThread("imported")).rejects.toThrow(
     "Unknown project",
   )
@@ -269,6 +311,8 @@ test("declines pending approval when a fresh project check detects revoked acces
 })
 test("manual projects win over imported aliases and hidden persisted entries survive restart", async () => {
   await controller.createThread("p")
+  await controller.send("remote-thread", "persist", undefined, undefined, "1")
+  await until(() => !controller.snapshot().busy)
   await controller.close()
   controller = new CodexController({
     codexPath: join(root, "codex"),
@@ -343,4 +387,162 @@ test("a malformed Codex configuration immediately revokes imports on action", as
   await writeFile(config, "invalid = [")
   await expect(controller.createThread(id)).rejects.toThrow("Unknown project")
   expect(controller.snapshot().projects).toEqual([])
+})
+
+test("switches from existing A to empty B and back before B's first send", async () => {
+  await controller.createThread("p")
+  await controller.send("remote-thread", "First A", undefined, undefined, "1")
+  await until(() => !controller.snapshot().busy)
+  await controller.createThread("p")
+  const b = controller.snapshot().activeThreadId!
+  expect(b).not.toBe("remote-thread")
+  await controller.selectThread("remote-thread")
+  expect(controller.snapshot().messages[0]?.text).toBe("Saved reply")
+  await controller.selectThread(b)
+  expect(controller.snapshot().activeThreadId).toBe(b)
+  expect(controller.snapshot().messages).toEqual([])
+  await controller.send(b, "First B", undefined, undefined, "2")
+  await until(() => !controller.snapshot().busy)
+  expect(controller.snapshot().messages.map((m) => m.text)).toContain(
+    "Hello world",
+  )
+  expect(controller.snapshot().threads).toHaveLength(2)
+})
+test("does not resurrect empty drafts after Remote's app-server restarts", async () => {
+  await controller.createThread("p")
+  await controller.close()
+  controller = new CodexController({
+    codexPath: join(root, "codex"),
+    dataDir: data,
+    projects: [{ id: "p", name: "Project", path: project }],
+    onChange: () => {},
+    env: { ...process.env, FIXTURE_PROJECT: project },
+  })
+  await controller.start()
+  expect(controller.snapshot().threads).toEqual([])
+})
+test("archives drafts and completed threads using native archive, preserving Codex history", async () => {
+  await controller.createThread("p")
+  await controller.send("remote-thread", "Persist A", undefined, undefined, "1")
+  await until(() => !controller.snapshot().busy)
+  await controller.createThread("p")
+  const b = controller.snapshot().activeThreadId!
+  expect(await controller.archiveThread(b)).toEqual({ archived: true })
+  expect(controller.snapshot().activeThreadId).toBeNull()
+  expect(controller.snapshot().threads.map((t) => t.id)).toEqual([
+    "remote-thread",
+  ])
+  await controller.selectThread("remote-thread")
+  expect(await controller.archiveThread("remote-thread")).toEqual({
+    archived: true,
+  })
+  expect(controller.snapshot().threads).toEqual([])
+  expect(controller.snapshot().messages).toEqual([])
+  expect(controller.snapshot().activeThreadId).toBeNull()
+  const actualHistory = JSON.parse(
+    await readFile(join(project, "fixture-history.json"), "utf8"),
+  ) as Record<string, { archived: boolean }>
+  expect(actualHistory[b].archived).toBe(true)
+  expect(actualHistory["remote-thread"].archived).toBe(true)
+  await controller.close()
+  controller = new CodexController({
+    codexPath: join(root, "codex"),
+    dataDir: data,
+    projects: [{ id: "p", name: "Project", path: project }],
+    onChange: () => {},
+    env: { ...process.env, FIXTURE_PROJECT: project },
+  })
+  await controller.start()
+  expect(controller.snapshot().threads).toEqual([])
+  await expect(controller.archiveThread("remote-thread")).rejects.toThrow(
+    "Unknown thread",
+  )
+})
+test("removes only an explicitly missing stale index entry and retains ambiguous failures", async () => {
+  await controller.close()
+  await writeFile(
+    join(data, "threads.json"),
+    JSON.stringify(
+      ["stale", "broken-read"].map((id) => ({
+        id,
+        projectId: "p",
+        path: project,
+        title: "New conversation",
+      })),
+    ),
+  )
+  controller = new CodexController({
+    codexPath: join(root, "codex"),
+    dataDir: data,
+    projects: [{ id: "p", name: "Project", path: project }],
+    onChange: () => {},
+    env: { ...process.env, FIXTURE_PROJECT: project },
+  })
+  await controller.start()
+  await expect(controller.archiveThread("broken-read")).rejects.toThrow(
+    "Codex rejected",
+  )
+  expect(controller.snapshot().threads.map((t) => t.id)).toEqual([
+    "stale",
+    "broken-read",
+  ])
+  expect(await controller.archiveThread("stale")).toEqual({ archived: false })
+  expect(controller.snapshot().threads.map((t) => t.id)).toEqual([
+    "broken-read",
+  ])
+  const saved = JSON.parse(
+    await readFile(join(data, "threads.json"), "utf8"),
+  ) as { id: string }[]
+  expect(saved.map((t) => t.id)).toEqual(["broken-read"])
+})
+test("does not remove local index when Codex archive itself rejects the request", async () => {
+  await controller.createThread("p")
+  await controller.send(
+    "remote-thread",
+    "archive-fail",
+    undefined,
+    undefined,
+    "1",
+  )
+  await until(() => !controller.snapshot().busy)
+  await expect(controller.archiveThread("remote-thread")).rejects.toThrow(
+    "Codex rejected",
+  )
+  expect(controller.snapshot().threads).toHaveLength(1)
+  const saved = JSON.parse(
+    await readFile(join(data, "threads.json"), "utf8"),
+  ) as { id: string }[]
+  expect(saved[0].id).toBe("remote-thread")
+})
+
+test("a revoked project after draft index write but before dispatch does not persist an unsent draft", async () => {
+  await controller.close()
+  controller = new CodexController({
+    codexPath: join(root, "codex"),
+    dataDir: data,
+    projects: [],
+    getProjects: async () => {
+      const indexExists = await readFile(
+        join(data, "threads.json"),
+        "utf8",
+      ).then(
+        () => true,
+        () => false,
+      )
+      return indexExists ? [] : [{ id: "p", name: "Project", path: project }]
+    },
+    onChange: () => {},
+    env: { ...process.env, FIXTURE_PROJECT: project },
+  })
+  await controller.start()
+  await controller.createThread("p")
+  await expect(
+    controller.send("remote-thread", "Never sent", undefined, undefined, "1"),
+  ).rejects.toThrow("Unknown thread")
+  expect(
+    JSON.parse(await readFile(join(data, "threads.json"), "utf8")),
+  ).toEqual([])
+  await expect(
+    readFile(join(project, "fixture-history.json"), "utf8"),
+  ).rejects.toThrow()
 })

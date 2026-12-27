@@ -29,19 +29,50 @@ try {
     `#!/usr/bin/env bun
 const { createInterface } = require("node:readline")
 const out = (message) => process.stdout.write(JSON.stringify(message) + "\\n")
+const threads = new Map()
+let sequence = 0
 createInterface({ input: process.stdin }).on("line", (line) => {
   const { id, method, params } = JSON.parse(line)
   const respond = (result) => out({ id, result })
-  const event = (method, values) => out({ method, params: { threadId: "fixture-thread", ...values } })
+  const reject = (message) => out({ id, error: { code: -32602, message } })
+  const event = (method, threadId, values) => out({ method, params: { threadId, ...values } })
+  const thread = threads.get(params?.threadId)
   if (method === "initialize") respond({})
   if (method === "model/list") respond({ data: [{ id: "fixture-model", model: "fixture-model" }] })
-  if (method === "thread/start") respond({ thread: { id: "fixture-thread", cwd: params.cwd } })
+  if (method === "thread/start") {
+    const fresh = { id: "fixture-thread-" + (++sequence), cwd: params.cwd, status: { type: "idle" }, turns: [] }
+    threads.set(fresh.id, fresh)
+    respond({ thread: fresh })
+  }
+  if (method === "thread/read") {
+    if (!thread || thread.archived) return reject("Unknown thread")
+    if (params.includeTurns && !thread.turns.length) return reject("Empty thread history is not materialized")
+    respond({ thread: { ...thread, turns: params.includeTurns ? thread.turns : [] } })
+  }
+  if (method === "thread/resume") {
+    if (!thread || thread.archived || !thread.turns.length) return reject("Cannot resume an empty, unknown, or archived thread")
+    respond({ thread })
+  }
+  if (method === "thread/archive") {
+    if (!thread || thread.archived) return reject("Unknown thread")
+    thread.archived = true
+    respond({})
+  }
+  if (method === "thread/unsubscribe") respond({})
   if (method === "turn/start") {
-    event("turn/started", { turn: { id: "fixture-turn" } })
-    respond({ turn: { id: "fixture-turn" } })
-    event("item/agentMessage/delta", { itemId: "message", delta: "fixture reply" })
-    event("item/completed", { item: { type: "agentMessage", id: "message", text: "fixture reply" } })
-    event("turn/completed", { turn: { id: "fixture-turn", status: "completed" } })
+    if (!thread || thread.archived) return reject("Unknown thread")
+    const turnId = thread.id + "-turn-" + (thread.turns.length + 1)
+    const message = { type: "agentMessage", id: turnId + "-message", text: "fixture reply: " + params.input[0].text }
+    const turn = {
+      id: turnId, status: "completed",
+      items: [{ type: "userMessage", id: turnId + "-user", content: params.input }, message],
+    }
+    event("turn/started", thread.id, { turn: { id: turnId } })
+    respond({ turn: { id: turnId } })
+    event("item/agentMessage/delta", thread.id, { itemId: message.id, delta: message.text })
+    event("item/completed", thread.id, { item: message })
+    thread.turns.push(turn)
+    event("turn/completed", thread.id, { turn: { id: turnId, status: "completed" } })
   }
 })`,
     { mode: 0o700 },
@@ -311,29 +342,80 @@ createInterface({ input: process.stdin }).on("line", (line) => {
     new TextDecoder().decode((await events.body.getReader().read()).value),
     /event: state/,
   )
-  await post("threads", { projectId: initial.projects[0].id }, auth)
-  await post(
-    "messages",
-    {
-      threadId: "fixture-thread",
-      text: "hello",
-      requestId: "fixture-request",
-    },
+  const projectId = initial.projects[0].id
+  const createThread = async () => {
+    const response = await post("threads", { projectId }, auth)
+    const created = (await response.json()) as Snapshot
+    assert.ok(created.activeThreadId)
+    assert.equal(created.messages.length, 0)
+    return created.activeThreadId
+  }
+  const send = async (threadId: string, text: string, requestId: string) => {
+    await post("messages", { threadId, text, requestId }, auth)
+    let snapshot: Snapshot | undefined
+    const reply = "fixture reply: " + text
+    for (let i = 0; i < 50; i++) {
+      snapshot = await getState()
+      if (!snapshot.busy && snapshot.messages.some((m) => m.text === reply))
+        break
+      await new Promise((done) => setTimeout(done, 50))
+    }
+    assert.ok(snapshot)
+    assert.equal(snapshot.activeThreadId, threadId)
+    assert.equal(snapshot.busy, false)
+    assert.ok(snapshot.messages.some((m) => m.text === reply))
+  }
+  const firstThread = await createThread()
+  await send(firstThread, "hello", "fixture-request-1")
+  const secondThread = await createThread()
+  assert.notEqual(firstThread, secondThread)
+  assert.equal((await getState()).threads.length, 2)
+
+  // A materialized conversation can restore its history. Returning to the
+  // new empty conversation must use the supported lightweight thread/read
+  // path, not thread/resume (the fixture rejects empty resume).
+  const selectedFirst = await post(
+    "threads/select",
+    { threadId: firstThread },
     auth,
   )
-  let snapshot: Snapshot | undefined
-  for (let i = 0; i < 50; i++) {
-    snapshot = await getState()
-    if (
-      !snapshot.busy
-      && snapshot.messages.some((m) => m.text === "fixture reply")
-    )
-      break
-    await new Promise((done) => setTimeout(done, 50))
-  }
-  assert.ok(snapshot)
-  assert.equal(snapshot.busy, false)
-  assert.ok(snapshot.messages.some((m) => m.text === "fixture reply"))
+  const firstSnapshot = (await selectedFirst.json()) as Snapshot
+  assert.equal(firstSnapshot.activeThreadId, firstThread)
+  assert.ok(
+    firstSnapshot.messages.some((m) => m.text === "fixture reply: hello"),
+  )
+  const selectedSecond = await post(
+    "threads/select",
+    { threadId: secondThread },
+    auth,
+  )
+  const secondSnapshot = (await selectedSecond.json()) as Snapshot
+  assert.equal(secondSnapshot.activeThreadId, secondThread)
+  assert.equal(secondSnapshot.messages.length, 0)
+  await send(secondThread, "second", "fixture-request-2")
+
+  const archived = await post(
+    "threads/archive",
+    { threadId: firstThread },
+    auth,
+  )
+  const archivedSnapshot = (await archived.json()) as Snapshot
+  assert.equal(archivedSnapshot.activeThreadId, secondThread)
+  assert.deepEqual(
+    archivedSnapshot.threads.map((thread) => thread.id),
+    [secondThread],
+  )
+  const rejectedSelect = await request("/api/threads/select", {
+    method: "POST",
+    headers: {
+      Origin: origin,
+      "Content-Type": "application/json",
+      Cookie: cookie,
+      "X-CSRF-Token": csrf,
+    },
+    body: JSON.stringify({ threadId: firstThread }),
+  })
+  assert.equal(rejectedSelect.status, 409)
   const reconnected = await request("/api/events", {
     headers: { Cookie: cookie },
     signal: abort.signal,
@@ -344,7 +426,7 @@ createInterface({ input: process.stdin }).on("line", (line) => {
     (await reconnected.body.getReader().read()).value,
   )
   assert.match(replay, /event: state/)
-  assert.match(replay, /fixture reply/)
+  assert.match(replay, /fixture reply: second/)
   if (importProjects) {
     await writeFile(
       codexConfig,
@@ -361,11 +443,11 @@ createInterface({ input: process.stdin }).on("line", (line) => {
     }
     for (const [path, body] of [
       ["/api/threads", { projectId: initial.projects[0].id }],
-      ["/api/threads/select", { threadId: "fixture-thread" }],
+      ["/api/threads/select", { threadId: secondThread }],
       [
         "/api/messages",
         {
-          threadId: "fixture-thread",
+          threadId: secondThread,
           text: "revoked",
           requestId: "revoked-request",
         },
@@ -390,7 +472,7 @@ createInterface({ input: process.stdin }).on("line", (line) => {
       importProjects ? "imported Codex projects"
       : provided ? "provided certificate"
       : "generated certificate"
-    }), auth, assets, SSE and synthetic Codex turn: OK`,
+    }), auth, assets, SSE, conversation switching and archive: OK`,
   )
 } finally {
   abort.abort()

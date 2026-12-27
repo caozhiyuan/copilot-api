@@ -27,6 +27,9 @@ async function fixture(configuredOrigin = origin) {
     selectThread: async (id: string) => {
       calls.push(id)
     },
+    archiveThread: async (id: string) => {
+      calls.push(["archive", id])
+    },
     send: async (...args: unknown[]) => {
       calls.push(args)
     },
@@ -207,6 +210,36 @@ describe("Remote HTTP boundaries", () => {
       ["t1", "hi", "m1", "high", "1"],
       ["t1", "a1", "decline"],
     ])
+    f.close()
+  })
+
+  test("archive requires authentication, exact origin, CSRF and a valid thread ID", async () => {
+    const f = await fixture()
+    const path = "/api/threads/archive"
+    const body = { threadId: "t1" }
+    expect((await f.request(path, body)).status).toBe(401)
+    const auth = await f.login()
+    expect((await f.request(path, body, { cookie: auth.cookie })).status).toBe(
+      403,
+    )
+    expect(
+      (await f.request(path, body, { ...auth, origin: "https://evil.example" }))
+        .status,
+    ).toBe(403)
+    expect(
+      (await f.request(path, body, { ...auth, host: "evil.example" })).status,
+    ).toBe(403)
+    for (const invalid of [
+      {},
+      { threadId: "" },
+      { threadId: 123 },
+      { threadId: "a".repeat(257) },
+    ]) {
+      expect((await f.request(path, invalid, auth)).status).toBe(400)
+    }
+    expect(f.calls).toEqual([])
+    expect((await f.request(path, body, auth)).status).toBe(200)
+    expect(f.calls).toEqual([["archive", "t1"]])
     f.close()
   })
 

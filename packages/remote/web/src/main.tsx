@@ -65,6 +65,8 @@ function App() {
   const [effort, setEffort] = useState("")
   const [draft, setDraft] = useState("")
   const [showThreads, setShowThreads] = useState(false)
+  const actionPending = useRef(false)
+  const composing = useRef(false)
   const retry = useRef<{ payload: string; requestId: string } | null>(null)
   const currentThread = useRef<string | null>(null)
   const conversation = useRef<HTMLDivElement>(null)
@@ -78,6 +80,7 @@ function App() {
     setPassword("")
     retry.current = null
     currentThread.current = null
+    composing.current = false
   }
 
   useEffect(() => {
@@ -113,6 +116,7 @@ function App() {
           retry.current = null
           keepBottom.current = true
           currentThread.current = received.activeThreadId
+          composing.current = false
         }
         setState(received)
         setLive(true)
@@ -159,7 +163,8 @@ function App() {
   const canSwitch = canWrite && !state?.busy
 
   async function action(path: string, data: object): Promise<boolean> {
-    if (working || !session?.csrf) return false
+    if (actionPending.current || working || !session?.csrf) return false
+    actionPending.current = true
     setWorking(true)
     setError("")
     try {
@@ -170,6 +175,7 @@ function App() {
       setError(reason instanceof Error ? reason.message : "Request failed")
       return false
     } finally {
+      actionPending.current = false
       setWorking(false)
     }
   }
@@ -193,7 +199,13 @@ function App() {
 
   async function send(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
-    if (!state?.activeThreadId || !draft.trim() || !canSwitch) return
+    if (
+      actionPending.current
+      || !state?.activeThreadId
+      || !draft.trim()
+      || !canSwitch
+    )
+      return
     const message = {
       threadId: state.activeThreadId,
       text: draft,
@@ -322,45 +334,68 @@ function App() {
             <p className="muted">No conversations yet.</p>
           )}
           {state?.threads.map((thread) => (
-            <button
-              key={thread.id}
-              className={
-                thread.id === active?.id ? "thread selected" : "thread"
-              }
-              aria-current={thread.id === active?.id ? "true" : undefined}
-              disabled={!canSwitch}
-              onClick={() => {
-                if (thread.id === active?.id) {
-                  setShowThreads(false)
-                  return
+            <div className="thread-row" key={thread.id}>
+              <button
+                className={
+                  thread.id === active?.id ? "thread selected" : "thread"
                 }
-                if (
-                  draft
-                  && !window.confirm(
-                    "Switch conversations and discard your draft?",
+                aria-current={thread.id === active?.id ? "true" : undefined}
+                disabled={!canSwitch}
+                onClick={() => {
+                  if (thread.id === active?.id) {
+                    setShowThreads(false)
+                    return
+                  }
+                  if (
+                    draft
+                    && !window.confirm(
+                      "Switch conversations and discard your draft?",
+                    )
                   )
-                )
-                  return
-                keepBottom.current = true
-                void action("threads/select", { threadId: thread.id }).then(
-                  (ok) => {
-                    if (ok) {
-                      setDraft("")
-                      retry.current = null
-                      setShowThreads(false)
-                    }
-                  },
-                )
-              }}
-            >
-              <strong>{thread.title || "New conversation"}</strong>
-              <small>
-                {
-                  state.projects.find((item) => item.id === thread.projectId)
-                    ?.name
-                }
-              </small>
-            </button>
+                    return
+                  keepBottom.current = true
+                  void action("threads/select", { threadId: thread.id }).then(
+                    (ok) => {
+                      if (ok) {
+                        setDraft("")
+                        retry.current = null
+                        setShowThreads(false)
+                      }
+                    },
+                  )
+                }}
+              >
+                <strong>{thread.title || "New conversation"}</strong>
+                <small>
+                  {
+                    state.projects.find((item) => item.id === thread.projectId)
+                      ?.name
+                  }
+                </small>
+              </button>
+              <button
+                type="button"
+                className="archive-thread"
+                aria-label={`Archive ${thread.title || "New conversation"}`}
+                disabled={!canSwitch}
+                onClick={() => {
+                  const suffix =
+                    thread.id === active?.id && draft ?
+                      " Your unsent draft will be discarded."
+                    : ""
+                  if (
+                    !window.confirm(
+                      "Archive this conversation? It will be removed from Recent conversations, but its history will not be deleted."
+                        + suffix,
+                    )
+                  )
+                    return
+                  void action("threads/archive", { threadId: thread.id })
+                }}
+              >
+                Archive
+              </button>
+            </div>
           ))}
         </section>
         <section className="account">
@@ -503,6 +538,35 @@ function App() {
               maxLength={32768}
               rows={3}
               onChange={(event) => setDraft(event.target.value)}
+              onBlur={() => {
+                composing.current = false
+              }}
+              onCompositionStart={() => {
+                composing.current = true
+              }}
+              onCompositionEnd={() => {
+                composing.current = false
+              }}
+              onKeyDown={(event) => {
+                if (
+                  event.key !== "Enter"
+                  || event.shiftKey
+                  || composing.current
+                  || event.nativeEvent.isComposing
+                  || event.nativeEvent.keyCode === 229
+                )
+                  return
+                event.preventDefault()
+                if (
+                  !event.repeat
+                  && active
+                  && draft.trim()
+                  && canSwitch
+                  && !actionPending.current
+                ) {
+                  event.currentTarget.form?.requestSubmit()
+                }
+              }}
             />
             <div className="compose-controls">
               <div className="options">

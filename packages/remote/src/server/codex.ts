@@ -40,6 +40,8 @@ type Options = {
 type RecordValue = Record<string, unknown>
 type RpcId = string | number
 type Pending = {
+  method: string
+  threadId: string
   resolve: (value: unknown) => void
   reject: (error: Error) => void
   timer: ReturnType<typeof setTimeout>
@@ -50,6 +52,8 @@ type PendingApproval = Approval & {
   itemId: string
   timer: ReturnType<typeof setTimeout>
 }
+class MissingThreadError extends Error {}
+
 const MAX_LINE = 16 * 1024 * 1024
 const MAX_TEXT = 64 * 1024
 const MAX_MESSAGES = 200
@@ -92,6 +96,9 @@ export class CodexController {
   private pending = new Map<number, Pending>()
   private nextId = 0
   private threads: SavedThread[] = []
+  // A fresh Codex thread is loaded but has no rollout until its first turn.
+  // Drafts stay in memory; attempted turns are indexed before dispatch.
+  private freshThreads = new Map<string, "draft" | "attempted">()
   private models: Model[] = []
   private activeThreadId: string | null = null
   private turnId: string | null = null
@@ -217,6 +224,7 @@ export class CodexController {
   }
 
   private async loadIndex() {
+    this.threads = []
     try {
       const stat = await fs.stat(this.indexPath)
       if (stat.size > 1024 * 1024) throw new Error("Thread index too large")
@@ -250,7 +258,10 @@ export class CodexController {
   private async saveIndex() {
     const temp = this.indexPath + "." + randomUUID() + ".tmp"
     try {
-      await fs.writeFile(temp, JSON.stringify(this.threads), {
+      const persisted = this.threads.filter(
+        (t) => this.freshThreads.get(t.id) !== "draft",
+      )
+      await fs.writeFile(temp, JSON.stringify(persisted), {
         flag: "wx",
         mode: 0o600,
       })
@@ -266,6 +277,7 @@ export class CodexController {
     await fs.mkdir(this.options.dataDir, { recursive: true, mode: 0o700 })
     await this.refreshProjects()
     await this.loadIndex()
+    this.freshThreads.clear()
     // Do not use a shell: the operator chooses a real native Codex executable.
     const child = spawn(
       this.options.codexPath,
@@ -403,7 +415,13 @@ export class CodexController {
         // A timed-out RPC may already have applied its writes; do not retry.
         this.failed("Codex request timed out; restart Remote before continuing")
       }, REQUEST_TIMEOUT)
-      this.pending.set(id, { resolve, reject, timer })
+      this.pending.set(id, {
+        method,
+        threadId: string(params.threadId),
+        resolve,
+        reject,
+        timer,
+      })
       try {
         this.write({ id, method, params })
       } catch {
@@ -551,8 +569,21 @@ export class CodexController {
       if (!pending) return
       this.pending.delete(message.id)
       clearTimeout(pending.timer)
-      if (message.error) pending.reject(new Error("Codex rejected the request"))
-      else pending.resolve(message.result)
+      if (message.error) {
+        const error = object(message.error)
+        const missing =
+          pending.method === "thread/read"
+          && pending.threadId
+          && error.code === -32600
+          && (error.message === "thread not loaded: " + pending.threadId
+            || error.message
+              === "no rollout found for thread id " + pending.threadId)
+        pending.reject(
+          missing ?
+            new MissingThreadError("Codex conversation not found")
+          : new Error("Codex rejected the request"),
+        )
+      } else pending.resolve(message.result)
       return
     }
     const params = object(message.params)
@@ -570,6 +601,7 @@ export class CodexController {
       return
     switch (method) {
       case "turn/started":
+        if (this.activeThreadId) this.freshThreads.delete(this.activeThreadId)
         this.turnId = string(object(params.turn).id)
         this.busy = true
         break
@@ -742,13 +774,10 @@ export class CodexController {
         path: project.path,
         title: "New conversation",
       }
+      // Persist only after the first send is attempted. A blank loaded draft
+      // cannot be resumed from disk after the app-server exits.
       this.threads.unshift(entry)
-      try {
-        await this.saveIndex()
-      } catch (error) {
-        this.threads.shift()
-        throw error
-      }
+      this.freshThreads.set(id, "draft")
       await this.refreshProjects()
       this.saved(id)
       this.activeThreadId = id
@@ -765,12 +794,20 @@ export class CodexController {
       if (this.activeThreadId === threadId) return
       await this.refreshProjects()
       this.saved(threadId)
-      const result = object(await this.call("thread/resume", { threadId }))
+      const fresh = this.freshThreads.has(threadId)
+      const result = object(
+        await (fresh ?
+          this.call("thread/read", { threadId, includeTurns: false })
+        : this.call("thread/resume", { threadId })),
+      )
       await this.refreshProjects()
       this.saved(threadId)
       const thread = object(result.thread)
       if (thread.id !== threadId || !samePath(string(thread.cwd), entry.path))
         throw new Error("Codex thread project mismatch")
+      if (fresh && object(thread.status).type !== "idle") {
+        throw new Error("Fresh conversation is not idle")
+      }
       this.activeThreadId = threadId
       this.messages = []
       this.patches.clear()
@@ -814,19 +851,41 @@ export class CodexController {
       // Retain IDs even for uncertain outcomes. An HTTP retry must not start a second turn.
       if (this.requestIds.size >= 10_000)
         throw new Error("Request history limit reached; restart Remote")
-      if (entry.title === "New conversation") {
-        entry.title = clip(text.replace(/\s+/g, " ").trim(), 100)
-        try {
-          await this.saveIndex()
-        } catch (error) {
-          entry.title = "New conversation"
-          throw error
-        }
-      }
       await this.refreshProjects()
       this.saved(threadId)
       if (threadId !== this.activeThreadId)
         throw new Error("Select the conversation first")
+      const isDraft = this.freshThreads.get(threadId) === "draft"
+      const originalTitle = entry.title
+      if (entry.title === "New conversation") {
+        entry.title = clip(text.replace(/\s+/g, " ").trim(), 100)
+      }
+      if (isDraft) this.freshThreads.set(threadId, "attempted")
+      if (isDraft || entry.title !== originalTitle) {
+        try {
+          // Index before dispatch: even an uncertain turn/start outcome must
+          // not lose the conversation if an actual user message was recorded.
+          await this.saveIndex()
+        } catch (error) {
+          entry.title = originalTitle
+          if (isDraft) this.freshThreads.set(threadId, "draft")
+          throw error
+        }
+      }
+      try {
+        await this.refreshProjects()
+        this.saved(threadId)
+        if (threadId !== this.activeThreadId)
+          throw new Error("Select the conversation first")
+      } catch (error) {
+        // Revocation between indexing and dispatch is a known unsent draft.
+        if (isDraft) {
+          this.freshThreads.set(threadId, "draft")
+          entry.title = originalTitle
+          await this.saveIndex()
+        }
+        throw error
+      }
       this.requestIds.add(key)
       this.busy = true
       this.changed()
@@ -840,12 +899,66 @@ export class CodexController {
           }),
         )
         const turn = object(result.turn)
+        this.freshThreads.delete(threadId)
         // turn/completed may arrive before the RPC response.
         if (this.busy) this.turnId = string(turn.id) || this.turnId
       } catch (err) {
         this.clearTurn("failed")
         throw err
       }
+    })
+  }
+
+  async archiveThread(threadId: string): Promise<{ archived: boolean }> {
+    return this.exclusive(async () => {
+      await this.refreshProjects()
+      const entry = this.saved(threadId)
+      if (!samePath(await fs.realpath(entry.path), entry.path))
+        throw new Error("Project path changed")
+      await this.refreshProjects()
+      this.saved(threadId)
+      let archived = false
+      let metadata: RecordValue | undefined
+      try {
+        metadata = object(
+          await this.call("thread/read", { threadId, includeTurns: false }),
+        )
+      } catch (error) {
+        // Only an explicitly missing thread from the authoritative metadata
+        // read permits removing a stale Remote-owned index entry.
+        if (!(error instanceof MissingThreadError)) throw error
+      }
+      await this.refreshProjects()
+      this.saved(threadId)
+      if (metadata) {
+        const thread = object(metadata.thread)
+        if (thread.id !== threadId || !samePath(string(thread.cwd), entry.path))
+          throw new Error("Codex thread project mismatch")
+        if (
+          !["idle", "notLoaded", "systemError"].includes(
+            string(object(thread.status).type),
+          )
+        )
+          throw new Error("Conversation is not idle")
+        // Native archive preserves Codex history (including loaded empty threads).
+        await this.call("thread/archive", { threadId })
+        archived = true
+      }
+      const previous = this.threads
+      this.threads = this.threads.filter((t) => t.id !== threadId)
+      try {
+        await this.saveIndex()
+      } catch (error) {
+        this.threads = previous
+        throw error
+      }
+      this.freshThreads.delete(threadId)
+      if (this.activeThreadId === threadId) {
+        this.activeThreadId = null
+        this.messages = []
+        this.patches.clear()
+      }
+      return { archived }
     })
   }
 

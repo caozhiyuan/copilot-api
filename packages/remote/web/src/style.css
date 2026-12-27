@@ -67,6 +67,8 @@ h2 { font-size: 14px; margin: 0 0 10px; }
 .sidebar section { display: grid; gap: 8px; }
 .sidebar label { font-size: 13px; }
 .sidebar .thread-list { flex: 1; align-content: start; }
+.thread-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 6px; align-items: stretch; }
+.archive-thread { align-self: stretch; padding-inline: 9px; color: var(--muted); font-size: 12px; }
 .thread { text-align: left; display: grid; gap: 4px; font-weight: 400; overflow-wrap: anywhere; }
 .thread.selected { background: var(--highlight); border-color: var(--accent); }
 .thread strong { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
