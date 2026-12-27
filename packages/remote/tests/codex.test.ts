@@ -1708,20 +1708,209 @@ test("streams only a verified open child feed, canonical item completion replace
   expect(trace).not.toContain("thread/subscribe")
 })
 
-function injectChild(
+function injectNative(
+  threadId: string,
   method: string,
   fields: Record<string, unknown>,
-  childId = "detail-v2",
 ) {
   // Deterministic synthetic native notifications for state-machine edge cases.
   const receiver = controller as unknown as {
     receive: (message: Record<string, unknown>) => void
   }
-  receiver.receive({
-    method,
-    params: { threadId: childId, turnId: "synthetic-turn", ...fields },
-  })
+  receiver.receive({ method, params: { threadId, ...fields } })
 }
+
+function injectChild(
+  method: string,
+  fields: Record<string, unknown>,
+  childId = "detail-v2",
+) {
+  injectNative(childId, method, { turnId: "synthetic-turn", ...fields })
+}
+
+test("scopes thinking and responding to the active native turn, streams text, and ignores late item events", async () => {
+  await controller.createThread("p")
+  const draft = draftId()
+  await controller.send(draft, "hold", undefined, undefined, "activity-parent")
+  await until(() =>
+    controller.snapshot().messages.some((m) => m.text === "Hello world"),
+  )
+  const initial = controller.snapshot()
+  const threadId = initial.activeThreadId!
+  const turnId = initial.activeTurnId!
+  expect(initial.activity).toBe("working")
+  const emit = (method: string, fields: Record<string, unknown>) =>
+    injectNative(threadId, method, { turnId, ...fields })
+  injectNative("foreign-parent", "item/reasoning/textDelta", {
+    turnId,
+    itemId: "PRIVATE_FOREIGN_REASON",
+    delta: "PRIVATE_FOREIGN_BODY",
+  })
+  emit("item/reasoning/textDelta", {
+    turnId: "other-turn",
+    itemId: "PRIVATE_STALE_REASON",
+    delta: "PRIVATE_STALE_BODY",
+  })
+  expect(controller.snapshot().activity).toBe("working")
+  const reason = {
+    id: "PRIVATE_REASON_ID",
+    type: "reasoning",
+    summary: ["PRIVATE_REASON_SUMMARY"],
+    content: ["PRIVATE_REASON_CONTENT"],
+  }
+  emit("item/started", { item: reason })
+  expect(controller.snapshot(draft).activity).toBe("thinking")
+  for (const method of [
+    "item/reasoning/summaryPartAdded",
+    "item/reasoning/summaryTextDelta",
+    "item/reasoning/textDelta",
+  ]) {
+    emit(method, { itemId: reason.id, delta: "PRIVATE_REASON_DELTA" })
+    expect(controller.snapshot(threadId).activity).toBe("thinking")
+  }
+  expect(JSON.stringify(controller.snapshot())).not.toContain("PRIVATE_")
+  expect(controller.snapshot(null).activity).toBeUndefined()
+  emit("item/completed", { item: reason })
+  expect(controller.snapshot().activity).toBe("working")
+  emit("item/reasoning/textDelta", {
+    itemId: reason.id,
+    delta: "PRIVATE_LATE_REASON",
+  })
+  expect(controller.snapshot().activity).toBe("working")
+  const itemId = "assistant-stream"
+  emit("item/started", { item: { id: itemId, type: "agentMessage", text: "" } })
+  expect(controller.snapshot().messages.some((m) => m.id === itemId)).toBe(
+    false,
+  )
+  emit("item/agentMessage/delta", { itemId, delta: "First portion" })
+  expect(controller.snapshot()).toMatchObject({
+    busy: true,
+    activity: "responding",
+  })
+  expect(
+    controller.snapshot().messages.find((m) => m.id === itemId)?.text,
+  ).toBe("First portion")
+  // A delayed item/start must not erase an already-visible delta.
+  emit("item/started", {
+    item: { id: itemId, type: "agentMessage", text: "stale prefix" },
+  })
+  emit("item/agentMessage/delta", { itemId, delta: " and second" })
+  expect(
+    controller.snapshot().messages.find((m) => m.id === itemId)?.text,
+  ).toBe("First portion and second")
+  emit("item/completed", {
+    item: { id: itemId, type: "agentMessage", text: "Canonical final answer" },
+  })
+  expect(controller.snapshot().activity).toBe("working")
+  emit("item/agentMessage/delta", { itemId, delta: "LATE_DUPLICATE" })
+  expect(
+    controller
+      .snapshot()
+      .messages.filter((m) => m.id === itemId)
+      .map((m) => m.text),
+  ).toEqual(["Canonical final answer"])
+  emit("item/started", {
+    item: {
+      id: "tool",
+      type: "commandExecution",
+      status: "inProgress",
+      command: "git status --short",
+    },
+  })
+  expect(controller.snapshot().activity).toBe("working")
+  expect(JSON.stringify(controller.snapshot())).not.toContain("PRIVATE_")
+  await controller.interrupt(threadId)
+  await until(() => !controller.snapshot().busy)
+  expect(controller.snapshot().activity).toBeUndefined()
+  await controller.send(
+    threadId,
+    "hold-next",
+    undefined,
+    undefined,
+    "next-activity",
+  )
+  emit("item/reasoning/textDelta", {
+    itemId: "old-reason",
+    delta: "PRIVATE_OLD_TURN",
+  })
+  expect(controller.snapshot().activity).toBe("working")
+  await controller.close()
+  expect(controller.snapshot().activity).toBeUndefined()
+})
+
+test("verified child feed reports only coarse native thinking state and visible partial text", async () => {
+  await controller.createThread("p")
+  await controller.send(
+    draftId(),
+    "child-details",
+    undefined,
+    undefined,
+    "child-activity",
+  )
+  await until(() => !controller.snapshot().busy)
+  let notified = 0
+  const feed = await controller.watchSubagent(
+    "remote-thread",
+    "detail-v2",
+    () => {
+      notified++
+    },
+  )
+  expect(feed.snapshot()?.activity).toBeUndefined()
+  injectChild("turn/started", { turn: { id: "synthetic-turn" } })
+  expect(feed.snapshot()?.activity).toBe("working")
+  injectChild(
+    "item/reasoning/textDelta",
+    { itemId: "PRIVATE_CHILD_ID", delta: "PRIVATE_CHILD_REASON" },
+    "detail-foreign",
+  )
+  expect(feed.snapshot()?.activity).toBe("working")
+  injectChild("item/reasoning/summaryTextDelta", {
+    itemId: "PRIVATE_CHILD_ID",
+    delta: "PRIVATE_CHILD_REASON",
+  })
+  const count = notified
+  expect(feed.snapshot()?.activity).toBe("thinking")
+  injectChild("item/reasoning/textDelta", {
+    itemId: "PRIVATE_CHILD_ID",
+    delta: "PRIVATE_CHILD_MORE",
+  })
+  expect(notified).toBe(count)
+  expect(feed.snapshot()?.items).toEqual([])
+  injectChild("item/agentMessage/delta", {
+    itemId: "child-answer",
+    delta: "Visible child partial",
+  })
+  expect(feed.snapshot()).toMatchObject({
+    activity: "responding",
+    items: [
+      { id: "child-answer", text: "Visible child partial", complete: false },
+    ],
+  })
+  injectChild("item/completed", {
+    item: {
+      type: "reasoning",
+      id: "PRIVATE_CHILD_ID",
+      summary: ["PRIVATE_CHILD_FINAL"],
+    },
+  })
+  injectChild("item/completed", {
+    item: {
+      type: "agentMessage",
+      id: "child-answer",
+      text: "Visible child final",
+    },
+  })
+  expect(feed.snapshot()?.activity).toBe("working")
+  injectChild("turn/completed", {
+    turn: { id: "synthetic-turn", status: "completed" },
+  })
+  expect(feed.snapshot()?.activity).toBeUndefined()
+  expect(JSON.stringify(feed.snapshot())).not.toContain("PRIVATE_")
+  expect(controller.snapshot().activity).toBeUndefined()
+  expect(JSON.stringify(controller.snapshot())).not.toContain("Visible child")
+  feed.close()
+})
 
 test("child shell commands preserve native arguments, paths and line breaks within a fixed bound", async () => {
   await controller.createThread("p")

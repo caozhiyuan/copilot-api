@@ -130,6 +130,11 @@ createInterface({ input: process.stdin }).on("line", (line) => {
         const childItem = { type: "agentMessage", id: thread.id + "-live-item", text: "" }
         const commandItem = { type: "commandExecution", id: thread.id + "-live-command", command: 'git log --oneline -- "src/sample file.ts"', status: "inProgress", aggregatedOutput: "PRIVATE_COMMAND_OUTPUT" }
         event("turn/started", thread.id, { turn: { id: childTurn.id } })
+        const childReasoning = {type:"reasoning",id:"PRIVATE_CHILD_REASONING_ID",summary:["PRIVATE_CHILD_REASONING_SUMMARY"],content:["PRIVATE_CHILD_REASONING_BODY"]}
+        event("item/started",thread.id,{turnId:childTurn.id,item:{...childReasoning,summary:[],content:[]}})
+        event("item/reasoning/textDelta",thread.id,{turnId:childTurn.id,itemId:childReasoning.id,contentIndex:0,delta:"PRIVATE_CHILD_REASONING_DELTA"})
+        setTimeout(() => {
+        event("item/completed",thread.id,{turnId:childTurn.id,item:childReasoning})
         event("item/started", thread.id, { turnId: childTurn.id, item: commandItem })
         event("item/started", thread.id, { turnId: childTurn.id, item: childItem })
         event("item/agentMessage/delta", thread.id, { turnId: childTurn.id, itemId: childItem.id, delta: "Streaming child" })
@@ -145,6 +150,7 @@ createInterface({ input: process.stdin }).on("line", (line) => {
           event("item/completed", thread.id, { turnId: childTurn.id, item: complete })
           event("turn/completed", thread.id, { turn: { id: childTurn.id, status: "completed" } })
         }, 350)
+        }, 300)
       }, 300)
     }
   }
@@ -247,6 +253,39 @@ createInterface({ input: process.stdin }).on("line", (line) => {
     }
     event("turn/started", thread.id, { turn: { id: turnId } })
     respond({ turn: { id: turnId } })
+    if (params.input[0].text === "hello") {
+      thread.status = {type:"active"}
+      event("item/completed", thread.id, {turnId,item:turn.items[0]})
+      const reasoning = {type:"reasoning",id:"PRIVATE_PARENT_REASONING_ID",summary:["PRIVATE_PARENT_REASONING_SUMMARY"],content:["PRIVATE_PARENT_REASONING_BODY"]}
+      const command = {type:"commandExecution",id:turnId+"-stream-command",command:"echo fixture",status:"inProgress"}
+      setTimeout(() => {
+        event("item/started", thread.id, {turnId,item:{...reasoning,summary:[],content:[]}})
+        event("item/reasoning/summaryTextDelta", thread.id, {turnId,itemId:reasoning.id,summaryIndex:0,delta:"PRIVATE_PARENT_REASONING_DELTA"})
+        event("item/reasoning/textDelta", thread.id, {turnId,itemId:reasoning.id,contentIndex:0,delta:"PRIVATE_PARENT_REASONING_TEXT_DELTA"})
+      }, 150)
+      setTimeout(() => {
+        event("item/completed", thread.id, {turnId,item:reasoning})
+        event("item/started", thread.id, {turnId,item:command})
+      }, 550)
+      setTimeout(() => {
+        event("item/completed", thread.id, {turnId,item:{...command,status:"completed",exitCode:0}})
+        event("item/started", thread.id, {turnId,item:{...message,text:""}})
+        event("item/agentMessage/delta", thread.id, {turnId,itemId:message.id,delta:"fixture"})
+        event("item/agentMessage/delta", "unrelated-parent", {turnId,itemId:"PRIVATE_FOREIGN_PARENT_ID",delta:"PRIVATE_FOREIGN_PARENT_DELTA"})
+      }, 950)
+      setTimeout(() => {
+        event("item/agentMessage/delta", thread.id, {turnId,itemId:message.id,delta:" reply"})
+      }, 2150)
+      setTimeout(() => {
+        event("item/agentMessage/delta", thread.id, {turnId,itemId:message.id,delta:": hello"})
+        event("item/completed", thread.id, {turnId,item:message})
+        thread.name = params.input[0].text
+        thread.turns.push(turn)
+        thread.status = {type:"idle"}
+        event("turn/completed", thread.id, {turn:{id:turnId,status:"completed"}})
+      }, 3350)
+      return
+    }
     if (params.input[0].text === "steer-base" || params.input[0].text === "parallel-hold") {
       thread.status = {type:"active"}
       turn.status = "inProgress"
@@ -725,7 +764,112 @@ process.stdin.resume()
   assert.equal(afterFailure.activeThreadId, firstDraft)
   assert.equal(afterFailure.draft?.id, firstDraft)
   assert.equal(afterFailure.threads.length, 0)
-  const firstThread = await send(firstDraft, "hello", "fixture-request-1")
+  // Keep the original draft view subscribed through native materialization.
+  // Delayed stdio events prove the installed HTTPS stream actually emits
+  // incremental content (not just the final snapshot or a GET-state poll).
+  const parentStreamAbort = new AbortController()
+  const parentStreamTimeout = setTimeout(
+    () => parentStreamAbort.abort(),
+    10_000,
+  )
+  const stream = await request(scopedPath("/api/events", firstDraft), {
+    headers: { Cookie: cookie, "Accept-Encoding": "gzip, deflate, br" },
+    signal: parentStreamAbort.signal,
+  })
+  assert.equal(stream.status, 200)
+  assert.equal(stream.headers.get("cache-control"), "no-store")
+  assert.equal(stream.headers.get("x-accel-buffering"), "no")
+  assert.equal(stream.headers.get("content-encoding"), null)
+  const parentReader = stream.body!.getReader()
+  const parentDecoder = new TextDecoder()
+  let parentBuffer = ""
+  let firstThread: string
+  try {
+    const dispatched = post(
+      "messages",
+      {
+        threadId: firstDraft,
+        text: "hello",
+        requestId: "fixture-request-1",
+      },
+      auth,
+    )
+    let thinking = false
+    let workingAfterThinking = false
+    let firstPartial = false
+    let secondPartial = false
+    let finished = false
+    while (!finished) {
+      const boundary = parentBuffer.indexOf("\n\n")
+      if (boundary < 0) {
+        const chunk = await parentReader.read()
+        assert.equal(chunk.done, false, "SSE closed before the final state")
+        parentBuffer += parentDecoder.decode(chunk.value, { stream: true })
+        continue
+      }
+      const frame = parentBuffer.slice(0, boundary)
+      parentBuffer = parentBuffer.slice(boundary + 2)
+      const data = /^data: (.+)$/m.exec(frame)?.[1]
+      if (!data) continue
+      assert.ok(
+        !data.includes("PRIVATE_"),
+        "Private reasoning or foreign data leaked",
+      )
+      const snapshot = JSON.parse(data) as Snapshot
+      if (snapshot.activeThreadId === firstDraft) {
+        assert.equal(snapshot.materializedDraftId, null)
+        continue
+      }
+      assert.equal(snapshot.activeThreadId, "fixture-thread-2")
+      assert.equal(snapshot.materializedDraftId, firstDraft)
+      const assistant = snapshot.messages.filter(
+        (message) => message.role === "assistant",
+      )
+      assert.ok(assistant.length <= 1, "Duplicate assistant item")
+      if (snapshot.activity === "thinking") {
+        assert.ok(snapshot.busy)
+        thinking = true
+      }
+      if (
+        thinking
+        && snapshot.activity === "working"
+        && snapshot.messages.some(
+          (message) =>
+            message.role === "tool" && message.text.includes("inProgress"),
+        )
+      ) {
+        workingAfterThinking = true
+      }
+      if (assistant[0]?.text === "fixture" && snapshot.busy) {
+        assert.equal(snapshot.activity, "responding")
+        assert.ok(thinking && workingAfterThinking)
+        firstPartial = true
+      }
+      if (assistant[0]?.text === "fixture reply" && snapshot.busy) {
+        assert.equal(snapshot.activity, "responding")
+        assert.ok(firstPartial)
+        secondPartial = true
+      }
+      if (!snapshot.busy && assistant[0]?.text === "fixture reply: hello") {
+        assert.equal(snapshot.activity, undefined)
+        assert.ok(secondPartial, "The stream skipped an incremental update")
+        finished = true
+      }
+    }
+    await dispatched
+    const settled = await getState(firstDraft)
+    assert.equal(settled.busy, false)
+    assert.equal(settled.activity, undefined)
+    assert.ok(!JSON.stringify(settled).includes("PRIVATE_"))
+    assert.equal(settled.draft, null)
+    assert.ok(settled.activeThreadId)
+    firstThread = settled.activeThreadId
+    assert.ok(settled.threads.some((thread) => thread.id === firstThread))
+  } finally {
+    clearTimeout(parentStreamTimeout)
+    parentStreamAbort.abort()
+    await parentReader.cancel().catch(() => {})
+  }
   assert.equal(firstThread, "fixture-thread-2") // Retry creates one new native thread.
   // The installed HTTPS service dispatches a steer to the exact native turn.
   // The fixture produces the correlated user item through native notifications;
@@ -1048,6 +1192,7 @@ process.stdin.resume()
   assert.deepEqual(
     finished.messages.filter((m) => m.role === "tool").map((m) => m.text),
     [
+      "Command execution: completed · Exit 0\necho fixture",
       'Command execution: completed · Exit 0 · 250 ms\nrg -n "example phrase" src --glob "*.ts"',
       "MCP tool: completed\nfixture / search_files\n250 ms",
       "Dynamic tool: failed\nrun_check\n250 ms",
@@ -1255,6 +1400,7 @@ process.stdin.resume()
   assert.equal(childDetail.agent.id, v2.id)
   assert.ok(childDetail.messages.some((m) => m.text === "Fixture child reply"))
   let sawPartial = false
+  let sawChildThinking = false
   let sawToolStart = false
   let sawSettled = false
   for (let i = 0; i < 20; i++) {
@@ -1266,8 +1412,12 @@ process.stdin.resume()
     assert.ok(!JSON.stringify(activity).includes("PRIVATE_"))
     const message = activity.items.find((m) => m.id === v2.id + "-live-item")
     const tool = activity.items.find((m) => m.id === v2.id + "-live-command")
-    if (message?.text === "Streaming child" && !message.complete)
+    if (activity.activity === "thinking") sawChildThinking = true
+    if (message?.text === "Streaming child" && !message.complete) {
+      assert.equal(activity.activity, "responding")
+      assert.ok(sawChildThinking)
       sawPartial = true
+    }
     if (
       tool?.text
         === 'Command execution: inProgress\ngit log --oneline -- "src/sample file.ts"'
@@ -1275,6 +1425,7 @@ process.stdin.resume()
     )
       sawToolStart = true
     if (activity.settled > 0) {
+      assert.equal(activity.activity, undefined)
       assert.equal(
         tool?.text,
         'Command execution: completed · Exit 0 · 275 ms\ngit log --oneline -- "src/sample file.ts"',
@@ -1291,6 +1442,7 @@ process.stdin.resume()
     }
   }
   assert.ok(sawPartial)
+  assert.ok(sawChildThinking)
   assert.ok(sawToolStart)
   assert.ok(sawSettled)
   const finalChild = (await (
