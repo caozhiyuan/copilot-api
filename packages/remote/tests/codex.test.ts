@@ -22,6 +22,7 @@ const readline = require("node:readline")
 const fs = require("node:fs")
 const path = require("node:path")
 const historyPath = path.join(process.env.FIXTURE_PROJECT, "fixture-history.json")
+const tracePath = path.join(process.env.FIXTURE_PROJECT, "fixture-rpc.log")
 let persisted = {}
 try { persisted = JSON.parse(fs.readFileSync(historyPath, "utf8")) } catch {}
 const live = new Map()
@@ -38,10 +39,12 @@ const finish = (status) => {
 }
 readline.createInterface({input:process.stdin}).on("line", line => {
   const { id, method, params, result, error } = JSON.parse(line)
+  if (method) fs.appendFileSync(tracePath, method+"\n")
   switch(method) {
     case "initialize": return respond(id, {})
     case "model/list": return respond(id, { data: [{id:"m",model:"m",displayName:"Model",supportedReasoningEfforts:[{reasoningEffort:"high"}]}] })
     case "thread/start": {
+      if(process.env.FIXTURE_FAIL_START==="1") return errorResponse(id,"failed to create native thread",-32603)
       let threadId
       do { next++; threadId=next===1?"remote-thread":"remote-thread-"+next } while (persisted[threadId])
       current={id:threadId,cwd:params.cwd,active:false}
@@ -74,10 +77,12 @@ readline.createInterface({input:process.stdin}).on("line", line => {
     case "turn/start":
       current=live.get(params.threadId)
       if(!current) return errorResponse(id,"thread not loaded: "+params.threadId)
-      current.active=true
       prompt=params.input[0].text;
+      if(prompt==="missing-turn") return errorResponse(id,"thread not found: "+params.threadId)
+      current.active=true
       current.failArchive=prompt==="archive-fail"
       persist(current)
+      if(prompt==="turn-uncertain") return errorResponse(id,"turn dispatch failed",-32603)
       event("turn/started",{turn:{id:"turn"}});
       respond(id,{turn:{id:"turn"}});
       event("item/started",{item:{type:"userMessage",id:"u"+(++n),content:params.input}});
@@ -106,6 +111,11 @@ function eventApproval() {
   return send({ id:"approval",method:"item/commandExecution/requestApproval",params:{threadId:current.id,turnId:"turn",itemId:"cmd",command:"echo hi",cwd:current.cwd} })
 }
 `.trimStart()
+function draftId() {
+  const draft = controller.snapshot().draft
+  if (!draft) throw new Error("Expected local draft")
+  return draft.id
+}
 async function until(predicate: () => boolean) {
   for (let i = 0; i < 100; i++) {
     if (predicate()) return
@@ -141,6 +151,11 @@ test("lists models, whitelists projects, persists only the created thread, strea
     "Unknown project",
   )
   await controller.createThread("p")
+  const originalDraft = draftId()
+  expect(controller.snapshot().threads).toEqual([])
+  expect(controller.snapshot().activeThreadId).toBe(originalDraft)
+  const before = await readFile(join(project, "fixture-rpc.log"), "utf8")
+  expect(before).not.toContain("thread/start")
   try {
     await controller.selectThread("unknown")
     throw new Error("Expected rejection")
@@ -149,14 +164,27 @@ test("lists models, whitelists projects, persists only the created thread, strea
     expect((error as RemoteActionError).code).toBe("unknown_thread")
   }
   await expect(
-    controller.send("remote-thread", "Hi", "other", undefined, "bad"),
+    controller.send(draftId(), "Hi", "other", undefined, "bad"),
   ).rejects.toThrow("Unsupported model")
-  await controller.send("remote-thread", "Hi", "m", "high", "first")
+  await controller.send(draftId(), "Hi", "m", "high", "first")
   await until(() => !controller.snapshot().busy)
   expect(controller.snapshot().messages.map((m) => m.text)).toContain(
     "Hello world",
   )
   expect(controller.snapshot().threads[0]?.title).toBe("Hi")
+  expect(controller.snapshot().activeThreadId).toBe("remote-thread")
+  expect(controller.snapshot().draft).toBeNull()
+  expect(controller.snapshot().materializedDraftId).toBe(originalDraft)
+  await controller.send(
+    originalDraft,
+    "Repeated draft",
+    undefined,
+    undefined,
+    "first",
+  )
+  expect(controller.snapshot().messages.map((m) => m.text)).not.toContain(
+    "Repeated draft",
+  )
   expect(
     (
       JSON.parse(await readFile(join(data, "threads.json"), "utf8")) as {
@@ -177,7 +205,7 @@ test("lists models, whitelists projects, persists only the created thread, strea
 })
 test("accepts one native command approval and rejects duplicate resolution", async () => {
   await controller.createThread("p")
-  await controller.send("remote-thread", "approval", undefined, undefined, "1")
+  await controller.send(draftId(), "approval", undefined, undefined, "1")
   await until(() => controller.snapshot().approvals.length === 1)
   const approval = controller.snapshot().approvals[0]
   expect(approval.description).toContain("echo hi")
@@ -193,7 +221,7 @@ test("accepts one native command approval and rejects duplicate resolution", asy
 })
 test("file change approval shows complete patch; unsupported permissions are rejected", async () => {
   await controller.createThread("p")
-  await controller.send("remote-thread", "file", undefined, undefined, "1")
+  await controller.send(draftId(), "file", undefined, undefined, "1")
   await until(() => controller.snapshot().approvals.length === 1)
   const approval = controller.snapshot().approvals[0]
   expect(approval.description).toContain("+hello")
@@ -215,7 +243,7 @@ test("file change approval shows complete patch; unsupported permissions are rej
 })
 test("interrupts a turn without allowing overlapping turns", async () => {
   await controller.createThread("p")
-  await controller.send("remote-thread", "hold", undefined, undefined, "1")
+  await controller.send(draftId(), "hold", undefined, undefined, "1")
   await expect(
     controller.send("remote-thread", "overlap", undefined, undefined, "2"),
   ).rejects.toThrow()
@@ -230,7 +258,7 @@ test("interrupts a turn without allowing overlapping turns", async () => {
 })
 test("restarts and restores only Remote-owned threads", async () => {
   await controller.createThread("p")
-  await controller.send("remote-thread", "persist", undefined, undefined, "1")
+  await controller.send(draftId(), "persist", undefined, undefined, "1")
   await until(() => !controller.snapshot().busy)
   await controller.close()
   controller = new CodexController({
@@ -263,7 +291,7 @@ test("refreshes imported project access and preserves only stop ability after in
     { id: "imported", name: "Imported" },
   ])
   await controller.createThread("imported")
-  await controller.send("remote-thread", "hold", undefined, undefined, "1")
+  await controller.send(draftId(), "hold", undefined, undefined, "1")
   allow = false
   await expect(
     controller.send("remote-thread", "revoked", undefined, undefined, "2"),
@@ -304,7 +332,7 @@ test("declines pending approval when a fresh project check detects revoked acces
   })
   await controller.start()
   await controller.createThread("p")
-  await controller.send("remote-thread", "approval", undefined, undefined, "1")
+  await controller.send(draftId(), "approval", undefined, undefined, "1")
   await until(() => controller.snapshot().approvals.length === 1)
   const pending = controller.snapshot().approvals[0]
   allow = false
@@ -317,7 +345,7 @@ test("declines pending approval when a fresh project check detects revoked acces
 })
 test("manual projects win over imported aliases and hidden persisted entries survive restart", async () => {
   await controller.createThread("p")
-  await controller.send("remote-thread", "persist", undefined, undefined, "1")
+  await controller.send(draftId(), "persist", undefined, undefined, "1")
   await until(() => !controller.snapshot().busy)
   await controller.close()
   controller = new CodexController({
@@ -395,24 +423,34 @@ test("a malformed Codex configuration immediately revokes imports on action", as
   expect(controller.snapshot().projects).toEqual([])
 })
 
-test("switches from existing A to empty B and back even when both read and resume reject B", async () => {
+test("new local draft never appears in Recent; selecting A discards it without Codex RPC", async () => {
   await controller.createThread("p")
-  await controller.send("remote-thread", "First A", undefined, undefined, "1")
+  const firstDraft = draftId()
+  expect(controller.snapshot().threads).toEqual([])
+  await controller.send(firstDraft, "First A", undefined, undefined, "1")
   await until(() => !controller.snapshot().busy)
   await controller.createThread("p")
-  const b = controller.snapshot().activeThreadId!
-  expect(b).not.toBe("remote-thread")
+  const b = draftId()
+  expect(b).not.toBe(firstDraft)
+  expect(controller.snapshot().threads.map((t) => t.id)).toEqual([
+    "remote-thread",
+  ])
   await controller.selectThread("remote-thread")
+  expect(controller.snapshot().draft).toBeNull()
+  expect(controller.snapshot().activeThreadId).toBe("remote-thread")
   expect(controller.snapshot().messages[0]?.text).toBe("Saved reply")
-  await controller.selectThread(b)
-  expect(controller.snapshot().activeThreadId).toBe(b)
-  expect(controller.snapshot().messages).toEqual([])
-  await controller.send(b, "First B", undefined, undefined, "2")
+  await expect(controller.selectThread(b)).rejects.toThrow("Unknown thread")
+  await controller.createThread("p")
+  expect(draftId()).not.toBe(b)
+  await controller.send(draftId(), "First B", undefined, undefined, "2")
   await until(() => !controller.snapshot().busy)
   expect(controller.snapshot().messages.map((m) => m.text)).toContain(
     "Hello world",
   )
   expect(controller.snapshot().threads).toHaveLength(2)
+  const trace = await readFile(join(project, "fixture-rpc.log"), "utf8")
+  expect(trace.split("\n").filter((m) => m === "thread/start")).toHaveLength(2)
+  expect(trace).not.toContain("thread/read")
 })
 test("does not resurrect empty drafts after Remote's app-server restarts", async () => {
   await controller.createThread("p")
@@ -426,12 +464,18 @@ test("does not resurrect empty drafts after Remote's app-server restarts", async
   })
   await controller.start()
   expect(controller.snapshot().threads).toEqual([])
+  expect(controller.snapshot().draft).toBeNull()
 })
-test("archives drafts and completed threads using native archive, preserving Codex history", async () => {
+test("archives completed threads using native archive, preserving Codex history", async () => {
   await controller.createThread("p")
-  await controller.send("remote-thread", "Persist A", undefined, undefined, "1")
+  await controller.send(draftId(), "Persist A", undefined, undefined, "1")
   await until(() => !controller.snapshot().busy)
   await controller.createThread("p")
+  await expect(controller.archiveThread(draftId())).rejects.toThrow(
+    "Unknown thread",
+  )
+  await controller.send(draftId(), "Persist B", undefined, undefined, "2")
+  await until(() => !controller.snapshot().busy)
   const b = controller.snapshot().activeThreadId!
   expect(await controller.archiveThread(b)).toEqual({ archived: true })
   expect(controller.snapshot().activeThreadId).toBeNull()
@@ -496,7 +540,14 @@ test("removes only an explicitly missing stale index entry and retains ambiguous
     "stale",
     "broken-read",
   ])
+  await controller.createThread("p")
+  const stillDraft = draftId()
+  await expect(controller.selectThread("stale")).rejects.toThrow(
+    "Codex conversation not found",
+  )
+  expect(controller.snapshot().draft?.id).toBe(stillDraft)
   expect(await controller.archiveThread("stale")).toEqual({ archived: false })
+  expect(controller.snapshot().draft?.id).toBe(stillDraft)
   expect(controller.snapshot().threads.map((t) => t.id)).toEqual([
     "broken-read",
   ])
@@ -507,13 +558,7 @@ test("removes only an explicitly missing stale index entry and retains ambiguous
 })
 test("does not remove local index when Codex archive itself rejects the request", async () => {
   await controller.createThread("p")
-  await controller.send(
-    "remote-thread",
-    "archive-fail",
-    undefined,
-    undefined,
-    "1",
-  )
+  await controller.send(draftId(), "archive-fail", undefined, undefined, "1")
   await until(() => !controller.snapshot().busy)
   await expect(controller.archiveThread("remote-thread")).rejects.toThrow(
     "Codex rejected",
@@ -547,7 +592,7 @@ test("a revoked project after draft index write but before dispatch does not per
   await controller.start()
   await controller.createThread("p")
   await expect(
-    controller.send("remote-thread", "Never sent", undefined, undefined, "1"),
+    controller.send(draftId(), "Never sent", undefined, undefined, "1"),
   ).rejects.toThrow("Unknown thread")
   expect(
     JSON.parse(await readFile(join(data, "threads.json"), "utf8")),
@@ -555,4 +600,89 @@ test("a revoked project after draft index write but before dispatch does not per
   await expect(
     readFile(join(project, "fixture-history.json"), "utf8"),
   ).rejects.toThrow()
+})
+
+test("native thread/start failure retains the same local draft and creates no recent history", async () => {
+  await controller.close()
+  controller = new CodexController({
+    codexPath: join(root, "codex"),
+    dataDir: data,
+    projects: [{ id: "p", name: "Project", path: project }],
+    onChange: () => {},
+    env: { ...process.env, FIXTURE_PROJECT: project, FIXTURE_FAIL_START: "1" },
+  })
+  await controller.start()
+  await controller.createThread("p")
+  const id = draftId()
+  await expect(
+    controller.send(id, "Failed first send", undefined, undefined, "1"),
+  ).rejects.toThrow("Codex rejected")
+  expect(controller.snapshot().draft?.id).toBe(id)
+  expect(controller.snapshot().activeThreadId).toBe(id)
+  expect(controller.snapshot().threads).toEqual([])
+  await expect(readFile(join(data, "threads.json"), "utf8")).rejects.toThrow()
+  const trace = await readFile(join(project, "fixture-rpc.log"), "utf8")
+  expect(trace).not.toContain("turn/start")
+})
+test("uncertain dispatch retains materialized native index and deduplicates draft/native retries", async () => {
+  await controller.createThread("p")
+  const id = draftId()
+  await expect(
+    controller.send(id, "turn-uncertain", undefined, undefined, "1"),
+  ).rejects.toThrow("Codex rejected")
+  expect(controller.snapshot().draft).toBeNull()
+  expect(controller.snapshot().materializedDraftId).toBe(id)
+  expect(controller.snapshot().activeThreadId).toBe("remote-thread")
+  expect(controller.snapshot().threads[0]?.id).toBe("remote-thread")
+  await controller.send(id, "turn-uncertain", undefined, undefined, "1")
+  await controller.send(
+    "remote-thread",
+    "turn-uncertain",
+    undefined,
+    undefined,
+    "1",
+  )
+  const trace = await readFile(join(project, "fixture-rpc.log"), "utf8")
+  expect(trace.split("\n").filter((m) => m === "turn/start")).toHaveLength(1)
+  const stored = JSON.parse(
+    await readFile(join(data, "threads.json"), "utf8"),
+  ) as { id: string }[]
+  expect(stored[0].id).toBe("remote-thread")
+})
+
+test("definite missing native handle rolls back pre-dispatch history and preserves the local draft for retry", async () => {
+  await controller.createThread("p")
+  const id = draftId()
+  await expect(
+    controller.send(id, "missing-turn", undefined, undefined, "1"),
+  ).rejects.toThrow("Codex dropped the new conversation")
+  expect(controller.snapshot().threads).toEqual([])
+  expect(controller.snapshot().draft?.id).toBe(id)
+  expect(controller.snapshot().activeThreadId).toBe(id)
+  expect(
+    JSON.parse(await readFile(join(data, "threads.json"), "utf8")),
+  ).toEqual([])
+  await controller.send(id, "actual send", undefined, undefined, "1")
+  await until(() => !controller.snapshot().busy)
+  expect(controller.snapshot().draft).toBeNull()
+  expect(controller.snapshot().threads).toHaveLength(1)
+  expect(controller.snapshot().threads[0].title).toBe("actual send")
+})
+test("invalid first input and index persistence failure keep only a local draft", async () => {
+  await controller.createThread("p")
+  const id = draftId()
+  await expect(
+    controller.send(id, "   ", undefined, undefined, "1"),
+  ).rejects.toThrow("Invalid message")
+  const before = await readFile(join(project, "fixture-rpc.log"), "utf8")
+  expect(before).not.toContain("thread/start")
+  // Force the atomic index rename to fail without touching any real files.
+  await mkdir(join(data, "threads.json"))
+  await expect(
+    controller.send(id, "Hello", undefined, undefined, "2"),
+  ).rejects.toThrow("Cannot save")
+  expect(controller.snapshot().draft?.id).toBe(id)
+  expect(controller.snapshot().threads).toEqual([])
+  const after = await readFile(join(project, "fixture-rpc.log"), "utf8")
+  expect(after).not.toContain("turn/start")
 })

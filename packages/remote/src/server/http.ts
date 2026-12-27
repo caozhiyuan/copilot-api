@@ -82,6 +82,8 @@ const actionMessages: Record<RemoteActionError["code"], string> = {
     "This conversation is still active. Wait for it to finish before switching or archiving.",
   thread_missing:
     "Codex no longer has this conversation. Archive the stale entry or start a new conversation.",
+  draft_start_rejected:
+    "Codex dropped the new conversation before its first message. Your draft is still available; try sending it again.",
   codex_rejected:
     "Codex rejected the operation. Check the active conversation and try again.",
   resume_rejected:

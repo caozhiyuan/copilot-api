@@ -67,7 +67,12 @@ function App() {
   const [showThreads, setShowThreads] = useState(false)
   const actionPending = useRef(false)
   const composing = useRef(false)
-  const retry = useRef<{ payload: string; requestId: string } | null>(null)
+  const retry = useRef<{
+    threadId: string
+    originalDraftId?: string
+    payload: string
+    requestId: string
+  } | null>(null)
   const currentThread = useRef<string | null>(null)
   const conversation = useRef<HTMLDivElement>(null)
   const keepBottom = useRef(true)
@@ -112,8 +117,25 @@ function App() {
       try {
         const received = JSON.parse(event.data) as Snapshot
         if (currentThread.current !== received.activeThreadId) {
-          setDraft("")
-          retry.current = null
+          // A first send may promote our local draft to a native thread before
+          // its HTTP response arrives. Preserve the exact retry ID and input
+          // only for that server-confirmed promotion or its exact rollback,
+          // never for a real conversation switch.
+          const pending = retry.current
+          if (
+            pending
+            && received.activeThreadId
+            && pending.threadId === currentThread.current
+            && ((received.materializedDraftId === pending.originalDraftId
+              && pending.originalDraftId === currentThread.current)
+              || (received.draft?.id === received.activeThreadId
+                && received.activeThreadId === pending.originalDraftId))
+          ) {
+            retry.current = { ...pending, threadId: received.activeThreadId }
+          } else {
+            setDraft("")
+            retry.current = null
+          }
           keepBottom.current = true
           currentThread.current = received.activeThreadId
           composing.current = false
@@ -158,7 +180,10 @@ function App() {
     ?? ""
   const selectedModel = state?.models.find((item) => item.id === model)
   const selectedEffort = selectedModel?.efforts.includes(effort) ? effort : ""
-  const active = state?.threads.find((item) => item.id === state.activeThreadId)
+  const active =
+    state?.draft && state.draft.id === state.activeThreadId ?
+      state.draft
+    : state?.threads.find((item) => item.id === state.activeThreadId)
   const canWrite = live && !working
   const canSwitch = canWrite && !state?.busy
 
@@ -212,13 +237,22 @@ function App() {
       ...(selectedModel && { model: selectedModel.id }),
       ...(selectedEffort && { effort: selectedEffort }),
     }
-    const payload = JSON.stringify(message)
+    const { threadId, ...content } = message
+    const payload = JSON.stringify(content)
     if (typeof crypto.randomUUID !== "function") {
       setError("Remote requires a secure browser context (HTTPS or loopback).")
       return
     }
-    if (retry.current?.payload !== payload) {
-      retry.current = { payload, requestId: crypto.randomUUID() }
+    if (
+      retry.current?.payload !== payload
+      || retry.current.threadId !== threadId
+    ) {
+      retry.current = {
+        threadId,
+        originalDraftId: state.draft?.id === threadId ? threadId : undefined,
+        payload,
+        requestId: crypto.randomUUID(),
+      }
     }
     keepBottom.current = true
     if (
@@ -354,6 +388,13 @@ function App() {
             className="new-thread"
             disabled={!selectedProject || !canSwitch}
             onClick={() => {
+              if (
+                draft
+                && !window.confirm(
+                  "Start a new conversation and discard your draft?",
+                )
+              )
+                return
               void action("threads", { projectId: selectedProject }).then(
                 (ok) => {
                   if (ok) setShowThreads(false)

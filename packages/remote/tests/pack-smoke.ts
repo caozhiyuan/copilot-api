@@ -31,6 +31,7 @@ const { createInterface } = require("node:readline")
 const out = (message) => process.stdout.write(JSON.stringify(message) + "\\n")
 const threads = new Map()
 let sequence = 0
+let rejectedBeforeDispatch = false
 createInterface({ input: process.stdin }).on("line", (line) => {
   const { id, method, params } = JSON.parse(line)
   const respond = (result) => out({ id, result })
@@ -61,6 +62,10 @@ createInterface({ input: process.stdin }).on("line", (line) => {
   if (method === "thread/unsubscribe") respond({})
   if (method === "turn/start") {
     if (!thread || thread.archived) return reject("Unknown thread")
+    if (params.input[0].text === "hello" && !rejectedBeforeDispatch) {
+      rejectedBeforeDispatch = true
+      return out({ id, error: { code: -32600, message: "thread not found: " + thread.id } })
+    }
     const turnId = thread.id + "-turn-" + (thread.turns.length + 1)
     const message = { type: "agentMessage", id: turnId + "-message", text: "fixture reply: " + params.input[0].text }
     const turn = {
@@ -347,6 +352,10 @@ createInterface({ input: process.stdin }).on("line", (line) => {
     const response = await post("threads", { projectId }, auth)
     const created = (await response.json()) as Snapshot
     assert.ok(created.activeThreadId)
+    assert.equal(created.draft?.id, created.activeThreadId)
+    assert.ok(
+      !created.threads.some((thread) => thread.id === created.activeThreadId),
+    )
     assert.equal(created.messages.length, 0)
     return created.activeThreadId
   }
@@ -361,19 +370,51 @@ createInterface({ input: process.stdin }).on("line", (line) => {
       await new Promise((done) => setTimeout(done, 50))
     }
     assert.ok(snapshot)
-    assert.equal(snapshot.activeThreadId, threadId)
+    assert.ok(snapshot.activeThreadId)
+    assert.equal(snapshot.draft, null)
+    assert.ok(
+      snapshot.threads.some((thread) => thread.id === snapshot.activeThreadId),
+    )
     assert.equal(snapshot.busy, false)
     assert.ok(snapshot.messages.some((m) => m.text === reply))
+    return snapshot.activeThreadId
   }
-  const firstThread = await createThread()
-  await send(firstThread, "hello", "fixture-request-1")
-  const secondThread = await createThread()
-  assert.notEqual(firstThread, secondThread)
-  assert.equal((await getState()).threads.length, 2)
+  const firstDraft = await createThread()
+  assert.equal((await getState()).threads.length, 0)
+  const definitiveFailure = await request("/api/messages", {
+    method: "POST",
+    headers: {
+      Origin: origin,
+      "Content-Type": "application/json",
+      Cookie: cookie,
+      "X-CSRF-Token": csrf,
+    },
+    body: JSON.stringify({
+      threadId: firstDraft,
+      text: "hello",
+      requestId: "fixture-request-1",
+    }),
+  })
+  assert.equal(definitiveFailure.status, 409)
+  assert.equal(
+    ((await definitiveFailure.json()) as { code: string }).code,
+    "draft_start_rejected",
+  )
+  const afterFailure = await getState()
+  assert.equal(afterFailure.activeThreadId, firstDraft)
+  assert.equal(afterFailure.draft?.id, firstDraft)
+  assert.equal(afterFailure.threads.length, 0)
+  const firstThread = await send(firstDraft, "hello", "fixture-request-1")
+  assert.equal(firstThread, "fixture-thread-2") // Retry creates one new native thread.
+  const abandonedDraft = await createThread()
+  assert.notEqual(firstThread, abandonedDraft)
+  assert.deepEqual(
+    (await getState()).threads.map((thread) => thread.id),
+    [firstThread],
+  )
 
-  // A materialized conversation can restore its history. Returning to the
-  // new empty conversation uses its live ownership metadata; this fixture
-  // rejects both thread/read and thread/resume until its first turn.
+  // Switching abandons the unsent local draft. It neither calls Codex nor
+  // creates a recent conversation. Existing history is still resumable.
   const selectedFirst = await post(
     "threads/select",
     { threadId: firstThread },
@@ -384,15 +425,58 @@ createInterface({ input: process.stdin }).on("line", (line) => {
   assert.ok(
     firstSnapshot.messages.some((m) => m.text === "fixture reply: hello"),
   )
+  assert.equal(firstSnapshot.draft, null)
+  assert.deepEqual(
+    firstSnapshot.threads.map((thread) => thread.id),
+    [firstThread],
+  )
+  const abandoned = await request("/api/threads/select", {
+    method: "POST",
+    headers: {
+      Origin: origin,
+      "Content-Type": "application/json",
+      Cookie: cookie,
+      "X-CSRF-Token": csrf,
+    },
+    body: JSON.stringify({ threadId: abandonedDraft }),
+  })
+  assert.equal(abandoned.status, 409)
+  const secondDraft = await createThread()
+  const secondThread = await send(secondDraft, "second", "fixture-request-2")
+  assert.equal(secondThread, "fixture-thread-3") // No RPC for an abandoned draft.
+  await post(
+    "messages",
+    { threadId: secondDraft, text: "second", requestId: "fixture-request-2" },
+    auth,
+  )
+  assert.equal((await getState()).threads.length, 2)
+  assert.equal(
+    (await getState()).messages.filter(
+      (message) => message.text === "fixture reply: second",
+    ).length,
+    1,
+  )
   const selectedSecond = await post(
+    "threads/select",
+    { threadId: firstThread },
+    auth,
+  )
+  assert.equal(
+    ((await selectedSecond.json()) as Snapshot).activeThreadId,
+    firstThread,
+  )
+  const resumedSecond = await post(
     "threads/select",
     { threadId: secondThread },
     auth,
   )
-  const secondSnapshot = (await selectedSecond.json()) as Snapshot
+  const secondSnapshot = (await resumedSecond.json()) as Snapshot
   assert.equal(secondSnapshot.activeThreadId, secondThread)
-  assert.equal(secondSnapshot.messages.length, 0)
-  await send(secondThread, "second", "fixture-request-2")
+  assert.ok(
+    secondSnapshot.messages.some(
+      (message) => message.text === "fixture reply: second",
+    ),
+  )
 
   const archived = await post(
     "threads/archive",

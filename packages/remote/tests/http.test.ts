@@ -14,6 +14,7 @@ async function fixture(configuredOrigin = origin) {
   const snapshot = {
     projects: [{ id: "p1", name: "Project 1" }],
     threads: [],
+    draft: null,
     activeThreadId: null,
     models: [],
     messages: [],
