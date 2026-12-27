@@ -1,0 +1,267 @@
+import { expect, test } from "bun:test"
+import { Window, type HTMLElement } from "happy-dom"
+import { act } from "react"
+
+test("history, child activity and archive stay scoped to the selected conversation", async () => {
+  const win = new Window({ url: "https://remote.example.test" })
+  const doc = win.document
+  doc.body.innerHTML = '<div id="root"></div>'
+  const streams: Stream[] = []
+  class Stream extends EventTarget {
+    readonly url: string
+    closed = false
+
+    constructor(url: string) {
+      super()
+      this.url = url
+      streams.push(this)
+    }
+
+    emit(data: object, type = "state") {
+      return act(async () => {
+        this.dispatchEvent(
+          new MessageEvent(type, { data: JSON.stringify(data) }),
+        )
+      })
+    }
+
+    close() {
+      this.closed = true
+    }
+  }
+
+  const entry = {
+    id: "saved",
+    projectId: "p",
+    title: "Saved thread",
+    status: "idle",
+    updatedAt: 100,
+    source: "cli",
+  }
+  const agent = {
+    id: "child",
+    name: "Reviewer",
+    status: "running",
+    model: "test",
+    effort: "low",
+    prompt: "Check output",
+  }
+  const messages = [
+    { id: "1", role: "user", text: "Run check" },
+    { id: "2", role: "status", text: "Thought" },
+    { id: "3", role: "tool", text: "Check" },
+    {
+      id: "4",
+      role: "assistant",
+      text: "**Done** with `check`\n```ts\nlet x = 1\n```",
+    },
+  ]
+  const initial = {
+    projects: [{ id: "p", name: "Project" }],
+    threads: [],
+    activeThreadId: null,
+    models: [
+      {
+        id: "model",
+        name: "Model",
+        efforts: ["low", "high"],
+        fast: true,
+        images: true,
+      },
+    ],
+    messages: [],
+    approvals: [],
+    busy: false,
+    draft: null,
+  }
+  const selected = {
+    ...initial,
+    threads: [entry],
+    activeThreadId: entry.id,
+    messages,
+    contextUsage: { usedTokens: 1234, windowTokens: 10000 },
+    subagents: [
+      agent,
+      { ...agent, id: "other", name: "Other", status: "completed" },
+    ],
+  }
+  const calls: string[] = []
+  let wrongPreview = false
+  const globals = {
+    window: win,
+    document: doc,
+    Node: win.Node,
+    requestAnimationFrame: win.requestAnimationFrame.bind(win),
+    EventSource: Stream,
+    IS_REACT_ACT_ENVIRONMENT: true,
+    fetch: (path: string, init: RequestInit) => {
+      calls.push(path)
+      switch (path) {
+        case "/api/session":
+          return Response.json({ authenticated: true, csrf: "test" })
+        case "/api/history/list":
+          return Response.json({
+            entries: [entry],
+            nextCursor:
+              typeof init.body === "string" && init.body.includes("cursor") ?
+                null
+              : "next",
+          })
+        case "/api/history/view":
+          return Response.json({
+            entry: wrongPreview ? { ...entry, projectId: "wrong" } : entry,
+            messages,
+          })
+        case "/api/answers":
+          return Response.json(selected)
+        case "/api/history/resume":
+          return Response.json(selected)
+        case "/api/threads/archive":
+          return Response.json(initial)
+        default:
+          return Response.json({}, { status: 404 })
+      }
+    },
+  }
+  const previous = Object.getOwnPropertyDescriptors(globalThis)
+  const click = (selector: string) =>
+    act(async () => {
+      const node = doc.querySelector<HTMLElement>(selector)
+      if (!node) throw new Error("Missing control " + selector)
+      node.click()
+    })
+  try {
+    for (const [name, value] of Object.entries(globals))
+      Object.defineProperty(globalThis, name, {
+        configurable: true,
+        value,
+        writable: true,
+      })
+    await act(async () => {
+      await import("../web/src/main")
+    })
+    const lobby = streams.at(-1)!
+    await lobby.emit(initial)
+    await click(".history-entry-button")
+    await click(".history-more")
+    expect(doc.querySelectorAll(".history-row")).toHaveLength(1)
+    await click(".history-view")
+    expect(doc.querySelector(".history-preview code")?.textContent).toBe(
+      "check",
+    )
+    expect(calls).not.toContain("/api/history/resume")
+    wrongPreview = true
+    await click(".history-preview-actions button:last-child")
+    expect(doc.querySelector(".history-preview code")).toBeNull()
+    expect(doc.querySelector(".history-preview [role=alert]")).not.toBeNull()
+    await click(".history-preview-actions button:first-child")
+    await click(".history-resume")
+    await click(".history-confirmation .dialog-cancel")
+    await click(".history-resume")
+    await click(".history-confirmation .primary")
+    const parent = streams.at(-1)!
+    expect(parent.url).toBe("/api/events?threadId=saved&patch=1")
+    expect(lobby.closed).toBe(true)
+    await parent.emit(selected)
+    await lobby.emit(initial)
+    expect(doc.querySelector(".conversation pre code")?.textContent).toBe(
+      "let x = 1",
+    )
+    expect(doc.querySelector(".context-usage")?.textContent).toContain("1,234")
+    await click(".model .select-trigger")
+    await click(".model [role=option]:last-child")
+    await click(".reasoning .select-trigger")
+    await click(".reasoning [role=option]:last-child")
+    await click(".composer-tools button:nth-child(2)")
+    await click(".composer-tools button:nth-child(3)")
+    await click('[aria-label="Turn off Plan mode"]')
+    await click('[aria-label="Turn off Fast mode"]')
+
+    await parent.emit({
+      ...selected,
+      approvals: [
+        {
+          id: "ask",
+          threadId: entry.id,
+          questions: [
+            {
+              id: "q",
+              question: "Continue?",
+              options: [{ label: "Yes", description: "Run the check" }],
+            },
+          ],
+        },
+        {
+          id: "foreign",
+          threadId: "another",
+          description: "Unrelated request",
+        },
+      ],
+    })
+    expect(doc.body.textContent).not.toContain("Unrelated request")
+    await click(".questions input")
+    await click(".questions button")
+    expect(calls).toContain("/api/answers")
+    await parent.emit(selected)
+
+    await click(".subagent-row-button")
+    const child = streams.at(-1)!
+    expect(child.url).toContain("parentThreadId=saved&childId=child")
+    await child.emit(
+      { parentThreadId: entry.id, agent, available: true, messages },
+      "detail",
+    )
+    const activity = {
+      parentThreadId: entry.id,
+      childId: agent.id,
+      revision: 1,
+      settled: 0,
+      activity: "responding",
+      items: [
+        {
+          id: "5",
+          role: "assistant",
+          text: "Child response",
+          revision: 1,
+          partial: true,
+          complete: false,
+        },
+      ],
+    }
+    await child.emit(activity, "activity")
+    expect(doc.querySelector(".subagent-detail-dialog")?.textContent).toContain(
+      "Child response",
+    )
+    expect(doc.querySelector(".conversation")?.textContent).not.toContain(
+      "Child response",
+    )
+    await child.emit(
+      { ...activity, parentThreadId: "wrong", revision: 2 },
+      "activity",
+    )
+    expect(child.closed).toBe(true)
+    expect(doc.querySelector(".subagent-detail-dialog")).toBeNull()
+    await click(".archive-thread")
+    await click(".archive-dialog .dialog-cancel")
+    expect(calls).not.toContain("/api/threads/archive")
+    await click(".archive-thread")
+    await click(".archive-dialog .primary")
+    expect(parent.closed).toBe(true)
+    await parent.emit(selected)
+    await child.emit(activity, "activity")
+    await streams.at(-1)!.emit(selected)
+    expect(doc.querySelector("textarea")?.disabled).toBe(true)
+    expect(doc.body.textContent).not.toContain("Child response")
+    expect(doc.body.textContent).not.toContain("Saved thread")
+    expect(
+      calls.filter((path) => path === "/api/threads/archive"),
+    ).toHaveLength(1)
+  } finally {
+    await win.happyDOM.abort()
+    for (const name of Object.keys(globals)) {
+      const descriptor = previous[name]
+      if (descriptor) Object.defineProperty(globalThis, name, descriptor)
+      else Reflect.deleteProperty(globalThis, name)
+    }
+  }
+})

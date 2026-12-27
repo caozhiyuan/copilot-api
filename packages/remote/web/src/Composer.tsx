@@ -1,0 +1,542 @@
+import {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  type FormEvent,
+  type MutableRefObject,
+} from "react"
+import type { Snapshot } from "../../src/server/codex"
+import { imageTypes, maxImageBytes, maxImages } from "../../src/composer"
+import { ContextUsage } from "./ContextUsage"
+import { CompactSelect } from "./CompactSelect"
+import { Icon } from "./Icon"
+
+export function useComposer(
+  state: Snapshot | null,
+  live: boolean,
+  working: boolean,
+  steering: boolean,
+  setError: (message: string) => void,
+) {
+  const [model, setModel] = useState("")
+  const [effort, setEffort] = useState("")
+  const [draft, setDraft] = useState("")
+  const [planOverride, setPlan] = useState<boolean>()
+  const [fastOverride, setFast] = useState<boolean>()
+  const [images, setImages] = useState<string[]>([])
+  const [reading, setReading] = useState(false)
+  const imageInput = useRef<HTMLInputElement>(null)
+  const imageRead = useRef(0)
+  const tools = useRef<HTMLDetailsElement>(null)
+  const clearDraft = useCallback(() => {
+    imageRead.current++
+    setReading(false)
+    setImages([])
+    setPlan(undefined)
+    setFast(undefined)
+    setDraft("")
+    setModel("")
+    setEffort("")
+    if (tools.current) tools.current.open = false
+  }, [])
+  useEffect(() => {
+    const dismiss = (event: Event) => {
+      const menu = tools.current
+      if (
+        menu?.open
+        && event.target instanceof Node
+        && !menu.contains(event.target)
+      )
+        menu.open = false
+    }
+    document.addEventListener("pointerdown", dismiss)
+    document.addEventListener("focusin", dismiss)
+    return () => {
+      document.removeEventListener("pointerdown", dismiss)
+      document.removeEventListener("focusin", dismiss)
+    }
+  }, [])
+  const composing = useRef(false)
+  // Only send explicit overrides. The native thread owns its current settings.
+  const selectedModel =
+    state?.models.find((item) => item.id === (model || state.activeModel))
+    ?? (!model && state?.draft ?
+      state.models.find((m) => m.isDefault)
+    : undefined)
+  const plan = planOverride ?? state?.plan ?? false
+  const fast = fastOverride ?? state?.fast ?? false
+  const hasDraft = Boolean(draft || images.length || reading)
+  const canSend =
+    !reading
+    && (!!draft.trim() || !!images.length)
+    && !(images.length && selectedModel?.images === false)
+  const selectedEffort = selectedModel?.efforts.includes(effort) ? effort : ""
+  const active =
+    state?.draft && state.draft.id === state.activeThreadId ?
+      state.draft
+    : state?.threads.find((item) => item.id === state.activeThreadId)
+  const canWrite = live && !working
+  const stopTurnId = state?.activeTurnId ?? state?.stopTurnId
+  const canNavigate = canWrite && !steering
+  const canSwitch = canNavigate && !state?.busy
+  const canSteer = Boolean(
+    canWrite
+    && !steering
+    && state?.busy
+    && state.activeTurnId
+    && state.activeThreadId
+    && !state.draft
+    && !reading
+    && !images.length
+    && draft.trim(),
+  )
+
+  async function attach(files: File[]) {
+    if (!active || reading || !canSwitch || !files.length) return
+    if (
+      selectedModel?.images === false
+      || files.some((file) => !imageTypes.includes(file.type))
+    ) {
+      setError(
+        "Choose a model with image support and a PNG, JPEG or WebP file.",
+      )
+      return
+    }
+    const total = images.reduce(
+      (n, url) =>
+        n + Math.floor((url.split(",")[1].replace(/=+$/, "").length * 3) / 4),
+      0,
+    )
+    if (
+      images.length + files.length > maxImages
+      || files.reduce((n, f) => n + f.size, total) > maxImageBytes
+    ) {
+      setError("Attach up to 4 images, 8 MiB total.")
+      return
+    }
+    const read = ++imageRead.current
+    setReading(true)
+    setError("")
+    try {
+      const urls = await Promise.all(
+        files.map(
+          (file) =>
+            new Promise<string>((resolve, reject) => {
+              const reader = new FileReader()
+              reader.onload = () =>
+                typeof reader.result === "string" ?
+                  resolve(reader.result)
+                : reject(new Error("Could not load image"))
+              reader.onerror = () => reject(new Error("Could not load image"))
+              reader.readAsDataURL(file)
+            }),
+        ),
+      )
+      if (imageRead.current === read)
+        setImages((previous) => [...previous, ...urls])
+    } catch {
+      if (imageRead.current === read)
+        setError("Could not read the selected images.")
+    } finally {
+      if (imageRead.current === read) setReading(false)
+    }
+  }
+
+  function messageContent() {
+    return {
+      text: draft.trim() ? draft : "",
+      ...(images.length && { images }),
+      ...(planOverride !== undefined && { plan: planOverride }),
+      ...(fastOverride !== undefined && { fast: fastOverride }),
+      ...(model && selectedModel && { model: selectedModel.id }),
+      ...(selectedEffort && { effort: selectedEffort }),
+    }
+  }
+
+  return {
+    model,
+    setModel,
+    setEffort,
+    draft,
+    setDraft,
+    setPlan,
+    setFast,
+    images,
+    setImages,
+    reading,
+    attach,
+    imageInput,
+    tools,
+    clearDraft,
+    composing,
+    selectedModel,
+    plan,
+    fast,
+    hasDraft,
+    canSend,
+    selectedEffort,
+    active,
+    canWrite,
+    stopTurnId,
+    canNavigate,
+    canSwitch,
+    canSteer,
+    messageContent,
+  }
+}
+
+export function Composer({
+  composer,
+  state,
+  live,
+  working,
+  steering,
+  error,
+  setError,
+  actionPending,
+  action,
+  send,
+}: {
+  composer: ReturnType<typeof useComposer>
+  state: Snapshot | null
+  live: boolean
+  working: boolean
+  steering: boolean
+  error: string
+  setError: (message: string) => void
+  actionPending: MutableRefObject<boolean>
+  action: (path: string, data: object) => Promise<boolean>
+  send: (event: FormEvent<HTMLFormElement>) => Promise<void>
+}) {
+  const {
+    model,
+    setModel,
+    setEffort,
+    draft,
+    setDraft,
+    setPlan,
+    setFast,
+    images,
+    setImages,
+    reading,
+    attach,
+    imageInput,
+    tools,
+    composing,
+    selectedModel,
+    plan,
+    fast,
+    canSend,
+    selectedEffort,
+    active,
+    canWrite,
+    stopTurnId,
+    canSwitch,
+    canSteer,
+  } = composer
+  return (
+    <div className="compose">
+      {(error || state?.error) && (
+        <p role="alert" className="error">
+          {error || state?.error}
+        </p>
+      )}
+      {!live && (
+        <p role="status" className="connection-warning">
+          Connection lost. Running tasks continue; controls are unavailable
+          until reconnect.
+        </p>
+      )}
+      <form onSubmit={(event) => void send(event)}>
+        <input
+          ref={imageInput}
+          hidden
+          type="file"
+          multiple
+          accept={imageTypes.join(",")}
+          aria-label="Choose images"
+          disabled={!canSwitch}
+          onChange={(event) => {
+            const files = Array.from(event.currentTarget.files ?? [])
+            event.currentTarget.value = ""
+            void attach(files)
+          }}
+        />
+        {(images.length > 0 || reading) && (
+          <div className="attachments">
+            {images.map((url, i) => (
+              <button
+                type="button"
+                key={i}
+                disabled={working}
+                aria-label={`Remove image ${i + 1}`}
+                onClick={() =>
+                  setImages((list) => list.filter((_, index) => index !== i))
+                }
+              >
+                <img src={url} alt={`Attachment ${i + 1}`} />
+                <Icon name="close" />
+              </button>
+            ))}
+            {reading && <span role="status">Reading images…</span>}
+          </div>
+        )}
+        {images.length > 0 && selectedModel?.images === false && (
+          <p className="error">
+            Select an image-capable model or remove the images.
+          </p>
+        )}
+        {state?.busy && (images.length > 0 || reading) && (
+          <p className="connection-warning">
+            Steering accepts text only. Remove attachments to steer, or keep
+            them for your next message.
+          </p>
+        )}
+        <textarea
+          aria-label="Message to Codex"
+          placeholder={
+            active ?
+              state?.busy ?
+                "Send to current turn…"
+              : "Message Codex…"
+            : "Choose a conversation first"
+          }
+          disabled={
+            !active
+            || working
+            || steering
+            || !live
+            || (state?.busy && !state.activeTurnId)
+          }
+          value={draft}
+          maxLength={32768}
+          rows={2}
+          enterKeyHint="send"
+          onPaste={(event) => {
+            const files = Array.from(event.clipboardData.files)
+            if (!files.length) return
+            event.preventDefault()
+            if (state?.busy) {
+              setError(
+                "Steering accepts text only. Attach images after the current turn ends.",
+              )
+              return
+            }
+            void attach(files)
+          }}
+          onChange={(event) => setDraft(event.target.value)}
+          onBlur={() => {
+            composing.current = false
+          }}
+          onCompositionStart={() => {
+            composing.current = true
+          }}
+          onCompositionEnd={() => {
+            composing.current = false
+          }}
+          onKeyDown={(event) => {
+            if (
+              event.key !== "Enter"
+              || event.shiftKey
+              || composing.current
+              || event.nativeEvent.isComposing
+              || event.nativeEvent.keyCode === 229
+            )
+              return
+            event.preventDefault()
+            if (
+              !event.repeat
+              && active
+              && ((canSend && canSwitch) || canSteer)
+              && !actionPending.current
+            ) {
+              event.currentTarget.form?.requestSubmit()
+            }
+          }}
+        />
+        <div className="compose-controls">
+          <div className="options">
+            <details
+              className="composer-tools"
+              ref={tools}
+              onKeyDown={(event) => {
+                if (event.key === "Escape") {
+                  event.currentTarget.open = false
+                  event.currentTarget.querySelector("summary")?.focus()
+                }
+              }}
+            >
+              <summary
+                aria-label="Conversation tools"
+                title="Conversation tools"
+              >
+                <Icon name="plus" />
+              </summary>
+              <div
+                className="select-menu"
+                onClick={() => {
+                  if (tools.current) tools.current.open = false
+                }}
+              >
+                <button
+                  type="button"
+                  disabled={
+                    !active
+                    || !canSwitch
+                    || reading
+                    || selectedModel?.images === false
+                    || images.length >= maxImages
+                  }
+                  onClick={() => imageInput.current?.click()}
+                >
+                  <Icon name="image" />
+                  Add images
+                </button>
+                <button
+                  type="button"
+                  aria-pressed={plan}
+                  disabled={!active || !canSwitch}
+                  onClick={() => setPlan(!plan)}
+                >
+                  <Icon name="plan" />
+                  Plan mode{plan && <Icon name="check" />}
+                </button>
+                <button
+                  type="button"
+                  aria-pressed={fast}
+                  disabled={
+                    !active || !canSwitch || (!fast && !selectedModel?.fast)
+                  }
+                  onClick={() => setFast(!fast)}
+                >
+                  <Icon name="fast" />
+                  Fast mode
+                  {fast ?
+                    <Icon name="check" />
+                  : !selectedModel?.fast && <small>Unavailable</small>}
+                </button>
+                <button
+                  type="button"
+                  disabled={!active || !!state?.draft || !canSwitch}
+                  onClick={() => {
+                    if (active) void action("compact", { threadId: active.id })
+                  }}
+                >
+                  <Icon name="compact" />
+                  Compact context
+                </button>
+              </div>
+            </details>
+            <CompactSelect
+              label="Model"
+              value={model}
+              disabled={!canSwitch}
+              choices={[
+                { value: "", label: state?.activeModel || "Default model" },
+                ...(state?.models
+                  .filter((item) => item.id !== state.activeModel)
+                  .map((item) => ({
+                    value: item.id,
+                    label: item.name,
+                  })) ?? []),
+              ]}
+              onChange={(value) => {
+                setModel(value)
+                setEffort("")
+                if (
+                  !state?.models.find(
+                    (m) => m.id === (value || state.activeModel),
+                  )?.fast
+                )
+                  setFast(state?.fast ? false : undefined)
+              }}
+            />
+            {selectedModel && selectedModel.efforts.length > 0 && (
+              <CompactSelect
+                label="Reasoning"
+                value={selectedEffort}
+                disabled={!canSwitch}
+                choices={[
+                  {
+                    value: "",
+                    label: (!model && state?.activeEffort) || "Default",
+                  },
+                  ...selectedModel.efforts
+                    .filter((value) => model || value !== state?.activeEffort)
+                    .map((value) => ({
+                      value,
+                      label: value,
+                    })),
+                ]}
+                onChange={setEffort}
+              />
+            )}
+          </div>
+          <div className="turn-actions">
+            {state?.busy && state.activeThreadId && (
+              <button
+                type="button"
+                className="send-action stop-action"
+                aria-label="Stop"
+                title="Stop"
+                disabled={!canWrite || !stopTurnId}
+                onClick={() => {
+                  if (stopTurnId)
+                    void action("interrupt", {
+                      threadId: state.activeThreadId,
+                      expectedTurnId: stopTurnId,
+                    })
+                }}
+              >
+                <Icon name="stop" />
+              </button>
+            )}
+            <button
+              className="send-action primary"
+              aria-label={state?.busy ? "Send to current turn" : "Send"}
+              title={state?.busy ? "Send to current turn" : "Send"}
+              disabled={
+                state?.busy ? !canSteer : !active || !canSend || !canSwitch
+              }
+            >
+              <Icon name="send" />
+            </button>
+          </div>
+        </div>
+      </form>
+      <div className="composer-footer">
+        <div className="mode-badges">
+          {plan && (
+            <button
+              type="button"
+              disabled={!canSwitch}
+              onClick={() => setPlan(false)}
+              aria-label="Turn off Plan mode"
+            >
+              <Icon name="plan" />
+              Plan <Icon name="close" />
+            </button>
+          )}
+          {fast && (
+            <button
+              type="button"
+              disabled={!canSwitch}
+              onClick={() => setFast(false)}
+              aria-label="Turn off Fast mode"
+            >
+              <Icon name="fast" />
+              Fast <Icon name="close" />
+            </button>
+          )}
+        </div>
+        <span className="composer-hint">
+          Enter to send · Shift+Enter for a new line
+        </span>
+        {active && state?.contextUsage && (
+          <ContextUsage usage={state.contextUsage} />
+        )}
+      </div>
+    </div>
+  )
+}

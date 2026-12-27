@@ -1,0 +1,170 @@
+import type { Question } from "../composer"
+
+export type Project = { id: string; name: string; path: string }
+export type Thread = { id: string; projectId: string; title: string }
+export type SavedThread = Thread & { path: string }
+export type Message = {
+  id: string
+  role: "user" | "assistant" | "tool" | "status"
+  text: string
+}
+export type Approval = {
+  id: string
+  threadId: string
+  kind: string
+  description: string
+  questions?: Question[]
+}
+export type Model = {
+  id: string
+  name: string
+  efforts: string[]
+  fast: boolean
+  images: boolean
+  isDefault: boolean
+}
+export type SubagentStatus =
+  | "unknown"
+  | "pendingInit"
+  | "running"
+  | "interrupted"
+  | "completed"
+  | "errored"
+  | "shutdown"
+  | "notFound"
+export type Subagent = {
+  id: string
+  name: string
+  status: SubagentStatus
+  model: string | null
+  effort: string | null
+  prompt: string | null
+}
+export type SubagentDetail = {
+  parentThreadId: string
+  agent: Subagent
+  available: boolean
+  messages: Message[]
+  legacyTurnId?: string
+  reason?: SubagentReadReason
+}
+export type SubagentLiveItem = Message & {
+  turnId?: string
+  partial: boolean
+  complete: boolean
+  revision: number
+}
+export type TurnActivity = "working" | "thinking" | "responding"
+export type SubagentLiveUpdate = {
+  parentThreadId: string
+  childId: string
+  revision: number
+  settled: number
+  activity?: TurnActivity
+  items: SubagentLiveItem[]
+}
+export type SubagentFeed = {
+  detail: SubagentDetail
+  snapshot: () => SubagentLiveUpdate | null
+  close: () => void
+}
+export type SubagentReadReason =
+  | "history_unavailable"
+  | "metadata_unavailable"
+  | "read_timeout"
+  | "history_too_large"
+// Codex v0.180 has no "all" or custom sourceKinds filter. Include every
+// explicitly queryable non-subagent source, not just its default interactive
+// sources. Still require a verified root parent relationship on every result.
+export const HISTORY_SOURCE_KINDS = [
+  "cli",
+  "appServer",
+  "vscode",
+  "exec",
+  "unknown",
+] as const
+export type HistorySourceKind = (typeof HISTORY_SOURCE_KINDS)[number]
+export type HistoryEntry = {
+  id: string
+  projectId: string
+  title: string
+  updatedAt: number
+  source: HistorySourceKind
+  status: "idle" | "notLoaded" | "active"
+}
+
+export type HistoryPage = {
+  entries: HistoryEntry[]
+  nextCursor: string | null
+}
+
+export type HistoryView = {
+  entry: HistoryEntry
+  messages: Message[]
+}
+export type ContextUsage = {
+  usedTokens: number
+  windowTokens: number | null
+}
+export type Snapshot = {
+  projects: { id: string; name: string }[]
+  threads: (Thread & { busy?: boolean; approvalCount?: number })[]
+  runningCount?: number
+  maxActiveThreads?: number
+  draft: Thread | null
+  materializedDraftId?: string | null
+  activeThreadId: string | null
+  activeTurnId: string | null
+  stopTurnId?: string | null
+  activeModel: string | null
+  activeEffort: string | null
+  plan: boolean
+  fast: boolean
+  models: Model[]
+  messages: Message[]
+  contextUsage: ContextUsage | null
+  subagents: Subagent[]
+  approvals: Approval[]
+  busy: boolean
+  activity?: TurnActivity
+  error: string | null
+}
+export type Options = {
+  codexPath: string
+  // Internal executable argument prefix for cross-platform protocol fixtures.
+  codexArgs?: readonly string[]
+  projects: Project[]
+  getProjects?: () => Promise<Project[]>
+  dataDir: string
+  onChange: (threadId?: string, draftId?: string | null) => void
+  env?: NodeJS.ProcessEnv
+}
+
+export type RecordValue = Record<string, unknown>
+export type RpcId = string | number
+export type RemoteActionCode =
+  | "busy"
+  | "disconnected"
+  | "unknown_thread"
+  | "unknown_project"
+  | "project_changed"
+  | "thread_mismatch"
+  | "thread_not_idle"
+  | "thread_missing"
+  | "draft_start_rejected"
+  | "dispatch_unknown"
+  | "stale_turn"
+  | "unsupported_options"
+  | "history_too_large"
+  | "codex_rejected"
+  | "resume_rejected"
+  | "read_rejected"
+  | "index_failed"
+  | "history_expired"
+
+export type ReadOnlyCall = (
+  method:
+    "thread/read" | "thread/items/list" | "thread/turns/list" | "thread/list",
+  params: RecordValue,
+  resumePage?: boolean,
+) => Promise<unknown>

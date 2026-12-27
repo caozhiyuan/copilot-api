@@ -1,0 +1,173 @@
+import { useEffect, useRef, type MutableRefObject } from "react"
+import type { Snapshot } from "../../src/server/codex"
+import {
+  turnActivity,
+  ActivityIndicator,
+  ThoughtMarker,
+  MessageText,
+} from "./Message"
+import { Questions } from "./Questions"
+import { Icon } from "./Icon"
+
+export function MessageList({
+  state,
+  active,
+  live,
+  canWrite,
+  keepBottom,
+  onChooseSession,
+  action,
+}: {
+  state: Snapshot | null
+  active: Snapshot["draft"] | undefined
+  live: boolean
+  canWrite: boolean
+  keepBottom: MutableRefObject<boolean>
+  onChooseSession: () => void
+  action: (path: string, data: object) => Promise<boolean>
+}) {
+  const conversation = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    const node = conversation.current
+    if (node && keepBottom.current) node.scrollTop = node.scrollHeight
+  }, [state])
+  const activity =
+    (
+      live
+      && active
+      && state?.busy
+      && !state.approvals.some((item) => item.threadId === active.id)
+      && !state.messages.some(
+        (message) =>
+          message.role === "status" && message.text === "Compacting context…",
+      )
+    ) ?
+      turnActivity(state.activity)
+    : null
+
+  return (
+    <div
+      className="conversation"
+      ref={conversation}
+      onScroll={(event) => {
+        const node = event.currentTarget
+        keepBottom.current =
+          node.scrollHeight - node.scrollTop - node.clientHeight < 100
+      }}
+    >
+      {!active && (
+        <div className="empty">
+          <div className="empty-icon">
+            <Icon name="terminal" />
+          </div>
+          <h2>
+            {state ? "Your workspace, anywhere." : "Connecting to Codex…"}
+          </h2>
+          <p>
+            {state ?
+              "Start a new conversation or pick up where you left off."
+            : "Waiting for the workspace to connect."}
+          </p>
+          {state && (
+            <button className="primary mobile-only" onClick={onChooseSession}>
+              Choose a session
+            </button>
+          )}
+        </div>
+      )}
+      {active && state?.messages.length === 0 && (
+        <div className="empty">
+          <div className="empty-icon">
+            <Icon name="terminal" />
+          </div>
+          <h2>What are we working on?</h2>
+          <p>Send your first message to Codex.</p>
+        </div>
+      )}
+      {active
+        && state?.messages.map((message) =>
+          message.role === "status" && message.text === "Thought" ?
+            <ThoughtMarker key={message.id} />
+          : <article className={"message " + message.role} key={message.id}>
+              {message.role !== "user" && (
+                <div className="message-label">
+                  <Icon
+                    name={
+                      message.role === "assistant" ? "terminal"
+                      : message.role === "tool" ?
+                        "command"
+                      : "status"
+                    }
+                  />
+                  {
+                    {
+                      user: "You",
+                      assistant: "Codex",
+                      tool: "Tool activity",
+                      status: "Status",
+                    }[message.role]
+                  }
+                </div>
+              )}
+              <div className="message-content">
+                {message.role === "assistant" ?
+                  <MessageText text={message.text} />
+                : message.text}
+              </div>
+            </article>,
+        )}
+      {state?.approvals
+        .filter((item) => item.threadId === active?.id)
+        .map((item) =>
+          item.questions ?
+            <Questions
+              key={item.id}
+              questions={item.questions}
+              disabled={!canWrite}
+              onAnswer={(answers) =>
+                void action("answers", {
+                  threadId: item.threadId,
+                  approvalId: item.id,
+                  answers,
+                })
+              }
+            />
+          : <section className="approval" key={item.id}>
+              <div className="approval-heading">
+                <Icon name="lock" /> <h2>Approval required</h2>
+              </div>
+              <p>{item.kind}</p>
+              <pre>{item.description}</pre>
+              <div className="actions">
+                <button
+                  disabled={!canWrite}
+                  className="primary"
+                  onClick={() =>
+                    void action("approval", {
+                      threadId: item.threadId,
+                      approvalId: item.id,
+                      decision: "accept",
+                    })
+                  }
+                >
+                  Allow once
+                </button>
+                <button
+                  disabled={!canWrite}
+                  onClick={() =>
+                    void action("approval", {
+                      threadId: item.threadId,
+                      approvalId: item.id,
+                      decision: "decline",
+                    })
+                  }
+                >
+                  Decline
+                </button>
+              </div>
+            </section>,
+        )}
+      {activity && <ActivityIndicator activity={activity} />}
+    </div>
+  )
+}
