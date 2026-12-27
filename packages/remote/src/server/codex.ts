@@ -60,7 +60,7 @@ export type HistoryEntry = {
   projectId: string
   title: string
   updatedAt: number
-  source: "cli" | "appServer"
+  source: "cli" | "appServer" | "vscode"
   status: "idle" | "notLoaded"
 }
 
@@ -1598,7 +1598,7 @@ export class CodexController {
   private historyFilter(project: Project): RecordValue {
     return {
       cwd: project.path,
-      sourceKinds: ["cli", "appServer"],
+      sourceKinds: ["cli", "appServer", "vscode"],
       archived: false,
       sortKey: "updated_at",
       sortDirection: "desc",
@@ -1620,7 +1620,7 @@ export class CodexController {
       || thread.ephemeral !== false
       || thread.archived === true
       || !samePath(string(thread.cwd), project.path)
-      || (source !== "cli" && source !== "appServer")
+      || (source !== "cli" && source !== "appServer" && source !== "vscode")
       || (status !== "idle" && status !== "notLoaded")
       || typeof updatedAt !== "number"
       || !Number.isFinite(updatedAt)

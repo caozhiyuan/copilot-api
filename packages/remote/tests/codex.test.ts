@@ -52,12 +52,12 @@ const nativeHistoryMeta=(id, overrides={})=>({
 })
 const validHistory=[
   nativeHistoryMeta("history-cli",{name:"CLI conversation",preview:"Ignored preview"}),
-  nativeHistoryMeta("history-desktop",{source:"appServer",status:{type:"idle"},preview:" Desktop   conversation "}),
+  nativeHistoryMeta("history-desktop",{source:"vscode",status:{type:"idle"},preview:" Desktop   conversation "}),
   ...["history-archived-now","history-active-now","history-moved","history-child-now","history-source-change","history-resume-fail","history-resume-active","history-turn-active"].map(id=>nativeHistoryMeta(id))
 ]
 const hiddenHistory=[
-  nativeHistoryMeta("history-other-project",{cwd:path.dirname(process.env.FIXTURE_PROJECT)}),
-  nativeHistoryMeta("history-child",{parentThreadId:"other"}),
+  nativeHistoryMeta("history-other-project",{source:"vscode",cwd:path.dirname(process.env.FIXTURE_PROJECT)}),
+  nativeHistoryMeta("history-child",{source:"vscode",parentThreadId:"other"}),
   nativeHistoryMeta("history-ephemeral",{ephemeral:true}),
   nativeHistoryMeta("history-archived",{archived:true}),
   nativeHistoryMeta("history-active",{status:{type:"active"}}),
@@ -91,7 +91,7 @@ readline.createInterface({input:process.stdin}).on("line", line => {
     }
     case "thread/list": {
       if(params.cwd!==process.env.FIXTURE_PROJECT||params.useStateDbOnly!==true||params.archived!==false||
-          params.sortKey!=="updated_at"||params.sortDirection!=="desc"||JSON.stringify(params.sourceKinds)!==JSON.stringify(["cli","appServer"]))
+          params.sortKey!=="updated_at"||params.sortDirection!=="desc"||JSON.stringify(params.sourceKinds)!==JSON.stringify(["cli","appServer","vscode"]))
         return errorResponse(id,"Unscoped history query",-32603)
       if(params.includedThreadIds) {
         if(params.limit!==1||params.includedThreadIds.length!==1||params.cursor!==undefined)
@@ -1208,7 +1208,7 @@ test("lists only scoped idle native histories, uses an opaque page cursor and re
       projectId: "p",
       title: "Desktop conversation",
       updatedAt: 1760000000,
-      source: "appServer",
+      source: "vscode",
       status: "idle",
     },
   ])
@@ -1224,7 +1224,9 @@ test("lists only scoped idle native histories, uses an opaque page cursor and re
     controller.listHistory("p", "PRIVATE_NATIVE_CURSOR"),
   ).rejects.toThrow("History listing expired")
   const second = await controller.listHistory("p", first.nextCursor!)
-  expect(second.entries.map((e) => e.id)).toEqual(["history-page2"])
+  expect(second.entries.map((e) => [e.id, e.source])).toEqual([
+    ["history-page2", "appServer"],
+  ])
   expect(second.nextCursor).toBeNull()
 
   await controller.resumeHistory("p", "history-desktop")

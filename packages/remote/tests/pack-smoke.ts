@@ -38,7 +38,7 @@ const fixtureHistory = (id, source, extra = {}) => ({
   turns: [{ id: id + "-turn", status: "completed", items: [{ type: "agentMessage", id: id + "-reply", text: "Previously saved history " + id }] }],
   ...extra,
 })
-for (const thread of [fixtureHistory("history-cli", "cli"), fixtureHistory("history-desktop", "appServer"),
+for (const thread of [fixtureHistory("history-cli", "cli"), fixtureHistory("history-desktop", "vscode"), fixtureHistory("history-app-server", "appServer"),
   fixtureHistory("history-foreign", "cli", { cwd: process.env.HOME + "/not-explicitly-registered", name: "Private other history" }),
   fixtureHistory("history-child", "cli", { parentThreadId: "history-cli" }),
   fixtureHistory("history-active", "cli", { status: { type: "active" } }),
@@ -59,14 +59,14 @@ createInterface({ input: process.stdin }).on("line", (line) => {
     respond({ thread: fresh })
   }
   if (method === "thread/list") {
-    if (params.cwd !== fixtureProject || params.archived !== false || params.useStateDbOnly !== true || params.sortKey !== "updated_at" || params.sortDirection !== "desc" || JSON.stringify(params.sourceKinds) !== JSON.stringify(["cli", "appServer"])) return reject("Unsafe history filter")
+    if (params.cwd !== fixtureProject || params.archived !== false || params.useStateDbOnly !== true || params.sortKey !== "updated_at" || params.sortDirection !== "desc" || JSON.stringify(params.sourceKinds) !== JSON.stringify(["cli", "appServer", "vscode"])) return reject("Unsafe history filter")
     const metadata = (id) => ({ ...threads.get(id), turns: [] })
     if (params.includedThreadIds) {
       const exact = threads.get(params.includedThreadIds[0])
       return respond({ data: exact && !exact.archived ? [metadata(exact.id)] : [], nextCursor: null })
     }
     if (params.cursor === undefined) return respond({ data: ["history-cli", "history-foreign", "history-child", "history-active"].map(metadata), nextCursor: "fixture-native-cursor" })
-    if (params.cursor === "fixture-native-cursor") return respond({ data: ["history-desktop", "history-archived"].map(metadata), nextCursor: null })
+    if (params.cursor === "fixture-native-cursor") return respond({ data: ["history-desktop", "history-app-server", "history-archived"].map(metadata), nextCursor: null })
     return reject("Unexpected native cursor")
   }
   if (method === "thread/read") {
@@ -671,7 +671,11 @@ createInterface({ input: process.stdin }).on("line", (line) => {
   ).json()) as HistoryPage
   assert.deepEqual(
     historySecond.entries.map((entry) => entry.id),
-    ["history-desktop"],
+    ["history-desktop", "history-app-server"],
+  )
+  assert.deepEqual(
+    historySecond.entries.map((entry) => entry.source),
+    ["vscode", "appServer"],
   )
   assert.equal(historySecond.nextCursor, null)
   const arbitraryImport = await request("/api/history/resume", {

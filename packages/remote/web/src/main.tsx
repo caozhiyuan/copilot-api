@@ -1502,13 +1502,10 @@ function HistoryDialog({
                         {entry.title}
                       </span>
                       <span className="history-row-meta">
-                        {[
-                          entry.source === "cli" ? "Codex CLI" : "App Server",
-                          new Date(entry.updatedAt * 1000).toLocaleString(
-                            undefined,
-                            { dateStyle: "medium", timeStyle: "short" },
-                          ),
-                        ].join(" · ")}
+                        {new Date(entry.updatedAt * 1000).toLocaleString(
+                          undefined,
+                          { dateStyle: "medium", timeStyle: "short" },
+                        )}
                       </span>
                     </div>
                     <button
