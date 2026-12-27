@@ -10,6 +10,8 @@ import type { FormEvent, ReactNode } from "react"
 import { createRoot } from "react-dom/client"
 
 import type {
+  HistoryEntry,
+  HistoryPage,
   Snapshot,
   Subagent,
   SubagentDetail,
@@ -79,6 +81,8 @@ function App() {
   const [effort, setEffort] = useState("")
   const [draft, setDraft] = useState("")
   const [showThreads, setShowThreads] = useState(false)
+  const [historyProjectId, setHistoryProjectId] = useState<string | null>(null)
+  const historyButton = useRef<HTMLButtonElement>(null)
   const [selectedSubagent, setSelectedSubagent] = useState<{
     parentThreadId: string
     childId: string
@@ -109,6 +113,7 @@ function App() {
     setDraft("")
     setPassword("")
     setArchiveTarget(null)
+    setHistoryProjectId(null)
     setSelectedSubagent(null)
     setShowThreads(false)
     retry.current = null
@@ -180,16 +185,21 @@ function App() {
             selected
           : null,
         )
+        setHistoryProjectId((id) =>
+          id && received.projects.some((item) => item.id === id) ? id : null,
+        )
         setState(received)
         setLive(true)
       } catch {
         setSelectedSubagent(null)
+        setHistoryProjectId(null)
         setLive(false)
       }
     })
     connection.onerror = () => {
       if (closed) return
       setSelectedSubagent(null)
+      setHistoryProjectId(null)
       setLive(false)
       void api<Session>("session").then(
         (value) => {
@@ -220,6 +230,10 @@ function App() {
     state?.projects.find((item) => item.id === project)?.id
     ?? state?.projects[0]?.id
     ?? ""
+  const historyProject =
+    historyProjectId === selectedProject ?
+      state?.projects.find((item) => item.id === historyProjectId)
+    : null
   const selectedModel = state?.models.find((item) => item.id === model)
   const selectedEffort = selectedModel?.efforts.includes(effort) ? effort : ""
   const active =
@@ -423,7 +437,10 @@ function App() {
             <select
               id="project"
               value={selectedProject}
-              onChange={(event) => setProject(event.target.value)}
+              onChange={(event) => {
+                setHistoryProjectId(null)
+                setProject(event.target.value)
+              }}
               disabled={!canSwitch}
             >
               {!state?.projects.length && <option value="">No projects</option>}
@@ -455,6 +472,16 @@ function App() {
           >
             <Icon name="plus" />
             New conversation
+          </button>
+          <button
+            type="button"
+            className="history-entry-button"
+            ref={historyButton}
+            disabled={!selectedProject || !canSwitch}
+            onClick={() => setHistoryProjectId(selectedProject)}
+          >
+            <Icon name="history" />
+            History
           </button>
         </section>
         <section className="thread-list">
@@ -777,6 +804,34 @@ function App() {
           </p>
         </div>
       </main>
+      {historyProject && live && session?.csrf && (
+        <HistoryDialog
+          key={historyProject.id}
+          project={historyProject}
+          csrf={session.csrf}
+          disabled={!canSwitch}
+          discardsDraft={!!draft}
+          onUnauthorized={resetSession}
+          onResume={(threadId, onError) =>
+            action(
+              "history/resume",
+              { projectId: historyProject.id, threadId },
+              onError,
+            )
+          }
+          onClose={(resumed) => {
+            setHistoryProjectId(null)
+            if (resumed) {
+              setShowThreads(false)
+              setDraft("")
+              retry.current = null
+              keepBottom.current = true
+            } else {
+              requestAnimationFrame(() => historyButton.current?.focus())
+            }
+          }}
+        />
+      )}
       {activeChild && selectedSubagent && live && session?.csrf && (
         <SubagentDetails
           key={selectedSubagent.parentThreadId + ":" + activeChild.id}
@@ -1168,6 +1223,304 @@ function SubagentDetails({
   )
 }
 
+function HistoryDialog({
+  project,
+  csrf,
+  disabled,
+  discardsDraft,
+  onUnauthorized,
+  onResume,
+  onClose,
+}: {
+  project: { id: string; name: string }
+  csrf: string
+  disabled: boolean
+  discardsDraft: boolean
+  onUnauthorized: () => void
+  onResume: (
+    threadId: string,
+    onError: (message: string) => void,
+  ) => Promise<boolean>
+  onClose: (resumed: boolean) => void
+}) {
+  const dialog = useRef<HTMLDialogElement>(null)
+  const closeButton = useRef<HTMLButtonElement>(null)
+  const cancelButton = useRef<HTMLButtonElement>(null)
+  const selectedButton = useRef<HTMLButtonElement | null>(null)
+  const pageRequest = useRef<AbortController | null>(null)
+  const resumePending = useRef(false)
+  const [entries, setEntries] = useState<HistoryEntry[]>([])
+  const [cursor, setCursor] = useState<string | null>(null)
+  const [loading, setLoading] = useState(true)
+  const [pending, setPending] = useState(false)
+  const [error, setError] = useState("")
+  const [resumeError, setResumeError] = useState("")
+  const [selected, setSelected] = useState<HistoryEntry | null>(null)
+  const titleId = useId()
+  const projectId = project.id
+
+  useEffect(() => {
+    const node = dialog.current
+    node?.showModal()
+    closeButton.current?.focus()
+    return () => {
+      if (node?.open) node.close()
+    }
+  }, [])
+
+  const listPage = useCallback(
+    async (next?: string) => {
+      if (pageRequest.current || resumePending.current) return
+      const controller = new AbortController()
+      pageRequest.current = controller
+      setLoading(true)
+      setError("")
+      try {
+        const result = await api<HistoryPage>(
+          "history/list",
+          { projectId, ...(next && { cursor: next }) },
+          csrf,
+          controller.signal,
+        )
+        if (controller.signal.aborted) return
+        if (result.entries.some((entry) => entry.projectId !== projectId)) {
+          throw new Error("History project mismatch")
+        }
+        setEntries((previous) =>
+          next ?
+            Array.from(
+              new Map(
+                [...previous, ...result.entries].map((entry) => [
+                  entry.id,
+                  entry,
+                ]),
+              ).values(),
+            )
+          : result.entries,
+        )
+        setCursor(result.nextCursor)
+      } catch (reason: unknown) {
+        if (controller.signal.aborted) return
+        setEntries([])
+        setCursor(null)
+        setSelected(null)
+        if (reason instanceof HttpError && reason.status === 401)
+          onUnauthorized()
+        else
+          setError(
+            reason instanceof HttpError ?
+              reason.message
+            : "Unable to load history. Try again.",
+          )
+      } finally {
+        if (pageRequest.current === controller) {
+          pageRequest.current = null
+          setLoading(false)
+        }
+      }
+    },
+    [projectId, csrf, onUnauthorized],
+  )
+
+  useEffect(() => {
+    void listPage()
+    return () => {
+      pageRequest.current?.abort()
+      pageRequest.current = null
+    }
+  }, [listPage])
+
+  useEffect(() => {
+    if (selected) cancelButton.current?.focus()
+  }, [selected])
+
+  function backToList() {
+    if (resumePending.current) return
+    setSelected(null)
+    setResumeError("")
+    requestAnimationFrame(() => selectedButton.current?.focus())
+  }
+
+  function dismiss() {
+    if (resumePending.current) return
+    onClose(false)
+  }
+
+  async function resume() {
+    if (
+      !selected
+      || disabled
+      || loading
+      || pageRequest.current
+      || resumePending.current
+    )
+      return
+    resumePending.current = true
+    setPending(true)
+    setResumeError("")
+    const ok = await onResume(selected.id, setResumeError)
+    resumePending.current = false
+    setPending(false)
+    if (ok) onClose(true)
+  }
+
+  return (
+    <dialog
+      ref={dialog}
+      className="history-dialog"
+      aria-labelledby={titleId}
+      onCancel={(event) => {
+        event.preventDefault()
+        dismiss()
+      }}
+      onClick={(event) => {
+        if (event.target === event.currentTarget) dismiss()
+      }}
+    >
+      <div className="history-dialog-content">
+        <header className="history-header">
+          <div className="history-icon">
+            <Icon name="history" />
+          </div>
+          <div className="history-heading">
+            <h2 id={titleId}>Codex History</h2>
+            <p>{project.name}</p>
+          </div>
+          <button
+            type="button"
+            className="icon-button"
+            ref={closeButton}
+            aria-label="Close history"
+            disabled={pending}
+            onClick={dismiss}
+          >
+            <Icon name="close" />
+          </button>
+        </header>
+        <div className="history-scroll">
+          {selected ?
+            <section className="history-confirmation">
+              <div className="history-selected-title">
+                <Icon name="chat" />
+                <strong>{selected.title}</strong>
+              </div>
+              <h3>Resume this conversation?</h3>
+              <p>
+                Stop any work on this conversation in Codex CLI or Desktop
+                before continuing in Remote. Remote cannot detect every external
+                active client.
+              </p>
+              {discardsDraft && (
+                <p className="history-warning">
+                  Resuming will discard your current unsent message.
+                </p>
+              )}
+              {resumeError && (
+                <p role="alert" className="history-error">
+                  {resumeError}
+                </p>
+              )}
+              <div className="history-actions">
+                <button
+                  type="button"
+                  className="dialog-cancel"
+                  ref={cancelButton}
+                  disabled={pending}
+                  onClick={backToList}
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  className="primary"
+                  disabled={disabled || pending}
+                  onClick={() => void resume()}
+                >
+                  {pending ? "Resuming…" : "Resume conversation"}
+                </button>
+              </div>
+            </section>
+          : <>
+              <p className="history-intro">
+                Resume a saved native Codex conversation in this project.
+                Resumed conversations appear in Recents.
+              </p>
+              {error && (
+                <div className="history-notice" role="alert">
+                  <p>{error}</p>
+                  <button
+                    type="button"
+                    disabled={loading || disabled}
+                    onClick={() => void listPage()}
+                  >
+                    Retry
+                  </button>
+                </div>
+              )}
+              {!loading && !error && entries.length === 0 && (
+                <p className="history-empty">
+                  No resumable conversations found in this project.
+                </p>
+              )}
+              <ul className="history-list">
+                {entries.map((entry) => (
+                  <li key={entry.id} className="history-row">
+                    <div className="history-row-main">
+                      <span className="history-row-title" title={entry.title}>
+                        {entry.title}
+                      </span>
+                      <span className="history-row-meta">
+                        {[
+                          entry.source === "cli" ? "Codex CLI" : "App Server",
+                          new Date(entry.updatedAt * 1000).toLocaleString(
+                            undefined,
+                            { dateStyle: "medium", timeStyle: "short" },
+                          ),
+                        ].join(" · ")}
+                      </span>
+                    </div>
+                    <button
+                      type="button"
+                      className="history-resume"
+                      aria-label={`Resume ${entry.title}`}
+                      disabled={disabled || loading}
+                      onClick={(event) => {
+                        selectedButton.current = event.currentTarget
+                        setSelected(entry)
+                      }}
+                    >
+                      Resume <Icon name="chevron-right" />
+                    </button>
+                  </li>
+                ))}
+              </ul>
+              {loading && (
+                <p className="history-loading" role="status">
+                  Loading history…
+                </p>
+              )}
+              {cursor && !loading && !error && (
+                <button
+                  type="button"
+                  className="history-more"
+                  disabled={disabled}
+                  onClick={() => void listPage(cursor)}
+                >
+                  Load more
+                </button>
+              )}
+            </>
+          }
+        </div>
+        <footer className="history-footer">
+          <Icon name="lock" /> Only conversations from the selected project are
+          shown.
+        </footer>
+      </div>
+    </dialog>
+  )
+}
+
 function ArchiveDialog({
   title,
   discardsDraft,
@@ -1442,6 +1795,7 @@ type IconName =
   | "agents"
   | "chevron-right"
   | "back"
+  | "history"
 
 function Icon({ name }: { name: IconName }) {
   const paths: Record<IconName, ReactNode> = {
@@ -1449,6 +1803,11 @@ function Icon({ name }: { name: IconName }) {
     chevron: <path d="m6 9 6 6 6-6" />,
     "chevron-right": <path d="m9 6 6 6-6 6" />,
     back: <path d="M19 12H5m6-6-6 6 6 6" />,
+    history: (
+      <>
+        <path d="M3 12a9 9 0 1 1 3 6.7M3 5v7h7M12 7v5l3 2" />
+      </>
+    ),
     check: <path d="m5 12 4 4L19 6" />,
     agents: (
       <>

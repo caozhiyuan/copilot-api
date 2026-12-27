@@ -55,6 +55,23 @@ class SubagentReadError extends Error {
     this.reason = reason
   }
 }
+export type HistoryEntry = {
+  id: string
+  projectId: string
+  title: string
+  updatedAt: number
+  source: "cli" | "appServer"
+  status: "idle" | "notLoaded"
+}
+
+export type HistoryPage = {
+  entries: HistoryEntry[]
+  nextCursor: string | null
+}
+
+type HistoryCandidate = { projectId: string; path: string; expiresAt: number }
+type HistoryCursor = HistoryCandidate & { native: string }
+
 export type Snapshot = {
   projects: { id: string; name: string }[]
   threads: Thread[]
@@ -106,6 +123,7 @@ export type RemoteActionCode =
   | "resume_rejected"
   | "read_rejected"
   | "index_failed"
+  | "history_expired"
 
 export class RemoteActionError extends Error {
   readonly code: RemoteActionCode
@@ -133,6 +151,11 @@ const MAX_SUBAGENT_TRANSCRIPT = 128 * 1024
 const SUBAGENT_READ_TIMEOUT = 6000
 const MAX_TRANSCRIPT = 2 * 1024 * 1024
 const MAX_THREADS = 500
+const HISTORY_PAGE_SIZE = 20
+const HISTORY_TTL = 2 * 60_000
+const MAX_HISTORY_CANDIDATES = 200
+const MAX_HISTORY_CURSORS = 40
+const MAX_NATIVE_CURSOR = 4096
 const REQUEST_TIMEOUT = 60_000
 const APPROVAL_TIMEOUT = 5 * 60_000
 
@@ -286,6 +309,9 @@ export class CodexController {
   // eventual response is consumed. Late oversized reads must not kill Codex.
   private readOnlyIds = new Set<number>()
   private readingSubagent = false
+  private readingHistory = false
+  private historyCandidates = new Map<string, HistoryCandidate>()
+  private historyCursors = new Map<string, HistoryCursor>()
   private subagentEpoch = 0
   private nextId = 0
   private threads: SavedThread[] = []
@@ -409,6 +435,7 @@ export class CodexController {
       }
       const different = JSON.stringify(this.projects) !== JSON.stringify(next)
       this.projects = next
+      this.pruneHistory()
       if (this.draft && !this.threadAllowed(this.draft)) this.draft = null
       if (this.activeThreadId && !this.allowedThread(this.activeThreadId)) {
         this.messages = []
@@ -612,6 +639,8 @@ export class CodexController {
     }
     this.pending.clear()
     this.readOnlyIds.clear()
+    this.historyCandidates.clear()
+    this.historyCursors.clear()
     this.clearApprovals()
     this.busy = false
     this.turnId = null
@@ -668,7 +697,8 @@ export class CodexController {
   }
 
   private readOnlyCall(
-    method: "thread/read" | "thread/items/list" | "thread/turns/list",
+    method:
+      "thread/read" | "thread/items/list" | "thread/turns/list" | "thread/list",
     params: RecordValue,
   ): Promise<unknown> {
     if (this.readOnlyIds.size)
@@ -990,7 +1020,10 @@ export class CodexController {
               && error.message === "thread not found: " + pending.threadId))
         const code =
           pending.method === "thread/resume" ? "resume_rejected"
-          : pending.method === "thread/read" ? "read_rejected"
+          : (
+            pending.method === "thread/read" || pending.method === "thread/list"
+          ) ?
+            "read_rejected"
           : "codex_rejected"
         pending.reject(
           missing ?
@@ -1387,15 +1420,353 @@ export class CodexController {
     })
   }
 
+  private pruneHistory() {
+    const now = Date.now()
+    const valid = (entry: HistoryCandidate) =>
+      entry.expiresAt > now
+      && this.projects.some(
+        (p) => p.id === entry.projectId && samePath(p.path, entry.path),
+      )
+    for (const [id, entry] of this.historyCandidates) {
+      if (!valid(entry)) this.historyCandidates.delete(id)
+    }
+    for (const [id, entry] of this.historyCursors) {
+      if (!valid(entry)) this.historyCursors.delete(id)
+    }
+  }
+
+  private historyFilter(project: Project): RecordValue {
+    return {
+      cwd: project.path,
+      sourceKinds: ["cli", "appServer"],
+      archived: false,
+      sortKey: "updated_at",
+      sortDirection: "desc",
+      limit: HISTORY_PAGE_SIZE,
+      useStateDbOnly: true,
+    }
+  }
+
+  private historyEntry(value: unknown, project: Project): HistoryEntry | null {
+    const thread = object(value)
+    const id = string(thread.id)
+    const source = thread.source
+    const status = object(thread.status).type
+    const updatedAt = thread.updatedAt
+    if (
+      !id
+      || id.length > 128
+      || thread.parentThreadId !== null
+      || thread.ephemeral !== false
+      || thread.archived === true
+      || !samePath(string(thread.cwd), project.path)
+      || (source !== "cli" && source !== "appServer")
+      || (status !== "idle" && status !== "notLoaded")
+      || typeof updatedAt !== "number"
+      || !Number.isFinite(updatedAt)
+      || updatedAt < 0
+    )
+      return null
+    const title =
+      preview(
+        (string(thread.name).trim() || string(thread.preview)).replace(
+          /\s+/g,
+          " ",
+        ),
+        120,
+      ) || "Conversation"
+    return { id, projectId: project.id, title, updatedAt, source, status }
+  }
+
+  private rememberHistory<T>(
+    cache: Map<string, T>,
+    key: string,
+    value: T,
+    max: number,
+  ) {
+    cache.delete(key)
+    cache.set(key, value)
+    if (cache.size > max) {
+      const oldest = cache.keys().next().value
+      if (oldest) cache.delete(oldest)
+    }
+  }
+
+  private historyExpired(): RemoteActionError {
+    return new RemoteActionError("history_expired", "History listing expired")
+  }
+
+  private async historyRead(
+    method: "thread/list" | "thread/read",
+    params: RecordValue,
+  ): Promise<unknown> {
+    try {
+      return await this.readOnlyCall(method, params)
+    } catch (error) {
+      if (error instanceof SubagentReadError)
+        throw new RemoteActionError(
+          "read_rejected",
+          "Codex history read unavailable",
+        )
+      throw error
+    }
+  }
+
+  async listHistory(projectId: string, cursor?: string): Promise<HistoryPage> {
+    if (
+      this.busy
+      || this.changing
+      || this.readingSubagent
+      || this.readingHistory
+      || this.readOnlyIds.size
+    )
+      throw new RemoteActionError("busy", "A Codex operation is in progress")
+    this.readingHistory = true
+    try {
+      const child = this.child
+      const check = async (path?: string) => {
+        await this.refreshProjects()
+        if (!child || this.child !== child)
+          throw new RemoteActionError("disconnected", "Codex is disconnected")
+        if (this.busy || this.changing)
+          throw new RemoteActionError(
+            "busy",
+            "A Codex operation is in progress",
+          )
+        const project = this.project(projectId)
+        if (path && !samePath(project.path, path))
+          throw new RemoteActionError("project_changed", "Project path changed")
+        await assertProjectPath(project.path)
+        if (!child || this.child !== child)
+          throw new RemoteActionError("disconnected", "Codex is disconnected")
+        if (this.busy || this.changing)
+          throw new RemoteActionError(
+            "busy",
+            "A Codex operation is in progress",
+          )
+        const current = this.project(projectId)
+        if (!samePath(current.path, project.path))
+          throw new RemoteActionError("project_changed", "Project path changed")
+        return current
+      }
+      const project = await check()
+      this.pruneHistory()
+      let nativeCursor: string | undefined
+      if (cursor !== undefined) {
+        const cached = this.historyCursors.get(cursor)
+        if (
+          !cached
+          || cached.projectId !== projectId
+          || !samePath(cached.path, project.path)
+        )
+          throw this.historyExpired()
+        nativeCursor = cached.native
+      }
+      const result = object(
+        await this.historyRead("thread/list", {
+          ...this.historyFilter(project),
+          ...(nativeCursor ? { cursor: nativeCursor } : {}),
+        }),
+      )
+      await check(project.path)
+      if (!Array.isArray(result.data))
+        throw new RemoteActionError(
+          "read_rejected",
+          "Codex history read unavailable",
+        )
+      const entries: HistoryEntry[] = []
+      const seen = new Set<string>()
+      for (const value of array(result.data).slice(0, HISTORY_PAGE_SIZE)) {
+        const entry = this.historyEntry(value, project)
+        if (
+          !entry
+          || seen.has(entry.id)
+          || this.threads.some((t) => t.id === entry.id)
+        )
+          continue
+        seen.add(entry.id)
+        entries.push(entry)
+        this.rememberHistory(
+          this.historyCandidates,
+          entry.id,
+          {
+            projectId,
+            path: project.path,
+            expiresAt: Date.now() + HISTORY_TTL,
+          },
+          MAX_HISTORY_CANDIDATES,
+        )
+      }
+      let nextCursor: string | null = null
+      const next = string(result.nextCursor)
+      if (next && next.length <= MAX_NATIVE_CURSOR && next !== nativeCursor) {
+        nextCursor = randomUUID()
+        this.rememberHistory(
+          this.historyCursors,
+          nextCursor,
+          {
+            projectId,
+            path: project.path,
+            native: next,
+            expiresAt: Date.now() + HISTORY_TTL,
+          },
+          MAX_HISTORY_CURSORS,
+        )
+      }
+      return { entries, nextCursor }
+    } finally {
+      this.readingHistory = false
+    }
+  }
+
+  async resumeHistory(projectId: string, threadId: string): Promise<void> {
+    return this.exclusive(async () => {
+      if (this.readingHistory || this.readingSubagent || this.readOnlyIds.size)
+        throw new RemoteActionError("busy", "A history read is in progress")
+      this.readingHistory = true
+      try {
+        const child = this.child
+        const check = async (path?: string) => {
+          await this.refreshProjects()
+          if (!child || this.child !== child)
+            throw new RemoteActionError("disconnected", "Codex is disconnected")
+          if (this.busy)
+            throw new RemoteActionError(
+              "busy",
+              "A Codex operation is in progress",
+            )
+          const project = this.project(projectId)
+          if (path && !samePath(project.path, path))
+            throw new RemoteActionError(
+              "project_changed",
+              "Project path changed",
+            )
+          await assertProjectPath(project.path)
+          if (!child || this.child !== child)
+            throw new RemoteActionError("disconnected", "Codex is disconnected")
+          if (this.busy)
+            throw new RemoteActionError(
+              "busy",
+              "A Codex operation is in progress",
+            )
+          const current = this.project(projectId)
+          if (!samePath(current.path, project.path))
+            throw new RemoteActionError(
+              "project_changed",
+              "Project path changed",
+            )
+          return current
+        }
+        const project = await check()
+        this.pruneHistory()
+        const cached = this.historyCandidates.get(threadId)
+        if (
+          !cached
+          || cached.projectId !== projectId
+          || !samePath(cached.path, project.path)
+        )
+          throw this.historyExpired()
+
+        // An exact duplicate browser retry after successful adoption is harmless.
+        // Never overwrite a previously owned thread or create another index row.
+        const existing = this.threads.find((t) => t.id === threadId)
+        if (existing) {
+          if (
+            existing.projectId === projectId
+            && samePath(existing.path, project.path)
+            && this.activeThreadId === threadId
+          )
+            return
+          throw this.historyExpired()
+        }
+        if (this.threads.length >= MAX_THREADS)
+          throw new Error("Remote thread limit reached")
+
+        const eligible = (value: unknown) => {
+          const thread = object(value)
+          const entry = this.historyEntry(thread, project)
+          if (thread.id !== threadId || !entry)
+            throw new RemoteActionError(
+              object(thread.status).type === "active" ?
+                "thread_not_idle"
+              : "thread_mismatch",
+              "Codex history is no longer eligible",
+            )
+          return entry
+        }
+
+        // The indexed list filter is authoritative for archived=false (Thread
+        // has no archived field). Revalidate all other metadata independently.
+        await check(project.path)
+        const listed = object(
+          await this.historyRead("thread/list", {
+            ...this.historyFilter(project),
+            includedThreadIds: [threadId],
+            limit: 1,
+          }),
+        )
+        await check(project.path)
+        const listedEntries = array(listed.data)
+        if (listedEntries.length !== 1) throw this.historyExpired()
+        eligible(listedEntries[0])
+        const metadata = object(
+          await this.historyRead("thread/read", {
+            threadId,
+            includeTurns: false,
+          }),
+        )
+        await check(project.path)
+        eligible(metadata.thread)
+        const result = object(await this.call("thread/resume", { threadId }))
+        await check(project.path)
+        const thread = object(result.thread)
+        const history = eligible(thread)
+        if (
+          array(thread.turns).some(
+            (turn) => object(turn).status === "inProgress",
+          )
+        )
+          throw new RemoteActionError(
+            "thread_not_idle",
+            "Codex conversation is active",
+          )
+
+        // Adopt the same native ID only after the successful verified resume.
+        // Failed import leaves the current draft/conversation and index intact.
+        const next = [
+          { id: threadId, projectId, title: history.title, path: project.path },
+          ...this.threads,
+        ]
+        await this.saveIndex(next)
+        try {
+          await check(project.path)
+        } catch (error) {
+          await this.saveIndex()
+          throw error
+        }
+        this.threads = next
+        this.draft = null
+        this.materializedDraftId = null
+        this.activeThreadId = threadId
+        this.messages = []
+        this.resetSubagents()
+        this.patches.clear()
+        for (const turn of array(thread.turns).slice(-MAX_MESSAGES)) {
+          for (const item of array(object(turn).items).slice(-MAX_MESSAGES))
+            this.item(item)
+        }
+      } finally {
+        this.readingHistory = false
+      }
+    })
+  }
+
   async readSubagent(
     parentThreadId: string,
     childId: string,
   ): Promise<SubagentDetail> {
-    if (this.readingSubagent)
-      throw new RemoteActionError(
-        "busy",
-        "A subagent history read is in progress",
-      )
+    if (this.readingSubagent || this.readingHistory)
+      throw new RemoteActionError("busy", "A history read is in progress")
     this.readingSubagent = true
     try {
       const child = this.child

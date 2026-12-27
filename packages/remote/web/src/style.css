@@ -315,3 +315,48 @@ h1, h2 { margin: 0; }
   .subagent-detail-scroll { padding: 15px 14px; }
   .subagent-detail-footer { padding-bottom: max(13px, env(safe-area-inset-bottom)); }
 }
+
+.history-entry-button { display: flex; align-items: center; gap: 8px; color: var(--muted); min-height: 37px; font-size: 13px; padding: 7px 10px; text-align: left; }
+.history-entry-button svg { width: 17px; height: 17px; }
+.history-dialog { width: min(540px, calc(100% - 32px)); height: min(630px, calc(100dvh - 32px)); max-height: none; max-width: none; padding: 0; margin: auto; overflow: hidden; border: 1px solid var(--border); border-radius: 17px; color: var(--text); background: var(--panel); box-shadow: 0 18px 55px #10172038; }
+.history-dialog::backdrop { background: #151e2b66; }
+.history-dialog-content { height: 100%; display: grid; grid-template-rows: auto minmax(0,1fr) auto; }
+.history-header { display: flex; align-items: center; gap: 12px; padding: 18px 21px; border-bottom: 1px solid var(--border); }
+.history-icon { width: 40px; height: 40px; display: grid; place-items: center; color: var(--text); background: var(--surface); border-radius: 11px; flex: none; }
+.history-icon svg { width: 22px; height: 22px; }
+.history-heading { flex: 1; min-width: 0; }
+.history-heading h2 { font-size: 18px; letter-spacing: -.02em; font-weight: 650; }
+.history-heading p { font-size: 12px; color: var(--muted); overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.history-scroll { overflow-y: auto; overscroll-behavior: contain; padding: 18px 20px; }
+.history-intro, .history-empty, .history-loading { color: var(--muted); font-size: 13px; margin-bottom: 15px; line-height: 1.55; }
+.history-list { list-style: none; padding: 0; margin: 0; }
+.history-row { display: flex; align-items: center; gap: 9px; padding: 13px 2px; border-bottom: 1px solid var(--border); }
+.history-row-main { display: grid; gap: 5px; flex: 1; min-width: 0; }
+.history-row-title { font-size: 14px; font-weight: 600; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.history-row-meta { font-size: 11px; color: var(--muted); overflow-wrap: anywhere; }
+.history-resume { flex: none; font-size: 12px; display: flex; align-items: center; gap: 4px; min-height: 35px; padding: 7px 8px; background: var(--surface); }
+.history-resume svg { width: 15px; height: 15px; }
+.history-loading { margin: 12px 0 0; }
+.history-more { display: block; margin: 14px auto 3px; border: 1px solid var(--border); padding: 7px 16px; min-height: 39px; font-size: 13px; }
+.history-notice { background: var(--surface); border-radius: 10px; padding: 13px; color: var(--danger); font-size: 13px; }
+.history-notice button { display: block; border-color: var(--border); background: var(--panel); margin-top: 8px; min-height: 35px; font-size: 12px; }
+.history-confirmation { display: grid; gap: 12px; }
+.history-selected-title { display: flex; align-items: center; gap: 9px; background: var(--surface); padding: 13px 14px; border-radius: 10px; font-size: 14px; overflow-wrap: anywhere; }
+.history-selected-title svg { color: var(--muted); }
+.history-confirmation h3 { margin: 3px 0 0; font-size: 19px; font-weight: 650; letter-spacing: -.02em; }
+.history-confirmation p { font-size: 14px; line-height: 1.6; color: var(--muted); overflow-wrap: anywhere; }
+.history-confirmation .history-warning, .history-confirmation .history-error { color: var(--warning); font-size: 13px; }
+.history-confirmation .history-error { color: var(--danger); background: var(--surface); padding: 10px 12px; border-radius: 8px; }
+.history-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 9px; }
+.history-actions button { min-height: 40px; padding: 8px 15px; font-size: 13px; }
+.history-actions .dialog-cancel { border-color: var(--border); background: var(--panel); }
+.history-footer { display: flex; justify-content: center; align-items: center; gap: 6px; text-align: center; padding: 11px; border-top: 1px solid var(--border); font-size: 11px; color: var(--muted); }
+.history-footer svg { width: 14px; height: 14px; }
+@media (max-width: 700px) {
+  .history-dialog { width: 100vw; height: 100dvh; border: 0; border-radius: 0; }
+  .history-header { padding: max(13px, env(safe-area-inset-top)) 13px 13px; }
+  .history-scroll { padding: 17px 15px; }
+  .history-resume { min-height: 43px; padding-inline: 10px; }
+  .history-actions button { flex: 1; min-height: 44px; }
+  .history-footer { padding-bottom: max(12px, env(safe-area-inset-bottom)); }
+}

@@ -11,7 +11,7 @@ import { tmpdir } from "node:os"
 import { dirname, join, resolve } from "node:path"
 import { once } from "node:events"
 import assert from "node:assert/strict"
-import type { Snapshot, SubagentDetail } from "../src/server/codex"
+import type { HistoryPage, Snapshot, SubagentDetail } from "../src/server/codex"
 
 // Uses the installed npm artifact with a synthetic local stdio child.
 // It deliberately sets an isolated HOME/CODEX_HOME and never calls an upstream model.
@@ -30,6 +30,19 @@ try {
 const { createInterface } = require("node:readline")
 const out = (message) => process.stdout.write(JSON.stringify(message) + "\\n")
 const threads = new Map()
+const fixtureProject = process.env.HOME + "/project"
+const fixtureHistory = (id, source, extra = {}) => ({
+  id, cwd: fixtureProject, source, parentThreadId: null, ephemeral: false,
+  name: id === "history-cli" ? "Saved CLI task" : "Saved desktop task",
+  updatedAt: 1798336800, status: { type: "notLoaded" },
+  turns: [{ id: id + "-turn", status: "completed", items: [{ type: "agentMessage", id: id + "-reply", text: "Previously saved history " + id }] }],
+  ...extra,
+})
+for (const thread of [fixtureHistory("history-cli", "cli"), fixtureHistory("history-desktop", "appServer"),
+  fixtureHistory("history-foreign", "cli", { cwd: process.env.HOME + "/not-explicitly-registered", name: "Private other history" }),
+  fixtureHistory("history-child", "cli", { parentThreadId: "history-cli" }),
+  fixtureHistory("history-active", "cli", { status: { type: "active" } }),
+  fixtureHistory("history-archived", "cli", { archived: true })]) threads.set(thread.id, thread)
 let sequence = 0
 let rejectedBeforeDispatch = false
 createInterface({ input: process.stdin }).on("line", (line) => {
@@ -44,6 +57,17 @@ createInterface({ input: process.stdin }).on("line", (line) => {
     const fresh = { id: "fixture-thread-" + (++sequence), cwd: params.cwd, status: { type: "idle" }, turns: [] }
     threads.set(fresh.id, fresh)
     respond({ thread: fresh })
+  }
+  if (method === "thread/list") {
+    if (params.cwd !== fixtureProject || params.archived !== false || params.useStateDbOnly !== true || params.sortKey !== "updated_at" || params.sortDirection !== "desc" || JSON.stringify(params.sourceKinds) !== JSON.stringify(["cli", "appServer"])) return reject("Unsafe history filter")
+    const metadata = (id) => ({ ...threads.get(id), turns: [] })
+    if (params.includedThreadIds) {
+      const exact = threads.get(params.includedThreadIds[0])
+      return respond({ data: exact && !exact.archived ? [metadata(exact.id)] : [], nextCursor: null })
+    }
+    if (params.cursor === undefined) return respond({ data: ["history-cli", "history-foreign", "history-child", "history-active"].map(metadata), nextCursor: "fixture-native-cursor" })
+    if (params.cursor === "fixture-native-cursor") return respond({ data: ["history-desktop", "history-archived"].map(metadata), nextCursor: null })
+    return reject("Unexpected native cursor")
   }
   if (method === "thread/read") {
     if (!thread || thread.archived) return reject("Unknown thread")
@@ -594,6 +618,73 @@ createInterface({ input: process.stdin }).on("line", (line) => {
   )
   assert.match(replay, /event: state/)
   assert.match(replay, /fixture reply: second/)
+
+  const historyFirst = (await (
+    await post("history/list", { projectId }, auth)
+  ).json()) as HistoryPage
+  assert.deepEqual(
+    historyFirst.entries.map((entry) => entry.id),
+    ["history-cli"],
+  )
+  assert.ok(historyFirst.nextCursor)
+  assert.notEqual(historyFirst.nextCursor, "fixture-native-cursor")
+  assert.ok(!JSON.stringify(historyFirst).includes(project))
+  assert.ok(!JSON.stringify(historyFirst).includes("Private other history"))
+  const historySecond = (await (
+    await post(
+      "history/list",
+      { projectId, cursor: historyFirst.nextCursor },
+      auth,
+    )
+  ).json()) as HistoryPage
+  assert.deepEqual(
+    historySecond.entries.map((entry) => entry.id),
+    ["history-desktop"],
+  )
+  assert.equal(historySecond.nextCursor, null)
+  const arbitraryImport = await request("/api/history/resume", {
+    method: "POST",
+    headers: {
+      Origin: origin,
+      "Content-Type": "application/json",
+      Cookie: cookie,
+      "X-CSRF-Token": csrf,
+    },
+    body: JSON.stringify({ projectId, threadId: "history-foreign" }),
+  })
+  assert.equal(arbitraryImport.status, 409)
+  assert.equal((await getState()).activeThreadId, secondThread)
+  const imported = (await (
+    await post(
+      "history/resume",
+      { projectId, threadId: "history-desktop" },
+      auth,
+    )
+  ).json()) as Snapshot
+  assert.equal(imported.activeThreadId, "history-desktop")
+  assert.ok(
+    imported.messages.some(
+      (message) => message.text === "Previously saved history history-desktop",
+    ),
+  )
+  assert.deepEqual(
+    imported.threads.map((thread) => thread.id),
+    ["history-desktop", secondThread],
+  )
+  await post("history/resume", { projectId, threadId: "history-desktop" }, auth)
+  assert.equal((await getState()).threads.length, 2)
+  await post("threads/select", { threadId: secondThread }, auth)
+  assert.ok(
+    (await getState()).messages.some(
+      (message) => message.text === "fixture reply: second",
+    ),
+  )
+  await post("threads/select", { threadId: "history-desktop" }, auth)
+  assert.ok(
+    (await getState()).messages.some(
+      (message) => message.text === "Previously saved history history-desktop",
+    ),
+  )
   if (importProjects) {
     await writeFile(
       codexConfig,
@@ -610,6 +701,8 @@ createInterface({ input: process.stdin }).on("line", (line) => {
     }
     for (const [path, body] of [
       ["/api/threads", { projectId: initial.projects[0].id }],
+      ["/api/history/list", { projectId }],
+      ["/api/history/resume", { projectId, threadId: "history-cli" }],
       ["/api/threads/select", { threadId: secondThread }],
       [
         "/api/messages",

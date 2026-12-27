@@ -5,13 +5,20 @@ import { promisify } from "node:util"
 
 import { Hono, type Context } from "hono"
 
-import { RemoteActionError, type Snapshot, type SubagentDetail } from "./codex"
+import {
+  RemoteActionError,
+  type HistoryPage,
+  type Snapshot,
+  type SubagentDetail,
+} from "./codex"
 
 interface Controller {
   snapshot(): Snapshot
   createThread(projectId: string): Promise<unknown>
   selectThread(threadId: string): Promise<unknown>
   archiveThread(threadId: string): Promise<unknown>
+  listHistory(projectId: string, cursor?: string): Promise<HistoryPage>
+  resumeHistory(projectId: string, threadId: string): Promise<void>
   readSubagent(parentThreadId: string, childId: string): Promise<SubagentDetail>
   send(
     threadId: string,
@@ -83,6 +90,8 @@ const actionMessages: Record<RemoteActionError["code"], string> = {
     "This conversation is still active. Wait for it to finish before switching or archiving.",
   thread_missing:
     "Codex no longer has this conversation. Archive the stale entry or start a new conversation.",
+  history_expired:
+    "This history listing expired. Refresh the list and try again.",
   draft_start_rejected:
     "Codex dropped the new conversation before its first message. Your draft is still available; try sending it again.",
   codex_rejected:
@@ -448,6 +457,55 @@ export function createApp(options: AppOptions) {
     await controller.archiveThread(
       stringField(await authorizedBody(c), "threadId"),
     )
+    return c.json(controller.snapshot())
+  })
+  app.post("/api/history/list", async (c) => {
+    const body = await authorizedBody(c)
+    if (
+      Object.keys(body).some((key) => key !== "projectId" && key !== "cursor")
+    )
+      throw new BadRequest("Expected projectId and optional cursor only.")
+    const projectId = stringField(body, "projectId", 128)
+    const cursor = optionalField(body, "cursor")
+    // Pagination uses a locally issued opaque UUID, never a native RPC cursor.
+    if (
+      cursor
+      && !/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(
+        cursor,
+      )
+    )
+      throw new BadRequest("Invalid cursor.")
+    let page: HistoryPage
+    try {
+      page = await controller.listHistory(projectId, cursor)
+    } finally {
+      assertAuthorized(c)
+    }
+    return c.json({
+      entries: page.entries.map(
+        ({ id, projectId, title, updatedAt, source, status }) => ({
+          id,
+          projectId,
+          title,
+          updatedAt,
+          source,
+          status,
+        }),
+      ),
+      nextCursor: page.nextCursor,
+    } satisfies HistoryPage)
+  })
+  app.post("/api/history/resume", async (c) => {
+    const body = await authorizedBody(c)
+    if (Object.keys(body).length !== 2)
+      throw new BadRequest("Expected projectId and threadId only.")
+    const projectId = stringField(body, "projectId", 128)
+    const threadId = stringField(body, "threadId")
+    try {
+      await controller.resumeHistory(projectId, threadId)
+    } finally {
+      assertAuthorized(c)
+    }
     return c.json(controller.snapshot())
   })
   app.post("/api/subagents/read", async (c) => {

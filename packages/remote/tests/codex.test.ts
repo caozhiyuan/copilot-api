@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, expect, test } from "bun:test"
+import { afterEach, beforeEach, expect, spyOn, test } from "bun:test"
 import {
   mkdtemp,
   mkdir,
@@ -45,7 +45,29 @@ const send = (value) => process.stdout.write(JSON.stringify(value) + "\n")
 const respond = (id, result) => send({ id, result })
 const errorResponse = (id, message, code=-32600) => send({id,error:{code,message}})
 const persist = (thread) => { persisted[thread.id] = thread; fs.writeFileSync(historyPath,JSON.stringify(persisted)) }
-const metadata = (thread, turns=[]) => ({id:thread.id,cwd:thread.cwd,turns,status:{type:thread.active?"active":"idle"}})
+const nativeHistoryMeta=(id, overrides={})=>({
+  id,cwd:process.env.FIXTURE_PROJECT,parentThreadId:null,ephemeral:false,source:"cli",
+  status:{type:"notLoaded"},updatedAt:1760000000,name:null,preview:"History "+id,turns:[],
+  ...overrides
+})
+const validHistory=[
+  nativeHistoryMeta("history-cli",{name:"CLI conversation",preview:"Ignored preview"}),
+  nativeHistoryMeta("history-desktop",{source:"appServer",status:{type:"idle"},preview:" Desktop   conversation "}),
+  ...["history-archived-now","history-active-now","history-moved","history-child-now","history-source-change","history-resume-fail","history-resume-active","history-turn-active"].map(id=>nativeHistoryMeta(id))
+]
+const hiddenHistory=[
+  nativeHistoryMeta("history-other-project",{cwd:path.dirname(process.env.FIXTURE_PROJECT)}),
+  nativeHistoryMeta("history-child",{parentThreadId:"other"}),
+  nativeHistoryMeta("history-ephemeral",{ephemeral:true}),
+  nativeHistoryMeta("history-archived",{archived:true}),
+  nativeHistoryMeta("history-active",{status:{type:"active"}}),
+  nativeHistoryMeta("history-error",{status:{type:"systemError"}}),
+  nativeHistoryMeta("history-source",{source:"exec"}),
+  nativeHistoryMeta("history-unknown-parent",{parentThreadId:undefined}),
+  nativeHistoryMeta("history-invalid-time",{updatedAt:"invalid"}),
+]
+const page2=nativeHistoryMeta("history-page2",{source:"appServer",name:"Second page"})
+const metadata = (thread, turns=[]) => ({...nativeHistoryMeta(thread.id),id:thread.id,cwd:thread.cwd,turns,status:{type:thread.active?"active":"idle"}})
 const event = (method, params) => send({ method, params: { threadId: current.id, ...params } })
 const finish = (status) => {
   current.active=false; persist(current)
@@ -65,7 +87,33 @@ readline.createInterface({input:process.stdin}).on("line", line => {
       live.set(threadId,current)
       return respond(id,{thread:metadata(current)})
     }
+    case "thread/list": {
+      if(params.cwd!==process.env.FIXTURE_PROJECT||params.useStateDbOnly!==true||params.archived!==false||
+          params.sortKey!=="updated_at"||params.sortDirection!=="desc"||JSON.stringify(params.sourceKinds)!==JSON.stringify(["cli","appServer"]))
+        return errorResponse(id,"Unscoped history query",-32603)
+      if(params.includedThreadIds) {
+        if(params.limit!==1||params.includedThreadIds.length!==1||params.cursor!==undefined)
+          return errorResponse(id,"Invalid history recheck",-32603)
+        const candidate=params.includedThreadIds[0]
+        if(candidate==="history-archived-now") return respond(id,{data:[],nextCursor:null})
+        const found=[...validHistory,page2].find(x=>x.id===candidate)
+        return respond(id,{data:found?[candidate==="history-active-now"?{...found,status:{type:"active"}}:found]:[],nextCursor:null})
+      }
+      if(params.limit!==20) return errorResponse(id,"Unbounded page",-32603)
+      if(params.cursor==="PRIVATE_NATIVE_CURSOR") return respond(id,{data:[page2],nextCursor:null})
+      if(params.cursor!==undefined) return errorResponse(id,"Invalid native cursor",-32603)
+      return respond(id,{data:[...validHistory,...hiddenHistory],nextCursor:"PRIVATE_NATIVE_CURSOR"})
+    }
     case "thread/read": {
+      if(params.threadId.startsWith("history-")) {
+        if(params.includeTurns!==false) return errorResponse(id,"History metadata only",-32603)
+        const found=[...validHistory,page2].find(x=>x.id===params.threadId)
+        if(!found) return errorResponse(id,"thread not loaded: "+params.threadId)
+        if(params.threadId==="history-moved") return respond(id,{thread:{...found,cwd:path.dirname(process.env.FIXTURE_PROJECT)}})
+        if(params.threadId==="history-child-now") return respond(id,{thread:{...found,parentThreadId:"another"}})
+        if(params.threadId==="history-source-change") return respond(id,{thread:{...found,source:"exec"}})
+        return respond(id,{thread:found})
+      }
       if(params.threadId.startsWith("detail-")) {
         if(params.includeTurns!==false) return errorResponse(id,"Unbounded child read rejected",-32603)
         if(params.threadId==="detail-missing") return errorResponse(id,"thread not loaded: "+params.threadId)
@@ -110,6 +158,21 @@ readline.createInterface({input:process.stdin}).on("line", line => {
         return errorResponse(id,"Unexpected legacy page",-32603)
       return respond(id,{data:[{id:"agent-turn",items:detailItems}],nextCursor:null,backwardsCursor:null})
     case "thread/resume": {
+      if(params.threadId.startsWith("history-")) {
+        if(Object.keys(params).length!==1) return errorResponse(id,"No resume overrides allowed",-32603)
+        if(params.threadId==="history-resume-fail") return errorResponse(id,"Native resume unavailable",-32603)
+        const found=[...validHistory,page2].find(x=>x.id===params.threadId)
+        if(!found) return errorResponse(id,"no rollout found for thread id "+params.threadId)
+        current={id:found.id,cwd:found.cwd,active:false}
+        live.set(current.id,current)
+        const status=params.threadId==="history-resume-active"?{type:"active"}:{type:"idle"}
+        const turns=[{
+          id:"historical-turn",status:params.threadId==="history-turn-active"?"inProgress":"completed",
+          items:[{id:"historical-user",type:"userMessage",content:[{type:"text",text:"Prior user request"}]},
+            {id:"historical-assistant",type:"agentMessage",text:"Prior Codex reply"}]
+        }]
+        return respond(id,{thread:{...found,status,turns}})
+      }
       // Match real Codex: an empty loaded thread has no persisted rollout.
       if(!persisted[params.threadId]) return errorResponse(id,"no rollout found for thread id "+params.threadId)
       current=persisted[params.threadId]
@@ -1091,4 +1154,179 @@ test("revoked parent project blocks a delayed child response", async () => {
   allow = false
   expect(await observed).toContain("Unknown subagent")
   expect(controller.snapshot().subagents).toEqual([])
+})
+
+test("lists only scoped idle native histories, uses an opaque page cursor and resumes the same existing ID", async () => {
+  await controller.createThread("p")
+  const localDraft = draftId()
+  const first = await controller.listHistory("p")
+  expect(first.entries.slice(0, 2)).toEqual([
+    {
+      id: "history-cli",
+      projectId: "p",
+      title: "CLI conversation",
+      updatedAt: 1760000000,
+      source: "cli",
+      status: "notLoaded",
+    },
+    {
+      id: "history-desktop",
+      projectId: "p",
+      title: "Desktop conversation",
+      updatedAt: 1760000000,
+      source: "appServer",
+      status: "idle",
+    },
+  ])
+  expect(first.entries).toHaveLength(10)
+  expect(first.nextCursor).toMatch(/^[0-9a-f-]{36}$/)
+  expect(JSON.stringify(first)).not.toContain("PRIVATE_NATIVE_CURSOR")
+  expect(JSON.stringify(first)).not.toContain(project)
+  expect(controller.snapshot().draft?.id).toBe(localDraft)
+  await expect(controller.resumeHistory("p", "history-page2")).rejects.toThrow(
+    "History listing expired",
+  )
+  await expect(
+    controller.listHistory("p", "PRIVATE_NATIVE_CURSOR"),
+  ).rejects.toThrow("History listing expired")
+  const second = await controller.listHistory("p", first.nextCursor!)
+  expect(second.entries.map((e) => e.id)).toEqual(["history-page2"])
+  expect(second.nextCursor).toBeNull()
+
+  await controller.resumeHistory("p", "history-desktop")
+  const resumed = controller.snapshot()
+  expect(resumed.draft).toBeNull()
+  expect(resumed.activeThreadId).toBe("history-desktop")
+  expect(resumed.threads.map((t) => t.id)).toEqual(["history-desktop"])
+  expect(resumed.messages.map((m) => m.text)).toEqual([
+    "Prior user request",
+    "Prior Codex reply",
+  ])
+  const stored = JSON.parse(
+    await readFile(join(data, "threads.json"), "utf8"),
+  ) as { id: string }[]
+  expect(stored.map((t) => t.id)).toEqual(["history-desktop"])
+
+  await controller.resumeHistory("p", "history-desktop")
+  expect(controller.snapshot().threads).toHaveLength(1)
+  const refreshed = await controller.listHistory("p")
+  expect(refreshed.entries.some((e) => e.id === "history-desktop")).toBe(false)
+  await controller.send(
+    "history-desktop",
+    "Continue original",
+    undefined,
+    undefined,
+    "continue",
+  )
+  await until(() => !controller.snapshot().busy)
+  expect(controller.snapshot().messages.map((m) => m.text)).toContain(
+    "Hello world",
+  )
+  const trace = await readFile(join(project, "fixture-rpc.log"), "utf8")
+  expect(trace.split("\n").filter((m) => m === "thread/resume")).toHaveLength(1)
+  expect(trace).not.toContain("thread/start")
+})
+
+test("fresh list and metadata rechecks reject archived, active, wrong-project, child and failed resumes without discarding draft", async () => {
+  await controller.createThread("p")
+  const original = draftId()
+  await controller.listHistory("p")
+  for (const id of [
+    "history-archived-now",
+    "history-active-now",
+    "history-moved",
+    "history-child-now",
+    "history-source-change",
+    "history-resume-fail",
+    "history-resume-active",
+    "history-turn-active",
+  ]) {
+    await expect(controller.resumeHistory("p", id)).rejects.toThrow()
+    const snapshot = controller.snapshot()
+    expect(snapshot.draft?.id).toBe(original)
+    expect(snapshot.activeThreadId).toBe(original)
+    expect(snapshot.threads).toEqual([])
+    expect(snapshot.messages).toEqual([])
+  }
+  await expect(readFile(join(data, "threads.json"), "utf8")).rejects.toThrow()
+})
+
+test("history candidates and opaque cursors expire and are bound to the registered project", async () => {
+  await controller.close()
+  const other = join(root, "other-project")
+  await mkdir(other)
+  controller = new CodexController({
+    codexPath: join(root, "codex"),
+    dataDir: data,
+    projects: [
+      { id: "p", name: "Project", path: project },
+      { id: "q", name: "Other", path: other },
+    ],
+    onChange: () => {},
+    env: { ...process.env, FIXTURE_PROJECT: project },
+  })
+  await controller.start()
+  const page = await controller.listHistory("p")
+  await expect(controller.listHistory("q", page.nextCursor!)).rejects.toThrow(
+    "History listing expired",
+  )
+  await expect(controller.resumeHistory("q", "history-cli")).rejects.toThrow(
+    "History listing expired",
+  )
+  const expired = Date.now() + 121000
+  const clock = spyOn(Date, "now").mockImplementation(() => expired)
+  try {
+    await expect(controller.listHistory("p", page.nextCursor!)).rejects.toThrow(
+      "History listing expired",
+    )
+    await expect(controller.resumeHistory("p", "history-cli")).rejects.toThrow(
+      "History listing expired",
+    )
+  } finally {
+    clock.mockRestore()
+  }
+})
+
+test("revoked history project invalidates cached candidate and requires a fresh list on retrust", async () => {
+  await controller.close()
+  let allow = true
+  controller = new CodexController({
+    codexPath: join(root, "codex"),
+    dataDir: data,
+    projects: [],
+    getProjects: async () =>
+      allow ? [{ id: "p", name: "Project", path: project }] : [],
+    onChange: () => {},
+    env: { ...process.env, FIXTURE_PROJECT: project },
+  })
+  await controller.start()
+  const page = await controller.listHistory("p")
+  allow = false
+  await expect(controller.resumeHistory("p", "history-cli")).rejects.toThrow(
+    "Unknown project",
+  )
+  expect(controller.snapshot().threads).toEqual([])
+  allow = true
+  await expect(controller.listHistory("p", page.nextCursor!)).rejects.toThrow(
+    "History listing expired",
+  )
+  await expect(controller.resumeHistory("p", "history-cli")).rejects.toThrow(
+    "History listing expired",
+  )
+  await controller.listHistory("p")
+  await controller.resumeHistory("p", "history-cli")
+  expect(controller.snapshot().activeThreadId).toBe("history-cli")
+})
+
+test("history list and adoption do not run during an active parent turn", async () => {
+  await controller.listHistory("p")
+  await controller.createThread("p")
+  await controller.send(draftId(), "hold", undefined, undefined, "1")
+  await expect(controller.listHistory("p")).rejects.toThrow("in progress")
+  await expect(controller.resumeHistory("p", "history-cli")).rejects.toThrow(
+    "in progress",
+  )
+  expect(controller.snapshot().activeThreadId).toBe("remote-thread")
+  await controller.interrupt("remote-thread")
+  await until(() => !controller.snapshot().busy)
 })

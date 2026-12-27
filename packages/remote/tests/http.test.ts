@@ -1,6 +1,10 @@
 import { describe, expect, test } from "bun:test"
 
-import { RemoteActionError, type SubagentDetail } from "../src/server/codex"
+import {
+  RemoteActionError,
+  type HistoryPage,
+  type SubagentDetail,
+} from "../src/server/codex"
 import { createApp, hashPassword } from "../src/server/http"
 
 const origin = "https://remote.example.test"
@@ -21,10 +25,27 @@ const childDetail: SubagentDetail = {
   messages: [{ id: "m1", role: "assistant", text: "Fixture child reply" }],
 }
 
+const historyCursor = "11111111-1111-4111-8111-111111111111"
+const historyPage: HistoryPage = {
+  entries: [
+    {
+      id: "old-thread",
+      projectId: "p1",
+      title: "Fixture saved conversation",
+      updatedAt: 123456789,
+      source: "cli",
+      status: "notLoaded",
+    },
+  ],
+  nextCursor: historyCursor,
+}
+
 async function fixture(configuredOrigin = origin) {
   let now = 1000
   let selectError: Error | undefined
   let readChild = async (): Promise<SubagentDetail> => childDetail
+  let listHistory = async (): Promise<HistoryPage> => historyPage
+  let resumeHistory = (): Promise<void> => Promise.resolve()
   const calls: Array<unknown> = []
   const snapshot = {
     projects: [{ id: "p1", name: "Project 1" }],
@@ -53,6 +74,14 @@ async function fixture(configuredOrigin = origin) {
     readSubagent: async (parentThreadId: string, childId: string) => {
       calls.push(["subagent", parentThreadId, childId])
       return readChild()
+    },
+    listHistory: async (projectId: string, cursor?: string) => {
+      calls.push(["history-list", projectId, cursor])
+      return listHistory()
+    },
+    resumeHistory: async (projectId: string, threadId: string) => {
+      calls.push(["history-resume", projectId, threadId])
+      await resumeHistory()
     },
     send: async (...args: unknown[]) => {
       calls.push(args)
@@ -109,6 +138,12 @@ async function fixture(configuredOrigin = origin) {
     },
     setReadSubagent(read: () => Promise<SubagentDetail>) {
       readChild = read
+    },
+    setListHistory(read: () => Promise<HistoryPage>) {
+      listHistory = read
+    },
+    setResumeHistory(resume: () => Promise<void>) {
+      resumeHistory = resume
     },
     expire: () => {
       now += 1001
@@ -408,6 +443,151 @@ describe("Remote HTTP boundaries", () => {
       expect(response.status).toBe(401)
       expect(await response.json()).toEqual({ error: "Sign in required." })
       f.close()
+    }
+  })
+
+  test("native history list and resume are fixed authenticated, non-cached actions", async () => {
+    const f = await fixture()
+    const listPath = "/api/history/list"
+    const resumePath = "/api/history/resume"
+    const listBody = { projectId: "p1" }
+    const resumeBody = { projectId: "p1", threadId: "old-thread" }
+    for (const [path, body] of [
+      [listPath, listBody],
+      [resumePath, resumeBody],
+    ] as const) {
+      expect((await f.request(path, body)).status).toBe(401)
+    }
+    const auth = await f.login()
+    for (const [path, body] of [
+      [listPath, listBody],
+      [resumePath, resumeBody],
+    ] as const) {
+      expect(
+        (await f.request(path, body, { cookie: auth.cookie })).status,
+      ).toBe(403)
+      expect(
+        (
+          await f.request(path, body, {
+            ...auth,
+            origin: "https://evil.example",
+          })
+        ).status,
+      ).toBe(403)
+      expect(
+        (await f.request(path, body, { ...auth, host: "evil.example" })).status,
+      ).toBe(403)
+      expect((await f.request(path, undefined, auth)).status).toBe(404)
+    }
+    for (const body of [
+      {},
+      { projectId: "" },
+      { projectId: "x".repeat(129) },
+      { ...listBody, cwd: "/private" },
+      { ...listBody, cursor: 1 },
+      { ...listBody, cursor: "native-RPC-cursor" },
+      { ...listBody, method: "thread/list" },
+    ]) {
+      expect((await f.request(listPath, body, auth)).status).toBe(400)
+    }
+    for (const body of [
+      {},
+      { projectId: "p1", threadId: 15 },
+      { projectId: "p1", threadId: "x".repeat(257) },
+      { ...resumeBody, cwd: "/private" },
+      { ...resumeBody, method: "thread/resume" },
+    ]) {
+      expect((await f.request(resumePath, body, auth)).status).toBe(400)
+    }
+    expect(f.calls).toEqual([])
+    const extra = {
+      ...historyPage,
+      raw: "native cursor",
+      entries: historyPage.entries.map((entry) => ({
+        ...entry,
+        cwd: "/private",
+        preview: "private history",
+      })),
+    }
+    f.setListHistory(async () => extra)
+    const list = await f.request(listPath, listBody, auth)
+    expect(list.status).toBe(200)
+    expect(list.headers.get("cache-control")).toBe("no-store")
+    expect(await list.json()).toEqual(historyPage)
+    expect(
+      (await f.request(listPath, { ...listBody, cursor: historyCursor }, auth))
+        .status,
+    ).toBe(200)
+    const resume = await f.request(resumePath, resumeBody, auth)
+    expect(resume.status).toBe(200)
+    expect(resume.headers.get("cache-control")).toBe("no-store")
+    expect(await resume.json()).toEqual(f.snapshot)
+    expect(f.calls).toEqual([
+      ["history-list", "p1", undefined],
+      ["history-list", "p1", historyCursor],
+      ["history-resume", "p1", "old-thread"],
+    ])
+    for (const [path, body] of [
+      [listPath, listBody],
+      [resumePath, resumeBody],
+    ] as const) {
+      const expired = new RemoteActionError(
+        "history_expired",
+        "raw native cursor and private path",
+      )
+      f.setListHistory(async () => {
+        throw expired
+      })
+      f.setResumeHistory(async () => {
+        throw expired
+      })
+      const rejected = await f.request(path, body, auth)
+      expect(rejected.status).toBe(409)
+      expect(await rejected.json()).toEqual({
+        error: "This history listing expired. Refresh the list and try again.",
+        code: "history_expired",
+      })
+    }
+    f.close()
+  })
+
+  test("in-flight history list and resume responses cannot outlive authentication", async () => {
+    for (const endpoint of ["list", "resume"] as const) {
+      for (const revoked of ["logout-all", "expire"] as const) {
+        const f = await fixture()
+        const auth = await f.login()
+        const started = Promise.withResolvers<void>()
+        const complete = Promise.withResolvers<void>()
+        f.setListHistory(async () => {
+          started.resolve()
+          await complete.promise
+          return historyPage
+        })
+        f.setResumeHistory(async () => {
+          started.resolve()
+          await complete.promise
+        })
+        const pending = f.request(
+          "/api/history/" + endpoint,
+          endpoint === "list" ?
+            { projectId: "p1" }
+          : { projectId: "p1", threadId: "old-thread" },
+          auth,
+        )
+        await started.promise
+        if (revoked === "logout-all") {
+          expect((await f.request("/api/logout-all", {}, auth)).status).toBe(
+            200,
+          )
+        } else {
+          f.expire()
+        }
+        complete.resolve()
+        const response = await pending
+        expect(response.status).toBe(401)
+        expect(await response.json()).toEqual({ error: "Sign in required." })
+        f.close()
+      }
     }
   })
 
