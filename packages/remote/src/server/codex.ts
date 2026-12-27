@@ -3,6 +3,8 @@ import { randomUUID } from "node:crypto"
 import { promises as fs } from "node:fs"
 import { join } from "node:path"
 
+import type { MessageOptions, Question } from "../composer"
+
 export type Project = { id: string; name: string; path: string }
 type Thread = { id: string; projectId: string; title: string }
 type SavedThread = Thread & { path: string }
@@ -16,8 +18,16 @@ type Approval = {
   threadId: string
   kind: string
   description: string
+  questions?: Question[]
 }
-type Model = { id: string; name: string; efforts: string[] }
+type Model = {
+  id: string
+  name: string
+  efforts: string[]
+  fast: boolean
+  images: boolean
+  isDefault: boolean
+}
 export type SubagentStatus =
   | "unknown"
   | "pendingInit"
@@ -92,6 +102,8 @@ export type Snapshot = {
   activeThreadId: string | null
   activeModel: string | null
   activeEffort: string | null
+  plan: boolean
+  fast: boolean
   models: Model[]
   messages: Message[]
   contextUsage: ContextUsage | null
@@ -135,6 +147,7 @@ export type RemoteActionCode =
   | "thread_missing"
   | "draft_start_rejected"
   | "dispatch_unknown"
+  | "unsupported_options"
   | "history_too_large"
   | "codex_rejected"
   | "resume_rejected"
@@ -321,6 +334,37 @@ function subagentMessages(items: unknown[], parentThreadId: string): Message[] {
   return messages
 }
 
+function parseQuestions(value: unknown): Question[] | null {
+  const items = array(value)
+  if (
+    !items.length
+    || items.length > 8
+    || JSON.stringify(items).length > MAX_TEXT
+  )
+    return null
+  const questions: Question[] = []
+  for (const item of items) {
+    const q = object(item)
+    const id = string(q.id)
+    const question = string(q.question)
+    if (
+      !id
+      || !question
+      || q.isSecret !== false
+      || questions.some((entry) => entry.id === id)
+      || (q.options != null && !Array.isArray(q.options))
+    )
+      return null
+    const options = array(q.options).map((value) => ({
+      label: string(object(value).label),
+      description: string(object(value).description),
+    }))
+    if (options.length > 16 || options.some((o) => !o.label)) return null
+    questions.push({ id, question, options, isOther: q.isOther === true })
+  }
+  return questions
+}
+
 function rpcId(value: unknown): value is RpcId {
   return typeof value === "string" || typeof value === "number"
 }
@@ -363,6 +407,8 @@ export class CodexController {
   private models: Model[] = []
   private activeModel: string | null = null
   private activeEffort: string | null = null
+  private plan = false
+  private fast = false
   private activeThreadId: string | null = null
   private turnId: string | null = null
   private messages: Message[] = []
@@ -409,6 +455,8 @@ export class CodexController {
       materializedDraftId: activeAllowed ? this.materializedDraftId : null,
       activeThreadId: activeAllowed || this.busy ? this.activeThreadId : null,
       models: this.models,
+      plan: activeAllowed && this.plan,
+      fast: activeAllowed && this.fast,
       activeModel: activeAllowed ? this.activeModel : null,
       activeEffort: activeAllowed ? this.activeEffort : null,
       messages: activeAllowed ? this.messages : [],
@@ -418,11 +466,12 @@ export class CodexController {
           [...this.subagents.values()].map((entry) => entry.agent)
         : [],
       approvals: (activeAllowed ? [...this.approvals.values()] : []).map(
-        ({ id, threadId, kind, description }) => ({
+        ({ id, threadId, kind, description, questions }) => ({
           id,
           threadId,
           kind,
           description,
+          ...(questions && { questions }),
         }),
       ),
       busy: this.busy || this.changing,
@@ -501,7 +550,11 @@ export class CodexController {
           this.approvals.delete(approval.id)
           clearTimeout(approval.timer)
           try {
-            this.write({ id: approval.rpcId, result: { decision: "decline" } })
+            this.write({
+              id: approval.rpcId,
+              result:
+                approval.questions ? { answers: {} } : { decision: "decline" },
+            })
           } catch {
             // Codex has already disconnected.
           }
@@ -647,6 +700,8 @@ export class CodexController {
     })
     try {
       await this.call("initialize", {
+        // Required by turn/start.collaborationMode.
+        capabilities: { experimentalApi: true },
         clientInfo: {
           name: "copilot-remote",
           title: "Copilot Remote",
@@ -665,6 +720,14 @@ export class CodexController {
                 {
                   id,
                   name: string(m.displayName) || id,
+                  isDefault: m.isDefault === true,
+                  fast:
+                    array(m.serviceTiers).some(
+                      (t) => object(t).id === "priority",
+                    ) || array(m.additionalSpeedTiers).includes("fast"),
+                  images:
+                    !Array.isArray(m.inputModalities)
+                    || m.inputModalities.includes("image"),
                   efforts: array(m.supportedReasoningEfforts)
                     .map((e) => string(object(e).reasoningEffort))
                     .filter(Boolean),
@@ -840,6 +903,9 @@ export class CodexController {
 
   private resetConversationMetadata(result?: RecordValue) {
     const thread = object(result?.thread)
+    this.plan = object(result?.collaborationMode).mode === "plan"
+    this.fast =
+      result?.serviceTier === "priority" || result?.serviceTier === "fast"
     this.activeModel = string(result?.model) || string(thread.model) || null
     this.activeEffort =
       string(
@@ -1038,7 +1104,14 @@ export class CodexController {
           role: "user",
           text: clip(
             array(item.content)
-              .map((part) => string(object(part).text))
+              .map((part) => {
+                const content = object(part)
+                return (
+                    content.type === "image" || content.type === "localImage"
+                  ) ?
+                    "[Image]"
+                  : string(content.text)
+              })
               .join("\n"),
           ),
         })
@@ -1121,7 +1194,10 @@ export class CodexController {
       if (approval.itemId !== itemId) continue
       this.approvals.delete(approval.id)
       clearTimeout(approval.timer)
-      this.write({ id: approval.rpcId, result: { decision: "decline" } })
+      this.write({
+        id: approval.rpcId,
+        result: approval.questions ? { answers: {} } : { decision: "decline" },
+      })
     }
   }
 
@@ -1275,9 +1351,11 @@ export class CodexController {
   }
 
   private serverRequest(id: RpcId, method: string, params: RecordValue) {
+    const input = method === "item/tool/requestUserInput"
+    const questions = input ? parseQuestions(params.questions) : null
     const command = method === "item/commandExecution/requestApproval"
     const file = method === "item/fileChange/requestApproval"
-    if (!command && !file) {
+    if (!command && !file && !questions) {
       // Never grant permissions, credentials, dynamic tools or legacy approvals.
       this.write({
         id,
@@ -1292,7 +1370,8 @@ export class CodexController {
     const turnId = string(params.turnId)
     const reason = string(params.reason)
     const description = (
-      command ?
+      questions ? ""
+      : command ?
         [
           string(params.command),
           "Working directory: " + string(params.cwd),
@@ -1322,6 +1401,9 @@ export class CodexController {
         && ((params.kind !== undefined && params.kind !== "command")
           || !string(params.command)
           || !string(params.cwd)
+          || params.additionalPermissions != null
+          || (params.availableDecisions != null
+            && !array(params.availableDecisions).includes("accept"))
           || params.networkApprovalContext != null))
       || (file
         && (!this.patches.has(string(params.itemId))
@@ -1329,7 +1411,10 @@ export class CodexController {
       || description.length > MAX_TEXT
       || this.approvals.size >= 16
     ) {
-      this.write({ id, result: { decision: "decline" } })
+      this.write({
+        id,
+        result: questions ? { answers: {} } : { decision: "decline" },
+      })
       return
     }
     if ([...this.approvals.values()].some((p) => p.rpcId === id)) return
@@ -1337,7 +1422,10 @@ export class CodexController {
     const timer = setTimeout(() => {
       if (this.approvals.delete(approvalId)) {
         try {
-          this.write({ id, result: { decision: "decline" } })
+          this.write({
+            id,
+            result: questions ? { answers: {} } : { decision: "decline" },
+          })
         } catch {
           /* Codex has already disconnected. */
         }
@@ -1350,7 +1438,11 @@ export class CodexController {
       turnId,
       itemId: string(params.itemId),
       rpcId: id,
-      kind: command ? "command" : "fileChange",
+      kind:
+        questions ? "questions"
+        : command ? "command"
+        : "fileChange",
+      ...(questions && { questions }),
       description,
       timer,
     })
@@ -1512,6 +1604,7 @@ export class CodexController {
     model: string | undefined,
     effort: string | undefined,
     requestId: string,
+    options: MessageOptions = {},
   ): Promise<void> {
     if (!requestId || requestId.length > 128)
       throw new Error("Invalid request ID")
@@ -1536,11 +1629,12 @@ export class CodexController {
           throw new Error("Select the conversation first")
       }
       checkAccess()
-      if (!text.trim() || text.length > MAX_TEXT)
+      const images = options.images ?? []
+      if ((!text.trim() && !images.length) || text.length > MAX_TEXT)
         throw new Error("Invalid message")
-      const selected = this.models.find(
-        (m) => m.id === (model || this.activeModel),
-      )
+      const selected =
+        this.models.find((m) => m.id === (model || this.activeModel))
+        ?? (!model && draft ? this.models.find((m) => m.isDefault) : undefined)
       if (
         (model && !selected)
         || (effort && !selected?.efforts.includes(effort))
@@ -1553,7 +1647,43 @@ export class CodexController {
       checkAccess()
       await assertProjectPath(entry.path)
       let nativeThreadId = threadId
-      const title = clip(text.replace(/\s+/g, " ").trim(), 100)
+      const title = clip(text.replace(/\s+/g, " ").trim(), 100) || "Image"
+      const turnSettings = (current: string, currentEffort: string | null) => {
+        const id = model || current || selected?.id
+        const target = this.models.find((m) => m.id === id)
+        if (
+          (options.fast && !target?.fast)
+          || (images.length && target?.images === false)
+          || (options.plan !== undefined && !id)
+          || (effort && !target?.efforts.includes(effort))
+        )
+          throw new RemoteActionError(
+            "unsupported_options",
+            "Unsupported model settings",
+          )
+        const reasoning = effort ?? (id === current ? currentEffort : null)
+        return {
+          ...(options.plan !== undefined ?
+            {
+              collaborationMode: {
+                mode: options.plan ? "plan" : "default",
+                settings: {
+                  model: id,
+                  reasoning_effort: reasoning,
+                  developer_instructions: null,
+                },
+              },
+            }
+          : {
+              ...(model && { model }),
+              ...(effort && { effort }),
+            }),
+          ...(options.fast !== undefined && {
+            serviceTier: options.fast ? "priority" : null,
+          }),
+        }
+      }
+      let settings
       if (draft) {
         if (this.threads.length >= MAX_THREADS)
           throw new Error("Remote thread limit reached")
@@ -1575,6 +1705,10 @@ export class CodexController {
             "thread_mismatch",
             "Codex thread project mismatch",
           )
+        settings = turnSettings(
+          string(result.model) || string(thread.model),
+          string(result.reasoningEffort) || null,
+        )
         const checkConnection = () => {
           if (!child || this.child !== child)
             throw new RemoteActionError("disconnected", "Codex is disconnected")
@@ -1619,6 +1753,7 @@ export class CodexController {
         await this.refreshProjects()
         checkAccess()
       }
+      settings ??= turnSettings(this.activeModel ?? "", this.activeEffort)
       // Once dispatch can have occurred, retain both aliases and the native
       // index even for uncertain failures. Never replay the user message.
       const record = (status: "pending" | "sent" | "unknown") => {
@@ -1632,9 +1767,13 @@ export class CodexController {
         const result = object(
           await this.call("turn/start", {
             threadId: nativeThreadId,
-            input: [{ type: "text", text, text_elements: [] }],
-            ...(model ? { model } : {}),
-            ...(effort ? { effort } : {}),
+            input: [
+              ...(text.trim() ?
+                [{ type: "text", text, text_elements: [] }]
+              : []),
+              ...images.map((url) => ({ type: "image", url })),
+            ],
+            ...settings,
           }),
         )
         record("sent")
@@ -1644,6 +1783,8 @@ export class CodexController {
             this.activeEffort = null
           }
           if (effort) this.activeEffort = effort
+          if (options.plan !== undefined) this.plan = options.plan
+          if (options.fast !== undefined) this.fast = options.fast
         }
         const turn = object(result.turn)
         // turn/completed may arrive before the RPC response.
@@ -2248,6 +2389,30 @@ export class CodexController {
     })
   }
 
+  async compact(threadId: string): Promise<void> {
+    return this.exclusive(async () => {
+      await this.refreshProjects()
+      const entry = this.saved(threadId)
+      await assertProjectPath(entry.path)
+      await this.refreshProjects()
+      this.saved(threadId)
+      if (threadId !== this.activeThreadId || this.busy)
+        throw new RemoteActionError(
+          "unknown_thread",
+          "Select an idle conversation",
+        )
+      // The empty RPC response only acknowledges dispatch. Use the normal
+      // turn and contextCompaction notifications to report the outcome.
+      this.busy = true
+      try {
+        await this.call("thread/compact/start", { threadId })
+      } catch (error) {
+        if (!this.turnId) this.busy = false
+        throw error
+      }
+    })
+  }
+
   async interrupt(threadId: string): Promise<void> {
     if (threadId !== this.activeThreadId || !this.busy || !this.turnId)
       throw new Error("No active turn")
@@ -2257,7 +2422,7 @@ export class CodexController {
   async approve(
     threadId: string,
     approvalId: string,
-    decision: "accept" | "decline",
+    decision: "accept" | "decline" | string[],
   ): Promise<void> {
     await this.refreshProjects()
     const entry = this.saved(threadId)
@@ -2270,14 +2435,37 @@ export class CodexController {
       || threadId !== this.activeThreadId
       || approval.threadId !== threadId
       || (this.turnId && approval.turnId !== this.turnId)
-      || (decision !== "accept" && decision !== "decline")
+      || !!approval.questions !== Array.isArray(decision)
     ) {
       throw new Error("Approval is no longer pending")
+    }
+    let result: RecordValue
+    if (Array.isArray(decision)) {
+      const questions = approval.questions!
+      if (questions.length !== decision.length)
+        throw new Error("Invalid answer count")
+      const answers = questions.map((question, index) => {
+        const value = decision[index]
+        if (
+          !value.trim()
+          || value.length > 4096
+          || (!question.isOther
+            && question.options.length
+            && !question.options.some((o) => o.label === value))
+        )
+          throw new Error("Invalid answer")
+        return [question.id, { answers: [value] }]
+      })
+      result = { answers: Object.fromEntries(answers) }
+    } else {
+      if (decision !== "accept" && decision !== "decline")
+        throw new Error("Invalid approval")
+      result = { decision }
     }
     // Remove synchronously before writing so concurrent clients cannot resolve twice.
     this.approvals.delete(approvalId)
     clearTimeout(approval.timer)
-    this.write({ id: approval.rpcId, result: { decision } })
+    this.write({ id: approval.rpcId, result })
     this.changed()
     return Promise.resolve()
   }

@@ -18,6 +18,12 @@ import type {
   SubagentStatus,
 } from "../../src/server/codex"
 
+import {
+  imageTypes,
+  maxImageBytes,
+  maxImages,
+  type Question,
+} from "../../src/composer"
 import "./style.css"
 
 interface Session {
@@ -92,6 +98,41 @@ function App() {
   const [model, setModel] = useState("")
   const [effort, setEffort] = useState("")
   const [draft, setDraft] = useState("")
+  const [planOverride, setPlan] = useState<boolean>()
+  const [fastOverride, setFast] = useState<boolean>()
+  const [images, setImages] = useState<string[]>([])
+  const [reading, setReading] = useState(false)
+  const imageInput = useRef<HTMLInputElement>(null)
+  const imageRead = useRef(0)
+  const tools = useRef<HTMLDetailsElement>(null)
+  const clearDraft = useCallback(() => {
+    imageRead.current++
+    setReading(false)
+    setImages([])
+    setPlan(undefined)
+    setFast(undefined)
+    setDraft("")
+    setModel("")
+    setEffort("")
+    if (tools.current) tools.current.open = false
+  }, [])
+  useEffect(() => {
+    const dismiss = (event: Event) => {
+      const menu = tools.current
+      if (
+        menu?.open
+        && event.target instanceof Node
+        && !menu.contains(event.target)
+      )
+        menu.open = false
+    }
+    document.addEventListener("pointerdown", dismiss)
+    document.addEventListener("focusin", dismiss)
+    return () => {
+      document.removeEventListener("pointerdown", dismiss)
+      document.removeEventListener("focusin", dismiss)
+    }
+  }, [])
   const [showThreads, setShowThreads] = useState(false)
   const [historyProjectId, setHistoryProjectId] = useState<string | null>(null)
   const historyButton = useRef<HTMLButtonElement>(null)
@@ -123,9 +164,7 @@ function App() {
     setSession({ authenticated: false })
     setState(null)
     setLive(false)
-    setDraft("")
-    setModel("")
-    setEffort("")
+    clearDraft()
     setPassword("")
     setArchiveTarget(null)
     setHistoryProjectId(null)
@@ -134,7 +173,7 @@ function App() {
     retry.current = null
     currentThread.current = null
     composing.current = false
-  }, [])
+  }, [clearDraft])
 
   useEffect(() => {
     let cancelled = false
@@ -182,9 +221,7 @@ function App() {
           ) {
             retry.current = { ...pending, threadId: received.activeThreadId }
           } else {
-            setDraft("")
-            setModel("")
-            setEffort("")
+            clearDraft()
             retry.current = null
           }
           keepBottom.current = true
@@ -236,7 +273,7 @@ function App() {
       closed = true
       connection.close()
     }
-  }, [authenticated, resetSession])
+  }, [authenticated, resetSession, clearDraft])
 
   useEffect(() => {
     const node = conversation.current
@@ -252,9 +289,18 @@ function App() {
       state?.projects.find((item) => item.id === historyProjectId)
     : null
   // Only send explicit overrides. The native thread owns its current settings.
-  const selectedModel = state?.models.find(
-    (item) => item.id === (model || state.activeModel),
-  )
+  const selectedModel =
+    state?.models.find((item) => item.id === (model || state.activeModel))
+    ?? (!model && state?.draft ?
+      state.models.find((m) => m.isDefault)
+    : undefined)
+  const plan = planOverride ?? state?.plan ?? false
+  const fast = fastOverride ?? state?.fast ?? false
+  const hasDraft = Boolean(draft || images.length || reading)
+  const canSend =
+    !reading
+    && (!!draft.trim() || !!images.length)
+    && !(images.length && selectedModel?.images === false)
   const selectedEffort = selectedModel?.efforts.includes(effort) ? effort : ""
   const active =
     state?.draft && state.draft.id === state.activeThreadId ?
@@ -313,18 +359,72 @@ function App() {
     }
   }
 
+  async function attach(files: File[]) {
+    if (!active || reading || working || !files.length) return
+    if (
+      selectedModel?.images === false
+      || files.some((file) => !imageTypes.includes(file.type))
+    ) {
+      setError(
+        "Choose a model with image support and a PNG, JPEG or WebP file.",
+      )
+      return
+    }
+    const total = images.reduce(
+      (n, url) =>
+        n + Math.floor((url.split(",")[1].replace(/=+$/, "").length * 3) / 4),
+      0,
+    )
+    if (
+      images.length + files.length > maxImages
+      || files.reduce((n, f) => n + f.size, total) > maxImageBytes
+    ) {
+      setError("Attach up to 4 images, 8 MiB total.")
+      return
+    }
+    const read = ++imageRead.current
+    setReading(true)
+    setError("")
+    try {
+      const urls = await Promise.all(
+        files.map(
+          (file) =>
+            new Promise<string>((resolve, reject) => {
+              const reader = new FileReader()
+              reader.onload = () =>
+                typeof reader.result === "string" ?
+                  resolve(reader.result)
+                : reject(new Error("Could not load image"))
+              reader.onerror = () => reject(new Error("Could not load image"))
+              reader.readAsDataURL(file)
+            }),
+        ),
+      )
+      if (imageRead.current === read)
+        setImages((previous) => [...previous, ...urls])
+    } catch {
+      if (imageRead.current === read)
+        setError("Could not read the selected images.")
+    } finally {
+      if (imageRead.current === read) setReading(false)
+    }
+  }
+
   async function send(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
     if (
       actionPending.current
       || !state?.activeThreadId
-      || !draft.trim()
+      || !canSend
       || !canSwitch
     )
       return
     const message = {
       threadId: state.activeThreadId,
-      text: draft,
+      text: draft.trim() ? draft : "",
+      ...(images.length && { images }),
+      ...(planOverride !== undefined && { plan: planOverride }),
+      ...(fastOverride !== undefined && { fast: fastOverride }),
       ...(model && selectedModel && { model: selectedModel.id }),
       ...(selectedEffort && { effort: selectedEffort }),
     }
@@ -365,9 +465,7 @@ function App() {
         requestId: retry.current.requestId,
       })
     ) {
-      setDraft("")
-      setModel("")
-      setEffort("")
+      clearDraft()
       retry.current = null
     }
   }
@@ -499,7 +597,7 @@ function App() {
             disabled={!selectedProject || !canSwitch}
             onClick={() => {
               if (
-                draft
+                hasDraft
                 && !window.confirm(
                   "Start a new conversation and discard your draft?",
                 )
@@ -545,7 +643,7 @@ function App() {
                     return
                   }
                   if (
-                    draft
+                    hasDraft
                     && !window.confirm(
                       "Switch conversations and discard your draft?",
                     )
@@ -555,7 +653,7 @@ function App() {
                   void action("threads/select", { threadId: thread.id }).then(
                     (ok) => {
                       if (ok) {
-                        setDraft("")
+                        clearDraft()
                         retry.current = null
                         setShowThreads(false)
                       }
@@ -692,42 +790,55 @@ function App() {
             ))}
           {state?.approvals
             .filter((item) => item.threadId === active?.id)
-            .map((item) => (
-              <section className="approval" key={item.id}>
-                <div className="approval-heading">
-                  <Icon name="lock" /> <h2>Approval required</h2>
-                </div>
-                <p>{item.kind}</p>
-                <pre>{item.description}</pre>
-                <div className="actions">
-                  <button
-                    disabled={!canWrite}
-                    className="primary"
-                    onClick={() =>
-                      void action("approval", {
-                        threadId: item.threadId,
-                        approvalId: item.id,
-                        decision: "accept",
-                      })
-                    }
-                  >
-                    Allow once
-                  </button>
-                  <button
-                    disabled={!canWrite}
-                    onClick={() =>
-                      void action("approval", {
-                        threadId: item.threadId,
-                        approvalId: item.id,
-                        decision: "decline",
-                      })
-                    }
-                  >
-                    Decline
-                  </button>
-                </div>
-              </section>
-            ))}
+            .map((item) =>
+              item.questions ?
+                <Questions
+                  key={item.id}
+                  questions={item.questions}
+                  disabled={!canWrite}
+                  onAnswer={(answers) =>
+                    void action("answers", {
+                      threadId: item.threadId,
+                      approvalId: item.id,
+                      answers,
+                    })
+                  }
+                />
+              : <section className="approval" key={item.id}>
+                  <div className="approval-heading">
+                    <Icon name="lock" /> <h2>Approval required</h2>
+                  </div>
+                  <p>{item.kind}</p>
+                  <pre>{item.description}</pre>
+                  <div className="actions">
+                    <button
+                      disabled={!canWrite}
+                      className="primary"
+                      onClick={() =>
+                        void action("approval", {
+                          threadId: item.threadId,
+                          approvalId: item.id,
+                          decision: "accept",
+                        })
+                      }
+                    >
+                      Allow once
+                    </button>
+                    <button
+                      disabled={!canWrite}
+                      onClick={() =>
+                        void action("approval", {
+                          threadId: item.threadId,
+                          approvalId: item.id,
+                          decision: "decline",
+                        })
+                      }
+                    >
+                      Decline
+                    </button>
+                  </div>
+                </section>,
+            )}
         </div>
         <div className="compose">
           {(error || state?.error) && (
@@ -742,6 +853,45 @@ function App() {
             </p>
           )}
           <form onSubmit={(event) => void send(event)}>
+            <input
+              ref={imageInput}
+              hidden
+              type="file"
+              multiple
+              accept={imageTypes.join(",")}
+              aria-label="Choose images"
+              onChange={(event) => {
+                const files = Array.from(event.currentTarget.files ?? [])
+                event.currentTarget.value = ""
+                void attach(files)
+              }}
+            />
+            {(images.length > 0 || reading) && (
+              <div className="attachments">
+                {images.map((url, i) => (
+                  <button
+                    type="button"
+                    key={i}
+                    disabled={working}
+                    aria-label={`Remove image ${i + 1}`}
+                    onClick={() =>
+                      setImages((list) =>
+                        list.filter((_, index) => index !== i),
+                      )
+                    }
+                  >
+                    <img src={url} alt={`Attachment ${i + 1}`} />
+                    <Icon name="close" />
+                  </button>
+                ))}
+                {reading && <span role="status">Reading images…</span>}
+              </div>
+            )}
+            {images.length > 0 && selectedModel?.images === false && (
+              <p className="error">
+                Select an image-capable model or remove the images.
+              </p>
+            )}
             <textarea
               aria-label="Message to Codex"
               placeholder={
@@ -752,6 +902,12 @@ function App() {
               maxLength={32768}
               rows={2}
               enterKeyHint="send"
+              onPaste={(event) => {
+                const files = Array.from(event.clipboardData.files)
+                if (!files.length) return
+                event.preventDefault()
+                void attach(files)
+              }}
               onChange={(event) => setDraft(event.target.value)}
               onBlur={() => {
                 composing.current = false
@@ -775,7 +931,7 @@ function App() {
                 if (
                   !event.repeat
                   && active
-                  && draft.trim()
+                  && canSend
                   && canSwitch
                   && !actionPending.current
                 ) {
@@ -785,6 +941,78 @@ function App() {
             />
             <div className="compose-controls">
               <div className="options">
+                <details
+                  className="composer-tools"
+                  ref={tools}
+                  onKeyDown={(event) => {
+                    if (event.key === "Escape") {
+                      event.currentTarget.open = false
+                      event.currentTarget.querySelector("summary")?.focus()
+                    }
+                  }}
+                >
+                  <summary
+                    aria-label="Conversation tools"
+                    title="Conversation tools"
+                  >
+                    <Icon name="plus" />
+                  </summary>
+                  <div
+                    className="select-menu"
+                    onClick={() => {
+                      if (tools.current) tools.current.open = false
+                    }}
+                  >
+                    <button
+                      type="button"
+                      disabled={
+                        !active
+                        || working
+                        || reading
+                        || selectedModel?.images === false
+                        || images.length >= maxImages
+                      }
+                      onClick={() => imageInput.current?.click()}
+                    >
+                      <Icon name="image" />
+                      Add images
+                    </button>
+                    <button
+                      type="button"
+                      aria-pressed={plan}
+                      disabled={!active || !canSwitch}
+                      onClick={() => setPlan(!plan)}
+                    >
+                      <Icon name="plan" />
+                      Plan mode{plan && <Icon name="check" />}
+                    </button>
+                    <button
+                      type="button"
+                      aria-pressed={fast}
+                      disabled={
+                        !active || !canSwitch || (!fast && !selectedModel?.fast)
+                      }
+                      onClick={() => setFast(!fast)}
+                    >
+                      <Icon name="fast" />
+                      Fast mode
+                      {fast ?
+                        <Icon name="check" />
+                      : !selectedModel?.fast && <small>Unavailable</small>}
+                    </button>
+                    <button
+                      type="button"
+                      disabled={!active || !!state?.draft || !canSwitch}
+                      onClick={() => {
+                        if (active)
+                          void action("compact", { threadId: active.id })
+                      }}
+                    >
+                      <Icon name="compact" />
+                      Compact context
+                    </button>
+                  </div>
+                </details>
                 <CompactSelect
                   label="Model"
                   value={model}
@@ -801,6 +1029,12 @@ function App() {
                   onChange={(value) => {
                     setModel(value)
                     setEffort("")
+                    if (
+                      !state?.models.find(
+                        (m) => m.id === (value || state.activeModel),
+                      )?.fast
+                    )
+                      setFast(state?.fast ? false : undefined)
                   }}
                 />
                 {selectedModel && selectedModel.efforts.length > 0 && (
@@ -843,7 +1077,7 @@ function App() {
                   className="send-action primary"
                   aria-label="Send"
                   title="Send"
-                  disabled={!active || !draft.trim() || !canSwitch}
+                  disabled={!active || !canSend || !canSwitch}
                 >
                   <Icon name="send" />
                 </button>
@@ -851,6 +1085,30 @@ function App() {
             </div>
           </form>
           <div className="composer-footer">
+            <div className="mode-badges">
+              {plan && (
+                <button
+                  type="button"
+                  disabled={!canSwitch}
+                  onClick={() => setPlan(false)}
+                  aria-label="Turn off Plan mode"
+                >
+                  <Icon name="plan" />
+                  Plan <Icon name="close" />
+                </button>
+              )}
+              {fast && (
+                <button
+                  type="button"
+                  disabled={!canSwitch}
+                  onClick={() => setFast(false)}
+                  aria-label="Turn off Fast mode"
+                >
+                  <Icon name="fast" />
+                  Fast <Icon name="close" />
+                </button>
+              )}
+            </div>
             <span className="composer-hint">
               Enter to send · Shift+Enter for a new line
             </span>
@@ -866,7 +1124,7 @@ function App() {
           project={historyProject}
           csrf={session.csrf}
           disabled={!canSwitch}
-          discardsDraft={!!draft}
+          discardsDraft={hasDraft}
           onUnauthorized={resetSession}
           onResume={(threadId, onError) =>
             action(
@@ -879,7 +1137,7 @@ function App() {
             setHistoryProjectId(null)
             if (resumed) {
               setShowThreads(false)
-              setDraft("")
+              clearDraft()
               retry.current = null
               keepBottom.current = true
             } else {
@@ -907,7 +1165,7 @@ function App() {
       {archiveTarget && (
         <ArchiveDialog
           title={archiveTarget.title}
-          discardsDraft={archiveTarget.id === active?.id && !!draft}
+          discardsDraft={archiveTarget.id === active?.id && hasDraft}
           disabled={
             !canSwitch
             || !state?.threads.some((thread) => thread.id === archiveTarget.id)
@@ -1856,7 +2114,76 @@ function CompactSelect({
   )
 }
 
+function Questions({
+  questions,
+  disabled,
+  onAnswer,
+}: {
+  questions: Question[]
+  disabled: boolean
+  onAnswer: (answers: string[]) => void
+}) {
+  const [answers, setAnswers] = useState<string[]>(() =>
+    questions.map(() => ""),
+  )
+  function update(index: number, value: string) {
+    setAnswers((list) => list.map((old, i) => (i === index ? value : old)))
+  }
+  return (
+    <form
+      className="approval questions"
+      onSubmit={(event) => {
+        event.preventDefault()
+        if (!disabled) onAnswer(answers)
+      }}
+    >
+      {questions.map((q, index) => (
+        <fieldset key={q.id} disabled={disabled}>
+          <legend>{q.question}</legend>
+          {q.options.map((option, i) => (
+            <label key={i}>
+              <input
+                type="radio"
+                name={String(index)}
+                checked={answers[index] === option.label}
+                onChange={() => update(index, option.label)}
+              />
+              <span>
+                {option.label}
+                <small>{option.description}</small>
+              </span>
+            </label>
+          ))}
+          {(q.isOther || !q.options.length) && (
+            <input
+              aria-label={q.question}
+              placeholder="Your answer"
+              maxLength={4096}
+              value={
+                q.options.some((o) => o.label === answers[index]) ?
+                  ""
+                : answers[index]
+              }
+              onChange={(event) => update(index, event.target.value)}
+            />
+          )}
+        </fieldset>
+      ))}
+      <button
+        className="primary"
+        disabled={disabled || answers.some((a) => !a.trim())}
+      >
+        Submit answers
+      </button>
+    </form>
+  )
+}
+
 type IconName =
+  | "image"
+  | "plan"
+  | "fast"
+  | "compact"
   | "menu"
   | "close"
   | "folder"
@@ -1879,6 +2206,16 @@ type IconName =
 
 function Icon({ name }: { name: IconName }) {
   const paths: Record<IconName, ReactNode> = {
+    image: (
+      <>
+        <rect x="3" y="4" width="18" height="16" rx="3" />
+        <circle cx="9" cy="9" r="1.5" />
+        <path d="m4 17 5-4 3 3 4-5 5 5" />
+      </>
+    ),
+    plan: <path d="m3 6 2 2 4-4m3 2h9M3 13h4m5 0h9M3 19h4m5 0h9" />,
+    fast: <path d="M14 2 4 14h7l-1 8 10-12h-7Z" />,
+    compact: <path d="M4 4l6 6m-6 0h6V4m10 16-6-6m6 0h-6v6" />,
     menu: <path d="M4 6h16M4 12h11M4 18h16" />,
     chevron: <path d="m6 9 6 6 6-6" />,
     "chevron-right": <path d="m9 6 6 6-6 6" />,

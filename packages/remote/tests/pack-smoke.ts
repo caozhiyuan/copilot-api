@@ -66,7 +66,7 @@ createInterface({ input: process.stdin }).on("line", (line) => {
   const event = (method, threadId, values) => out({ method, params: { threadId, ...values } })
   const thread = threads.get(params?.threadId)
   if (method === "initialize") respond({})
-  if (method === "model/list") respond({ data: [{ id: "fixture-model", model: "fixture-model" }] })
+  if (method === "model/list") respond({ data: [{ id: "fixture-model", model: "fixture-model", inputModalities: ["text","image"], serviceTiers: [{id:"priority"}] }] })
   if (method === "thread/start") {
     const fresh = {
       id: "fixture-thread-" + (++sequence), cwd: params.cwd, source: "vscode",
@@ -125,7 +125,21 @@ createInterface({ input: process.stdin }).on("line", (line) => {
     respond({})
   }
   if (method === "thread/unsubscribe") respond({})
+  if (method === "thread/compact/start") {
+    if (!thread || thread.archived) return reject("Unknown thread")
+    const turn = {id:"manual",status:"completed"}
+    const item = {id:"manual-item",type:"contextCompaction"}
+    event("turn/started", thread.id, {turn:{id:turn.id}})
+    event("item/started", thread.id, {turnId:turn.id,item})
+    event("item/completed", thread.id, {turnId:turn.id,item})
+    event("turn/completed", thread.id, {turn})
+    return respond({})
+  }
   if (method === "turn/start") {
+    if (params.input[0].text === "inspect" &&
+      (params.serviceTier !== "priority" || params.collaborationMode?.mode !== "plan" ||
+       params.input[1]?.type !== "image" || !params.input[1].url.startsWith("data:image/png;base64,") ||
+       params.input[1].url.length <= 131072)) return reject("Invalid turn options")
     if (!thread || thread.archived) return reject("Unknown thread")
     if (params.input[0].text === "hello" && !rejectedBeforeDispatch) {
       rejectedBeforeDispatch = true
@@ -873,6 +887,36 @@ process.stdin.resume()
       (message) => message.text === "Previously saved history history-desktop",
     ),
   )
+  // Exercise the packaged HTTPS body limit above the old 128 KiB ceiling.
+  const attachment = Buffer.alloc(150 * 1024)
+  attachment.write("89504e470d0a1a0a", 0, "hex")
+  await post(
+    "messages",
+    {
+      threadId: "history-desktop",
+      requestId: "with-image",
+      text: "inspect",
+      images: ["data:image/png;base64," + attachment.toString("base64")],
+      model: "fixture-model",
+      plan: true,
+      fast: true,
+    },
+    auth,
+  )
+  for (let i = 0; i < 50 && (await getState()).busy; i++) await Bun.sleep(20)
+  const sent = await getState()
+  assert.ok(sent.plan && sent.fast && !sent.busy)
+  assert.ok(!JSON.stringify(sent).includes("data:image/"))
+  const compacted = (await (
+    await post("compact", { threadId: "history-desktop" }, auth)
+  ).json()) as Snapshot
+  assert.ok(!compacted.busy)
+  assert.ok(
+    compacted.messages.some(
+      (m) =>
+        m.id === "manual-item" && m.text === "Context compaction completed",
+    ),
+  )
   if (importProjects) {
     await writeFile(
       codexConfig,
@@ -892,6 +936,7 @@ process.stdin.resume()
       ["/api/history/list", { projectId }],
       ["/api/history/resume", { projectId, threadId: "history-cli" }],
       ["/api/threads/select", { threadId: secondThread }],
+      ["/api/compact", { threadId: "history-desktop" }],
       [
         "/api/messages",
         {

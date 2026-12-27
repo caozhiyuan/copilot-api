@@ -13,7 +13,7 @@ import {
   loadConfig,
   remoteHome,
 } from "./server/config"
-import { createApp, hashPassword } from "./server/http"
+import { createApp, hashPassword, maxMessageBytes } from "./server/http"
 import { keepAwake } from "./server/keep-awake"
 import { readCodexProjects } from "./server/projects"
 import { loadTls } from "./server/tls"
@@ -146,7 +146,7 @@ async function start(home: string, preventSleep: boolean) {
       // SSE sends a heartbeat every 15 seconds; Bun's default 10-second
       // idle timeout would otherwise close quiet connections.
       idleTimeout: 60,
-      maxRequestBodySize: 128 * 1024,
+      maxRequestBodySize: maxMessageBytes,
     })
     if (preventSleep) {
       awake = keepAwake().catch(() => {

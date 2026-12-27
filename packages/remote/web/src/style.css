@@ -368,3 +368,28 @@ h1, h2 { margin: 0; }
   .history-actions button { flex: 1; min-height: 44px; }
   .history-footer { padding-bottom: max(12px, env(safe-area-inset-bottom)); }
 }
+
+.composer-tools { position: relative; flex: none; }
+.composer-tools summary { display: grid; place-items: center; width: 36px; height: 36px; border-radius: 50%; background: var(--surface); cursor: pointer; }
+.composer-tools summary::-webkit-details-marker { display: none; }
+.composer-tools[open] summary, .composer-tools summary:hover { background: var(--selected); }
+.composer-tools .select-menu { width: min(245px, calc(100vw - 52px)); }
+.composer-tools button { width: 100%; display: flex; align-items: center; gap: 10px; font-size: 14px; font-weight: 500; min-height: 44px; }
+.composer-tools button > :nth-child(2) { margin-left: auto; }
+.mode-badges, .mode-badges button, .attachments { display: flex; align-items: center; gap: 5px; }
+.mode-badges { margin-right: auto; }
+.mode-badges button { min-height: 24px; padding: 2px 7px; color: var(--text); background: var(--surface); font-size: 11px; border-radius: 12px; }
+.mode-badges svg { width: 13px; height: 13px; }
+.attachments { overflow-x: auto; padding: 4px 0; font-size: 12px; color: var(--muted); }
+.attachments button { position: relative; padding: 0; flex: none; }
+.attachments img { width: 58px; height: 58px; border-radius: 8px; display: block; object-fit: cover; }
+.attachments svg { position: absolute; right: 2px; top: 2px; border-radius: 50%; background: #222b; color: white; padding: 2px; }
+.questions fieldset { border: none; padding: 0; margin: 0 0 12px; overflow-wrap: anywhere; }
+.questions legend { font-weight: 600; }
+.questions label { color: var(--text); font-size: 14px; display: flex; gap: 8px; align-items: center; padding: 8px 0; cursor: pointer; }
+.questions small { display: block; }
+.questions input[type=radio] { width: auto; flex: none; }
+@media (max-width: 700px) {
+  .model .select-menu { width: min(265px, calc(100vw - 90px)); }
+  .questions input { font-size: 16px; }
+}

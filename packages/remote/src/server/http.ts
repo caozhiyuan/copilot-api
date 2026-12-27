@@ -4,6 +4,7 @@ import { join } from "node:path"
 import { promisify } from "node:util"
 
 import { Hono, type Context } from "hono"
+import { maxImages, maxImageBytes, type MessageOptions } from "../composer"
 
 import {
   RemoteActionError,
@@ -26,12 +27,14 @@ interface Controller {
     model: string | undefined,
     effort: string | undefined,
     requestId: string,
+    options?: MessageOptions,
   ): Promise<unknown>
+  compact(threadId: string): Promise<unknown>
   interrupt(threadId: string): Promise<unknown>
   approve(
     threadId: string,
     approvalId: string,
-    decision: "accept" | "decline",
+    decision: "accept" | "decline" | string[],
   ): Promise<unknown>
 }
 
@@ -40,6 +43,7 @@ const token = () => randomBytes(32).toString("hex")
 const cookieName = "copilot_remote_session"
 const sessionLifetime = 8 * 60 * 60 * 1000
 const maxBodyBytes = 128 * 1024
+export const maxMessageBytes = 12 * 1024 * 1024
 const maxSessions = 16
 const maxStreams = 4
 
@@ -92,6 +96,8 @@ const actionMessages: Record<RemoteActionError["code"], string> = {
     "Codex no longer has this conversation. Archive the stale entry or start a new conversation.",
   history_expired:
     "This history listing expired. Refresh the list and try again.",
+  unsupported_options:
+    "The selected model does not support these settings. Check the model, images and Fast mode.",
   dispatch_unknown:
     "Delivery could not be confirmed. Check the conversation before sending again.",
   history_too_large:
@@ -108,7 +114,10 @@ const actionMessages: Record<RemoteActionError["code"], string> = {
     "Remote could not save or read its conversation list. Check the Remote data directory on the host.",
 }
 
-async function readJson(request: Request): Promise<Record<string, unknown>> {
+async function readJson(
+  request: Request,
+  limit = maxBodyBytes,
+): Promise<Record<string, unknown>> {
   if (
     !/^application\/json(?:\s*;|$)/i.test(
       request.headers.get("content-type") ?? "",
@@ -116,7 +125,7 @@ async function readJson(request: Request): Promise<Record<string, unknown>> {
   ) {
     throw new BadRequest("Expected JSON.")
   }
-  if (Number(request.headers.get("content-length")) > maxBodyBytes) {
+  if (Number(request.headers.get("content-length")) > limit) {
     throw new BadRequest("Request is too large.")
   }
   const reader = request.body?.getReader()
@@ -134,7 +143,7 @@ async function readJson(request: Request): Promise<Record<string, unknown>> {
       const { value, done } = await reader.read()
       if (done) break
       length += value.byteLength
-      if (length > maxBodyBytes) {
+      if (length > limit) {
         await reader.cancel()
         throw new BadRequest("Request is too large.")
       }
@@ -171,6 +180,41 @@ function stringField(
     throw new BadRequest(`Invalid ${key}.`)
   }
   return value
+}
+
+function messageOptions(body: Record<string, unknown>): MessageOptions {
+  const { plan, fast, images } = body
+  if (
+    (plan !== undefined && typeof plan !== "boolean")
+    || (fast !== undefined && typeof fast !== "boolean")
+  )
+    throw new BadRequest("Invalid mode.")
+  const options: MessageOptions = { plan, fast }
+  if (images === undefined) return options
+  if (!Array.isArray(images) || !images.length || images.length > maxImages)
+    throw new BadRequest("Attach up to four images.")
+  let total = 0
+  options.images = images.map((value: unknown) => {
+    if (typeof value !== "string") throw new BadRequest("Invalid image.")
+    const prefix = /^data:image\/(png|jpeg|webp);base64,/.exec(value)
+    if (!prefix) throw new BadRequest("Use inline PNG, JPEG or WebP images.")
+    const encoded = value.slice(prefix[0].length)
+    const data = Buffer.from(encoded, "base64")
+    total += data.length
+    if (total > maxImageBytes)
+      throw new BadRequest("Images must total at most 8 MiB.")
+    const matches =
+      prefix[1] === "png" ?
+        data.subarray(0, 8).toString("hex") === "89504e470d0a1a0a"
+      : prefix[1] === "jpeg" ?
+        data[0] === 255 && data[1] === 216 && data[2] === 255
+      : data.toString("latin1", 0, 4) === "RIFF"
+        && data.toString("latin1", 8, 12) === "WEBP"
+    if (!matches || data.toString("base64") !== encoded)
+      throw new BadRequest("Invalid image data.")
+    return value
+  })
+  return options
 }
 
 function optionalField(body: Record<string, unknown>, key: string) {
@@ -439,8 +483,8 @@ export function createApp(options: AppOptions) {
       throw new InvalidSession()
   }
 
-  async function authorizedBody(c: Context<Environment>) {
-    const body = await readJson(c.req.raw)
+  async function authorizedBody(c: Context<Environment>, limit = maxBodyBytes) {
+    const body = await readJson(c.req.raw, limit)
     assertAuthorized(c)
     return body
   }
@@ -545,14 +589,50 @@ export function createApp(options: AppOptions) {
     } satisfies SubagentDetail)
   })
   app.post("/api/messages", async (c) => {
-    const body = await authorizedBody(c)
+    const body = await authorizedBody(c, maxMessageBytes)
+    const options = messageOptions(body)
+    const text =
+      options.images?.length && (body.text === undefined || body.text === "") ?
+        ""
+      : stringField(body, "text", 64 * 1024)
     await controller.send(
       stringField(body, "threadId"),
-      stringField(body, "text", 64 * 1024),
+      text,
       optionalField(body, "model"),
       optionalField(body, "effort"),
       stringField(body, "requestId"),
+      options,
     )
+    assertAuthorized(c)
+    return c.json(controller.snapshot())
+  })
+  app.post("/api/compact", async (c) => {
+    const body = await authorizedBody(c)
+    if (Object.keys(body).length !== 1)
+      throw new BadRequest("Expected threadId only.")
+    await controller.compact(stringField(body, "threadId"))
+    assertAuthorized(c)
+    return c.json(controller.snapshot())
+  })
+  app.post("/api/answers", async (c) => {
+    const body = await authorizedBody(c)
+    const answers = body.answers
+    if (
+      !Array.isArray(answers)
+      || !answers.length
+      || answers.length > 8
+      || answers.some(
+        (value: unknown) =>
+          typeof value !== "string" || !value.trim() || value.length > 4096,
+      )
+    )
+      throw new BadRequest("Invalid answers.")
+    await controller.approve(
+      stringField(body, "threadId"),
+      stringField(body, "approvalId"),
+      answers as string[],
+    )
+    assertAuthorized(c)
     return c.json(controller.snapshot())
   })
   app.post("/api/interrupt", async (c) => {

@@ -54,6 +54,8 @@ async function fixture(configuredOrigin = origin) {
     activeThreadId: null,
     activeModel: null,
     activeEffort: null,
+    plan: false,
+    fast: false,
     models: [],
     messages: [],
     subagents: [],
@@ -88,6 +90,9 @@ async function fixture(configuredOrigin = origin) {
     },
     send: async (...args: unknown[]) => {
       calls.push(args)
+    },
+    compact: async (id: string) => {
+      calls.push(["compact", id])
     },
     interrupt: async (id: string) => {
       calls.push(id)
@@ -275,8 +280,73 @@ describe("Remote HTTP boundaries", () => {
       (await f.request("/assets/config.json", undefined, auth)).status,
     ).toBe(404)
     expect(f.calls).toEqual([
-      ["t1", "hi", "m1", "high", "1"],
+      ["t1", "hi", "m1", "high", "1", {}],
       ["t1", "a1", "decline"],
+    ])
+    f.close()
+  })
+
+  test("limits inline images and validates mode, compaction and answer requests", async () => {
+    const f = await fixture()
+    const auth = await f.login()
+    const message = { threadId: "t", requestId: "one", text: "" }
+    const png = "data:image/png;base64,iVBORw0KGgo="
+    for (const images of [
+      [],
+      [1],
+      [png.repeat(2)],
+      [png, png, png, png, png],
+      ["file:///tmp/image"],
+      ["https://example.com/a.png"],
+      ["data:image/jpeg;base64,iVBORw0KGgo="],
+      ["data:image/png;base64,iVBORw0KGgo=!"],
+    ]) {
+      expect(
+        (await f.request("/api/messages", { ...message, images }, auth)).status,
+      ).toBe(400)
+    }
+    for (const path of ["compact", "answers", "messages"]) {
+      expect(
+        (await f.request("/api/" + path, message, { cookie: auth.cookie }))
+          .status,
+      ).toBe(403)
+    }
+    expect(
+      (
+        await f.request(
+          "/api/messages",
+          { ...message, text: "hi", plan: "yes" },
+          auth,
+        )
+      ).status,
+    ).toBe(400)
+    expect((await f.request("/api/compact", message, auth)).status).toBe(400)
+    expect(
+      (await f.request("/api/answers", { ...message, answers: [1] }, auth))
+        .status,
+    ).toBe(400)
+    expect(f.calls).toEqual([])
+    const options = { images: [png], fast: true, plan: false }
+    expect(
+      (await f.request("/api/messages", { ...message, ...options }, auth))
+        .status,
+    ).toBe(200)
+    expect(
+      (await f.request("/api/compact", { threadId: "t" }, auth)).status,
+    ).toBe(200)
+    expect(
+      (
+        await f.request(
+          "/api/answers",
+          { threadId: "t", approvalId: "a", answers: ["yes"] },
+          auth,
+        )
+      ).status,
+    ).toBe(200)
+    expect(f.calls).toEqual([
+      ["t", "", undefined, undefined, "one", options],
+      ["compact", "t"],
+      ["t", "a", ["yes"]],
     ])
     f.close()
   })

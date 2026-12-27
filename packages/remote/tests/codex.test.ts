@@ -79,15 +79,15 @@ readline.createInterface({input:process.stdin}).on("line", line => {
   const { id, method, params, result, error } = JSON.parse(line)
   if (method) fs.appendFileSync(tracePath, method+"\n")
   switch(method) {
-    case "initialize": return respond(id, {})
-    case "model/list": return respond(id, { data: [{id:"m",model:"m",displayName:"Model",supportedReasoningEfforts:[{reasoningEffort:"high"}]}] })
+    case "initialize": return params.capabilities?.experimentalApi ? respond(id, {}) : errorResponse(id,"missing plan capability")
+    case "model/list": return respond(id, { data: [{id:"m",model:"m",displayName:"Model",isDefault:true,serviceTiers:[{id:"priority"}],inputModalities:["image","text"],supportedReasoningEfforts:[{reasoningEffort:"high"}]},{id:"basic",inputModalities:["text"]}] })
     case "thread/start": {
       if(process.env.FIXTURE_FAIL_START==="1") return errorResponse(id,"failed to create native thread",-32603)
       let threadId
       do { next++; threadId=next===1?"remote-thread":"remote-thread-"+next } while (persisted[threadId])
       current={id:threadId,cwd:params.cwd,active:false}
       live.set(threadId,current)
-      return respond(id,{thread:metadata(current)})
+      return respond(id,{thread:metadata(current),model:"m",reasoningEffort:"high"})
     }
     case "thread/list": {
       if(params.cwd!==process.env.FIXTURE_PROJECT||params.useStateDbOnly!==true||params.archived!==false||
@@ -198,7 +198,7 @@ readline.createInterface({input:process.stdin}).on("line", line => {
       tokenEvent("foreign-context",777777,1)
       restoredTurns=[{id:"done",status:"completed",items:[{type:"agentMessage",id:"a",text:"Saved reply"},...(current.subagentItems||[]),...(current.contextItems||[])]}]
       if(current.large) restoredTurns.push({id:"next",status:"completed",items:[{type:"agentMessage",id:"b",text:"Latest reply"}]})
-      return respond(id,{thread:metadata(current),model:current.model,reasoningEffort:current.effort})
+      return respond(id,{thread:metadata(current),model:current.model,reasoningEffort:current.effort,collaborationMode:current.mode,serviceTier:current.tier})
     }
     case "thread/archive": {
       const found=live.get(params.threadId)||persisted[params.threadId]
@@ -207,10 +207,26 @@ readline.createInterface({input:process.stdin}).on("line", line => {
       live.delete(found.id)
       return respond(id,{})
     }
+    case "thread/compact/start": {
+      if (Object.keys(params).length!==1 || params.threadId!==current.id || prompt==="reject-compact") return errorResponse(id,"Cannot compact")
+      respond(id,{})
+      const item={type:"contextCompaction",id:"manual"}
+      event("turn/started",{turn:{id:"turn"}})
+      event("item/started",{turnId:"turn",item})
+      return setTimeout(()=>{event("item/completed",{turnId:"turn",item});finish("completed")},75)
+    }
     case "turn/start":
       current=live.get(params.threadId)
       if(!current) return errorResponse(id,"thread not loaded: "+params.threadId)
-      prompt=params.input[0].text;
+      prompt=params.input[0].text||""
+      if (params.collaborationMode || "serviceTier" in params || params.input.some(v=>v.type==="image"))
+        fs.writeFileSync(path.join(process.env.FIXTURE_PROJECT,"last-turn.json"),JSON.stringify(params))
+      if (params.collaborationMode) {
+        current.mode=params.collaborationMode
+        current.model=current.mode.settings.model
+        current.effort=current.mode.settings.reasoning_effort
+      }
+      if ("serviceTier" in params) current.tier=params.serviceTier
       if(prompt==="missing-turn") return errorResponse(id,"thread not found: "+params.threadId)
       current.active=true
       current.model=params.model||current.model
@@ -224,6 +240,13 @@ readline.createInterface({input:process.stdin}).on("line", line => {
       event("item/started",{item:{type:"userMessage",id:"u"+(++n),content:params.input}});
       event("item/agentMessage/delta",{itemId:"a"+n,delta:"Hello "});
       event("item/agentMessage/delta",{itemId:"a"+n,delta:"world"});
+      if(prompt==="ask"||prompt==="secret") return send({id:"server-request",method:"item/tool/requestUserInput",params:{
+        threadId:current.id,turnId:"turn",itemId:"ask",questions:[
+          {id:"q",question:"Which target?",isSecret:prompt==="secret",isOther:false,options:[{label:"Web",description:"Browser"}]},
+          {id:"note",question:"Any notes?",isSecret:false,isOther:true,options:null}
+        ]
+      }})
+      if(prompt==="extra-permissions") return send({id:"server-request",method:"item/commandExecution/requestApproval",params:{threadId:current.id,turnId:"turn",itemId:"cmd",command:"echo hi",cwd:current.cwd,additionalPermissions:{}}})
       if(prompt==="approval") return eventApproval();
       if(prompt==="unsupported") return send({id:"server-request",method:"item/permissions/requestApproval",params:{threadId:current.id,turnId:"turn"}});
       if(prompt==="file") {
@@ -301,7 +324,7 @@ readline.createInterface({input:process.stdin}).on("line", line => {
       respond(id,{});finish("interrupted");break;
     case undefined:
       if (id === "approval" || id === "file-approval" || id === "server-request") {
-        event("item/completed",{item:{type:"agentMessage",id:"approval-result",text:result?.decision || (error ? "unsupported" : "missing")}});
+        event("item/completed",{item:{type:"agentMessage",id:"approval-result",text:result?.answers ? JSON.stringify(result.answers) : result?.decision || (error ? "unsupported" : "missing")}});
         finish("completed")
       }
   }
@@ -344,7 +367,22 @@ afterEach(async () => {
 })
 test("lists models, whitelists projects, persists only the created thread, streams text", async () => {
   expect(controller.snapshot().models).toEqual([
-    { id: "m", name: "Model", efforts: ["high"] },
+    {
+      id: "m",
+      name: "Model",
+      efforts: ["high"],
+      isDefault: true,
+      fast: true,
+      images: true,
+    },
+    {
+      id: "basic",
+      name: "basic",
+      efforts: [],
+      isDefault: false,
+      fast: false,
+      images: false,
+    },
   ])
   await expect(controller.createThread("not-allowed")).rejects.toThrow(
     "Unknown project",
@@ -1706,3 +1744,119 @@ test("resuming oversized history shrinks the page, preserves order and restores 
     "Continue",
   )
 }, 10000)
+
+test("Plan and Fast use native thread settings, persist across resume and explicitly switch off", async () => {
+  await controller.createThread("p")
+  await controller.send(draftId(), "Plan work", undefined, undefined, "1", {
+    plan: true,
+    fast: true,
+  })
+  await until(() => !controller.snapshot().busy)
+  const last = async () =>
+    JSON.parse(
+      await readFile(join(project, "last-turn.json"), "utf8"),
+    ) as Record<string, unknown>
+  expect(await last()).toMatchObject({
+    collaborationMode: {
+      mode: "plan",
+      settings: {
+        model: "m",
+        reasoning_effort: "high",
+        developer_instructions: null,
+      },
+    },
+    serviceTier: "priority",
+  })
+  expect(controller.snapshot()).toMatchObject({ plan: true, fast: true })
+  await controller.createThread("p")
+  expect(controller.snapshot()).toMatchObject({ plan: false, fast: false })
+  await controller.selectThread("remote-thread")
+  expect(controller.snapshot()).toMatchObject({ plan: true, fast: true })
+  await controller.send("remote-thread", "Implement", "m", "high", "2", {
+    plan: false,
+    fast: false,
+  })
+  await until(() => !controller.snapshot().busy)
+  expect(await last()).toMatchObject({
+    collaborationMode: {
+      mode: "default",
+      settings: { model: "m", reasoning_effort: "high" },
+    },
+    serviceTier: null,
+  })
+  expect(controller.snapshot()).toMatchObject({ plan: false, fast: false })
+})
+
+test("rejects unsupported modes before publishing a draft and handles image-only input without echoing data", async () => {
+  await controller.createThread("p")
+  const id = draftId()
+  const images = ["data:image/png;base64,iVBORw0KGgo="]
+  for (const options of [{ fast: true }, { images }]) {
+    await expect(
+      controller.send(id, "msg", "basic", undefined, "one", options),
+    ).rejects.toMatchObject({ code: "unsupported_options" })
+    expect(controller.snapshot().threads).toEqual([])
+  }
+  await controller.send(id, "", "m", undefined, "one", { images })
+  await until(() => !controller.snapshot().busy)
+  const last = JSON.parse(
+    await readFile(join(project, "last-turn.json"), "utf8"),
+  ) as { input: unknown[] }
+  expect(last.input).toEqual([{ type: "image", url: images[0] }])
+  expect(controller.snapshot().messages[0]?.text).toBe("[Image]")
+  expect(JSON.stringify(controller.snapshot())).not.toContain("base64")
+  expect(await readFile(join(data, "threads.json"), "utf8")).not.toContain(
+    "base64",
+  )
+})
+
+test("answers native questions once, rejects invalid options, secret prompts and additional permissions", async () => {
+  await controller.createThread("p")
+  await controller.send(draftId(), "ask", "m", undefined, "1", { plan: true })
+  await until(() => controller.snapshot().approvals.length === 1)
+  const pending = controller.snapshot().approvals[0]
+  expect(pending.questions?.[0].question).toBe("Which target?")
+  await expect(
+    controller.approve(pending.threadId, pending.id, "accept"),
+  ).rejects.toThrow()
+  await expect(
+    controller.approve(pending.threadId, pending.id, ["Other", "Notes"]),
+  ).rejects.toThrow()
+  await controller.approve(pending.threadId, pending.id, ["Web", "Notes"])
+  await until(() => !controller.snapshot().busy)
+  expect(controller.snapshot().messages.map((m) => m.text)).toContain(
+    JSON.stringify({ q: { answers: ["Web"] }, note: { answers: ["Notes"] } }),
+  )
+  await expect(
+    controller.approve(pending.threadId, pending.id, ["Web", "Notes"]),
+  ).rejects.toThrow()
+  for (const msg of ["secret", "extra-permissions"]) {
+    await controller.send(pending.threadId, msg, undefined, undefined, msg)
+    await until(() => !controller.snapshot().busy)
+    expect(controller.snapshot().approvals).toEqual([])
+  }
+})
+
+test("manual compact is idle-only and uses the native item lifecycle", async () => {
+  await controller.createThread("p")
+  await expect(controller.compact(draftId())).rejects.toThrow()
+  await controller.send(draftId(), "reject-compact", undefined, undefined, "1")
+  await until(() => !controller.snapshot().busy)
+  const id = "remote-thread"
+  await expect(controller.compact(id)).rejects.toThrow()
+  expect(controller.snapshot().busy).toBe(false)
+  await controller.send(id, "hello", undefined, undefined, "2")
+  await until(() => !controller.snapshot().busy)
+  await controller.compact(id)
+  expect(controller.snapshot().busy).toBe(true)
+  await expect(controller.compact(id)).rejects.toThrow()
+  await until(() => !controller.snapshot().busy)
+  expect(
+    controller
+      .snapshot()
+      .messages.filter((m) => m.id === "manual")
+      .map((m) => m.text),
+  ).toEqual(["Context compaction completed"])
+  await controller.createThread("p")
+  await expect(controller.compact(id)).rejects.toThrow()
+})
