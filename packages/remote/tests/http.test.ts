@@ -18,6 +18,7 @@ async function fixture(configuredOrigin = origin) {
     activeThreadId: null,
     models: [],
     messages: [],
+    subagents: [],
     approvals: [],
     busy: false,
     error: null,

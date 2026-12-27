@@ -2,7 +2,7 @@ import { StrictMode, useEffect, useId, useRef, useState } from "react"
 import type { FormEvent, ReactNode } from "react"
 import { createRoot } from "react-dom/client"
 
-import type { Snapshot } from "../../src/server/codex"
+import type { Snapshot, Subagent, SubagentStatus } from "../../src/server/codex"
 
 import "./style.css"
 
@@ -492,7 +492,15 @@ function App() {
           </button>
         </section>
       </aside>
-      <main className="workspace">
+      <main
+        className={
+          "workspace"
+          + (active && state?.subagents?.length ? " has-subagents" : "")
+        }
+      >
+        {active && !!state?.subagents?.length && (
+          <SubagentPanel key={active.id} agents={state.subagents} />
+        )}
         <div
           className="conversation"
           ref={conversation}
@@ -745,6 +753,92 @@ function App() {
         />
       )}
     </div>
+  )
+}
+
+const agentStatusLabels: Record<SubagentStatus, string> = {
+  unknown: "Unknown",
+  pendingInit: "Starting",
+  running: "Running",
+  interrupted: "Interrupted",
+  completed: "Completed",
+  errored: "Failed",
+  shutdown: "Shutdown",
+  notFound: "Not found",
+}
+
+function SubagentPanel({ agents }: { agents: Subagent[] }) {
+  const running = agents.filter((agent) => agent.status === "running").length
+  const starting = agents.filter(
+    (agent) => agent.status === "pendingInit",
+  ).length
+  const failed = agents.filter((agent) => agent.status === "errored").length
+  const statusOrder: Record<SubagentStatus, number> = {
+    running: 0,
+    pendingInit: 1,
+    errored: 2,
+    interrupted: 3,
+    unknown: 4,
+    notFound: 5,
+    shutdown: 6,
+    completed: 7,
+  }
+  const ordered = [...agents].sort(
+    (left, right) =>
+      statusOrder[left.status] - statusOrder[right.status]
+      || left.name.localeCompare(right.name),
+  )
+  return (
+    <section className="subagents-panel" aria-label="Subagents">
+      <details className="subagents-card">
+        <summary>
+          <Icon name="agents" />
+          <strong>Subagents</strong>
+          <span className="subagent-count" role="status">
+            {running > 0 && (
+              <span className="agent-count-running">
+                <span className="dot online" />
+                {running} running
+              </span>
+            )}
+            {starting > 0 && <span>{starting} starting</span>}
+            {failed > 0 && (
+              <span className="agent-count-failed">{failed} failed</span>
+            )}
+            <span>{agents.length} total</span>
+          </span>
+          <Icon name="chevron" />
+        </summary>
+        <ul className="subagent-list">
+          {ordered.map((agent) => (
+            <li key={agent.id} className="subagent-row">
+              <div className="subagent-row-title">
+                <span className="subagent-avatar">
+                  <Icon name="terminal" />
+                </span>
+                <strong className="subagent-name" title={agent.name}>
+                  {agent.name}
+                </strong>
+                <span className={"agent-status " + agent.status}>
+                  {agentStatusLabels[agent.status]}
+                </span>
+              </div>
+              {(agent.model || agent.effort) && (
+                <p
+                  className="subagent-meta"
+                  title="Model and reasoning effort reported by Codex (requested in v1, resolved in v2)"
+                >
+                  {[agent.model, agent.effort].filter(Boolean).join(" · ")}
+                </p>
+              )}
+              {agent.prompt && (
+                <p className="subagent-assignment">{agent.prompt}</p>
+              )}
+            </li>
+          ))}
+        </ul>
+      </details>
+    </section>
   )
 }
 
@@ -1019,12 +1113,20 @@ type IconName =
   | "stop"
   | "chevron"
   | "check"
+  | "agents"
 
 function Icon({ name }: { name: IconName }) {
   const paths: Record<IconName, ReactNode> = {
     menu: <path d="M4 6h16M4 12h11M4 18h16" />,
     chevron: <path d="m6 9 6 6 6-6" />,
     check: <path d="m5 12 4 4L19 6" />,
+    agents: (
+      <>
+        <rect x="3" y="3" width="7" height="7" rx="2" />
+        <rect x="14" y="14" width="7" height="7" rx="2" />
+        <path d="M6.5 10v6a1.5 1.5 0 0 0 1.5 1.5h6M10 6.5h6A1.5 1.5 0 0 1 17.5 8v6" />
+      </>
+    ),
     close: <path d="m6 6 12 12M18 6 6 18" />,
     folder: (
       <path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z" />

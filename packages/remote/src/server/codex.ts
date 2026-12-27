@@ -18,6 +18,23 @@ type Approval = {
   description: string
 }
 type Model = { id: string; name: string; efforts: string[] }
+export type SubagentStatus =
+  | "unknown"
+  | "pendingInit"
+  | "running"
+  | "interrupted"
+  | "completed"
+  | "errored"
+  | "shutdown"
+  | "notFound"
+export type Subagent = {
+  id: string
+  name: string
+  status: SubagentStatus
+  model: string | null
+  effort: string | null
+  prompt: string | null
+}
 export type Snapshot = {
   projects: { id: string; name: string }[]
   threads: Thread[]
@@ -26,6 +43,7 @@ export type Snapshot = {
   activeThreadId: string | null
   models: Model[]
   messages: Message[]
+  subagents: Subagent[]
   approvals: Approval[]
   busy: boolean
   error: string | null
@@ -87,6 +105,7 @@ class MissingThreadError extends RemoteActionError {
 const MAX_LINE = 16 * 1024 * 1024
 const MAX_TEXT = 64 * 1024
 const MAX_MESSAGES = 200
+const MAX_SUBAGENTS = 50
 const MAX_TRANSCRIPT = 2 * 1024 * 1024
 const MAX_THREADS = 500
 const REQUEST_TIMEOUT = 60_000
@@ -108,6 +127,27 @@ function clip(value: string, limit = MAX_TEXT): string {
       value.slice(0, limit) + "\n[… display truncated]"
     : value
 }
+function subagentStatus(value: unknown): SubagentStatus | null {
+  switch (value) {
+    case "pendingInit":
+    case "running":
+    case "interrupted":
+    case "completed":
+    case "errored":
+    case "shutdown":
+    case "notFound":
+      return value
+    default:
+      return null
+  }
+}
+
+function preview(value: unknown, max: number): string | null {
+  const text = string(value).trim()
+  if (!text) return null
+  return text.length > max ? text.slice(0, max - 1) + "…" : text
+}
+
 function rpcId(value: unknown): value is RpcId {
   return typeof value === "string" || typeof value === "number"
 }
@@ -144,6 +184,10 @@ export class CodexController {
   private activeThreadId: string | null = null
   private turnId: string | null = null
   private messages: Message[] = []
+  private subagents = new Map<
+    string,
+    { agent: Subagent; resolvedModel: boolean; resolvedEffort: boolean }
+  >()
   private approvals = new Map<string, PendingApproval>()
   // Only small, complete patch descriptions can be approved from this client.
   private patches = new Map<string, string>()
@@ -181,6 +225,10 @@ export class CodexController {
       activeThreadId: activeAllowed || this.busy ? this.activeThreadId : null,
       models: this.models,
       messages: activeAllowed ? this.messages : [],
+      subagents:
+        activeAllowed ?
+          [...this.subagents.values()].map((entry) => entry.agent)
+        : [],
       approvals: (activeAllowed ? [...this.approvals.values()] : []).map(
         ({ id, threadId, kind, description }) => ({
           id,
@@ -252,6 +300,7 @@ export class CodexController {
       if (this.draft && !this.threadAllowed(this.draft)) this.draft = null
       if (this.activeThreadId && !this.allowedThread(this.activeThreadId)) {
         this.messages = []
+        this.subagents.clear()
         this.patches.clear()
         // Revoked threads retain only the ability to stop an in-flight turn.
         for (const approval of this.approvals.values()) {
@@ -501,11 +550,116 @@ export class CodexController {
     }
   }
 
+  private updateSubagent(
+    rawId: unknown,
+    update: Partial<Omit<Subagent, "id">>,
+    resolved = false,
+  ) {
+    const id = string(rawId)
+    if (!id || id.length > 128 || id === this.activeThreadId) return
+    const entry = this.subagents.get(id)
+    const previous = entry?.agent ?? {
+      id,
+      name: id.slice(0, 8),
+      status: "unknown" as const,
+      model: null,
+      effort: null,
+      prompt: null,
+    }
+    // V1 spawn reports requested metadata; V2 lifecycle reports resolved
+    // fields. A late V1 tool completion must not overwrite resolved values.
+    const model =
+      !resolved && entry?.resolvedModel ?
+        previous.model
+      : (update.model ?? previous.model)
+    const effort =
+      !resolved && entry?.resolvedEffort ?
+        previous.effort
+      : (update.effort ?? previous.effort)
+    this.subagents.set(id, {
+      agent: { ...previous, ...update, model, effort },
+      resolvedModel: !!entry?.resolvedModel || (resolved && !!update.model),
+      resolvedEffort: !!entry?.resolvedEffort || (resolved && !!update.effort),
+    })
+    if (this.subagents.size > MAX_SUBAGENTS) {
+      const oldest = this.subagents.keys().next().value
+      if (oldest) this.subagents.delete(oldest)
+    }
+  }
+
+  private subagentItem(item: RecordValue) {
+    if (item.type === "collabAgentToolCall") {
+      // Only calls issued by the active parent may describe its participants.
+      // Tool completion is not agent completion: use reported child states.
+      if (!this.activeThreadId || item.senderThreadId !== this.activeThreadId)
+        return
+      const states = object(item.agentsStates)
+      const ids = new Set([
+        ...array(item.receiverThreadIds).slice(0, MAX_SUBAGENTS).map(string),
+        ...Object.keys(states).slice(0, MAX_SUBAGENTS),
+      ])
+      const model = item.tool === "spawnAgent" ? preview(item.model, 128) : null
+      const effort =
+        item.tool === "spawnAgent" ? preview(item.reasoningEffort, 32) : null
+      // The prompt was issued by the parent; never include agentsStates.message
+      // (it can contain the child transcript or result).
+      const prompt = preview(item.prompt, 256)
+      for (const id of ids) {
+        const status =
+          Object.hasOwn(states, id) ?
+            subagentStatus(object(states[id]).status)
+          : null
+        this.updateSubagent(id, {
+          ...(status ? { status } : {}),
+          ...(model ? { model } : {}),
+          ...(effort ? { effort } : {}),
+          ...(prompt ? { prompt } : {}),
+        })
+      }
+    } else if (item.type === "subAgentActivity") {
+      // V2 parent lifecycle records. Interacted is mailbox delivery, not proof
+      // that the receiving agent started running again.
+      const kind = item.kind
+      if (
+        kind !== "started"
+        && kind !== "completed"
+        && kind !== "interrupted"
+        && kind !== "interacted"
+      )
+        return
+      const status =
+        kind === "started" ? "running"
+        : kind === "completed" ? "completed"
+        : kind === "interrupted" ? "interrupted"
+        : null
+      const name = preview(
+        string(item.agentPath).split(/[\\/]/).filter(Boolean).at(-1),
+        128,
+      )
+      const model = preview(item.model, 128)
+      const effort = preview(item.reasoningEffort, 32)
+      this.updateSubagent(
+        item.agentThreadId,
+        {
+          ...(name ? { name } : {}),
+          ...(status ? { status } : {}),
+          ...(model ? { model } : {}),
+          ...(effort ? { effort } : {}),
+        },
+        true,
+      )
+    }
+  }
+
   private item(value: unknown, started = false) {
     const item = object(value)
     const id = string(item.id)
     if (!id) return
     switch (item.type) {
+      case "collabAgentToolCall":
+      case "subAgentActivity":
+        this.subagentItem(item)
+        break
       case "userMessage":
         this.upsert({
           id,
@@ -613,6 +767,7 @@ export class CodexController {
       this.materializedDraftId = null
       this.activeThreadId = null
       this.messages = []
+      this.subagents.clear()
     } else if (status) {
       this.upsert({ id: randomUUID(), role: "status", text: "Turn " + status })
     }
@@ -832,6 +987,7 @@ export class CodexController {
       }
       this.activeThreadId = this.draft.id
       this.messages = []
+      this.subagents.clear()
       this.patches.clear()
     })
   }
@@ -857,6 +1013,7 @@ export class CodexController {
       this.materializedDraftId = null
       this.activeThreadId = threadId
       this.messages = []
+      this.subagents.clear()
       this.patches.clear()
       for (const turn of array(thread.turns).slice(-MAX_MESSAGES)) {
         for (const item of array(object(turn).items).slice(-MAX_MESSAGES))
@@ -966,6 +1123,7 @@ export class CodexController {
         this.materializedDraftId = draft.id
         this.activeThreadId = nativeThreadId
         this.messages = []
+        this.subagents.clear()
         this.patches.clear()
       } else if (entry.title === "New conversation") {
         const originalTitle = entry.title
@@ -1023,6 +1181,7 @@ export class CodexController {
           this.draft = this.threadAllowed(draft) ? draft : null
           this.activeThreadId = this.draft?.id ?? null
           this.messages = []
+          this.subagents.clear()
           this.clearTurn("")
           throw new RemoteActionError(
             "draft_start_rejected",
@@ -1086,6 +1245,7 @@ export class CodexController {
         this.materializedDraftId = null
         this.activeThreadId = null
         this.messages = []
+        this.subagents.clear()
         this.patches.clear()
       }
       return { archived }

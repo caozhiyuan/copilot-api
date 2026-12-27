@@ -74,6 +74,19 @@ createInterface({ input: process.stdin }).on("line", (line) => {
     }
     event("turn/started", thread.id, { turn: { id: turnId } })
     respond({ turn: { id: turnId } })
+    if (params.input[0].text === "second") {
+      const v1 = thread.id + "-v1-agent"
+      const v2 = thread.id + "-v2-agent"
+      const spawn = { type: "collabAgentToolCall", id: turnId + "-spawn", tool: "spawnAgent", status: "completed", senderThreadId: thread.id, receiverThreadIds: [v1], prompt: "Review the fixture", model: "fixture-model", reasoningEffort: "high", agentsStates: { [v1]: { status: "running", message: null } } }
+      const wait = { ...spawn, id: turnId + "-wait", tool: "wait", prompt: null, model: null, reasoningEffort: null, agentsStates: { [v1]: { status: "completed", message: "private child output fixture" } } }
+      const activity = { type: "subAgentActivity", id: turnId + "-activity", kind: "started", agentThreadId: v2, agentPath: "/root/fixture-review", model: "fixture-model", reasoningEffort: "medium" }
+      const complete = { ...activity, id: turnId + "-complete", kind: "completed", model: null, reasoningEffort: null }
+      for (const item of [spawn, activity, wait, complete]) {
+        turn.items.push(item)
+        event("item/completed", thread.id, { item })
+      }
+      event("item/completed", "unrelated-parent", { item: { ...complete, agentThreadId: "unrelated-child", agentPath: "/root/private-other" } })
+    }
     event("item/agentMessage/delta", thread.id, { itemId: message.id, delta: message.text })
     event("item/completed", thread.id, { item: message })
     thread.turns.push(turn)
@@ -357,6 +370,7 @@ createInterface({ input: process.stdin }).on("line", (line) => {
       !created.threads.some((thread) => thread.id === created.activeThreadId),
     )
     assert.equal(created.messages.length, 0)
+    assert.deepEqual(created.subagents, [])
     return created.activeThreadId
   }
   const send = async (threadId: string, text: string, requestId: string) => {
@@ -444,6 +458,25 @@ createInterface({ input: process.stdin }).on("line", (line) => {
   const secondDraft = await createThread()
   const secondThread = await send(secondDraft, "second", "fixture-request-2")
   assert.equal(secondThread, "fixture-thread-3") // No RPC for an abandoned draft.
+  const withAgents = await getState()
+  assert.equal(withAgents.subagents.length, 2)
+  const v1 = withAgents.subagents.find(
+    (agent) => agent.id === secondThread + "-v1-agent",
+  )
+  const v2 = withAgents.subagents.find(
+    (agent) => agent.id === secondThread + "-v2-agent",
+  )
+  assert.equal(v1?.status, "completed")
+  assert.equal(v1?.model, "fixture-model")
+  assert.equal(v1?.effort, "high")
+  assert.equal(v1?.prompt, "Review the fixture")
+  assert.equal(v2?.name, "fixture-review")
+  assert.equal(v2?.status, "completed")
+  assert.equal(v2?.effort, "medium")
+  assert.ok(
+    !JSON.stringify(withAgents).includes("private child output fixture"),
+  )
+  assert.ok(!JSON.stringify(withAgents).includes("unrelated-child"))
   await post(
     "messages",
     { threadId: secondDraft, text: "second", requestId: "fixture-request-2" },
@@ -461,10 +494,9 @@ createInterface({ input: process.stdin }).on("line", (line) => {
     { threadId: firstThread },
     auth,
   )
-  assert.equal(
-    ((await selectedSecond.json()) as Snapshot).activeThreadId,
-    firstThread,
-  )
+  const restoredFirst = (await selectedSecond.json()) as Snapshot
+  assert.equal(restoredFirst.activeThreadId, firstThread)
+  assert.deepEqual(restoredFirst.subagents, [])
   const resumedSecond = await post(
     "threads/select",
     { threadId: secondThread },
@@ -472,6 +504,7 @@ createInterface({ input: process.stdin }).on("line", (line) => {
   )
   const secondSnapshot = (await resumedSecond.json()) as Snapshot
   assert.equal(secondSnapshot.activeThreadId, secondThread)
+  assert.deepEqual(secondSnapshot.subagents, withAgents.subagents)
   assert.ok(
     secondSnapshot.messages.some(
       (message) => message.text === "fixture reply: second",
@@ -544,7 +577,9 @@ createInterface({ input: process.stdin }).on("line", (line) => {
       })
       assert.equal(revoked.status, 409, path)
     }
-    assert.equal((await getState()).projects.length, 0)
+    const revokedState = await getState()
+    assert.equal(revokedState.projects.length, 0)
+    assert.deepEqual(revokedState.subagents, [])
   }
   await post("logout-all", {}, auth)
   assert.equal(

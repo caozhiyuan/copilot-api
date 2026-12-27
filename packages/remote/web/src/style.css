@@ -237,3 +237,41 @@ h1, h2 { margin: 0; }
   .compose textarea { min-height: 34px; max-height: 20vh; }
   .empty { margin-top: 8px; }
 }
+
+.workspace.has-subagents { grid-template-rows: auto minmax(0,1fr) auto; }
+.subagents-panel { padding: 10px clamp(20px,4vw,52px) 0; }
+.subagents-card { width: min(100%, 760px); margin-inline: auto; border: 1px solid var(--border); border-radius: 11px; background: var(--panel); overflow: hidden; }
+.subagents-card summary { list-style: none; display: flex; align-items: center; gap: 8px; padding: 10px 12px; cursor: pointer; min-height: 42px; font-size: 13px; }
+.subagents-card summary::-webkit-details-marker { display: none; }
+.subagents-card summary:focus-visible { outline-offset: -3px; }
+.subagents-card summary:hover { background: var(--surface); }
+.subagents-card summary > svg { width: 17px; height: 17px; color: var(--muted); }
+.subagents-card summary > svg:last-child { width: 15px; height: 15px; }
+.subagents-card[open] summary > svg:last-child { transform: rotate(180deg); }
+.subagent-count { display: flex; align-items: center; justify-content: flex-end; gap: 4px 8px; flex: 1; flex-wrap: wrap; color: var(--muted); font-size: 11px; white-space: nowrap; }
+.agent-count-running { display: flex; align-items: center; gap: 5px; }
+.agent-count-running .dot { width: 6px; height: 6px; }
+.agent-count-failed { color: var(--danger); }
+.subagent-list { list-style: none; margin: 0; padding: 2px 11px 8px; max-height: min(34dvh, 300px); overflow-y: auto; overscroll-behavior: contain; border-top: 1px solid var(--border); }
+.subagent-row { padding: 10px 2px; border-bottom: 1px solid var(--border); }
+.subagent-row:last-child { border-bottom: none; padding-bottom: 3px; }
+.subagent-row-title { display: flex; align-items: center; gap: 7px; }
+.subagent-avatar { width: 22px; height: 22px; background: var(--surface); border-radius: 6px; display: grid; place-items: center; color: var(--muted); flex: none; }
+.subagent-avatar svg { width: 15px; height: 15px; }
+.subagent-name { font-size: 13px; font-weight: 600; text-overflow: ellipsis; white-space: nowrap; overflow: hidden; flex: 1; }
+.agent-status { font-size: 11px; color: var(--muted); background: var(--surface); padding: 3px 7px; border-radius: 6px; white-space: nowrap; flex: none; }
+.agent-status.running { color: #188455; background: color-mix(in srgb, #42ad72 13%, var(--panel)); }
+.agent-status.pendingInit, .agent-status.interrupted { color: var(--warning); background: var(--warning-bg); }
+.agent-status.errored, .agent-status.notFound { color: var(--danger); background: color-mix(in srgb, var(--danger) 8%, var(--panel)); }
+.subagent-meta, .subagent-assignment { margin: 3px 0 0 29px; color: var(--muted); font-size: 12px; line-height: 1.45; overflow-wrap: anywhere; }
+.subagent-meta { font-size: 11px; }
+.subagent-assignment { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+@media (prefers-color-scheme: dark) {
+  .agent-status.running { color: #8bd3ac; }
+}
+@media (max-width: 700px) {
+  .subagents-panel { padding: 8px 10px 0; }
+  .subagents-card summary { padding: 8px 10px; min-height: 40px; gap: 7px; }
+  .subagent-count { gap: 6px; font-size: 10px; }
+  .subagent-list { max-height: min(30dvh, 255px); }
+}

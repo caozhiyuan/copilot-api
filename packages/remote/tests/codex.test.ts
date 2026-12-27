@@ -65,7 +65,7 @@ readline.createInterface({input:process.stdin}).on("line", line => {
       if(!persisted[params.threadId]) return errorResponse(id,"no rollout found for thread id "+params.threadId)
       current=persisted[params.threadId]
       live.set(current.id,current)
-      return respond(id,{thread:metadata(current,[{id:"done",status:"completed",items:[{type:"agentMessage",id:"a",text:"Saved reply"}]}])})
+      return respond(id,{thread:metadata(current,[{id:"done",status:"completed",items:[{type:"agentMessage",id:"a",text:"Saved reply"},...(current.subagentItems||[])]}])})
     }
     case "thread/archive": {
       const found=live.get(params.threadId)||persisted[params.threadId]
@@ -95,6 +95,40 @@ readline.createInterface({input:process.stdin}).on("line", line => {
         return send({id:"file-approval",method:"item/fileChange/requestApproval",params:{threadId:current.id,turnId:"turn",itemId:"file"}});
       }
       if(prompt==="hold") return;
+      if(prompt==="subagents") {
+        const spawn = (id,receiver,model,reasoningEffort,status,prompt)=>({
+          id,type:"collabAgentToolCall",tool:"spawnAgent",status:"completed",senderThreadId:current.id,
+          receiverThreadIds:[receiver],model,reasoningEffort,prompt,
+          agentsStates:{[receiver]:{status,message:"PRIVATE_CHILD_RESULT"}}
+        })
+        const v2=(id,agentThreadId,kind,agentPath,model=null,reasoningEffort=null)=>({
+          id,type:"subAgentActivity",kind,agentThreadId,agentPath,model,reasoningEffort
+        })
+        event("item/started",{item:{id:"begin",type:"collabAgentToolCall",tool:"spawnAgent",status:"inProgress",senderThreadId:current.id,receiverThreadIds:[],agentsStates:{},model:"model-a",reasoningEffort:"high",prompt:"Check code"}})
+        current.subagentItems=[
+          spawn("spawn-v1","child-v1","model-a","high","running","Check code"),
+          {id:"wait-v1",type:"collabAgentToolCall",tool:"wait",status:"completed",senderThreadId:current.id,receiverThreadIds:["child-v1"],agentsStates:{"child-v1":{status:"completed",message:"PRIVATE_CHILD_RESULT"}},prompt:null,model:null,reasoningEffort:null},
+          {id:"tool-completed-only",type:"collabAgentToolCall",tool:"sendInput",status:"completed",senderThreadId:current.id,receiverThreadIds:["child-unknown"],agentsStates:{},prompt:"Parent assignment"},
+          spawn("spawn-running","child-running","model-b",null,"running","Keep running"),
+          v2("v2-start","child-v2","started","/root/worker","model-c","xhigh"),
+          {...spawn("late-v1","child-v2","requested-model","low","running",null),prompt:null},
+          v2("v2-complete","child-v2","completed","/root/worker"),
+          v2("v2-mailbox","child-v2","interacted","/root/worker"),
+          v2("v2-stop","child-stopped","interrupted","/root/halted",null,null),
+          {...spawn("nested","not-our-agent","wrong","high","running","FOREIGN_ASSIGNMENT"),senderThreadId:"foreign-parent"},
+          v2("self",current.id,"started","/root/self","hidden","high")
+        ]
+        for(const item of current.subagentItems) event("item/completed",{item})
+        send({method:"item/completed",params:{threadId:"foreign-parent",turnId:"other",item:v2("foreign","foreign-id","started","/root/foreign","wrong","high")}})
+      }
+      if(prompt==="bounded-agents") {
+        current.subagentItems=Array.from({length:70},(_,i)=>({
+          id:"call-"+i,type:"collabAgentToolCall",tool:"spawnAgent",status:"completed",senderThreadId:current.id,
+          receiverThreadIds:["child-bounded-"+i],model:"x".repeat(2000),reasoningEffort:"y".repeat(200),prompt:"z".repeat(2000),
+          agentsStates:{["child-bounded-"+i]:{status:"running",message:"PRIVATE_CHILD_RESULT"}}
+        }))
+        for(const item of current.subagentItems) event("item/completed",{item})
+      }
       event("item/completed",{item:{type:"agentMessage",id:"a"+n,text:"Hello world"}});
       finish("completed");
       break;
@@ -685,4 +719,110 @@ test("invalid first input and index persistence failure keep only a local draft"
   expect(controller.snapshot().threads).toEqual([])
   const after = await readFile(join(project, "fixture-rpc.log"), "utf8")
   expect(after).not.toContain("turn/start")
+})
+
+test("shows last observed parent-thread V1 and V2 subagent metadata without child results", async () => {
+  await controller.createThread("p")
+  expect(controller.snapshot().subagents).toEqual([])
+  await controller.send(draftId(), "subagents", undefined, undefined, "agents")
+  await until(() => !controller.snapshot().busy)
+  const agents = controller.snapshot().subagents
+  expect(agents.map((agent) => agent.id)).toEqual([
+    "child-v1",
+    "child-unknown",
+    "child-running",
+    "child-v2",
+    "child-stopped",
+  ])
+  expect(agents.find((agent) => agent.id === "child-v1")).toEqual({
+    id: "child-v1",
+    name: "child-v1",
+    status: "completed",
+    model: "model-a",
+    effort: "high",
+    prompt: "Check code",
+  })
+  expect(agents.find((agent) => agent.id === "child-unknown")?.status).toBe(
+    "unknown",
+  )
+  expect(agents.find((agent) => agent.id === "child-running")?.status).toBe(
+    "running",
+  )
+  expect(agents.find((agent) => agent.id === "child-v2")).toEqual({
+    id: "child-v2",
+    name: "worker",
+    status: "completed",
+    model: "model-c",
+    effort: "xhigh",
+    prompt: null,
+  })
+  expect(agents.find((agent) => agent.id === "child-stopped")).toEqual({
+    id: "child-stopped",
+    name: "halted",
+    status: "interrupted",
+    model: null,
+    effort: null,
+    prompt: null,
+  })
+  const snapshot = JSON.stringify(controller.snapshot())
+  expect(snapshot).not.toContain("PRIVATE_CHILD_RESULT")
+  expect(snapshot).not.toContain("FOREIGN_ASSIGNMENT")
+  expect(snapshot).not.toContain("/root/worker")
+  // A new draft clears the parent state. Native parent history replay rebuilds it.
+  await controller.createThread("p")
+  expect(controller.snapshot().subagents).toEqual([])
+  await controller.selectThread("remote-thread")
+  expect(controller.snapshot().subagents).toEqual(agents)
+  const trace = await readFile(join(project, "fixture-rpc.log"), "utf8")
+  expect(trace.split("\n").filter((m) => m === "thread/start")).toHaveLength(1)
+  expect(trace.split("\n").filter((m) => m === "thread/resume")).toHaveLength(1)
+  expect(trace).not.toContain("thread/read")
+  await controller.archiveThread("remote-thread")
+  expect(controller.snapshot().subagents).toEqual([])
+})
+
+test("bounds last-observed agents and parent-issued metadata sizes", async () => {
+  await controller.createThread("p")
+  await controller.send(
+    draftId(),
+    "bounded-agents",
+    undefined,
+    undefined,
+    "agents",
+  )
+  await until(() => !controller.snapshot().busy)
+  const agents = controller.snapshot().subagents
+  expect(agents).toHaveLength(50)
+  expect(agents.some((a) => a.id === "child-bounded-0")).toBe(false)
+  expect(agents.some((a) => a.id === "child-bounded-69")).toBe(true)
+  for (const agent of agents) {
+    expect(agent.model?.length).toBeLessThanOrEqual(128)
+    expect(agent.effort?.length).toBeLessThanOrEqual(32)
+    expect(agent.prompt?.length).toBeLessThanOrEqual(256)
+  }
+  expect(JSON.stringify(agents)).not.toContain("PRIVATE_CHILD_RESULT")
+})
+
+test("revoking a trusted project hides its subagent metadata", async () => {
+  await controller.close()
+  let allow = true
+  controller = new CodexController({
+    codexPath: join(root, "codex"),
+    dataDir: data,
+    projects: [],
+    getProjects: async () =>
+      allow ? [{ id: "p", name: "Project", path: project }] : [],
+    onChange: () => {},
+    env: { ...process.env, FIXTURE_PROJECT: project },
+  })
+  await controller.start()
+  await controller.createThread("p")
+  await controller.send(draftId(), "subagents", undefined, undefined, "1")
+  await until(() => !controller.snapshot().busy)
+  expect(controller.snapshot().subagents).toHaveLength(5)
+  allow = false
+  await expect(
+    controller.send("remote-thread", "revoked", undefined, undefined, "2"),
+  ).rejects.toThrow("Unknown thread")
+  expect(controller.snapshot().subagents).toEqual([])
 })
