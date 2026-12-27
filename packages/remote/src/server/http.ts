@@ -5,13 +5,14 @@ import { promisify } from "node:util"
 
 import { Hono, type Context } from "hono"
 
-import { RemoteActionError, type Snapshot } from "./codex"
+import { RemoteActionError, type Snapshot, type SubagentDetail } from "./codex"
 
 interface Controller {
   snapshot(): Snapshot
   createThread(projectId: string): Promise<unknown>
   selectThread(threadId: string): Promise<unknown>
   archiveThread(threadId: string): Promise<unknown>
+  readSubagent(parentThreadId: string, childId: string): Promise<SubagentDetail>
   send(
     threadId: string,
     text: string,
@@ -419,11 +420,15 @@ export function createApp(options: AppOptions) {
     })
   })
 
-  async function authorizedBody(c: Context<Environment>) {
-    const body = await readJson(c.req.raw)
+  function assertAuthorized(c: Context<Environment>) {
     prune()
     if (sessions.get(c.get("sessionId")) !== c.get("session"))
       throw new InvalidSession()
+  }
+
+  async function authorizedBody(c: Context<Environment>) {
+    const body = await readJson(c.req.raw)
+    assertAuthorized(c)
     return body
   }
 
@@ -444,6 +449,38 @@ export function createApp(options: AppOptions) {
       stringField(await authorizedBody(c), "threadId"),
     )
     return c.json(controller.snapshot())
+  })
+  app.post("/api/subagents/read", async (c) => {
+    const body = await authorizedBody(c)
+    if (Object.keys(body).length !== 2)
+      throw new BadRequest("Expected parentThreadId and childId only.")
+    const parentThreadId = stringField(body, "parentThreadId")
+    const childId = stringField(body, "childId")
+    let detail: SubagentDetail
+    try {
+      detail = await controller.readSubagent(parentThreadId, childId)
+    } finally {
+      // Child history may be sensitive. Never deliver the result (or an
+      // operation-specific error) to a session that expired or was revoked.
+      assertAuthorized(c)
+    }
+    return c.json({
+      parentThreadId: detail.parentThreadId,
+      agent: {
+        id: detail.agent.id,
+        name: detail.agent.name,
+        status: detail.agent.status,
+        model: detail.agent.model,
+        effort: detail.agent.effort,
+        prompt: detail.agent.prompt,
+      },
+      available: detail.available,
+      messages:
+        detail.available ?
+          detail.messages.map(({ id, role, text }) => ({ id, role, text }))
+        : [],
+      ...(detail.reason && { reason: detail.reason }),
+    } satisfies SubagentDetail)
   })
   app.post("/api/messages", async (c) => {
     const body = await authorizedBody(c)

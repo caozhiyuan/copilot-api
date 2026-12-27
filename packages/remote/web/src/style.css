@@ -275,3 +275,43 @@ h1, h2 { margin: 0; }
   .subagent-count { gap: 6px; font-size: 10px; }
   .subagent-list { max-height: min(30dvh, 255px); }
 }
+
+.subagent-row { padding: 0; }
+.subagent-row:last-child { padding-bottom: 0; }
+.subagent-row-button { display: block; width: 100%; text-align: left; padding: 10px 2px; border-radius: 8px; font-weight: 400; }
+.subagent-row-button:not(:disabled):hover { background: var(--surface); }
+.subagent-row-button .subagent-row-title > svg:last-child { flex: none; width: 14px; height: 14px; color: var(--muted); }
+.subagent-detail-dialog {
+  position: fixed; inset: 0 0 0 auto; width: min(455px, 100vw); height: 100dvh; max-height: none; max-width: none;
+  margin: 0; padding: 0; border: 0; border-left: 1px solid var(--border); color: var(--text); background: var(--canvas);
+  box-shadow: -12px 0 48px #10172030; overflow: hidden;
+}
+.subagent-detail-dialog::backdrop { background: #151e2b4d; }
+.subagent-detail-content { height: 100%; display: grid; grid-template-rows: auto minmax(0, 1fr) auto; min-height: 0; }
+.subagent-detail-header { display: flex; align-items: center; gap: 10px; padding: 12px 14px; border-bottom: 1px solid var(--border); }
+.subagent-detail-header > div { min-width: 0; flex: 1; }
+.subagent-detail-header h2 { font-size: 16px; line-height: 1.35; font-weight: 650; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.subagent-detail-scroll { overflow-y: auto; overscroll-behavior: contain; padding: 18px 20px; }
+.subagent-detail-meta { padding: 13px 14px; background: var(--surface); border: 1px solid var(--border); border-radius: 11px; margin-bottom: 21px; }
+.subagent-detail-meta .agent-status { display: inline-block; background: var(--panel); }
+.detail-model { font-size: 12px; color: var(--muted); margin-top: 8px; overflow-wrap: anywhere; }
+.detail-assignment { margin-top: 12px; border-top: 1px solid var(--border); padding-top: 10px; }
+.detail-assignment strong { font-size: 12px; font-weight: 650; }
+.detail-assignment p { overflow-wrap: anywhere; font-size: 13px; line-height: 1.55; color: var(--muted); margin-top: 4px; white-space: pre-wrap; }
+.subagent-detail-label { font-size: 11px; font-weight: 650; color: var(--muted); margin: 0 0 16px; text-transform: uppercase; letter-spacing: .05em; }
+.detail-placeholder { font-size: 13px; color: var(--muted); }
+.detail-notice { background: var(--surface); border-radius: 10px; padding: 13px; font-size: 13px; color: var(--muted); }
+.detail-notice button { margin-top: 7px; min-height: 35px; border-color: var(--border); background: var(--panel); font-size: 12px; }
+.detail-message { display: block; font-size: 14px; line-height: 1.55; margin: 0 0 18px; }
+.detail-message .message-content { font-size: 14px; }
+.detail-message.user { display: block; }
+.detail-message.user .message-content { width: 100%; max-width: 100%; border-radius: 10px; }
+.detail-message.tool .message-content, .detail-message.status .message-content { font-size: 12px; }
+.subagent-detail-footer { color: var(--muted); display: flex; align-items: center; justify-content: center; text-align: center; gap: 6px; border-top: 1px solid var(--border); padding: 13px 10px; font-size: 11px; }
+.subagent-detail-footer svg { width: 14px; height: 14px; }
+@media (max-width: 700px) {
+  .subagent-detail-dialog { width: 100vw; border-left: 0; }
+  .subagent-detail-header { padding-top: max(10px, env(safe-area-inset-top)); }
+  .subagent-detail-scroll { padding: 15px 14px; }
+  .subagent-detail-footer { padding-bottom: max(13px, env(safe-area-inset-bottom)); }
+}

@@ -11,7 +11,7 @@ import { tmpdir } from "node:os"
 import { dirname, join, resolve } from "node:path"
 import { once } from "node:events"
 import assert from "node:assert/strict"
-import type { Snapshot } from "../src/server/codex"
+import type { Snapshot, SubagentDetail } from "../src/server/codex"
 
 // Uses the installed npm artifact with a synthetic local stdio child.
 // It deliberately sets an isolated HOME/CODEX_HOME and never calls an upstream model.
@@ -51,8 +51,17 @@ createInterface({ input: process.stdin }).on("line", (line) => {
     respond({ thread: { ...thread, turns: params.includeTurns ? thread.turns : [] } })
   }
   if (method === "thread/resume") {
-    if (!thread || thread.archived || !thread.turns.length) return reject("Cannot resume an empty, unknown, or archived thread")
+    if (!thread || thread.archived || !thread.turns.length || thread.parentThreadId) return reject("Cannot resume an empty, unknown, archived, or child thread")
     respond({ thread })
+  }
+  if (method === "thread/items/list") {
+    if (!thread || thread.historyMode !== "paginated" || !params.limit || params.limit > 50 || params.sortDirection !== "desc") return reject("Unsupported item page")
+    const data = thread.turns.flatMap((turn) => turn.items.map((item) => ({ turnId: turn.id, item }))).reverse().slice(0, params.limit)
+    respond({ data, nextCursor: null, backwardsCursor: null })
+  }
+  if (method === "thread/turns/list") {
+    if (!thread || thread.historyMode !== "legacy" || !params.limit || params.limit > 3 || params.sortDirection !== "desc") return reject("Unsupported turn page")
+    respond({ data: thread.turns.slice().reverse().slice(0, params.limit), nextCursor: null, backwardsCursor: null })
   }
   if (method === "thread/archive") {
     if (!thread || thread.archived) return reject("Unknown thread")
@@ -81,6 +90,15 @@ createInterface({ input: process.stdin }).on("line", (line) => {
       const wait = { ...spawn, id: turnId + "-wait", tool: "wait", prompt: null, model: null, reasoningEffort: null, agentsStates: { [v1]: { status: "completed", message: "private child output fixture" } } }
       const activity = { type: "subAgentActivity", id: turnId + "-activity", kind: "started", agentThreadId: v2, agentPath: "/root/fixture-review", model: "fixture-model", reasoningEffort: "medium" }
       const complete = { ...activity, id: turnId + "-complete", kind: "completed", model: null, reasoningEffort: null }
+      for (const [id, historyMode] of [[v1, "legacy"], [v2, "paginated"]]) {
+        const childTurn = { id: id + "-turn", status: "completed", items: [
+          { type: "userMessage", id: id + "-input", content: [{ type: "text", text: "Inspect the fixture" }] },
+          { type: "plan", id: id + "-plan", text: "Review fixture tests" },
+          { type: "commandExecution", id: id + "-command", command: "private command fixture", aggregatedOutput: "private result fixture", status: "completed" },
+          { type: "agentMessage", id: id + "-reply", text: "Fixture child reply" },
+        ] }
+        threads.set(id, { id, cwd: thread.cwd, parentThreadId: thread.id, historyMode, ephemeral: false, status: { type: "idle" }, turns: [childTurn] })
+      }
       for (const item of [spawn, activity, wait, complete]) {
         turn.items.push(item)
         event("item/completed", thread.id, { item })
@@ -477,6 +495,38 @@ createInterface({ input: process.stdin }).on("line", (line) => {
     !JSON.stringify(withAgents).includes("private child output fixture"),
   )
   assert.ok(!JSON.stringify(withAgents).includes("unrelated-child"))
+  for (const agent of withAgents.subagents) {
+    const child = await post(
+      "subagents/read",
+      { parentThreadId: secondThread, childId: agent.id },
+      auth,
+    )
+    const detail = (await child.json()) as SubagentDetail
+    assert.equal(detail.parentThreadId, secondThread)
+    assert.equal(detail.agent.id, agent.id)
+    assert.equal(detail.available, true)
+    assert.ok(
+      detail.messages.some((message) => message.text === "Fixture child reply"),
+    )
+    assert.ok(detail.messages.some((message) => message.role === "tool"))
+    assert.ok(!JSON.stringify(detail).includes("private command fixture"))
+    assert.ok(!JSON.stringify(detail).includes("private result fixture"))
+  }
+  const forbiddenRead = await request("/api/subagents/read", {
+    method: "POST",
+    headers: {
+      Origin: origin,
+      "Content-Type": "application/json",
+      Cookie: cookie,
+      "X-CSRF-Token": csrf,
+    },
+    body: JSON.stringify({
+      parentThreadId: secondThread,
+      childId: "unrelated-child",
+    }),
+  })
+  assert.equal(forbiddenRead.status, 409)
+  assert.deepEqual((await getState()).messages, withAgents.messages)
   await post(
     "messages",
     { threadId: secondDraft, text: "second", requestId: "fixture-request-2" },

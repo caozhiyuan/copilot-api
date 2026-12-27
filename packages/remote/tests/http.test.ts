@@ -1,15 +1,30 @@
 import { describe, expect, test } from "bun:test"
 
-import { RemoteActionError } from "../src/server/codex"
+import { RemoteActionError, type SubagentDetail } from "../src/server/codex"
 import { createApp, hashPassword } from "../src/server/http"
 
 const origin = "https://remote.example.test"
 const password = "a-private-local-password"
 const passwordHash = await hashPassword(password)
 
+const childDetail: SubagentDetail = {
+  parentThreadId: "parent",
+  agent: {
+    id: "child",
+    name: "Worker",
+    status: "completed",
+    model: "fixture-model",
+    effort: "high",
+    prompt: null,
+  },
+  available: true,
+  messages: [{ id: "m1", role: "assistant", text: "Fixture child reply" }],
+}
+
 async function fixture(configuredOrigin = origin) {
   let now = 1000
   let selectError: Error | undefined
+  let readChild = async (): Promise<SubagentDetail> => childDetail
   const calls: Array<unknown> = []
   const snapshot = {
     projects: [{ id: "p1", name: "Project 1" }],
@@ -34,6 +49,10 @@ async function fixture(configuredOrigin = origin) {
     },
     archiveThread: async (id: string) => {
       calls.push(["archive", id])
+    },
+    readSubagent: async (parentThreadId: string, childId: string) => {
+      calls.push(["subagent", parentThreadId, childId])
+      return readChild()
     },
     send: async (...args: unknown[]) => {
       calls.push(args)
@@ -87,6 +106,9 @@ async function fixture(configuredOrigin = origin) {
     snapshot,
     setSelectError(error: Error) {
       selectError = error
+    },
+    setReadSubagent(read: () => Promise<SubagentDetail>) {
+      readChild = read
     },
     expire: () => {
       now += 1001
@@ -293,6 +315,100 @@ describe("Remote HTTP boundaries", () => {
     expect((await f.request(path, body, auth)).status).toBe(200)
     expect(f.calls).toEqual([["archive", "t1"]])
     f.close()
+  })
+
+  test("child detail is a fixed authenticated read with no cache or raw fields", async () => {
+    const f = await fixture()
+    const path = "/api/subagents/read"
+    const body = { parentThreadId: "parent", childId: "child" }
+    expect((await f.request(path, body)).status).toBe(401)
+    const auth = await f.login()
+    expect((await f.request(path, body, { cookie: auth.cookie })).status).toBe(
+      403,
+    )
+    expect(
+      (await f.request(path, body, { ...auth, origin: "https://evil.example" }))
+        .status,
+    ).toBe(403)
+    expect(
+      (await f.request(path, body, { ...auth, host: "evil.example" })).status,
+    ).toBe(403)
+    for (const invalid of [
+      {},
+      { ...body, parentThreadId: "" },
+      { ...body, childId: 123 },
+      { ...body, childId: "a".repeat(257) },
+      { ...body, method: "thread/read" },
+      { ...body, cwd: "/private" },
+    ]) {
+      expect((await f.request(path, invalid, auth)).status).toBe(400)
+    }
+    expect((await f.request(path, undefined, auth)).status).toBe(404)
+    expect((await f.request("/api/subagents/send", body, auth)).status).toBe(
+      404,
+    )
+    expect(f.calls).toEqual([])
+    const extra = {
+      ...childDetail,
+      raw: "private RPC envelope",
+      agent: { ...childDetail.agent, raw: "private metadata" },
+      messages: childDetail.messages.map((message) => ({
+        ...message,
+        raw: "private output",
+      })),
+    }
+    f.setReadSubagent(async () => extra)
+    const response = await f.request(path, body, auth)
+    expect(response.status).toBe(200)
+    expect(response.headers.get("cache-control")).toBe("no-store")
+    expect(await response.json()).toEqual(childDetail)
+    expect(f.calls).toEqual([["subagent", "parent", "child"]])
+    f.setReadSubagent(async () => {
+      throw new RemoteActionError(
+        "thread_mismatch",
+        "private /workspace/path and credential",
+      )
+    })
+    const failed = await f.request(path, body, auth)
+    expect(failed.status).toBe(409)
+    expect(await failed.json()).toEqual({
+      error:
+        "The conversation does not match its registered project. Check the project registration on the host.",
+      code: "thread_mismatch",
+    })
+    f.close()
+  })
+
+  test("child detail in flight is not disclosed after logout-all or session expiry", async () => {
+    for (const revocation of ["logout-all", "expire"] as const) {
+      const f = await fixture()
+      const auth = await f.login()
+      const started = Promise.withResolvers<void>()
+      const detail = Promise.withResolvers<SubagentDetail>()
+      f.setReadSubagent(() => {
+        started.resolve()
+        return detail.promise
+      })
+      const pending = f.request(
+        "/api/subagents/read",
+        {
+          parentThreadId: "parent",
+          childId: "child",
+        },
+        auth,
+      )
+      await started.promise
+      if (revocation === "logout-all") {
+        expect((await f.request("/api/logout-all", {}, auth)).status).toBe(200)
+      } else {
+        f.expire()
+      }
+      detail.resolve(childDetail)
+      const response = await pending
+      expect(response.status).toBe(401)
+      expect(await response.json()).toEqual({ error: "Sign in required." })
+      f.close()
+    }
   })
 
   test("SSE sends a snapshot on connect and ends on logout-all, including other sessions", async () => {

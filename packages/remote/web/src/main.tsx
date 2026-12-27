@@ -1,8 +1,20 @@
-import { StrictMode, useEffect, useId, useRef, useState } from "react"
+import {
+  StrictMode,
+  useCallback,
+  useEffect,
+  useId,
+  useRef,
+  useState,
+} from "react"
 import type { FormEvent, ReactNode } from "react"
 import { createRoot } from "react-dom/client"
 
-import type { Snapshot, Subagent, SubagentStatus } from "../../src/server/codex"
+import type {
+  Snapshot,
+  Subagent,
+  SubagentDetail,
+  SubagentStatus,
+} from "../../src/server/codex"
 
 import "./style.css"
 
@@ -24,10 +36,12 @@ async function api<T>(
   path: string,
   payload?: object,
   csrf?: string,
+  signal?: AbortSignal,
 ): Promise<T> {
   const response = await fetch("/api/" + path, {
     credentials: "same-origin",
     cache: "no-store",
+    signal,
     ...(payload && {
       method: "POST",
       headers: {
@@ -65,6 +79,11 @@ function App() {
   const [effort, setEffort] = useState("")
   const [draft, setDraft] = useState("")
   const [showThreads, setShowThreads] = useState(false)
+  const [selectedSubagent, setSelectedSubagent] = useState<{
+    parentThreadId: string
+    childId: string
+  } | null>(null)
+  const subagentTrigger = useRef<HTMLButtonElement | null>(null)
   const [archiveTarget, setArchiveTarget] = useState<{
     id: string
     title: string
@@ -83,18 +102,19 @@ function App() {
   const conversation = useRef<HTMLDivElement>(null)
   const keepBottom = useRef(true)
 
-  const resetSession = () => {
+  const resetSession = useCallback(() => {
     setSession({ authenticated: false })
     setState(null)
     setLive(false)
     setDraft("")
     setPassword("")
     setArchiveTarget(null)
+    setSelectedSubagent(null)
     setShowThreads(false)
     retry.current = null
     currentThread.current = null
     composing.current = false
-  }
+  }, [])
 
   useEffect(() => {
     let cancelled = false
@@ -125,6 +145,7 @@ function App() {
       try {
         const received = JSON.parse(event.data) as Snapshot
         if (currentThread.current !== received.activeThreadId) {
+          setSelectedSubagent(null)
           // A first send may promote our local draft to a native thread before
           // its HTTP response arrives. Preserve the exact retry ID and input
           // only for that server-confirmed promotion or its exact rollback,
@@ -148,14 +169,27 @@ function App() {
           currentThread.current = received.activeThreadId
           composing.current = false
         }
+        setSelectedSubagent((selected) =>
+          (
+            selected
+            && received.subagents?.some(
+              (agent) => agent.id === selected.childId,
+            )
+            && received.activeThreadId === selected.parentThreadId
+          ) ?
+            selected
+          : null,
+        )
         setState(received)
         setLive(true)
       } catch {
+        setSelectedSubagent(null)
         setLive(false)
       }
     })
     connection.onerror = () => {
       if (closed) return
+      setSelectedSubagent(null)
       setLive(false)
       void api<Session>("session").then(
         (value) => {
@@ -175,7 +209,7 @@ function App() {
       closed = true
       connection.close()
     }
-  }, [authenticated])
+  }, [authenticated, resetSession])
 
   useEffect(() => {
     const node = conversation.current
@@ -192,6 +226,10 @@ function App() {
     state?.draft && state.draft.id === state.activeThreadId ?
       state.draft
     : state?.threads.find((item) => item.id === state.activeThreadId)
+  const activeChild =
+    selectedSubagent && active?.id === selectedSubagent.parentThreadId ?
+      state?.subagents?.find((agent) => agent.id === selectedSubagent.childId)
+    : null
   const canWrite = live && !working
   const canSwitch = canWrite && !state?.busy
 
@@ -499,7 +537,18 @@ function App() {
         }
       >
         {active && !!state?.subagents?.length && (
-          <SubagentPanel key={active.id} agents={state.subagents} />
+          <SubagentPanel
+            key={active.id}
+            agents={state.subagents}
+            disabled={!live}
+            onSelect={(agent, trigger) => {
+              subagentTrigger.current = trigger
+              setSelectedSubagent({
+                parentThreadId: active.id,
+                childId: agent.id,
+              })
+            }}
+          />
         )}
         <div
           className="conversation"
@@ -728,6 +777,22 @@ function App() {
           </p>
         </div>
       </main>
+      {activeChild && selectedSubagent && live && session?.csrf && (
+        <SubagentDetails
+          key={selectedSubagent.parentThreadId + ":" + activeChild.id}
+          parentThreadId={selectedSubagent.parentThreadId}
+          agent={activeChild}
+          csrf={session.csrf}
+          onUnauthorized={resetSession}
+          onClose={() => {
+            setSelectedSubagent(null)
+            requestAnimationFrame(() => {
+              if (subagentTrigger.current?.isConnected)
+                subagentTrigger.current.focus()
+            })
+          }}
+        />
+      )}
       {archiveTarget && (
         <ArchiveDialog
           title={archiveTarget.title}
@@ -767,7 +832,15 @@ const agentStatusLabels: Record<SubagentStatus, string> = {
   notFound: "Not found",
 }
 
-function SubagentPanel({ agents }: { agents: Subagent[] }) {
+function SubagentPanel({
+  agents,
+  onSelect,
+  disabled,
+}: {
+  agents: Subagent[]
+  disabled: boolean
+  onSelect: (agent: Subagent, trigger: HTMLButtonElement) => void
+}) {
   const running = agents.filter((agent) => agent.status === "running").length
   const starting = agents.filter(
     (agent) => agent.status === "pendingInit",
@@ -812,33 +885,286 @@ function SubagentPanel({ agents }: { agents: Subagent[] }) {
         <ul className="subagent-list">
           {ordered.map((agent) => (
             <li key={agent.id} className="subagent-row">
-              <div className="subagent-row-title">
-                <span className="subagent-avatar">
-                  <Icon name="terminal" />
-                </span>
-                <strong className="subagent-name" title={agent.name}>
-                  {agent.name}
-                </strong>
-                <span className={"agent-status " + agent.status}>
-                  {agentStatusLabels[agent.status]}
-                </span>
-              </div>
-              {(agent.model || agent.effort) && (
-                <p
-                  className="subagent-meta"
-                  title="Model and reasoning effort reported by Codex (requested in v1, resolved in v2)"
-                >
-                  {[agent.model, agent.effort].filter(Boolean).join(" · ")}
-                </p>
-              )}
-              {agent.prompt && (
-                <p className="subagent-assignment">{agent.prompt}</p>
-              )}
+              <button
+                type="button"
+                className="subagent-row-button"
+                disabled={disabled}
+                aria-label={`Read ${agent.name} details`}
+                onClick={(event) => onSelect(agent, event.currentTarget)}
+              >
+                <div className="subagent-row-title">
+                  <span className="subagent-avatar">
+                    <Icon name="terminal" />
+                  </span>
+                  <strong className="subagent-name" title={agent.name}>
+                    {agent.name}
+                  </strong>
+                  <span className={"agent-status " + agent.status}>
+                    {agentStatusLabels[agent.status]}
+                  </span>
+                  <Icon name="chevron-right" />
+                </div>
+                {(agent.model || agent.effort) && (
+                  <p
+                    className="subagent-meta"
+                    title="Model and reasoning effort reported by Codex (requested in v1, resolved in v2)"
+                  >
+                    {[agent.model, agent.effort].filter(Boolean).join(" · ")}
+                  </p>
+                )}
+                {agent.prompt && (
+                  <p className="subagent-assignment">{agent.prompt}</p>
+                )}
+              </button>
             </li>
           ))}
         </ul>
       </details>
     </section>
+  )
+}
+
+const detailUnavailableText: Record<
+  NonNullable<SubagentDetail["reason"]>,
+  string
+> = {
+  history_unavailable: "Codex has no readable history for this subagent yet.",
+  metadata_unavailable: "Codex could not verify this subagent's metadata.",
+  read_timeout: "Codex did not respond in time. Try again.",
+  history_too_large: "The recent history exceeds the read-only display limit.",
+}
+
+function SubagentDetails({
+  parentThreadId,
+  agent,
+  csrf,
+  onClose,
+  onUnauthorized,
+}: {
+  parentThreadId: string
+  agent: Subagent
+  csrf: string
+  onClose: () => void
+  onUnauthorized: () => void
+}) {
+  const dialog = useRef<HTMLDialogElement>(null)
+  const backButton = useRef<HTMLButtonElement>(null)
+  const [detail, setDetail] = useState<SubagentDetail | null>(null)
+  const [error, setError] = useState("")
+  const [loading, setLoading] = useState(true)
+  const [fetching, setFetching] = useState(true)
+  const readPending = useRef(false)
+  const [revision, setRevision] = useState(0)
+  const titleId = useId()
+  const childId = agent.id
+  const running = agent.status === "running"
+
+  useEffect(() => {
+    const node = dialog.current
+    node?.showModal()
+    backButton.current?.focus()
+    return () => {
+      if (node?.open) node.close()
+    }
+  }, [])
+
+  useEffect(() => {
+    const controller = new AbortController()
+    let timer: ReturnType<typeof setTimeout> | undefined
+    async function read() {
+      readPending.current = true
+      setFetching(true)
+      let poll = running
+      try {
+        const result = await api<SubagentDetail>(
+          "subagents/read",
+          { parentThreadId, childId },
+          csrf,
+          controller.signal,
+        )
+        if (controller.signal.aborted) return
+        if (
+          result.parentThreadId !== parentThreadId
+          || result.agent.id !== childId
+        ) {
+          setDetail(null)
+          setError("The subagent is no longer available in this conversation.")
+          poll = false
+        } else {
+          setDetail(result)
+          setError("")
+        }
+      } catch (reason: unknown) {
+        if (controller.signal.aborted) return
+        setDetail(null)
+        if (reason instanceof HttpError && reason.status === 401) {
+          poll = false
+          onUnauthorized()
+        } else if (
+          reason instanceof HttpError
+          && [403, 404, 409].includes(reason.status)
+        ) {
+          poll = false
+          setError("The subagent is no longer available in this conversation.")
+        } else {
+          setError("Unable to read subagent details. Try again.")
+        }
+      } finally {
+        if (!controller.signal.aborted) {
+          readPending.current = false
+          setFetching(false)
+          setLoading(false)
+          // Schedule only after the prior request has settled.
+          if (poll) timer = setTimeout(() => void read(), 4000)
+        }
+      }
+    }
+    setLoading(true)
+    setDetail(null)
+    setError("")
+    void read()
+    return () => {
+      controller.abort()
+      if (timer !== undefined) clearTimeout(timer)
+    }
+  }, [parentThreadId, childId, csrf, running, revision, onUnauthorized])
+
+  return (
+    <dialog
+      className="subagent-detail-dialog"
+      ref={dialog}
+      aria-labelledby={titleId}
+      onCancel={(event) => {
+        event.preventDefault()
+        onClose()
+      }}
+      onClick={(event) => {
+        if (event.currentTarget === event.target) onClose()
+      }}
+    >
+      <div className="subagent-detail-content">
+        <header className="subagent-detail-header">
+          <button
+            type="button"
+            className="icon-button"
+            ref={backButton}
+            aria-label="Back to Subagents"
+            onClick={onClose}
+          >
+            <Icon name="back" />
+          </button>
+          <div>
+            <p className="eyebrow">Subagent · Read only</p>
+            <h2 id={titleId}>{agent.name}</h2>
+          </div>
+          <button
+            type="button"
+            className="icon-button"
+            aria-label="Close subagent details"
+            onClick={onClose}
+          >
+            <Icon name="close" />
+          </button>
+        </header>
+        <div className="subagent-detail-scroll">
+          <section className="subagent-detail-meta">
+            <span className={"agent-status " + agent.status}>
+              {agentStatusLabels[agent.status]}
+            </span>
+            {(agent.model || agent.effort) && (
+              <p
+                className="detail-model"
+                title="Model and reasoning effort reported by Codex (requested in v1, resolved in v2)"
+              >
+                {[agent.model, agent.effort].filter(Boolean).join(" · ")}
+              </p>
+            )}
+            {agent.prompt && (
+              <div className="detail-assignment">
+                <strong>Assignment</strong>
+                <p>{agent.prompt}</p>
+              </div>
+            )}
+          </section>
+          <h3 className="subagent-detail-label">Recent read-only history</h3>
+          {loading && (
+            <p className="detail-placeholder" role="status">
+              Loading subagent history…
+            </p>
+          )}
+          {error && (
+            <div className="detail-notice" role="alert">
+              <p>{error}</p>
+              <button
+                type="button"
+                disabled={fetching}
+                onClick={() => {
+                  if (!readPending.current) setRevision((value) => value + 1)
+                }}
+              >
+                Retry
+              </button>
+            </div>
+          )}
+          {!loading && detail && !detail.available && (
+            <div className="detail-notice">
+              <p>
+                {detail.reason ?
+                  detailUnavailableText[detail.reason]
+                : "Subagent history is unavailable."}
+              </p>
+              <button
+                type="button"
+                disabled={fetching}
+                onClick={() => {
+                  if (!readPending.current) setRevision((value) => value + 1)
+                }}
+              >
+                Retry
+              </button>
+            </div>
+          )}
+          {!loading && detail?.available && detail.messages.length === 0 && (
+            <p className="detail-placeholder">No activity reported yet.</p>
+          )}
+          {detail?.available
+            && detail.messages.map((message) => (
+              <article
+                key={message.id}
+                className={"message detail-message " + message.role}
+              >
+                <div className="message-label">
+                  <Icon
+                    name={
+                      message.role === "tool" ? "command"
+                      : message.role === "status" ?
+                        "status"
+                      : "terminal"
+                    }
+                  />
+                  {
+                    {
+                      user: "Parent input",
+                      assistant: "Subagent",
+                      tool: "Tool activity",
+                      status: "Status",
+                    }[message.role]
+                  }
+                </div>
+                <div className="message-content">
+                  {message.role === "assistant" ?
+                    <MessageText text={message.text} />
+                  : message.text}
+                </div>
+              </article>
+            ))}
+        </div>
+        <footer className="subagent-detail-footer">
+          <Icon name="lock" /> Read-only child activity · Your main conversation
+          continues
+        </footer>
+      </div>
+    </dialog>
   )
 }
 
@@ -1114,11 +1440,15 @@ type IconName =
   | "chevron"
   | "check"
   | "agents"
+  | "chevron-right"
+  | "back"
 
 function Icon({ name }: { name: IconName }) {
   const paths: Record<IconName, ReactNode> = {
     menu: <path d="M4 6h16M4 12h11M4 18h16" />,
     chevron: <path d="m6 9 6 6 6-6" />,
+    "chevron-right": <path d="m9 6 6 6-6 6" />,
+    back: <path d="M19 12H5m6-6-6 6 6 6" />,
     check: <path d="m5 12 4 4L19 6" />,
     agents: (
       <>

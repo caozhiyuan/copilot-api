@@ -26,6 +26,20 @@ const tracePath = path.join(process.env.FIXTURE_PROJECT, "fixture-rpc.log")
 let persisted = {}
 try { persisted = JSON.parse(fs.readFileSync(historyPath, "utf8")) } catch {}
 const live = new Map()
+const childReads = new Map()
+const detailItems = [
+  {id:"child-user",type:"userMessage",content:[{type:"text",text:"Review task"},{type:"localImage",path:"PRIVATE_IMAGE_PATH"}]},
+  {id:"child-command",type:"commandExecution",status:"completed",command:"PRIVATE_COMMAND",cwd:"PRIVATE_OTHER_PROJECT",aggregatedOutput:"PRIVATE_COMMAND_LOG"},
+  {id:"child-plan",type:"plan",text:"Check tests"},
+  {id:"child-file",type:"fileChange",status:"failed",changes:[{path:"PRIVATE_FILE",diff:"PRIVATE_DIFF"}]},
+  {id:"child-thinking",type:"reasoning",summary:["PRIVATE_REASONING"],content:["PRIVATE_REASONING"]},
+  {id:"child-answer",type:"agentMessage",text:"Review complete"},
+  {id:"child-tool",type:"functionCallOutput",output:"PRIVATE_TOOL_LOG"},
+  {id:"child-mcp",type:"mcpToolCall",status:"completed",server:"PRIVATE_SERVER",arguments:{secret:"PRIVATE_ARG"},result:"PRIVATE_RESULT"},
+  {id:"child-dynamic",type:"dynamicToolCall",status:"failed",tool:"PRIVATE_NAME",arguments:{secret:"PRIVATE_ARG"},contentItems:["PRIVATE_RESULT"]},
+  {id:"child-other-delegation",type:"functionCallOutput",kind:"delegation",isSteer:false,output:"<codex_delegation><source_thread_id>foreign-parent</source_thread_id><input>PRIVATE_FOREIGN</input></codex_delegation>"},
+  {id:"child-delegation",type:"functionCallOutput",kind:"delegation",isSteer:false,output:"<codex_delegation><source_thread_id>remote-thread</source_thread_id><input>Parent delegated task</input></codex_delegation>"}
+]
 let current, prompt, n=0, next=0
 const send = (value) => process.stdout.write(JSON.stringify(value) + "\n")
 const respond = (id, result) => send({ id, result })
@@ -52,6 +66,19 @@ readline.createInterface({input:process.stdin}).on("line", line => {
       return respond(id,{thread:metadata(current)})
     }
     case "thread/read": {
+      if(params.threadId.startsWith("detail-")) {
+        if(params.includeTurns!==false) return errorResponse(id,"Unbounded child read rejected",-32603)
+        if(params.threadId==="detail-missing") return errorResponse(id,"thread not loaded: "+params.threadId)
+        const readCount=(childReads.get(params.threadId)||0)+1
+        childReads.set(params.threadId,readCount)
+        const wrongParent=params.threadId==="detail-wrong-parent"
+        const wrongCwd=params.threadId==="detail-wrong-cwd" || (params.threadId==="detail-moved" && readCount>1)
+        return respond(id,{thread:{
+          id:params.threadId,parentThreadId:wrongParent?"foreign-parent":current.id,
+          cwd:wrongCwd?path.dirname(current.cwd):current.cwd,ephemeral:params.threadId==="detail-ephemeral",
+          historyMode:params.threadId==="detail-legacy"?"legacy":"paginated",turns:[]
+        }})
+      }
       if(params.threadId==="broken-read") return errorResponse(id,"failed to read persisted history",-32603)
       const found=live.get(params.threadId)||persisted[params.threadId]
       if(!found) return errorResponse(id,"thread not loaded: "+params.threadId)
@@ -60,6 +87,28 @@ readline.createInterface({input:process.stdin}).on("line", line => {
       if(!persisted[params.threadId]) return errorResponse(id,"failed to load pending thread metadata",-32603)
       return respond(id,{thread:metadata(found)})
     }
+    case "thread/items/list": {
+      if(!params.threadId.startsWith("detail-")||params.limit!==50||params.sortDirection!=="desc")
+        return errorResponse(id,"Unexpected item page",-32603)
+      if(params.threadId==="detail-unsupported") return errorResponse(id,"method unsupported",-32601)
+      const data=detailItems.map(item=>({turnId:"agent-turn",item})).reverse()
+      const result={data,nextCursor:null,backwardsCursor:null}
+      if(params.threadId==="detail-big"||params.threadId==="detail-timeout") {
+        const oversized=()=> {
+          respond(id,{data:[{turnId:"agent-turn",item:{id:"oversized",type:"agentMessage",text:"x".repeat(17*1024*1024)}}]})
+          event("item/agentMessage/delta",{itemId:"parent-after-read",delta:"PARENT_SURVIVED"})
+          if(current.active) finish("completed")
+        }
+        if(params.threadId==="detail-timeout") return setTimeout(oversized,6500)
+        return oversized()
+      }
+      if(params.threadId==="detail-delay") return setTimeout(()=>respond(id,result),250)
+      return respond(id,result)
+    }
+    case "thread/turns/list":
+      if(params.threadId!=="detail-legacy"||params.limit!==1||params.itemsView!=="full"||params.sortDirection!=="desc")
+        return errorResponse(id,"Unexpected legacy page",-32603)
+      return respond(id,{data:[{id:"agent-turn",items:detailItems}],nextCursor:null,backwardsCursor:null})
     case "thread/resume": {
       // Match real Codex: an empty loaded thread has no persisted rollout.
       if(!persisted[params.threadId]) return errorResponse(id,"no rollout found for thread id "+params.threadId)
@@ -95,7 +144,7 @@ readline.createInterface({input:process.stdin}).on("line", line => {
         return send({id:"file-approval",method:"item/fileChange/requestApproval",params:{threadId:current.id,turnId:"turn",itemId:"file"}});
       }
       if(prompt==="hold") return;
-      if(prompt==="subagents") {
+      if(prompt==="subagents"||prompt.startsWith("child-details")) {
         const spawn = (id,receiver,model,reasoningEffort,status,prompt)=>({
           id,type:"collabAgentToolCall",tool:"spawnAgent",status:"completed",senderThreadId:current.id,
           receiverThreadIds:[receiver],model,reasoningEffort,prompt,
@@ -118,8 +167,14 @@ readline.createInterface({input:process.stdin}).on("line", line => {
           {...spawn("nested","not-our-agent","wrong","high","running","FOREIGN_ASSIGNMENT"),senderThreadId:"foreign-parent"},
           v2("self",current.id,"started","/root/self","hidden","high")
         ]
+        if(prompt.startsWith("child-details")) {
+          for(const id of ["detail-v2","detail-legacy","detail-missing","detail-ephemeral","detail-wrong-parent","detail-wrong-cwd","detail-moved","detail-unsupported","detail-big","detail-timeout","detail-delay"]) {
+            current.subagentItems.push(v2("activity-"+id,id,"started","/root/"+id,"model-c","high"))
+          }
+        }
         for(const item of current.subagentItems) event("item/completed",{item})
         send({method:"item/completed",params:{threadId:"foreign-parent",turnId:"other",item:v2("foreign","foreign-id","started","/root/foreign","wrong","high")}})
+        if(prompt==="child-details-hold") return
       }
       if(prompt==="bounded-agents") {
         current.subagentItems=Array.from({length:70},(_,i)=>({
@@ -824,5 +879,216 @@ test("revoking a trusted project hides its subagent metadata", async () => {
   await expect(
     controller.send("remote-thread", "revoked", undefined, undefined, "2"),
   ).rejects.toThrow("Unknown thread")
+  expect(controller.snapshot().subagents).toEqual([])
+})
+
+test("reads bounded paginated and legacy child details using verified parent metadata only", async () => {
+  await controller.createThread("p")
+  await controller.send(
+    draftId(),
+    "child-details",
+    undefined,
+    undefined,
+    "agents",
+  )
+  await until(() => !controller.snapshot().busy)
+  const baseline = controller.snapshot()
+  const result = await controller.readSubagent("remote-thread", "detail-v2")
+  expect(result.available).toBe(true)
+  expect(result.parentThreadId).toBe("remote-thread")
+  expect(result.agent.id).toBe("detail-v2")
+  expect(result.messages.map((m) => m.text)).toEqual([
+    "Review task",
+    "Command execution: completed",
+    "Plan: Check tests",
+    "File change: failed",
+    "Review complete",
+    "MCP tool: completed",
+    "Dynamic tool: failed",
+    "Parent delegated task",
+  ])
+  expect(JSON.stringify(result)).not.toContain("PRIVATE_")
+  const legacy = await controller.readSubagent("remote-thread", "detail-legacy")
+  expect(legacy.available).toBe(true)
+  expect(legacy.messages).toEqual(result.messages)
+  expect(controller.snapshot()).toEqual(baseline)
+  const calls = await readFile(join(project, "fixture-rpc.log"), "utf8")
+  expect(calls.split("\n").filter((m) => m === "thread/read")).toHaveLength(4)
+  expect(
+    calls.split("\n").filter((m) => m === "thread/items/list"),
+  ).toHaveLength(1)
+  expect(
+    calls.split("\n").filter((m) => m === "thread/turns/list"),
+  ).toHaveLength(1)
+  expect(calls).not.toContain("thread/resume")
+})
+
+test("rejects unknown children, wrong parent and cwd before reading history; unsupported is unavailable", async () => {
+  await controller.createThread("p")
+  await controller.send(
+    draftId(),
+    "child-details",
+    undefined,
+    undefined,
+    "agents",
+  )
+  await until(() => !controller.snapshot().busy)
+  await expect(
+    controller.readSubagent("foreign-parent", "detail-v2"),
+  ).rejects.toThrow("Unknown subagent")
+  await expect(
+    controller.readSubagent("remote-thread", "foreign-child"),
+  ).rejects.toThrow("Unknown subagent")
+  await expect(
+    controller.readSubagent("remote-thread", "detail-wrong-parent"),
+  ).rejects.toThrow("mismatch")
+  await expect(
+    controller.readSubagent("remote-thread", "detail-wrong-cwd"),
+  ).rejects.toThrow("mismatch")
+  const missing = await controller.readSubagent(
+    "remote-thread",
+    "detail-missing",
+  )
+  expect(missing.reason).toBe("metadata_unavailable")
+  expect(missing.messages).toEqual([])
+  const ephemeral = await controller.readSubagent(
+    "remote-thread",
+    "detail-ephemeral",
+  )
+  expect(ephemeral.reason).toBe("history_unavailable")
+  const before = await readFile(join(project, "fixture-rpc.log"), "utf8")
+  expect(before).not.toContain("thread/items/list")
+  const unsupported = await controller.readSubagent(
+    "remote-thread",
+    "detail-unsupported",
+  )
+  expect(unsupported.reason).toBe("history_unavailable")
+  // A valid first metadata check is not enough if child cwd changes during reading.
+  await expect(
+    controller.readSubagent("remote-thread", "detail-moved"),
+  ).rejects.toThrow("mismatch")
+})
+
+test("discards an oversized known child read and preserves subsequent parent events", async () => {
+  await controller.createThread("p")
+  await controller.send(
+    draftId(),
+    "child-details-hold",
+    undefined,
+    undefined,
+    "agents",
+  )
+  await until(() =>
+    controller.snapshot().subagents.some((a) => a.id === "detail-big"),
+  )
+  expect(controller.snapshot().busy).toBe(true)
+  const detail = await controller.readSubagent("remote-thread", "detail-big")
+  expect(detail.available).toBe(false)
+  expect(detail.reason).toBe("history_too_large")
+  await until(() => !controller.snapshot().busy)
+  expect(controller.snapshot().messages.map((m) => m.text)).toContain(
+    "PARENT_SURVIVED",
+  )
+  expect(controller.snapshot().error).toBeNull()
+  expect(
+    (await controller.readSubagent("remote-thread", "detail-v2")).available,
+  ).toBe(true)
+})
+
+test("timeout never kills parent; late oversized child reply is consumed before new detail", async () => {
+  await controller.createThread("p")
+  await controller.send(
+    draftId(),
+    "child-details-hold",
+    undefined,
+    undefined,
+    "agents",
+  )
+  await until(() =>
+    controller.snapshot().subagents.some((a) => a.id === "detail-timeout"),
+  )
+  const pending = controller.readSubagent("remote-thread", "detail-timeout")
+  await expect(
+    controller.readSubagent("remote-thread", "detail-v2"),
+  ).rejects.toThrow("in progress")
+  const result = await pending
+  expect(result.reason).toBe("read_timeout")
+  expect(controller.snapshot().busy).toBe(true)
+  // Do not queue a second child RPC while the timed-out result has not drained.
+  expect(
+    (await controller.readSubagent("remote-thread", "detail-v2")).reason,
+  ).toBe("read_timeout")
+  await until(() => !controller.snapshot().busy)
+  expect(controller.snapshot().error).toBeNull()
+  expect(controller.snapshot().messages.map((m) => m.text)).toContain(
+    "PARENT_SURVIVED",
+  )
+  expect(
+    (await controller.readSubagent("remote-thread", "detail-v2")).available,
+  ).toBe(true)
+}, 12000)
+
+test("late child responses cannot leak after switching away and back to the same parent", async () => {
+  await controller.createThread("p")
+  await controller.send(
+    draftId(),
+    "child-details",
+    undefined,
+    undefined,
+    "agents",
+  )
+  await until(() => !controller.snapshot().busy)
+  const pending = controller.readSubagent("remote-thread", "detail-delay")
+  const observed = pending.then(
+    () => "unexpected",
+    (error: unknown) => String(error),
+  )
+  for (let i = 0; i < 100; i++) {
+    const calls = await readFile(join(project, "fixture-rpc.log"), "utf8")
+    if (calls.includes("thread/items/list")) break
+    await Bun.sleep(10)
+  }
+  await controller.createThread("p")
+  await controller.selectThread("remote-thread")
+  expect(await observed).toContain("Unknown subagent")
+  expect(
+    (await controller.readSubagent("remote-thread", "detail-v2")).available,
+  ).toBe(true)
+})
+
+test("revoked parent project blocks a delayed child response", async () => {
+  await controller.close()
+  let allow = true
+  controller = new CodexController({
+    codexPath: join(root, "codex"),
+    dataDir: data,
+    projects: [],
+    getProjects: async () =>
+      allow ? [{ id: "p", name: "Project", path: project }] : [],
+    onChange: () => {},
+    env: { ...process.env, FIXTURE_PROJECT: project },
+  })
+  await controller.start()
+  await controller.createThread("p")
+  await controller.send(
+    draftId(),
+    "child-details",
+    undefined,
+    undefined,
+    "agents",
+  )
+  await until(() => !controller.snapshot().busy)
+  const pending = controller.readSubagent("remote-thread", "detail-delay")
+  const observed = pending.then(
+    () => "unexpected",
+    (error: unknown) => String(error),
+  )
+  for (let i = 0; i < 100; i++) {
+    const calls = await readFile(join(project, "fixture-rpc.log"), "utf8")
+    if (calls.includes("thread/items/list")) break
+    await Bun.sleep(10)
+  }
+  allow = false
+  expect(await observed).toContain("Unknown subagent")
   expect(controller.snapshot().subagents).toEqual([])
 })

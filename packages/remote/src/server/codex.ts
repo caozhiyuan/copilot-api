@@ -35,6 +35,26 @@ export type Subagent = {
   effort: string | null
   prompt: string | null
 }
+export type SubagentDetail = {
+  parentThreadId: string
+  agent: Subagent
+  available: boolean
+  messages: Message[]
+  reason?: SubagentReadReason
+}
+type SubagentReadReason =
+  | "history_unavailable"
+  | "metadata_unavailable"
+  | "read_timeout"
+  | "history_too_large"
+
+class SubagentReadError extends Error {
+  readonly reason: SubagentReadReason
+  constructor(reason: SubagentReadReason) {
+    super("Subagent history read unavailable")
+    this.reason = reason
+  }
+}
 export type Snapshot = {
   projects: { id: string; name: string }[]
   threads: Thread[]
@@ -106,6 +126,11 @@ const MAX_LINE = 16 * 1024 * 1024
 const MAX_TEXT = 64 * 1024
 const MAX_MESSAGES = 200
 const MAX_SUBAGENTS = 50
+const MAX_SUBAGENT_READ_LINE = 2 * 1024 * 1024
+const MAX_SUBAGENT_MESSAGES = 50
+const MAX_SUBAGENT_MESSAGE_TEXT = 16 * 1024
+const MAX_SUBAGENT_TRANSCRIPT = 128 * 1024
+const SUBAGENT_READ_TIMEOUT = 6000
 const MAX_TRANSCRIPT = 2 * 1024 * 1024
 const MAX_THREADS = 500
 const REQUEST_TIMEOUT = 60_000
@@ -148,6 +173,88 @@ function preview(value: unknown, max: number): string | null {
   return text.length > max ? text.slice(0, max - 1) + "…" : text
 }
 
+function subagentMessages(items: unknown[], parentThreadId: string): Message[] {
+  const messages: Message[] = []
+  let size = 0
+  for (const value of items) {
+    const item = object(value)
+    const id = string(item.id)
+    if (!id || id.length > 128) continue
+    let role: Message["role"]
+    let text: string
+    switch (item.type) {
+      case "userMessage":
+        role = "user"
+        text = array(item.content)
+          .filter((part) => object(part).type === "text")
+          .map((part) => string(object(part).text))
+          .join("\n")
+        break
+      case "agentMessage":
+        role = "assistant"
+        text = string(item.text)
+        break
+      case "plan":
+        role = "status"
+        if (!string(item.text)) continue
+        text = "Plan: " + string(item.text)
+        break
+      case "functionCallOutput": {
+        // Explicit native V2 delegation may carry the parent-issued task in
+        // an envelope. Show only its input, never source metadata or tool results.
+        if (
+          item.kind !== "delegation"
+          || item.isSteer === true
+          || typeof item.output !== "string"
+        )
+          continue
+        const match =
+          /^<codex_delegation>\s*<source_thread_id>([^<]+)<\/source_thread_id>\s*<input>([\s\S]*)<\/input>\s*<\/codex_delegation>$/.exec(
+            item.output.trim(),
+          )
+        if (!match || match[1] !== parentThreadId) continue
+        role = "user"
+        text = match[2].trim()
+        break
+      }
+      case "commandExecution":
+      case "fileChange":
+      case "mcpToolCall":
+      case "dynamicToolCall": {
+        // Never copy command lines, filesystem paths, diffs or tool output.
+        role = "tool"
+        const status = string(item.status)
+        const known = [
+          "inProgress",
+          "completed",
+          "failed",
+          "declined",
+        ].includes(status)
+        const label =
+          item.type === "commandExecution" ? "Command execution"
+          : item.type === "fileChange" ? "File change"
+          : item.type === "mcpToolCall" ? "MCP tool"
+          : "Dynamic tool"
+        text = label + (known ? ": " + status : "")
+        break
+      }
+      default:
+        continue
+    }
+    if (!text) continue
+    const message = { id, role, text: clip(text, MAX_SUBAGENT_MESSAGE_TEXT) }
+    messages.push(message)
+    size += message.text.length
+    while (
+      messages.length > MAX_SUBAGENT_MESSAGES
+      || size > MAX_SUBAGENT_TRANSCRIPT
+    ) {
+      size -= messages.shift()?.text.length ?? 0
+    }
+  }
+  return messages
+}
+
 function rpcId(value: unknown): value is RpcId {
   return typeof value === "string" || typeof value === "number"
 }
@@ -175,6 +282,11 @@ export class CodexController {
   private projectTimer: ReturnType<typeof setInterval> | undefined
   private projectRefresh: Promise<void> | undefined
   private pending = new Map<number, Pending>()
+  // Track the one outstanding child read even after a timeout, until its
+  // eventual response is consumed. Late oversized reads must not kill Codex.
+  private readOnlyIds = new Set<number>()
+  private readingSubagent = false
+  private subagentEpoch = 0
   private nextId = 0
   private threads: SavedThread[] = []
   // A single unsent draft belongs only to Remote, not to the Codex store.
@@ -300,7 +412,7 @@ export class CodexController {
       if (this.draft && !this.threadAllowed(this.draft)) this.draft = null
       if (this.activeThreadId && !this.allowedThread(this.activeThreadId)) {
         this.messages = []
-        this.subagents.clear()
+        this.resetSubagents()
         this.patches.clear()
         // Revoked threads retain only the ability to stop an in-flight turn.
         for (const approval of this.approvals.values()) {
@@ -402,15 +514,40 @@ export class CodexController {
     child.on("close", () => this.failed("Codex connection closed"))
     child.stdout.setEncoding("utf8")
     let partial = ""
+    let discardingReadId: number | null = null
     child.stdout.on("data", (chunk: string) => {
       if (this.child !== child) return
+      if (discardingReadId !== null) {
+        const boundary = chunk.indexOf("\n")
+        if (boundary < 0) return
+        this.readOnlyIds.delete(discardingReadId)
+        discardingReadId = null
+        chunk = chunk.slice(boundary + 1)
+      }
       partial += chunk
-      let newline = partial.indexOf("\n")
-      while (newline >= 0) {
-        if (newline > MAX_LINE) {
-          this.failed("Codex protocol response exceeds size limit")
-          return
+      for (;;) {
+        const newline = partial.indexOf("\n")
+        const length = newline < 0 ? partial.length : newline
+        const readId = this.readOnlyResultId(partial)
+        const limit = readId === null ? MAX_LINE : MAX_SUBAGENT_READ_LINE
+        if (length > limit) {
+          if (readId === null) {
+            this.failed("Codex protocol response exceeds size limit")
+            return
+          }
+          // Official JSONRPCResponse encodes id before result. Only discard a
+          // known child-read success frame; unrelated oversized frames still fail.
+          this.rejectOversizedRead(readId)
+          if (newline < 0) {
+            partial = ""
+            discardingReadId = readId
+            return
+          }
+          this.readOnlyIds.delete(readId)
+          partial = partial.slice(newline + 1)
+          continue
         }
+        if (newline < 0) return
         const line = partial.slice(0, newline).trim()
         partial = partial.slice(newline + 1)
         if (line) {
@@ -421,10 +558,7 @@ export class CodexController {
             return
           }
         }
-        newline = partial.indexOf("\n")
       }
-      if (partial.length > MAX_LINE)
-        this.failed("Codex protocol response exceeds size limit")
     })
     try {
       await this.call("initialize", {
@@ -477,6 +611,7 @@ export class CodexController {
       pending.reject(new RemoteActionError("disconnected", message))
     }
     this.pending.clear()
+    this.readOnlyIds.clear()
     this.clearApprovals()
     this.busy = false
     this.turnId = null
@@ -511,6 +646,58 @@ export class CodexController {
     if (!this.child || !this.child.stdin.writable)
       throw new Error("Codex connection closed")
     this.child.stdin.write(JSON.stringify(message) + "\n")
+  }
+
+  private readOnlyResultId(frame: string): number | null {
+    // rust-v0.180.0 JSONRPCResponse is {id,result} in this order. Never
+    // search nested JSON or discard a notification/unknown response.
+    const match = /^\s*\{\s*"id"\s*:\s*(\d+)\s*,\s*"result"\s*:/.exec(
+      frame.slice(0, 160),
+    )
+    if (!match) return null
+    const id = Number(match[1])
+    return this.readOnlyIds.has(id) ? id : null
+  }
+
+  private rejectOversizedRead(id: number) {
+    const pending = this.pending.get(id)
+    if (!pending) return
+    this.pending.delete(id)
+    clearTimeout(pending.timer)
+    pending.reject(new SubagentReadError("history_too_large"))
+  }
+
+  private readOnlyCall(
+    method: "thread/read" | "thread/items/list" | "thread/turns/list",
+    params: RecordValue,
+  ): Promise<unknown> {
+    if (this.readOnlyIds.size)
+      return Promise.reject(new SubagentReadError("read_timeout"))
+    return new Promise((resolve, reject) => {
+      const id = ++this.nextId
+      this.readOnlyIds.add(id)
+      const timer = setTimeout(() => {
+        // Keep the ID until the late response arrives, but never interrupt a
+        // parent turn just because a read-only detail request timed out.
+        this.pending.delete(id)
+        reject(new SubagentReadError("read_timeout"))
+      }, SUBAGENT_READ_TIMEOUT)
+      this.pending.set(id, {
+        method,
+        threadId: string(params.threadId),
+        resolve,
+        reject,
+        timer,
+      })
+      try {
+        this.write({ id, method, params })
+      } catch {
+        this.readOnlyIds.delete(id)
+        this.pending.delete(id)
+        clearTimeout(timer)
+        reject(new RemoteActionError("disconnected", "Codex is disconnected"))
+      }
+    })
   }
 
   private call(method: string, params: RecordValue): Promise<unknown> {
@@ -548,6 +735,11 @@ export class CodexController {
     while (this.messages.length > MAX_MESSAGES || size > MAX_TRANSCRIPT) {
       size -= this.messages.shift()?.text.length ?? 0
     }
+  }
+
+  private resetSubagents() {
+    this.subagents.clear()
+    this.subagentEpoch++
   }
 
   private updateSubagent(
@@ -767,7 +959,7 @@ export class CodexController {
       this.materializedDraftId = null
       this.activeThreadId = null
       this.messages = []
-      this.subagents.clear()
+      this.resetSubagents()
     } else if (status) {
       this.upsert({ id: randomUUID(), role: "status", text: "Turn " + status })
     }
@@ -777,6 +969,7 @@ export class CodexController {
     const method = string(message.method)
     if (!method) {
       if (typeof message.id !== "number") return
+      this.readOnlyIds.delete(message.id)
       const pending = this.pending.get(message.id)
       if (!pending) return
       this.pending.delete(message.id)
@@ -987,7 +1180,7 @@ export class CodexController {
       }
       this.activeThreadId = this.draft.id
       this.messages = []
-      this.subagents.clear()
+      this.resetSubagents()
       this.patches.clear()
     })
   }
@@ -1013,7 +1206,7 @@ export class CodexController {
       this.materializedDraftId = null
       this.activeThreadId = threadId
       this.messages = []
-      this.subagents.clear()
+      this.resetSubagents()
       this.patches.clear()
       for (const turn of array(thread.turns).slice(-MAX_MESSAGES)) {
         for (const item of array(object(turn).items).slice(-MAX_MESSAGES))
@@ -1123,7 +1316,7 @@ export class CodexController {
         this.materializedDraftId = draft.id
         this.activeThreadId = nativeThreadId
         this.messages = []
-        this.subagents.clear()
+        this.resetSubagents()
         this.patches.clear()
       } else if (entry.title === "New conversation") {
         const originalTitle = entry.title
@@ -1181,7 +1374,7 @@ export class CodexController {
           this.draft = this.threadAllowed(draft) ? draft : null
           this.activeThreadId = this.draft?.id ?? null
           this.messages = []
-          this.subagents.clear()
+          this.resetSubagents()
           this.clearTurn("")
           throw new RemoteActionError(
             "draft_start_rejected",
@@ -1192,6 +1385,157 @@ export class CodexController {
         throw err
       }
     })
+  }
+
+  async readSubagent(
+    parentThreadId: string,
+    childId: string,
+  ): Promise<SubagentDetail> {
+    if (this.readingSubagent)
+      throw new RemoteActionError(
+        "busy",
+        "A subagent history read is in progress",
+      )
+    this.readingSubagent = true
+    try {
+      const child = this.child
+      const epoch = this.subagentEpoch
+      const check = (parentPath?: string) => {
+        if (!child || this.child !== child)
+          throw new RemoteActionError("disconnected", "Codex is disconnected")
+        if (
+          this.activeThreadId !== parentThreadId
+          || this.subagentEpoch !== epoch
+          || childId === parentThreadId
+          || !this.subagents.has(childId)
+        )
+          throw new RemoteActionError("unknown_thread", "Unknown subagent")
+        const parent = this.saved(parentThreadId)
+        if (parentPath && !samePath(parent.path, parentPath))
+          throw new RemoteActionError("project_changed", "Project path changed")
+        return parent
+      }
+      const recheck = async (parentPath?: string) => {
+        await this.refreshProjects()
+        const parent = check(parentPath)
+        await assertProjectPath(parent.path)
+        return check(parent.path)
+      }
+      const parent = await recheck()
+      const unavailable = async (
+        reason: SubagentReadReason,
+      ): Promise<SubagentDetail> => {
+        await recheck(parent.path)
+        return {
+          parentThreadId,
+          agent: structuredClone(this.subagents.get(childId)!.agent),
+          available: false,
+          messages: [],
+          reason,
+        }
+      }
+      const validateMetadata = (response: unknown) => {
+        check(parent.path)
+        const thread = object(object(response).thread)
+        if (
+          thread.id !== childId
+          || thread.parentThreadId !== parentThreadId
+          || !samePath(string(thread.cwd), parent.path)
+        )
+          throw new RemoteActionError(
+            "thread_mismatch",
+            "Subagent thread project or parent mismatch",
+          )
+        // The last access check resolved the same canonical parent cwd.
+        return thread
+      }
+      const read = async (
+        method: "thread/read" | "thread/items/list" | "thread/turns/list",
+        params: RecordValue,
+        unavailableReason: SubagentReadReason,
+      ): Promise<{ response: unknown } | { unavailable: SubagentDetail }> => {
+        await recheck(parent.path)
+        let response: unknown
+        try {
+          response = await this.readOnlyCall(method, params)
+        } catch (error) {
+          // A concurrent switch/revocation must win over any read outcome.
+          return {
+            unavailable: await unavailable(
+              error instanceof SubagentReadError ?
+                error.reason
+              : unavailableReason,
+            ),
+          }
+        }
+        await recheck(parent.path)
+        return { response }
+      }
+      const metadata = await read(
+        "thread/read",
+        { threadId: childId, includeTurns: false },
+        "metadata_unavailable",
+      )
+      if ("unavailable" in metadata) return metadata.unavailable
+      const thread = validateMetadata(metadata.response)
+      if (thread.ephemeral === true) return unavailable("history_unavailable")
+
+      // Paginated stores support bounded items. Legacy stores explicitly reject
+      // list_items; page only the latest turn instead of full includeTurns.
+      const paginated = thread.historyMode === "paginated"
+      const history =
+        paginated ?
+          await read(
+            "thread/items/list",
+            {
+              threadId: childId,
+              limit: MAX_SUBAGENT_MESSAGES,
+              sortDirection: "desc",
+            },
+            "history_unavailable",
+          )
+        : await read(
+            "thread/turns/list",
+            {
+              threadId: childId,
+              limit: 1,
+              sortDirection: "desc",
+              itemsView: "full",
+            },
+            "history_unavailable",
+          )
+      if ("unavailable" in history) return history.unavailable
+      const data = object(history.response).data
+      if (!Array.isArray(data)) return unavailable("history_unavailable")
+      const items =
+        paginated ?
+          data
+            .slice(0, MAX_SUBAGENT_MESSAGES)
+            .reverse()
+            .map((entry: unknown) => object(entry).item)
+        : array(object(data[0]).items)
+      const messages = subagentMessages(items, parentThreadId)
+
+      // Verify the child's own metadata again: its cwd must not have moved to
+      // another project while a read was in flight.
+      const finalMetadata = await read(
+        "thread/read",
+        { threadId: childId, includeTurns: false },
+        "metadata_unavailable",
+      )
+      if ("unavailable" in finalMetadata) return finalMetadata.unavailable
+      const finalThread = validateMetadata(finalMetadata.response)
+      if (finalThread.ephemeral === true)
+        return unavailable("history_unavailable")
+      return {
+        parentThreadId,
+        agent: structuredClone(this.subagents.get(childId)!.agent),
+        available: true,
+        messages,
+      }
+    } finally {
+      this.readingSubagent = false
+    }
   }
 
   async archiveThread(threadId: string): Promise<{ archived: boolean }> {
@@ -1245,7 +1589,7 @@ export class CodexController {
         this.materializedDraftId = null
         this.activeThreadId = null
         this.messages = []
-        this.subagents.clear()
+        this.resetSubagents()
         this.patches.clear()
       }
       return { archived }
