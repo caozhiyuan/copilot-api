@@ -5,15 +5,20 @@ import {
   readFile,
   realpath,
   rename,
+  rm,
   stat,
   unlink,
 } from "node:fs/promises"
+import { isIP } from "node:net"
 import { homedir } from "node:os"
 import { basename, isAbsolute, join, resolve } from "node:path"
 
 import type { Project } from "./codex"
+import { generateTls, loadTls, type TlsFiles } from "./tls"
 
 export interface RemoteConfig {
+  host: string
+  tls: TlsFiles
   port: number
   origin: string
   codexPath: string
@@ -40,24 +45,61 @@ export function remoteHome(
   )
 }
 
-function validateOrigin(origin: string, port: number): string {
-  const url = new URL(origin)
-  if (url.href !== url.origin + "/" || url.username || url.password) {
-    throw new Error("Origin must contain only scheme, host and optional port.")
+function validateEndpoint(host: unknown, port: unknown, origin: unknown) {
+  if (typeof host !== "string" || isIP(host) !== 4) {
+    throw new Error(
+      "An explicit loopback, private LAN or Tailscale IPv4 host is required.",
+    )
+  }
+  const [a, b] = host.split(".").map(Number)
+  const privateHost =
+    host === "127.0.0.1"
+    || a === 10
+    || (a === 172 && b >= 16 && b <= 31)
+    || (a === 192 && b === 168)
+    || (a === 100 && b >= 64 && b <= 127)
+  if (!privateHost) {
+    throw new Error(
+      "Public and wildcard listeners are not allowed. Use loopback, private LAN or Tailscale IPv4.",
+    )
   }
   if (
+    typeof port !== "number"
+    || !Number.isInteger(port)
+    || port < 1024
+    || port > 65535
+  ) {
+    throw new Error("Port must be between 1024 and 65535.")
+  }
+  if (typeof origin !== "string")
+    throw new Error("An HTTPS origin is required.")
+  const url = new URL(origin)
+  if (
     url.protocol !== "https:"
-    && !(
-      url.protocol === "http:"
-      && ["localhost", "127.0.0.1"].includes(url.hostname)
-      && Number(url.port || "80") === port
-    )
+    || url.href !== url.origin + "/"
+    || url.username
+    || url.password
+    || Number(url.port || "443") !== port
   ) {
     throw new Error(
-      "Use a loopback HTTP origin on the configured port, or an HTTPS reverse proxy origin.",
+      "Use an HTTPS origin with the configured listener port and no path.",
     )
   }
-  return url.origin
+  const hostname = url.hostname
+  if (isIP(hostname) === 4) {
+    if (hostname !== host)
+      throw new Error("Origin IP must match the listener IP.")
+  } else if (
+    hostname.length > 253
+    || !hostname
+      .split(".")
+      .every((label) => /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/i.test(label))
+  ) {
+    throw new Error(
+      "Origin must use the listener IPv4 or a valid DNS hostname.",
+    )
+  }
+  return { host, port, origin: url.origin }
 }
 
 async function canonicalProject(path: string): Promise<string> {
@@ -71,15 +113,19 @@ export async function validateConfig(value: unknown): Promise<RemoteConfig> {
   if (!value || typeof value !== "object")
     throw new Error("Invalid remote configuration.")
   const config = value as Partial<RemoteConfig>
+  const endpoint = validateEndpoint(config.host, config.port, config.origin)
   if (
-    typeof config.port !== "number"
-    || !Number.isInteger(config.port)
-    || config.port < 1024
-    || config.port > 65535
+    !config.tls
+    || typeof config.tls !== "object"
+    || typeof config.tls.cert !== "string"
+    || !isAbsolute(config.tls.cert)
+    || typeof config.tls.key !== "string"
+    || !isAbsolute(config.tls.key)
   ) {
-    throw new Error("Port must be between 1024 and 65535.")
+    throw new Error(
+      "HTTPS requires absolute TLS certificate and private key paths. Initialize Remote with TLS.",
+    )
   }
-  if (typeof config.origin !== "string") throw new Error("Invalid origin.")
   if (
     typeof config.codexPath !== "string"
     || !config.codexPath.trim()
@@ -133,8 +179,8 @@ export async function validateConfig(value: unknown): Promise<RemoteConfig> {
     projects.push({ id: entry.id, name: entry.name, path })
   }
   return {
-    port: config.port,
-    origin: validateOrigin(config.origin, config.port),
+    ...endpoint,
+    tls: { cert: config.tls.cert, key: config.tls.key },
     codexPath: config.codexPath,
     passwordHash: config.passwordHash,
     projects,
@@ -151,34 +197,74 @@ export async function createConfig(
   home: string,
   options: {
     paths: string[]
+    host: string
     origin?: string
     port?: number
+    cert?: string
+    key?: string
     codexPath?: string
     passwordHash: string
   },
 ) {
   const port = options.port ?? 4747
+  const host = options.host
+  const endpoint = validateEndpoint(
+    host,
+    port,
+    options.origin ?? `https://${host}:${port}`,
+  )
+  const file = join(home, "config.json")
+  // Avoid issuing another certificate for an already configured installation.
+  const existing = await stat(file).catch((error: unknown) => {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return null
+    throw error
+  })
+  if (existing)
+    throw new Error(
+      "Remote is already configured. Stop it before changing local configuration.",
+    )
+  if ((options.cert === undefined) !== (options.key === undefined)) {
+    throw new Error(
+      "Supply both --cert and --key, or omit both to generate a private CA and certificate.",
+    )
+  }
   const projects = await Promise.all(
     options.paths.map(async (entry) => {
       const path = await canonicalProject(resolve(entry))
       return { id: randomUUID(), name: basename(path) || path, path }
     }),
   )
-  const config = await validateConfig({
-    port,
-    origin: options.origin ?? `http://127.0.0.1:${port}`,
-    codexPath: options.codexPath ?? "codex",
-    passwordHash: options.passwordHash,
-    projects,
-  })
   await mkdir(home, { recursive: true, mode: 0o700 })
-  const handle = await open(join(home, "config.json"), "wx", 0o600)
+  const generated =
+    options.cert === undefined && options.key === undefined ?
+      await generateTls(home, endpoint.origin)
+    : undefined
   try {
-    await handle.writeFile(JSON.stringify(config, null, 2) + "\n")
-  } finally {
-    await handle.close()
+    const tls: TlsFiles =
+      generated ?
+        { cert: generated.cert, key: generated.key }
+      : { cert: resolve(options.cert!), key: resolve(options.key!) }
+    const config = await validateConfig({
+      ...endpoint,
+      tls,
+      codexPath: options.codexPath ?? "codex",
+      passwordHash: options.passwordHash,
+      projects,
+    })
+    await loadTls(config.tls, config.origin)
+    const handle = await open(file, "wx", 0o600)
+    try {
+      await handle.writeFile(JSON.stringify(config, null, 2) + "\n")
+    } finally {
+      await handle.close()
+    }
+    return { config, generated }
+  } catch (error) {
+    // Only clean the new directory generated for this initialization.
+    if (generated)
+      await rm(generated.directory, { recursive: true, force: true })
+    throw error
   }
-  return config
 }
 
 export async function changePassword(home: string, passwordHash: string) {

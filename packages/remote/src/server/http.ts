@@ -165,13 +165,9 @@ export function createApp(options: AppOptions) {
     expected.href !== expected.origin + "/"
     || expected.username
     || expected.password
-    || (expected.protocol !== "https:"
-      && !(
-        expected.protocol === "http:"
-        && ["localhost", "127.0.0.1", "[::1]"].includes(expected.hostname)
-      ))
+    || expected.protocol !== "https:"
   ) {
-    throw new Error("Use a loopback HTTP or an explicit HTTPS origin.")
+    throw new Error("Use an HTTPS origin.")
   }
   if (!/^scrypt:[a-f\d]{32}:[a-f\d]{128}$/.test(passwordHash)) {
     throw new Error("Invalid password hash.")
@@ -181,7 +177,6 @@ export function createApp(options: AppOptions) {
   const sessions = new Map<string, Session>()
   const subscribers = new Set<() => void>()
   const encoder = new TextEncoder()
-  const secure = expected.protocol === "https:" ? "; Secure" : ""
   let loginInProgress = false
   let attempts: number[] = []
 
@@ -208,7 +203,7 @@ export function createApp(options: AppOptions) {
   }
 
   function cookie(id: string, age: number) {
-    return `${cookieName}=${id}; Max-Age=${age}; Path=/; HttpOnly; SameSite=Strict${secure}`
+    return `${cookieName}=${id}; Max-Age=${age}; Path=/; HttpOnly; SameSite=Strict; Secure`
   }
 
   app.use("*", async (c, next) => {

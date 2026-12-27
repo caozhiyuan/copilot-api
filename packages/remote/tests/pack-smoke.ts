@@ -1,7 +1,14 @@
 import { spawn, spawnSync, type ChildProcess } from "node:child_process"
-import { mkdtemp, mkdir, realpath, rm, writeFile } from "node:fs/promises"
+import {
+  mkdtemp,
+  mkdir,
+  readFile,
+  realpath,
+  rm,
+  writeFile,
+} from "node:fs/promises"
 import { tmpdir } from "node:os"
-import { join, resolve } from "node:path"
+import { dirname, join, resolve } from "node:path"
 import { once } from "node:events"
 import assert from "node:assert/strict"
 import type { Snapshot } from "../src/server/codex"
@@ -52,17 +59,23 @@ createInterface({ input: process.stdin }).on("line", (line) => {
   })
   const port = portProbe.port!
   await portProbe.stop(true)
-  const proxy = process.argv.includes("--https-proxy")
-  const backend = `http://127.0.0.1:${port}`
-  // Exercise the exact Host/Origin preserved by a private HTTPS reverse proxy
-  // over the loopback HTTP hop, without requiring a real VPN or certificate.
-  const origin = proxy ? "https://fixture.example-tailnet.ts.net" : backend
-  const request = (path: string, init?: RequestInit) => {
-    const headers = new Headers(init?.headers)
-    if (!headers.has("Host")) headers.set("Host", new URL(origin).host)
-    return fetch(backend + path, { ...init, headers })
-  }
+  const origin = `https://127.0.0.1:${port}`
   const cli = resolve(process.argv[2] || "./dist/cli.js")
+  const missingHost = spawnSync(
+    process.execPath,
+    [
+      cli,
+      "init",
+      "--project",
+      project,
+      "--port",
+      String(port),
+      "--password-stdin",
+    ],
+    { env, input: password + "\n", encoding: "utf8", timeout: 15_000 },
+  )
+  assert.notEqual(missingHost.status, 0)
+  assert.match(missingHost.stderr, /host/i)
   const init = spawnSync(
     process.execPath,
     [
@@ -74,8 +87,8 @@ createInterface({ input: process.stdin }).on("line", (line) => {
       mock,
       "--port",
       String(port),
-      "--origin",
-      origin,
+      "--host",
+      "127.0.0.1",
       "--password-stdin",
     ],
     {
@@ -86,6 +99,84 @@ createInterface({ input: process.stdin }).on("line", (line) => {
     },
   )
   assert.equal(init.status, 0, init.stderr)
+  const config = JSON.parse(
+    await readFile(join(data, "config.json"), "utf8"),
+  ) as {
+    host: string
+    port: number
+    origin: string
+    tls: { cert: string; key: string }
+  }
+  assert.equal(config.host, "127.0.0.1")
+  assert.equal(config.port, port)
+  assert.equal(config.origin, origin)
+  assert.ok(config.tls.cert)
+  assert.ok(config.tls.key)
+  const ca = await readFile(join(dirname(config.tls.cert), "ca.pem"), "utf8")
+  const request = (path: string, init?: RequestInit) => {
+    const headers = new Headers(init?.headers)
+    if (!headers.has("Host")) headers.set("Host", new URL(origin).host)
+    return fetch(origin + path, { ...init, headers, tls: { ca } })
+  }
+  // The second mode imports an explicit certificate and its key. The first
+  // initialization above provisions temporary test fixtures; no system trust
+  // store is read or modified.
+  const provided = process.argv.includes("--provided-cert")
+  if (provided) {
+    const imported = join(root, "imported")
+    const result = spawnSync(
+      process.execPath,
+      [
+        cli,
+        "init",
+        "--project",
+        project,
+        "--codex",
+        mock,
+        "--port",
+        String(port),
+        "--host",
+        "127.0.0.1",
+        "--origin",
+        origin,
+        "--cert",
+        config.tls.cert,
+        "--key",
+        config.tls.key,
+        "--password-stdin",
+      ],
+      {
+        env: { ...env, COPILOT_REMOTE_HOME: imported },
+        input: password + "\n",
+        encoding: "utf8",
+        timeout: 15_000,
+      },
+    )
+    assert.equal(result.status, 0, result.stderr)
+    env.COPILOT_REMOTE_HOME = imported
+  }
+  const configFile = join(env.COPILOT_REMOTE_HOME, "config.json")
+  const configText = await readFile(configFile, "utf8")
+  const validConfig = JSON.parse(configText) as Record<string, unknown>
+  // A startup with missing TLS files, or a mismatched SAN, must fail closed
+  // before spawning a Codex session or creating any listener.
+  try {
+    for (const invalidConfig of [
+      { ...validConfig, tls: undefined },
+      { ...validConfig, origin: `https://localhost:${port}` },
+    ]) {
+      await writeFile(configFile, JSON.stringify(invalidConfig))
+      const failed = spawnSync(process.execPath, [cli, "start"], {
+        env,
+        encoding: "utf8",
+        timeout: 10_000,
+      })
+      assert.notEqual(failed.status, 0)
+      assert.match(failed.stderr, /TLS|Subject Alternative Name/i)
+    }
+  } finally {
+    await writeFile(configFile, configText)
+  }
   processHandle = spawn(process.execPath, [cli, "start"], {
     env,
     stdio: ["ignore", "pipe", "inherit"],
@@ -104,6 +195,28 @@ createInterface({ input: process.stdin }).on("line", (line) => {
   }
   assert.ok(page)
   assert.equal(page.status, 200)
+  // A client without the locally generated CA must not trust the server.
+  await assert.rejects(
+    fetch(origin + "/", {
+      keepalive: false,
+      signal: AbortSignal.timeout(3000),
+    }),
+    /certificate|issuer|self.signed|TLS/i,
+  )
+  // There is no plaintext listener or HTTP login pathway, even on loopback.
+  const plaintext = await fetch(`http://127.0.0.1:${port}/api/login`, {
+    method: "POST",
+    headers: {
+      Origin: `http://127.0.0.1:${port}`,
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify({ password }),
+    signal: AbortSignal.timeout(3000),
+  }).catch(() => undefined)
+  if (plaintext) {
+    assert.ok(plaintext.status >= 400)
+    assert.equal(plaintext.headers.get("set-cookie"), null)
+  }
   const html = await page.text()
   assert.match(html, /Copilot Remote/)
   const asset = html.match(/src="(\/assets\/[^"]+\.js)"/)?.[1]
@@ -150,7 +263,7 @@ createInterface({ input: process.stdin }).on("line", (line) => {
   assert.ok(setCookie)
   assert.match(setCookie, /HttpOnly/i)
   assert.match(setCookie, /SameSite=Strict/i)
-  assert.equal(/(?:^|; )Secure(?:;|$)/i.test(setCookie), proxy)
+  assert.equal(/(?:^|; )Secure(?:;|$)/i.test(setCookie), true)
   const cookie = setCookie.split(";")[0]
   const csrf = ((await login.json()) as { csrf: string }).csrf
   const auth = { cookie, csrf }
@@ -223,7 +336,7 @@ createInterface({ input: process.stdin }).on("line", (line) => {
     401,
   )
   console.log(
-    `Installed Bun Remote CLI (${proxy ? "private HTTPS proxy" : "loopback"}), auth, assets, SSE and synthetic Codex turn: OK`,
+    `Installed Bun Remote CLI (${provided ? "provided certificate" : "generated certificate"}), auth, assets, SSE and synthetic Codex turn: OK`,
   )
 } finally {
   abort.abort()

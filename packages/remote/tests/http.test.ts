@@ -6,7 +6,7 @@ const origin = "https://remote.example.test"
 const password = "a-private-local-password"
 const passwordHash = await hashPassword(password)
 
-async function fixture() {
+async function fixture(configuredOrigin = origin) {
   let now = 1000
   const calls: Array<unknown> = []
   const snapshot = {
@@ -39,7 +39,7 @@ async function fixture() {
   }
   const server = createApp({
     controller,
-    origin,
+    origin: configuredOrigin,
     passwordHash,
     webDir: "/nonexistent",
     now: () => now,
@@ -84,6 +84,19 @@ async function fixture() {
 }
 
 describe("Remote HTTP boundaries", () => {
+  test("requires HTTPS even on loopback", async () => {
+    for (const insecureOrigin of [
+      "http://127.0.0.1:4747",
+      "http://localhost:4747",
+      "http://[::1]:4747",
+      "http://remote.example.test",
+    ]) {
+      await expect(fixture(insecureOrigin)).rejects.toThrow(
+        "Use an HTTPS origin.",
+      )
+    }
+  })
+
   test("rejects rogue Host, Origin, unauthorized API and CSRF omissions", async () => {
     const f = await fixture()
     expect((await f.request("/api/state")).status).toBe(401)
