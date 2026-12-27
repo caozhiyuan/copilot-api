@@ -233,6 +233,7 @@ class MissingThreadError extends RemoteActionError {
 
 const MAX_LINE = 16 * 1024 * 1024
 const MAX_TEXT = 64 * 1024
+const MAX_COMMAND_TEXT = 4096
 const MAX_MESSAGES = 200
 const MAX_SUBAGENTS = 50
 const MAX_SUBAGENT_READ_LINE = 2 * 1024 * 1024
@@ -325,232 +326,6 @@ function parseContextUsage(value: unknown): ContextUsage | null {
   }
 }
 
-// Native parsed actions are helpful, but their command strings are not a
-// secret-safe argv format. Only display fixed, recognized command tokens.
-const COMMAND_PREFIXES: Readonly<Record<string, readonly string[]>> = {
-  bun: ["test", "run", "build", "install", "fmt", "lint", "x"],
-  npm: ["test", "run", "install", "ci", "exec", "pack", "publish"],
-  pnpm: ["test", "run", "install", "exec", "build", "lint"],
-  yarn: ["test", "run", "install", "build", "lint"],
-  git: [
-    "status",
-    "diff",
-    "log",
-    "show",
-    "rev-parse",
-    "branch",
-    "fetch",
-    "push",
-    "pull",
-    "add",
-    "commit",
-    "merge",
-    "rebase",
-    "checkout",
-    "switch",
-    "reset",
-    "stash",
-    "ls-files",
-  ],
-  cargo: ["test", "check", "build", "fmt", "clippy", "run"],
-  go: ["test", "build", "fmt", "vet", "run", "mod", "version"],
-  dotnet: ["test", "build", "restore", "format", "run"],
-  docker: [
-    "ps",
-    "images",
-    "build",
-    "compose",
-    "run",
-    "logs",
-    "inspect",
-    "pull",
-    "push",
-  ],
-  kubectl: ["get", "describe", "logs", "apply", "diff"],
-  mvn: ["test", "verify", "compile", "package", "clean"],
-  gradle: ["test", "build", "check", "assemble", "clean"],
-  node: [],
-  python: [],
-  python3: [],
-  pytest: [],
-  tsc: [],
-  eslint: [],
-  prettier: [],
-  rustc: [],
-  java: [],
-  javac: [],
-  rg: [],
-  grep: [],
-  cat: [],
-  head: [],
-  tail: [],
-  ls: [],
-  dir: [],
-  find: [],
-  sed: [],
-  awk: [],
-  sort: [],
-  wc: [],
-  curl: [],
-  wget: [],
-  bash: [],
-  sh: [],
-  zsh: [],
-  fish: [],
-  powershell: [],
-  pwsh: [],
-  cmd: [],
-  env: [],
-  make: [],
-  cmake: [],
-  "get-content": [],
-  "get-childitem": [],
-  "select-string": [],
-  "get-location": [],
-  "resolve-path": [],
-  "test-path": [],
-  "get-item": [],
-  where: [],
-  findstr: [],
-  type: [],
-  pwd: [],
-  cd: [],
-}
-const COMMAND_FLAGS = new Set([
-  "--isolate",
-  "--coverage",
-  "--noEmit",
-  "--check",
-  "--watch",
-  "--help",
-  "--version",
-  "--short",
-  "--stat",
-  "--oneline",
-  "--cached",
-  "--staged",
-  "--name-only",
-  "--name-status",
-  "--quiet",
-  "--verbose",
-  "--all",
-  "--porcelain",
-  "--locked",
-  "--offline",
-  "--dry-run",
-  "--frozen-lockfile",
-  "--no-install",
-  "--no-cache",
-  "--release",
-  "-v",
-  "-h",
-  "-q",
-  "-Recurse",
-  "-Force",
-  "-Name",
-  "-Directory",
-  "-File",
-  "-SimpleMatch",
-])
-const COMMON_SCRIPTS = new Set([
-  "test",
-  "lint",
-  "typecheck",
-  "build",
-  "check",
-  "format",
-  "fmt",
-])
-
-function safeCommandPrefix(raw: unknown, readPath?: unknown): string | null {
-  const source = string(raw).trim()
-  // A line break separates commands, not arguments of the same command.
-  const newline = source.search(/[\r\n\u2028\u2029]/)
-  const command = newline < 0 ? source : source.slice(0, newline)
-  if (!command) return null
-  // Only split a simple prefix; quote/expansion/operator/assignment tokens
-  // are not parsed and end the displayed prefix.
-  const match =
-    /^(?:"([A-Za-z0-9_./:\\ -]+)"|([A-Za-z0-9_./:\\-]+))(?=\s|$)/.exec(command)
-  if (!match) return null
-  const executable = match[1] ?? match[2]
-  if (executable.includes("://")) return null
-  const rest = command.slice(match[0].length).trim()
-  const words = [executable, ...(rest ? rest.split(/\s+/, 15) : [])]
-  const executableName = executable
-    .split(/[\\/]/)
-    .pop()!
-    .replace(/\.(?:exe|cmd|bat)$/i, "")
-  const name = executableName.toLowerCase()
-  const prefixes =
-    Object.hasOwn(COMMAND_PREFIXES, name) ? COMMAND_PREFIXES[name] : undefined
-  if (!prefixes) return null
-  // Prefer Codex's parsed read path. Without one, accept only a single
-  // literal filename with an extension, never arbitrary command arguments.
-  if (newline < 0) {
-    const reader = name === "cat" || name === "get-content"
-    const operand =
-      name === "get-content" ? rest.replace(/^-(?:Literal)?Path\s+/i, "") : rest
-    const simple =
-      reader && /^(?!-)[A-Za-z0-9_./:\\-]+\.[A-Za-z0-9]+$/.test(operand)
-    const file = safeFileBasename(readPath ?? (simple ? operand : null))
-    if (file) {
-      if (reader) return executableName + " " + file
-      return executableName + " … (" + file + ")"
-    }
-  }
-  const safe = [executableName]
-  let i = 1
-  if (prefixes.includes(words[i])) {
-    safe.push(words[i++])
-    if (
-      ["bun", "npm", "pnpm", "yarn"].includes(name)
-      && safe[1] === "run"
-      && COMMON_SCRIPTS.has(words[i])
-    )
-      safe.push(words[i++])
-  }
-  while (i < words.length && i < 8 && COMMAND_FLAGS.has(words[i]))
-    safe.push(words[i++])
-  if (i < words.length || newline >= 0) safe.push("…")
-  return safe.join(" ")
-}
-
-function safeCommandSummary(item: RecordValue): string | null {
-  const actions = array(item.commandActions)
-  if (actions.length) {
-    const parts: string[] = []
-    let omitted = actions.length > 3
-    for (const action of actions.slice(0, 3)) {
-      const value = object(action)
-      const kind = string(value.type)
-      let safe =
-        ["read", "listFiles", "search", "unknown"].includes(kind) ?
-          safeCommandPrefix(
-            value.command,
-            kind === "read" ? value.path : undefined,
-          )
-        : null
-      if (!safe && ["read", "listFiles", "search"].includes(kind)) {
-        const name = safeFileBasename(value.path)
-        const label =
-          kind === "read" ? "Read"
-          : kind === "listFiles" ? "List files"
-          : "Search"
-        safe =
-          label
-          + (name ? " " + name
-          : kind === "read" ? " file"
-          : "")
-      }
-      if (safe) parts.push(safe)
-      else omitted = true
-    }
-    if (parts.length) return parts.join(" · ") + (omitted ? " · …" : "")
-  }
-  return safeCommandPrefix(item.command)
-}
-
 // Labels are not arbitrary arguments: reject control characters, markup,
 // URLs, assignments and common credential shapes; never echo rejected input.
 function credentialLikeLabel(name: string): boolean {
@@ -608,8 +383,10 @@ function toolSummary(item: RecordValue): string {
     : "Dynamic tool"
   const lines = [label + (knownStatus ? ": " + status : "")]
   if (item.type === "commandExecution") {
-    const summary = safeCommandSummary(item)
-    if (summary) lines.push(summary)
+    // Match the parent conversation: show exactly the reported command text,
+    // including arguments, without substituting parsed actions or raw output.
+    const command = string(item.command)
+    if (command) lines.push(clip(command, MAX_COMMAND_TEXT))
   } else if (item.type === "fileChange") {
     const changes = array(item.changes)
     const names: string[] = []
@@ -641,8 +418,25 @@ function toolSummary(item: RecordValue): string {
     && item.durationMs >= 0
   )
     metrics.push(item.durationMs + " ms")
-  if (metrics.length) lines.push(metrics.join(" · "))
+  if (metrics.length) {
+    // Keep command metrics on the trusted heading, not a trailing line that
+    // could be indistinguishable from part of an arbitrary multiline command.
+    if (item.type === "commandExecution")
+      lines[0] += " · " + metrics.join(" · ")
+    else lines.push(metrics.join(" · "))
+  }
   return lines.join("\n")
+}
+
+function userMessageText(value: unknown): string {
+  return array(value)
+    .flatMap((part) => {
+      const content = object(part)
+      if (["image", "localImage", "imageRef"].includes(string(content.type)))
+        return ["[Image]"]
+      return content.type === "text" ? [string(content.text)] : []
+    })
+    .join("\n")
 }
 
 function historyMessages(
@@ -660,10 +454,7 @@ function historyMessages(
     switch (item.type) {
       case "userMessage":
         role = "user"
-        text = array(item.content)
-          .filter((part) => object(part).type === "text")
-          .map((part) => string(object(part).text))
-          .join("\n")
+        text = userMessageText(item.content)
         break
       case "agentMessage":
         role = "assistant"
@@ -697,8 +488,8 @@ function historyMessages(
       case "fileChange":
       case "mcpToolCall":
       case "dynamicToolCall": {
-        // Summarize only approved command tokens and safe labels. Never
-        // echo arbitrary arguments, paths, diffs, output, or tool payloads.
+        // Display bounded shell command text and safe labels only; never
+        // echo raw tool results, diffs, output, or non-shell tool payloads.
         role = "tool"
         text = toolSummary(item)
         break
@@ -1658,18 +1449,7 @@ export class CodexController {
         this.upsert(state, {
           id,
           role: "user",
-          text: clip(
-            array(item.content)
-              .map((part) => {
-                const content = object(part)
-                return (
-                    content.type === "image" || content.type === "localImage"
-                  ) ?
-                    "[Image]"
-                  : string(content.text)
-              })
-              .join("\n"),
-          ),
+          text: clip(userMessageText(item.content)),
         })
         break
       case "agentMessage":
@@ -1682,17 +1462,8 @@ export class CodexController {
       }
       case "mcpToolCall":
       case "dynamicToolCall":
-        this.upsert(state, { id, role: "tool", text: toolSummary(item) })
-        break
       case "commandExecution":
-        this.upsert(state, {
-          id,
-          role: "tool",
-          text: clip(
-            "Command: " + string(item.command) + "\n" + string(item.status),
-            4096,
-          ),
-        })
+        this.upsert(state, { id, role: "tool", text: toolSummary(item) })
         break
       case "fileChange": {
         const files = array(item.changes)
@@ -2168,30 +1939,38 @@ export class CodexController {
     return draft.id
   }
 
-  private async readRecentTurns(threadId: string) {
-    // Read newest first and shrink oversized pages. Never hydrate the entire
-    // rollout in thread/resume, even for an already indexed conversation.
-    let limit = HISTORY_PAGE_SIZE
+  private async readRecentHistoryPage(
+    method: "thread/turns/list" | "thread/items/list",
+    threadId: string,
+    limit: number,
+    check?: () => Promise<void>,
+  ): Promise<unknown[]> {
+    const turns = method === "thread/turns/list"
+    // Both native page types can include very large images. Retain the same
+    // transport bounds, requesting fewer recent records instead of all history.
     for (;;) {
+      await check?.()
       try {
         const page = object(
           await this.readOnlyCall(
-            "thread/turns/list",
+            method,
             {
               threadId,
               sortDirection: "desc",
-              itemsView: "full",
               limit,
+              deferImages: true,
+              ...(turns ? { itemsView: "full" } : {}),
             },
-            true,
+            turns,
           ),
         )
+        await check?.()
         if (!Array.isArray(page.data))
           throw new RemoteActionError(
             "read_rejected",
             "Missing conversation history",
           )
-        return array(page.data).slice(0, limit).reverse().map(object)
+        return array(page.data).slice(0, limit).reverse()
       } catch (error) {
         if (!(error instanceof SubagentReadError)) throw error
         if (error.reason !== "history_too_large")
@@ -2202,11 +1981,22 @@ export class CodexController {
         if (limit === 1)
           throw new RemoteActionError(
             "history_too_large",
-            "Latest turn too large",
+            turns ? "Latest turn too large" : "Latest item too large",
           )
         limit = Math.floor(limit / 2)
       }
     }
+  }
+
+  private async readRecentTurns(threadId: string, check?: () => Promise<void>) {
+    return (
+      await this.readRecentHistoryPage(
+        "thread/turns/list",
+        threadId,
+        HISTORY_PAGE_SIZE,
+        check,
+      )
+    ).map(object)
   }
 
   async selectThread(threadId: string): Promise<void> {
@@ -2696,7 +2486,7 @@ export class CodexController {
   }
 
   private async historyRead(
-    method: "thread/list" | "thread/read" | "thread/items/list",
+    method: "thread/list" | "thread/read",
     params: RecordValue,
   ): Promise<unknown> {
     try {
@@ -2867,26 +2657,18 @@ export class CodexController {
     const metadata = await readMetadata()
     let items: unknown[]
     if (metadata.historyMode === "paginated") {
-      const page = object(
-        await this.historyRead("thread/items/list", {
+      items = (
+        await this.readRecentHistoryPage(
+          "thread/items/list",
           threadId,
-          limit: MAX_SUBAGENT_MESSAGES,
-          sortDirection: "desc",
-        }),
-      )
-      if (!Array.isArray(page.data))
-        throw new RemoteActionError(
-          "read_rejected",
-          "Missing conversation history",
+          MAX_SUBAGENT_MESSAGES,
+          check,
         )
-      items = array(page.data)
-        .slice(0, MAX_SUBAGENT_MESSAGES)
-        .reverse()
-        .map((entry) => object(entry).item)
+      ).map((entry) => object(entry).item)
     } else {
       // Legacy rollouts do not implement item pagination. Reuse the bounded
       // newest-turn read with oversized-page fallback; never request all turns.
-      const turns = await this.readRecentTurns(threadId)
+      const turns = await this.readRecentTurns(threadId, check)
       items = turns.flatMap((turn) =>
         array(turn.items).slice(-MAX_SUBAGENT_MESSAGES),
       )
@@ -3397,6 +3179,7 @@ export class CodexController {
               threadId: childId,
               limit: MAX_SUBAGENT_MESSAGES,
               sortDirection: "desc",
+              deferImages: true,
             },
             "history_unavailable",
           )
@@ -3407,6 +3190,7 @@ export class CodexController {
               limit: 1,
               sortDirection: "desc",
               itemsView: "full",
+              deferImages: true,
             },
             "history_unavailable",
           )

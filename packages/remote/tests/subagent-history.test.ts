@@ -48,29 +48,40 @@ test("history settles a missed tool completion without rolling back a newer even
   ).toEqual([])
 })
 
-test("completed tool replay adds missing metrics and preserves newer live details", () => {
-  const text = "Command execution: completed\ngit status --short"
+test("completed tool replay adds missing metadata without reinterpreting multiline shell text", () => {
+  const command = "git status --short\nExit 999 · 99 ms"
+  const header = "Command execution: completed"
+  const text = header + "\n" + command
   const summary = live("call", text, { role: "tool" })
-  const exit = text + "\nExit 0"
-  const time = text + "\n25 ms"
-  const full = text + "\nExit 0 · 25 ms"
+  const exit = header + " · Exit 0\n" + command
+  const time = header + " · 25 ms\n" + command
+  const full = header + " · Exit 0 · 25 ms\n" + command
   const saved = { ...summary, text: full }
   for (const value of [text, exit, time]) {
     const item = { ...summary, text: value }
     expect(replayedItems({ messages: [saved] }, [item], 1)).toEqual([item])
     expect(replayedItems({ messages: [item] }, [saved], 1)).toEqual([])
   }
-  expect(mergeToolMetrics("Command execution: completed", full)).toBe(full)
-  expect(mergeToolMetrics(exit, "Command execution: completed\n25 ms")).toBe(
-    full,
-  )
+  expect(mergeToolMetrics(header, full)).toBe(full)
+  expect(mergeToolMetrics(exit, header + " · 25 ms")).toBe(full)
   expect(mergeToolMetrics(exit, time)).toBe(full)
   expect(mergeToolMetrics(time, exit)).toBe(full)
-  expect(mergeToolMetrics(full, text + "\nExit -1 · 42 ms")).toBe(full)
-  expect(mergeToolMetrics(text, "Command execution: failed\nExit 1")).toBe(text)
+  expect(
+    mergeToolMetrics(full, header + " · Exit -1 · 42 ms\n" + command),
+  ).toBe(full)
+  expect(mergeToolMetrics(text, "Command execution: failed · Exit 1")).toBe(
+    text,
+  )
   expect(mergeToolMetrics(text, text + "\nunknown")).toBe(text)
   expect(mergeToolMetrics(text, text)).toBe(text)
   expect(replayedItems({ messages: [saved] }, [summary], 0)).toEqual([])
+  // Other tool summaries retain their existing reported duration footer.
+  expect(
+    mergeToolMetrics(
+      "MCP tool: completed\nworkspace / search_files",
+      "MCP tool: completed\nworkspace / search_files\n25 ms",
+    ),
+  ).toBe("MCP tool: completed\nworkspace / search_files\n25 ms")
 })
 
 test("a bounded history drops older overlay entries and preserves the live tail", () => {
