@@ -449,6 +449,38 @@ describe("translateGoogleToMessages", () => {
     }
   })
 
+  test("keeps tool results first across user turns separated by empty model parts", () => {
+    const result = (id: string) => ({
+      functionResponse: { id, name: "lookup", response: { result: id } },
+    })
+    const { messages } = translateGoogleToMessages(
+      {
+        contents: [
+          { role: "user", parts: [{ text: "first" }, result("a")] },
+          { role: "model", parts: [{ text: "" }] },
+          { role: "user", parts: [{ text: "second" }] },
+          { role: "function", parts: [result("b")] },
+          { role: "model", parts: [{ text: "answer" }] },
+          { role: "user", parts: [{ text: "next" }] },
+        ],
+      },
+      { model: "gemini-4-neon", stream: false },
+    )
+    expect(messages).toEqual([
+      {
+        role: "user",
+        content: [
+          { type: "tool_result", tool_use_id: "a", content: "a" },
+          { type: "tool_result", tool_use_id: "b", content: "b" },
+          { type: "text", text: "first" },
+          { type: "text", text: "second" },
+        ],
+      },
+      { role: "assistant", content: [{ type: "text", text: "answer" }] },
+      { role: "user", content: [{ type: "text", text: "next" }] },
+    ])
+  })
+
   test("preserves empty-text trailing thoughtSignature parts and merges consecutive same-role turns", () => {
     const sig = Buffer.from("trailing-sig").toString("base64")
     const request: GoogleGenerateContentRequest = {

@@ -732,44 +732,6 @@ function translateGenerationConfig(
   }
 }
 
-function appendOrMergeUserBlocks(
-  messages: Array<AnthropicInputMessage>,
-  toolResults: Array<AnthropicToolResultBlock>,
-  userBlocks: Array<AnthropicUserContentBlock>,
-): void {
-  const combined: Array<AnthropicUserContentBlock> = [
-    ...toolResults,
-    ...userBlocks,
-  ]
-  if (combined.length === 0) return
-
-  const previous = messages.at(-1)
-  if (previous?.role === "user") {
-    const previousBlocks: Array<AnthropicUserContentBlock> =
-      typeof previous.content === "string" ?
-        previous.content.length > 0 ?
-          [{ type: "text", text: previous.content }]
-        : []
-      : previous.content
-    const existingToolResults = previousBlocks.filter(
-      (block): block is AnthropicToolResultBlock =>
-        block.type === "tool_result",
-    )
-    const existingOther = previousBlocks.filter(
-      (block) => block.type !== "tool_result",
-    )
-    previous.content = [
-      ...existingToolResults,
-      ...toolResults,
-      ...existingOther,
-      ...userBlocks,
-    ]
-    return
-  }
-
-  messages.push({ role: "user", content: combined })
-}
-
 function translateModelParts(
   parts: Array<GooglePart>,
   pendingCallIdsByName: Map<string, Array<string>>,
@@ -925,6 +887,16 @@ export function translateGoogleToMessages(
 
   const nextSyntheticCallId = (): string => `call_google_${++callCounter}`
 
+  // Tool results must precede all other blocks in the merged user turn.
+  const toolResults: Array<AnthropicToolResultBlock> = []
+  const userBlocks: Array<AnthropicUserContentBlock> = []
+  const flushPendingUserBlocks = (): void => {
+    if (toolResults.length === 0 && userBlocks.length === 0) return
+    messages.push({ role: "user", content: [...toolResults, ...userBlocks] })
+    toolResults.length = 0
+    userBlocks.length = 0
+  }
+
   const flushPendingModelParts = (): void => {
     if (pendingModelContents.length === 0) return
     const agyContentCount = pendingModelContents.filter((parts) =>
@@ -942,6 +914,7 @@ export function translateGoogleToMessages(
         )
     pendingModelContents = []
     if (assistantBlocks.length > 0) {
+      flushPendingUserBlocks()
       messages.push({ role: "assistant", content: assistantBlocks })
     }
   }
@@ -976,9 +949,6 @@ export function translateGoogleToMessages(
     }
 
     flushPendingModelParts()
-
-    const toolResults: Array<AnthropicToolResultBlock> = []
-    const userBlocks: Array<AnthropicUserContentBlock> = []
 
     for (const part of userParts) {
       if (part.functionResponse) {
@@ -1018,11 +988,10 @@ export function translateGoogleToMessages(
         userBlocks.push({ type: "text", text: part.text })
       }
     }
-
-    appendOrMergeUserBlocks(messages, toolResults, userBlocks)
   }
 
   flushPendingModelParts()
+  flushPendingUserBlocks()
 
   if (messages.length === 0) {
     throw new GoogleMessagesTranslationError(

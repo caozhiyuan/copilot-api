@@ -194,30 +194,6 @@ export function usageEventFromRow(row: UsageQueryRow): TokenUsageEventRecord {
   }
 }
 
-async function getTotalsRow(
-  reader: UsageQueryReader,
-  range: UsageTimeRange,
-): Promise<UsageQueryRow | null | undefined> {
-  const db = reader.scope(range)
-  const [row] = await db.all(
-    `
-    SELECT
-      COUNT(*) AS request_count,
-      COALESCE(SUM(input_tokens), 0) AS input_tokens,
-      COALESCE(SUM(output_tokens), 0) AS output_tokens,
-      COALESCE(SUM(cache_read_input_tokens), 0) AS cache_read_input_tokens,
-      COALESCE(SUM(cache_creation_input_tokens), 0) AS cache_creation_input_tokens,
-      SUM(total_nano_aiu) AS total_nano_aiu,
-      COALESCE(SUM(total_tokens), 0) AS total_tokens
-    FROM ${db.table()}
-    WHERE created_at_ms >= ? AND created_at_ms < ?
-  `,
-    range.startMs,
-    range.endMs,
-  )
-  return row
-}
-
 async function getModelRows(
   reader: UsageQueryReader,
   range: UsageTimeRange,
@@ -244,35 +220,6 @@ async function getModelRows(
     range.startMs,
     range.endMs,
   )
-}
-
-async function getCostRows(
-  reader: UsageQueryReader,
-  range: UsageTimeRange,
-): Promise<Array<TokenUsageCost>> {
-  const db = reader.scope(range)
-  const rows = await db.all(
-    `
-    SELECT
-      cost_currency,
-      COALESCE(SUM(total_cost_nanos), 0) AS total_cost_nanos
-    FROM ${db.table()}
-    WHERE
-      created_at_ms >= ?
-      AND created_at_ms < ?
-      AND cost_currency IS NOT NULL
-      AND total_cost_nanos IS NOT NULL
-    GROUP BY cost_currency
-    ORDER BY cost_currency ASC
-  `,
-    range.startMs,
-    range.endMs,
-  )
-
-  return rows.flatMap((row) => {
-    const cost = costFromRow(row)
-    return cost ? [cost] : []
-  })
 }
 
 async function getModelCostMap(
@@ -555,21 +502,26 @@ async function getDailyModelSummaries(
   return summariesByDate
 }
 
-function createDailyBucket(
-  interval: { date: string; endMs: number; startMs: number },
+function sumModelTotals(
   byModel: Array<TokenUsageModelSummary>,
-): TokenUsageDailyBucket {
+): TokenUsageTotals {
   const totals = createEmptyTotals()
   for (const model of byModel) {
     addTotals(totals, model)
   }
+  return totals
+}
 
+function createDailyBucket(
+  interval: { date: string; endMs: number; startMs: number },
+  byModel: Array<TokenUsageModelSummary>,
+): TokenUsageDailyBucket {
   return {
     byModel,
     date: interval.date,
     end_ms: interval.endMs,
     start_ms: interval.startMs,
-    totals,
+    totals: sumModelTotals(byModel),
   }
 }
 
@@ -620,13 +572,13 @@ async function readPeriodSummary(
 ) {
   const now = new Date(nowMs)
   const range = await readPeriodRange(reader, period, now, query)
-  const totalsRow = await getTotalsRow(reader, range)
+  const byModel = await getModelSummaries(reader, range)
 
   const summary: TokenUsageSummary = {
-    byModel: await getModelSummaries(reader, range),
+    byModel,
     period,
     range: rangePayload(range),
-    totals: totalsFromRow(totalsRow, await getCostRows(reader, range)),
+    totals: sumModelTotals(byModel),
     ...(query.includeUpstreamCredentials ?
       {
         upstreamCredentials: await listUpstreamCredentials(

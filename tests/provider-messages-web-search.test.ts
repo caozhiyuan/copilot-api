@@ -577,6 +577,27 @@ describe("provider messages web_search", () => {
     })
   })
 
+  test("accepts a JSON web search response when the provider ignores stream", async () => {
+    responsesStreamFactory = (body) => Response.json(body)
+    const response = await createApp().request("/search/v1/messages", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        ...createCodexMessagesPayload(),
+        tools: [webSearchTool],
+      }),
+    })
+
+    expect(response.status).toBe(200)
+    const json = (await response.json()) as AnthropicResponse
+    expect(json.content.map((block) => block.type)).toEqual([
+      "server_tool_use",
+      "web_search_tool_result",
+      "text",
+    ])
+    expect(json.usage).toMatchObject({ input_tokens: 12, output_tokens: 7 })
+  })
+
   test("runs codex web_search through streaming Responses", async () => {
     configureCodexProvider()
 

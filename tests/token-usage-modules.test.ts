@@ -503,6 +503,39 @@ describe("token usage events-db and video-settlement db", () => {
 })
 
 describe("token usage queries module", () => {
+  test("builds period totals from model queries without extra totals queries", async () => {
+    const db = await createMemoryUsageDb()
+    const now = Date.parse("2026-06-15T13:00:00Z")
+    let queries = 0
+    const tracked: SqliteDatabase = {
+      exec: (sql) => db.exec(sql),
+      prepare: (sql) => {
+        queries++
+        return db.prepare(sql)
+      },
+    }
+    const summary = await queryTokenUsageSummary(
+      "last_7_days",
+      now,
+      {},
+      tracked,
+    )
+    expect(summary.totals).toEqual(createEmptyTotals())
+    expect(queries).toBe(3)
+
+    await writeTokenUsageEvent(makeEvent({ created_at_ms: now }), db)
+    queries = 0
+    const daily = await queryTokenUsageDailySummary(
+      "last_7_days",
+      now,
+      {},
+      tracked,
+    )
+    expect(daily.days.at(-1)?.totals).toEqual(daily.totals)
+    expect(daily.totals.request_count).toBe(1)
+    expect(queries).toBe(6)
+  })
+
   test("aggregates summary, daily buckets, events page and sessions page across edge cases", async () => {
     const db = await createMemoryUsageDb()
     const day1 = new Date(2026, 5, 15, 10, 0, 0, 0).getTime()
@@ -614,6 +647,11 @@ describe("token usage queries module", () => {
     )
     expect(summary.totals.request_count).toBe(4)
     expect(summary.totals.total_tokens).toBe(330)
+    expect(summary.totals.total_nano_aiu).toBe(100)
+    expect(summary.totals.costs).toEqual([
+      createCost("CNY", 2_000_000),
+      createCost("USD", 1_500_000),
+    ])
     expect(summary.byModel.map((m) => m.model)).toEqual([
       "gpt-5.6",
       "claude-sonnet",
@@ -629,6 +667,10 @@ describe("token usage queries module", () => {
       db,
     )
     expect(scopedSummary.totals.request_count).toBe(3)
+    expect(scopedSummary.totals.costs).toEqual([
+      createCost("CNY", 2_000_000),
+      createCost("USD", 1_000_000),
+    ])
 
     const daily = await queryTokenUsageDailySummary(
       "lifetime",
@@ -637,6 +679,7 @@ describe("token usage queries module", () => {
       db,
     )
     expect(daily.days).toHaveLength(2)
+    expect(daily.totals).toEqual(summary.totals)
     expect(daily.days[0].totals.total_tokens).toBe(150)
     expect(daily.days[1].totals.total_tokens).toBe(180)
 

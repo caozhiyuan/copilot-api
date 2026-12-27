@@ -5,6 +5,8 @@ import { streamSSE } from "hono/streaming"
 import type { AnthropicMessagesPayload } from "~/lib/types/anthropic"
 
 import type {
+  CreateResponsesReturn,
+  ResponsesPayload,
   ResponsesResult,
   ResponseStreamEvent,
   ResponsesStream,
@@ -99,53 +101,57 @@ export const handleOpenAIResponsesProviderWebSearchMessages = async (
     provider,
   })
 
-  if (providerConfig.name === "codex") {
-    const upstreamResponse = await forwardCodexResponses(
-      responsesPayload,
-      c.req.raw.headers,
-      providerConfig.baseUrl,
-      { clientSignal: c.req.raw.signal },
-    )
-
-    if (isResponsesStream(upstreamResponse)) {
-      const body = await collectResponsesStreamResult({
+  const upstreamResponse = await forwardWebSearchResponses(
+    c.req.raw,
+    responsesPayload,
+    provider,
+    providerConfig,
+  )
+  const body =
+    isResponsesStream(upstreamResponse) ?
+      await collectResponsesStreamResult({
         errorMessagePrefix: `${provider} web search responses stream`,
         parseEvent: (chunk) =>
           parseResponsesProviderStreamChunk(chunk, providerConfig),
         upstreamResponse,
         logger,
       })
-      return respondWebSearchProviderMessagesJson(c, {
-        body,
-        modelConfig,
-        baseUrl: providerConfig.baseUrl,
-        modelsDevProviderId: providerConfig.modelsDevProviderId,
-        payload,
-        pricingCurrency: providerConfig.pricingCurrency,
-        provider,
-        usageEndpoint,
-      })
-    }
+    : upstreamResponse
 
-    return respondWebSearchProviderMessagesJson(c, {
-      baseUrl: providerConfig.baseUrl,
-      body: upstreamResponse,
-      modelConfig,
-      modelsDevProviderId: providerConfig.modelsDevProviderId,
+  return respondWebSearchProviderMessagesJson(c, {
+    baseUrl: providerConfig.baseUrl,
+    body,
+    modelConfig,
+    modelsDevProviderId: providerConfig.modelsDevProviderId,
+    payload,
+    pricingCurrency: providerConfig.pricingCurrency,
+    provider,
+    usageEndpoint,
+  })
+}
+
+async function forwardWebSearchResponses(
+  request: Request,
+  payload: ResponsesPayload,
+  provider: string,
+  providerConfig: ResolvedProviderConfig,
+): Promise<CreateResponsesReturn> {
+  const options = { clientSignal: request.signal }
+  if (providerConfig.name === "codex") {
+    return forwardCodexResponses(
       payload,
-      pricingCurrency: providerConfig.pricingCurrency,
-      provider,
-      usageEndpoint,
-    })
+      request.headers,
+      providerConfig.baseUrl,
+      options,
+    )
   }
 
   const upstreamResponse = await forwardProviderResponses(
     providerConfig,
-    responsesPayload,
-    c.req.raw.headers,
-    { clientSignal: c.req.raw.signal },
+    payload,
+    request.headers,
+    options,
   )
-
   if (!upstreamResponse.ok) {
     logger.error("Failed to create provider web search responses", {
       provider,
@@ -157,41 +163,15 @@ export const handleOpenAIResponsesProviderWebSearchMessages = async (
     )
   }
 
-  const contentType = upstreamResponse.headers.get("content-type") ?? ""
-  if (contentType.includes("text/event-stream")) {
-    const body = await collectResponsesStreamResult({
-      errorMessagePrefix: `${provider} web search responses stream`,
-      parseEvent: (chunk) =>
-        parseResponsesProviderStreamChunk(chunk, providerConfig),
-      upstreamResponse: observeProviderResponsesQuota(
-        createResponsesHttpEventStream(upstreamResponse),
-        upstreamResponse,
-      ),
-      logger,
-    })
-    return respondWebSearchProviderMessagesJson(c, {
-      baseUrl: providerConfig.baseUrl,
-      body,
-      modelConfig,
-      modelsDevProviderId: providerConfig.modelsDevProviderId,
-      payload,
-      pricingCurrency: providerConfig.pricingCurrency,
-      provider,
-      usageEndpoint,
-    })
+  if (
+    upstreamResponse.headers.get("content-type")?.includes("text/event-stream")
+  ) {
+    return observeProviderResponsesQuota(
+      createResponsesHttpEventStream(upstreamResponse),
+      upstreamResponse,
+    )
   }
-
-  const jsonBody = (await upstreamResponse.json()) as ResponsesResult
-  return respondWebSearchProviderMessagesJson(c, {
-    baseUrl: providerConfig.baseUrl,
-    body: jsonBody,
-    modelConfig,
-    modelsDevProviderId: providerConfig.modelsDevProviderId,
-    payload,
-    pricingCurrency: providerConfig.pricingCurrency,
-    provider,
-    usageEndpoint,
-  })
+  return (await upstreamResponse.json()) as ResponsesResult
 }
 
 export const handleOpenAIResponsesProviderMessages = async (
