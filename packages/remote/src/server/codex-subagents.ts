@@ -349,7 +349,8 @@ export class CodexSubagents {
       if (!complete && feed.settledTurns.has(string(params.turnId))) continue
       const phaseChanged = activity?.observe(method, params)
       if (lifecycle) {
-        message = thought ?? historyMessages([item], feed.parent.id)[0]
+        message =
+          thought ?? historyMessages([item], feed.parent.id, !complete)[0]
         if (!message && method === "item/started") {
           // Native text starts often have an empty prefix.
           if (item.type === "agentMessage")

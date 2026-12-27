@@ -84,6 +84,17 @@ test("completed tool replay adds missing metadata without reinterpreting multili
   ).toBe("MCP tool: completed\nworkspace / search_files\n25 ms")
 })
 
+test("a web search query is never reinterpreted as a tool duration", () => {
+  const liveText = "Web search: completed\nlatency"
+  const savedText = liveText + "\n250 ms"
+  expect(mergeToolMetrics(liveText, savedText)).toBe(liveText)
+  expect(mergeToolMetrics(savedText, liveText)).toBe(savedText)
+  const item = live("search", liveText, { role: "tool" })
+  expect(
+    replayedItems({ messages: [{ ...item, text: savedText }] }, [item], 1),
+  ).toEqual([])
+})
+
 test("a bounded history drops older overlay entries and preserves the live tail", () => {
   const older = live("a", "old")
   const first = live("b", "first")

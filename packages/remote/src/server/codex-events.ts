@@ -128,7 +128,7 @@ export class CodexEvents {
   item(
     state: ConversationState,
     value: unknown,
-    started = false,
+    started?: boolean,
     turnId?: string,
   ) {
     const item = object(value)
@@ -136,7 +136,7 @@ export class CodexEvents {
     if (!id) return
     switch (item.type) {
       case "contextCompaction":
-        this.contextCompaction(state, id, started, turnId)
+        this.contextCompaction(state, id, started === true, turnId)
         break
       case "reasoning": {
         // This path restores saved items; live reasoning is handled separately.
@@ -166,7 +166,12 @@ export class CodexEvents {
       case "mcpToolCall":
       case "dynamicToolCall":
       case "commandExecution":
-        this.upsert(state, { id, role: "tool", text: toolSummary(item) })
+      case "webSearch":
+        this.upsert(state, {
+          id,
+          role: "tool",
+          text: toolSummary(item, started),
+        })
         break
       case "fileChange": {
         const files = array(item.changes)

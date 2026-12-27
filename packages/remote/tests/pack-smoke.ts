@@ -68,7 +68,7 @@ for (const thread of [fixtureHistory("history-cli", "cli"), fixtureHistory("hist
   fixtureHistory("history-archived-exec", "exec", { archived: true }),
   fixtureHistory("history-foreign", "cli", { cwd: process.env.HOME + "/not-explicitly-registered", name: "Private other history" }),
   fixtureHistory("history-child", "cli", { parentThreadId: "history-cli" }),
-  fixtureHistory("history-active", "cli", { status: { type: "active" }, historyMode: "paginated", turns: [{ id: "history-active-turn", status: "completed", items: [{type:"agentMessage",id:"history-active-reply",text:"Previously saved history history-active"},{type:"commandExecution",id:"history-active-command",command:'rg -n "saved phrase" "src/path with spaces" --glob "*.ts"',status:"completed",exitCode:0,durationMs:40,aggregatedOutput:"PRIVATE_EXTERNAL_INITIAL_OUTPUT"}] }] }),
+  fixtureHistory("history-active", "cli", { status: { type: "active" }, historyMode: "paginated", turns: [{ id: "history-active-turn", status: "completed", items: [{type:"agentMessage",id:"history-active-reply",text:"Previously saved history history-active"},{type:"commandExecution",id:"history-active-command",command:'rg -n "saved phrase" "src/path with spaces" --glob "*.ts"',status:"completed",exitCode:0,durationMs:40,aggregatedOutput:"PRIVATE_EXTERNAL_INITIAL_OUTPUT"},{type:"webSearch",id:"history-active-search",query:"saved web query",action:{type:"search",query:"saved web query",queries:null},completedAtMs:1798336800000,results:[{text:"PRIVATE_EXTERNAL_WEB_RESULT"}]}] }] }),
   fixtureHistory("history-archived", "cli", { archived: true })]) threads.set(thread.id, thread)
 let sequence = 0
 let rejectedBeforeDispatch = false
@@ -130,6 +130,7 @@ createInterface({ input: process.stdin }).on("line", (line) => {
         const childTurn = { id: thread.id + "-live-turn", status: "completed", items: [] }
         const childItem = { type: "agentMessage", id: thread.id + "-live-item", text: "" }
         const commandItem = { type: "commandExecution", id: thread.id + "-live-command", command: 'git log --oneline -- "src/sample file.ts"', status: "inProgress", aggregatedOutput: "PRIVATE_COMMAND_OUTPUT" }
+        const childSearch = {type:"webSearch",id:thread.id+"-live-search",query:"child web query",action:{type:"search",query:"child web query",queries:null},results:null}
         event("turn/started", thread.id, { turn: { id: childTurn.id } })
         const childReasoning = {type:"reasoning",id:"PRIVATE_CHILD_REASONING_ID",summary:["PRIVATE_CHILD_REASONING_SUMMARY"],content:["PRIVATE_CHILD_REASONING_BODY"]}
         setTimeout(() => {
@@ -140,6 +141,7 @@ createInterface({ input: process.stdin }).on("line", (line) => {
           event("item/completed",thread.id,{turnId:childTurn.id,item:childReasoning})
           event("item/completed",thread.id,{turnId:childTurn.id,item:childReasoning})
           event("item/started", thread.id, { turnId: childTurn.id, item: commandItem })
+          event("item/started", thread.id, { turnId: childTurn.id, item: childSearch })
         }, 550)
         setTimeout(() => {
         event("item/started", thread.id, { turnId: childTurn.id, item: childItem })
@@ -149,10 +151,12 @@ createInterface({ input: process.stdin }).on("line", (line) => {
         setTimeout(() => {
           const complete = { ...childItem, text: "Streaming child reply" }
           const completedCommand = { ...commandItem, status: "completed", exitCode: 0, durationMs: 275 }
-          childTurn.items.push(completedCommand, complete)
+          const completedSearch = {...childSearch,completedAtMs:1798336800000,results:[{text:"PRIVATE_CHILD_SEARCH_RESULT"}]}
+          childTurn.items.push(completedCommand, completedSearch, complete)
           thread.turns.push(childTurn)
           event("item/agentMessage/delta", thread.id, { turnId: childTurn.id, itemId: childItem.id, delta: " reply" })
           event("item/completed", thread.id, { turnId: childTurn.id, item: completedCommand })
+          event("item/completed", thread.id, { turnId: childTurn.id, item: completedSearch })
           event("item/completed", thread.id, { turnId: childTurn.id, item: complete })
           event("turn/completed", thread.id, { turn: { id: childTurn.id, status: "completed" } })
         }, 350)
@@ -211,6 +215,12 @@ createInterface({ input: process.stdin }).on("line", (line) => {
     respond({turnId:turn.id})
     setTimeout(() => {
       for (const item of turn.items) {
+        if (item.type === "webSearch") {
+          item.completedAtMs = 1798336800000
+          item.results = [{text:"PRIVATE_PARENT_SEARCH_RESULT"}]
+          event("item/completed", thread.id, { turnId: turn.id, item })
+          continue
+        }
         if (item.type !== "mcpToolCall" && item.type !== "dynamicToolCall" && item.type !== "commandExecution") continue
         item.status = item.type === "dynamicToolCall" ? "failed" : "completed"
         if (item.type === "commandExecution") { item.exitCode = 0; item.aggregatedOutput = "PRIVATE_PARENT_COMMAND_OUTPUT" }
@@ -303,7 +313,8 @@ createInterface({ input: process.stdin }).on("line", (line) => {
         for (const item of [
           {type:"commandExecution",id:turnId+"-command",command:'rg -n "example phrase" src --glob "*.ts"',status:"inProgress",aggregatedOutput:"PRIVATE_PARENT_COMMAND_OUTPUT"},
           {type:"mcpToolCall",id:turnId+"-mcp",server:"fixture",tool:"search_files",status:"inProgress",arguments:{secret:"PRIVATE_PARENT_TOOL_ARGUMENT"}},
-          {type:"dynamicToolCall",id:turnId+"-dynamic",tool:"run_check",status:"inProgress",arguments:{secret:"PRIVATE_PARENT_DYNAMIC_ARGUMENT"}}
+          {type:"dynamicToolCall",id:turnId+"-dynamic",tool:"run_check",status:"inProgress",arguments:{secret:"PRIVATE_PARENT_DYNAMIC_ARGUMENT"}},
+          {type:"webSearch",id:turnId+"-search",query:"fixture web query",action:{type:"search",query:null,queries:["fixture web query","fixture web query two"]},results:null}
         ]) {
           turn.items.push(item)
           event("item/started",thread.id,{turnId,item})
@@ -997,6 +1008,19 @@ process.stdin.resume()
   assert.match(aFrame, /steer-base/)
   assert.match(aFrame, /MCP tool: inProgress\\nfixture \/ search_files/)
   assert.match(aFrame, /Dynamic tool: inProgress\\nrun_check/)
+  assert.match(
+    aFrame,
+    /Web search: inProgress\\nfixture web query\\nfixture web query two/,
+  )
+  assert.equal(
+    aView.messages.filter((m) => m.id === aView.activeTurnId + "-search")
+      .length,
+    1,
+  )
+  assert.equal(
+    aView.messages.find((m) => m.id === aView.activeTurnId + "-search")?.text,
+    "Web search: inProgress\nfixture web query\nfixture web query two",
+  )
   assert.ok(
     aView.messages.some(
       (m) =>
@@ -1016,6 +1040,7 @@ process.stdin.resume()
   assert.ok(!bFrame.includes("Command execution"))
   assert.ok(!bFrame.includes("MCP tool"))
   assert.ok(!bFrame.includes("Dynamic tool"))
+  assert.ok(!bFrame.includes("Web search"))
   const historyBody = { projectId, threadId: "history-active" }
   const view = (await (
     await post("history/view", historyBody, auth)
@@ -1031,6 +1056,14 @@ process.stdin.resume()
       (m) =>
         m.text
         === 'Command execution: completed · Exit 0 · 40 ms\nrg -n "saved phrase" "src/path with spaces" --glob "*.ts"',
+    ),
+  )
+  assert.ok(
+    view.messages.some(
+      (m) =>
+        m.id === "history-active-search"
+        && m.role === "tool"
+        && m.text === "Web search: completed\nsaved web query",
     ),
   )
   assert.ok(!JSON.stringify(view).includes("PRIVATE_EXTERNAL_"))
@@ -1262,7 +1295,13 @@ process.stdin.resume()
       'Command execution: completed · Exit 0 · 250 ms\nrg -n "example phrase" src --glob "*.ts"',
       "MCP tool: completed\nfixture / search_files\n250 ms",
       "Dynamic tool: failed\nrun_check\n250 ms",
+      "Web search: completed\nfixture web query\nfixture web query two",
     ],
+  )
+  assert.equal(
+    finished.messages.filter((m) => m.id === running.activeTurnId + "-search")
+      .length,
+    1,
   )
   assert.ok(!JSON.stringify(finished).includes("PRIVATE_PARENT_"))
   // The already-open parent SSE must carry the terminal tool states, not
@@ -1276,8 +1315,12 @@ process.stdin.resume()
     const commandDone = JSON.stringify(
       'Command execution: completed · Exit 0 · 250 ms\nrg -n "example phrase" src --glob "*.ts"',
     ).slice(1, -1)
+    const searchDone = JSON.stringify(
+      "Web search: completed\nfixture web query\nfixture web query two",
+    ).slice(1, -1)
     while (
-      !mcpDone.test(toolsFrame)
+      !toolsFrame.includes(searchDone)
+      || !mcpDone.test(toolsFrame)
       || !dynamicDone.test(toolsFrame)
       || !toolsFrame.includes(commandDone)
     ) {
@@ -1470,6 +1513,7 @@ process.stdin.resume()
   let sawChildThinking = false
   let sawChildToolWorking = false
   let sawToolStart = false
+  let sawSearchStart = false
   let sawSettled = false
   for (let i = 0; i < 20; i++) {
     const frame = await childFrame()
@@ -1480,6 +1524,12 @@ process.stdin.resume()
     assert.ok(!JSON.stringify(activity).includes("PRIVATE_"))
     const message = activity.items.find((m) => m.id === v2.id + "-live-item")
     const tool = activity.items.find((m) => m.id === v2.id + "-live-command")
+    const search = activity.items.find((m) => m.id === v2.id + "-live-search")
+    if (
+      search?.text === "Web search: inProgress\nchild web query"
+      && !search.complete
+    )
+      sawSearchStart = true
     const thoughts = activity.items.filter(
       (message) => message.role === "status" && message.text === "Thought",
     )
@@ -1521,6 +1571,12 @@ process.stdin.resume()
     )
       sawToolStart = true
     if (activity.settled > 0) {
+      assert.equal(search?.text, "Web search: completed\nchild web query")
+      assert.equal(search?.complete, true)
+      assert.equal(
+        activity.items.filter((m) => m.id === v2.id + "-live-search").length,
+        1,
+      )
       assert.equal(thoughts.length, 1)
       assert.equal(activity.activity, undefined)
       assert.equal(
@@ -1541,6 +1597,7 @@ process.stdin.resume()
   assert.ok(sawPartial)
   assert.ok(sawChildThinking)
   assert.ok(sawToolStart)
+  assert.ok(sawSearchStart)
   assert.ok(sawSettled)
   const finalChild = (await (
     await post(
@@ -1556,6 +1613,14 @@ process.stdin.resume()
         m.role === "tool"
         && m.text
           === 'Command execution: completed · Exit 0 · 275 ms\ngit log --oneline -- "src/sample file.ts"',
+    ),
+  )
+  assert.ok(
+    finalChild.messages.some(
+      (m) =>
+        m.id === v2.id + "-live-search"
+        && m.role === "tool"
+        && m.text === "Web search: completed\nchild web query",
     ),
   )
   assert.ok(!JSON.stringify(finalChild).includes("PRIVATE_"))

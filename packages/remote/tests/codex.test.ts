@@ -66,6 +66,14 @@ const detailItems = [
   {id:"child-other-delegation",type:"functionCallOutput",kind:"delegation",isSteer:false,output:"<codex_delegation><source_thread_id>foreign-parent</source_thread_id><input>PRIVATE_FOREIGN</input></codex_delegation>"},
   {id:"child-delegation",type:"functionCallOutput",kind:"delegation",isSteer:false,output:"<codex_delegation><source_thread_id>remote-thread</source_thread_id><input>Parent delegated task</input></codex_delegation>"}
 ]
+const webSearchItems = [
+  {id:"web-search",type:"webSearch",query:"fallback ignored",action:{type:"search",query:"Codex streaming",queries:["Codex streaming","App Server protocol"]},results:[{body:"PRIVATE_SEARCH_RESULT"}],completedAtMs:1760000001000},
+  {id:"web-open",type:"webSearch",query:"",action:{type:"openPage",url:"https://user:PRIVATE_PASS@example.test/private/PRIVATE_PATH?token=PRIVATE_QUERY#PRIVATE_HASH"},results:null,completedAtMs:1760000001000},
+  {id:"web-find",type:"webSearch",query:"",action:{type:"findInPage",url:"https://example.test/PRIVATE_PATH?q=PRIVATE_QUERY",pattern:"streaming"},results:null,completedAtMs:1760000001000},
+  {id:"web-old",type:"webSearch",query:"Legacy search",action:null,results:[{body:"PRIVATE_LEGACY_RESULT"}]},
+  {id:"web-other",type:"webSearch",query:"Fallback search",action:{type:"other"},results:null},
+  {id:"web-secret",type:"webSearch",query:"",action:{type:"search",query:"sk-PRIVATE_API_KEY_abcdefghijklmnopqrstuvwxyz123456789",queries:null},results:null,completedAtMs:1760000001000},
+]
 let current, prompt, n=0, next=0, restoredTurns=[], activeTurnId="turn"
 const send = (value) => process.stdout.write(JSON.stringify(value) + "\n")
 const respond = (id, result) => send({ id, result })
@@ -245,7 +253,7 @@ readline.createInterface({input:process.stdin}).on("line", line => {
       if(!params.threadId.startsWith("detail-")||params.limit!==50||params.sortDirection!=="desc")
         return errorResponse(id,"Unexpected item page",-32603)
       if(params.threadId==="detail-unsupported") return errorResponse(id,"method unsupported",-32601)
-      const data=detailItems.map(item=>({turnId:"agent-turn",item})).reverse()
+      const data=(params.threadId==="detail-websearch"?webSearchItems:detailItems).map(item=>({turnId:"agent-turn",item})).reverse()
       const result={data,nextCursor:null,backwardsCursor:null}
       if(params.threadId==="detail-big"||params.threadId==="detail-timeout") {
         const oversized=()=> {
@@ -495,6 +503,15 @@ readline.createInterface({input:process.stdin}).on("line", line => {
         if(prompt==="context-disconnected") return setTimeout(()=>process.exit(0),50)
         finish("failed");return
       }
+      if(prompt==="web-search-activity") {
+        const item = webSearchItems[0]
+        const {completedAtMs,...started}=item
+        event("item/started",{turnId:activeTurnId,item:started,startedAtMs:1760000000000})
+        current.toolItems=webSearchItems
+        for(const item of webSearchItems.slice(0,3)) event("item/completed",{turnId:activeTurnId,item,completedAtMs:item.completedAtMs})
+        event("item/completed",{turnId:activeTurnId,item,completedAtMs})
+        send({method:"item/completed",params:{threadId:"unowned-parent",turnId:activeTurnId,item:{...item,id:"foreign-web",query:"FOREIGN_SEARCH",action:null}}})
+      }
       if(prompt==="mcp-activity") {
         const tools=[
           {id:"parent-mcp",type:"mcpToolCall",server:"workspace",tool:"search_files",status:"inProgress",arguments:{token:"PRIVATE_MCP_ARGUMENT"}},
@@ -538,6 +555,7 @@ readline.createInterface({input:process.stdin}).on("line", line => {
         ]
         if(prompt.startsWith("child-details")) {
           const details=["detail-live","detail-v2","detail-legacy","detail-missing","detail-ephemeral","detail-wrong-parent","detail-wrong-cwd","detail-moved","detail-unsupported","detail-big","detail-timeout","detail-delay"]
+          if(prompt==="child-details-websearch") details.push("detail-websearch")
           if(prompt==="child-details-late") details.push("detail-late-paginated","detail-late-legacy","detail-late-unsupported","detail-late-race","detail-late-idle","detail-late-init-thinking","detail-late-init-reply","detail-late-slow")
           for(const id of details) {
             current.subagentItems.push(v2("activity-"+id,id,"started","/root/"+id,"model-c","high"))
@@ -1822,6 +1840,157 @@ function injectChild(
 ) {
   injectNative(childId, method, { turnId: "synthetic-turn", ...fields })
 }
+
+test("web search main lifecycle updates the same tool row and restores native saved timing", async () => {
+  await controller.close()
+  const frames: Snapshot[] = []
+  const options = {
+    ...fixtureCommand(),
+    dataDir: data,
+    projects: [{ id: "p", name: "Project", path: project }],
+    env: { ...process.env, FIXTURE_PROJECT: project },
+  }
+  controller = new CodexController({
+    ...options,
+    onChange: () => frames.push(controller.snapshot()),
+  })
+  await controller.start()
+  await controller.createThread("p")
+  await controller.send(
+    draftId(),
+    "web-search-activity",
+    undefined,
+    undefined,
+    "search",
+  )
+  await until(() => !controller.snapshot().busy)
+  const started = "Web search: inProgress\nCodex streaming\nApp Server protocol"
+  const done = "Web search: completed\nCodex streaming\nApp Server protocol"
+  expect(
+    frames.some((frame) =>
+      frame.messages.some((m) => m.id === "web-search" && m.text === started),
+    ),
+  ).toBe(true)
+  const tools = controller.snapshot().messages.filter((m) => m.role === "tool")
+  expect(tools).toEqual([
+    { id: "web-search", role: "tool", text: done },
+    {
+      id: "web-open",
+      role: "tool",
+      text: "Web search: completed\nOpen page: https://example.test",
+    },
+    {
+      id: "web-find",
+      role: "tool",
+      text: "Web search: completed\nFind in page: https://example.test\nstreaming",
+    },
+  ])
+  expect(JSON.stringify(frames)).not.toContain("PRIVATE_")
+  expect(JSON.stringify(frames)).not.toContain("FOREIGN_SEARCH")
+  expect(JSON.stringify(tools)).not.toContain("fallback ignored")
+  await controller.close()
+  controller = new CodexController({ ...options, onChange: () => {} })
+  await controller.start()
+  await controller.selectThread("remote-thread")
+  const restored = controller
+    .snapshot()
+    .messages.filter((m) => m.role === "tool")
+  expect(restored.slice(0, 3)).toEqual(tools)
+  expect(restored.slice(3)).toEqual([
+    { id: "web-old", role: "tool", text: "Web search\nLegacy search" },
+    { id: "web-other", role: "tool", text: "Web search\nFallback search" },
+    {
+      id: "web-secret",
+      role: "tool",
+      text: "Web search: completed\n[Sensitive text omitted]",
+    },
+  ])
+  expect(JSON.stringify(restored)).not.toContain("PRIVATE_")
+})
+
+test("web search child live and saved history share safe native summaries", async () => {
+  await controller.createThread("p")
+  await controller.send(
+    draftId(),
+    "child-details-websearch",
+    undefined,
+    undefined,
+    "child-web-search",
+  )
+  await until(() => !controller.snapshot().busy)
+  const feed = await controller.watchSubagent(
+    "remote-thread",
+    "detail-websearch",
+    () => {},
+  )
+  expect(feed.detail.available).toBe(true)
+  expect(feed.detail.messages.map((m) => m.text)).toEqual([
+    "Web search: completed\nCodex streaming\nApp Server protocol",
+    "Web search: completed\nOpen page: https://example.test",
+    "Web search: completed\nFind in page: https://example.test\nstreaming",
+    "Web search\nLegacy search",
+    "Web search\nFallback search",
+    "Web search: completed\n[Sensitive text omitted]",
+  ])
+  const row = {
+    id: "child-search-live",
+    type: "webSearch",
+    query: "bun integration",
+    action: {
+      type: "search",
+      query: null,
+      queries: ["bun integration", "bun integration", "test fixtures"],
+    },
+    results: [{ text: "PRIVATE_LIVE_RESULT" }],
+  }
+  const childId = "detail-websearch"
+  injectChild("turn/started", { turn: { id: "synthetic-turn" } }, childId)
+  injectChild(
+    "item/started",
+    { item: row, startedAtMs: 1760000000000 },
+    childId,
+  )
+  expect(feed.snapshot()?.items).toMatchObject([
+    {
+      id: row.id,
+      role: "tool",
+      text: "Web search: inProgress\nbun integration\ntest fixtures",
+      complete: false,
+    },
+  ])
+  injectChild(
+    "item/completed",
+    { item: row, completedAtMs: 1760000001000 },
+    childId,
+  )
+  injectChild(
+    "item/completed",
+    { item: row, completedAtMs: 1760000001000 },
+    childId,
+  )
+  injectChild(
+    "item/started",
+    { item: row, startedAtMs: 1760000000000 },
+    childId,
+  )
+  injectChild(
+    "item/completed",
+    { item: { ...row, id: "foreign" } },
+    "detail-v2",
+  )
+  expect(feed.snapshot()?.items).toMatchObject([
+    {
+      id: row.id,
+      role: "tool",
+      text: "Web search: completed\nbun integration\ntest fixtures",
+      complete: true,
+    },
+  ])
+  expect(JSON.stringify(feed.snapshot())).not.toContain("PRIVATE_")
+  expect(JSON.stringify(feed.detail)).not.toContain("PRIVATE_")
+  expect(JSON.stringify(controller.snapshot())).not.toContain("bun integration")
+  feed.close()
+})
 
 test("scopes thinking and responding to the active native turn, streams text, and ignores late item events", async () => {
   await controller.createThread("p")
@@ -3136,6 +3305,89 @@ test("History View preserves image-only, mixed content and complete shell comman
   ])
   expect(JSON.stringify(view)).not.toContain("PRIVATE_")
   expect(JSON.stringify(view)).not.toContain("base64")
+  expect(controller.snapshot().threads).toEqual([])
+})
+
+test("History View preserves bounded web search actions, omits sensitive text and result contents", async () => {
+  const items = [
+    {
+      id: "search",
+      type: "webSearch",
+      query: "ignored",
+      action: {
+        type: "search",
+        query: "first",
+        queries: ["first", "second", "third", "fourth", "fifth", "sixth"],
+      },
+      results: [{ text: "PRIVATE_RESULT" }],
+      completedAtMs: 1760000001000,
+    },
+    {
+      id: "open",
+      type: "webSearch",
+      query: "",
+      action: {
+        type: "openPage",
+        url: "https://user:PRIVATE_USERINFO@example.test:8443/PRIVATE_PATH?a=PRIVATE_QUERY#PRIVATE_HASH",
+      },
+      results: null,
+    },
+    {
+      id: "find",
+      type: "webSearch",
+      query: "",
+      action: {
+        type: "findInPage",
+        url: "https://example.test/PRIVATE_PATH",
+        pattern: "match",
+      },
+      results: null,
+      completedAtMs: -1,
+    },
+    {
+      id: "unknown",
+      type: "webSearch",
+      query: "Find docs https://example.test/PRIVATE_PATH?key=PRIVATE_TOKEN",
+      action: { type: "other" },
+      results: null,
+      completedAtMs: 0,
+    },
+    {
+      id: "safe-fallback",
+      type: "webSearch",
+      query: "Legacy query",
+      action: { type: "malformed" },
+      results: null,
+    },
+    {
+      id: "bounded",
+      type: "webSearch",
+      query: "long query " + "x ".repeat(4000),
+      action: null,
+      results: null,
+    },
+    {
+      id: "credential",
+      type: "webSearch",
+      query: "sk-PRIVATE_API_KEY_abcdefghijklmnopqrstuvwxyz123456789",
+      action: null,
+      results: null,
+    },
+  ]
+  await writeExternalHistory(externalFixture({}, items))
+  const view = await controller.viewHistory("p", "history-external")
+  const byId = Object.fromEntries(view.messages.map((m) => [m.id, m.text]))
+  expect(byId).toMatchObject({
+    search: "Web search: completed\nfirst\nsecond\nthird\nfourth\nfifth",
+    open: "Web search\nOpen page: https://example.test:8443",
+    find: "Web search\nFind in page: https://example.test\nmatch",
+    unknown: "Web search\nFind docs https://example.test",
+    "safe-fallback": "Web search\nLegacy query",
+    credential: "Web search\n[Sensitive text omitted]",
+  })
+  expect(byId.bounded.length).toBeLessThan(4096)
+  expect(JSON.stringify(view)).not.toContain("PRIVATE_")
+  expect(JSON.stringify(view)).not.toContain("sixth")
   expect(controller.snapshot().threads).toEqual([])
 })
 
