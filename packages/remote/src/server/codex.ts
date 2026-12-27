@@ -4,6 +4,7 @@ import { promises as fs } from "node:fs"
 import { join } from "node:path"
 
 import type { MessageOptions, Question } from "../composer"
+import { truncationSuffix } from "../subagent-history"
 
 export type Project = { id: string; name: string; path: string }
 type Thread = { id: string; projectId: string; title: string }
@@ -50,9 +51,11 @@ export type SubagentDetail = {
   agent: Subagent
   available: boolean
   messages: Message[]
+  legacyTurnId?: string
   reason?: SubagentReadReason
 }
 export type SubagentLiveItem = Message & {
+  turnId?: string
   partial: boolean
   complete: boolean
   revision: number
@@ -247,19 +250,19 @@ function array(value: unknown): unknown[] {
   return Array.isArray(value) ? value : []
 }
 function clip(value: string, limit = MAX_TEXT): string {
-  return value.length > limit ?
-      value.slice(0, limit) + "\n[… display truncated]"
-    : value
+  if (value.length <= limit) return value
+  const last = value.charCodeAt(limit - 1)
+  const end = last >= 0xd800 && last <= 0xdbff ? limit - 1 : limit
+  return value.slice(0, end) + truncationSuffix
 }
+
 function clipLiveText(value: string): string {
   if (Buffer.byteLength(value) <= MAX_SUBAGENT_MESSAGE_TEXT) return value
-  const suffix = "\n[… display truncated]"
   const bytes = Buffer.from(value)
-  return (
-    bytes
-      .subarray(0, MAX_SUBAGENT_MESSAGE_TEXT - Buffer.byteLength(suffix) - 3)
-      .toString("utf8") + suffix
-  )
+  let end = MAX_SUBAGENT_MESSAGE_TEXT - Buffer.byteLength(truncationSuffix)
+  // Exclude the entire last code point when the byte budget splits it.
+  while ((bytes[end] & 0xc0) === 0x80) end--
+  return bytes.toString("utf8", 0, end) + truncationSuffix
 }
 
 function subagentStatus(value: unknown): SubagentStatus | null {
@@ -2372,7 +2375,7 @@ export class CodexController {
         if (method === "item/started" && old) continue
       } else {
         const delta = string(params.delta)
-        if (!delta) continue
+        if (!delta || old?.text.endsWith(truncationSuffix)) continue
         const role = method === "item/plan/delta" ? "status" : "assistant"
         if (old && old.role !== role) continue
         partial = old?.partial ?? true
@@ -2382,8 +2385,10 @@ export class CodexController {
           text: (old?.text ?? (role === "status" ? "Plan: " : "")) + delta,
         }
       }
+      const turnId = string(params.turnId) || old?.turnId || feed.turnId
       const next: SubagentLiveItem = {
         ...message,
+        ...(turnId && turnId.length <= 128 && { turnId }),
         text: clipLiveText(message.text),
         partial,
         complete,
@@ -2595,6 +2600,7 @@ export class CodexController {
             .map((entry: unknown) => object(entry).item)
         : array(object(data[0]).items)
       const messages = subagentMessages(items, parentThreadId)
+      const legacyTurnId = !paginated && string(object(data[0]).id)
 
       // Verify the child's own metadata again: its cwd must not have moved to
       // another project while a read was in flight.
@@ -2611,6 +2617,7 @@ export class CodexController {
         parentThreadId,
         agent: structuredClone(this.subagents.get(childId)!.agent),
         available: true,
+        ...(legacyTurnId && legacyTurnId.length <= 128 && { legacyTurnId }),
         messages,
       }
     } finally {

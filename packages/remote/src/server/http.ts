@@ -244,6 +244,8 @@ function publicSubagentDetail(detail: SubagentDetail): SubagentDetail {
       detail.available ?
         detail.messages.map(({ id, role, text }) => ({ id, role, text }))
       : [],
+    ...(detail.available
+      && detail.legacyTurnId && { legacyTurnId: detail.legacyTurnId }),
     ...(detail.reason && { reason: detail.reason }),
   }
 }
@@ -257,8 +259,9 @@ function publicSubagentActivity(
     revision: update.revision,
     settled: update.settled,
     items: update.items.map(
-      ({ id, role, text, partial, complete, revision }) => ({
+      ({ id, turnId, role, text, partial, complete, revision }) => ({
         id,
+        turnId,
         role,
         text,
         partial,

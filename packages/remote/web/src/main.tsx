@@ -26,6 +26,7 @@ import {
   maxImages,
   type Question,
 } from "../../src/composer"
+import { replayedItems } from "../../src/subagent-history"
 import "./style.css"
 
 interface Session {
@@ -1393,7 +1394,6 @@ function SubagentDetails({
     let timer: ReturnType<typeof setTimeout> | undefined
     let inFlight: AbortController | null = null
     let forcedRead = false
-    let calibrate = false
     let seenRevision = -1
     let seenSettled = 0
     let liveItems: SubagentLiveItem[] = []
@@ -1448,9 +1448,8 @@ function SubagentDetails({
     const validDetail = (result: SubagentDetail) =>
       result?.parentThreadId === parentThreadId && result.agent?.id === childId
 
-    function queueRead(delay = 4000, force = false, finalReplay = false) {
+    function queueRead(delay = 4000, force = false) {
       if (force) forcedRead = true
-      if (finalReplay) calibrate = true
       if (!visible() || awaitingInitial || inFlight) return
       if (!forcedRead && (connectedLive || !active())) return
       stopTimer()
@@ -1466,10 +1465,8 @@ function SubagentDetails({
       const controller = new AbortController()
       inFlight = controller
       const mustRead = forcedRead
-      const finalReplay = calibrate
       const watermark = seenRevision
       forcedRead = false
-      calibrate = false
       let delayed = false
       setFetching(true)
       try {
@@ -1491,21 +1488,9 @@ function SubagentDetails({
           closeStream()
           resetOverlay()
           delayed = true
-        } else if (finalReplay) {
-          const persistedItems = new Map(
-            result.messages.map((item) => [item.id, item]),
-          )
-          for (const item of liveItems) {
-            const persisted = persistedItems.get(item.id)
-            // A persisted page may lag the native completion. An identical ID
-            // alone does not prove the live text has been durably replayed.
-            if (
-              item.revision <= watermark
-              && persisted?.role === item.role
-              && (!item.text || persisted.text.includes(item.text))
-            )
-              covered.set(item.id, item.revision)
-          }
+        } else {
+          for (const item of replayedItems(result, liveItems, watermark))
+            covered.set(item.id, item.revision)
           while (covered.size > 256) {
             const oldest = covered.keys().next().value
             if (oldest === undefined) break
@@ -1529,8 +1514,7 @@ function SubagentDetails({
         ) {
           // Aborting a browser read cannot cancel an already-started native
           // read. Busy is temporary, never proof of revoked authorization.
-          forcedRead ||= mustRead || finalReplay || active()
-          calibrate ||= finalReplay
+          forcedRead ||= mustRead || active()
           delayed = true
           setError("History read is busy. Retrying shortly.")
         } else if (
@@ -1548,7 +1532,7 @@ function SubagentDetails({
           if (visible() && !controller.signal.aborted) {
             setLoading(false)
             setFetching(false)
-            if (forcedRead || calibrate) queueRead(delayed ? 4000 : 0)
+            if (forcedRead) queueRead(delayed ? 4000 : 0)
             else if (!source && active() && !delayed) connect()
             else queueRead(4000)
           }
@@ -1597,7 +1581,7 @@ function SubagentDetails({
           if (!result.available) {
             closeStream()
             queueRead(4000)
-          } else if (forcedRead || calibrate) queueRead(0)
+          } else if (forcedRead) queueRead(0)
           else queueRead(4000)
         } catch {
           fallback()
@@ -1623,11 +1607,11 @@ function SubagentDetails({
           if (update.revision > 0) {
             connectedLive = true
             setNativeLive(true)
-            if (!forcedRead && !calibrate) stopTimer()
+            if (!forcedRead) stopTimer()
           }
           if (update.settled > seenSettled) {
             seenSettled = update.settled
-            queueRead(0, true, true)
+            queueRead(0, true)
           }
         } catch {
           fallback()
@@ -1640,7 +1624,7 @@ function SubagentDetails({
     }
 
     runtime.current = {
-      retry: () => queueRead(0, true, true),
+      retry: () => queueRead(0, true),
       statusChanged: (previous) => {
         const next = monitor.current
         const terminal = !["running", "pendingInit", "unknown"].includes(
@@ -1650,7 +1634,7 @@ function SubagentDetails({
           (next.status !== previous.status && terminal)
           || (previous.parentBusy && !next.parentBusy)
         ) {
-          queueRead(0, true, true)
+          queueRead(0, true)
         } else if (!connectedLive && active()) queueRead(4000)
       },
     }

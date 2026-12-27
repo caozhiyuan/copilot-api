@@ -24,6 +24,7 @@ const childDetail: SubagentDetail = {
     prompt: null,
   },
   available: true,
+  legacyTurnId: "child-turn",
   messages: [{ id: "m1", role: "assistant", text: "Fixture child reply" }],
 }
 
@@ -66,6 +67,7 @@ function liveFixture(
         items: [
           {
             id: "live-item",
+            turnId: "child-turn",
             role: "assistant" as const,
             text,
             partial: true,
@@ -869,6 +871,7 @@ describe("Remote HTTP boundaries", () => {
         items: [
           {
             id: "live-item",
+            turnId: "child-turn",
             role: "assistant",
             text: "child A 20",
             partial: true,

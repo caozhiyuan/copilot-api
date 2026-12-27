@@ -1098,6 +1098,8 @@ test("reads bounded paginated and legacy child details using verified parent met
   const legacy = await controller.readSubagent("remote-thread", "detail-legacy")
   expect(legacy.available).toBe(true)
   expect(legacy.messages).toEqual(result.messages)
+  expect(legacy.legacyTurnId).toBe("agent-turn")
+  expect(result.legacyTurnId).toBeUndefined()
   expect(controller.snapshot()).toEqual(baseline)
   const calls = await readFile(join(project, "fixture-rpc.log"), "utf8")
   expect(calls.split("\n").filter((m) => m === "thread/read")).toHaveLength(4)
@@ -1140,6 +1142,7 @@ test("streams only a verified open child feed, canonical item completion replace
   const live = feed.snapshot()!
   expect(live.items.find((item) => item.id === "live-text")).toMatchObject({
     text: "Live ",
+    turnId: "live-turn",
     role: "assistant",
     partial: false,
     complete: false,
@@ -1264,6 +1267,13 @@ test("bounds live messages, isolates viewers and discards old feeds after projec
   expect(
     bounded.items.reduce((sum, item) => sum + Buffer.byteLength(item.text), 0),
   ).toBeLessThanOrEqual(128 * 1024)
+  expect(bounded.items.length).toBeGreaterThan(0)
+  for (const item of bounded.items) {
+    expect(item.text).not.toContain("�")
+    expect(item.text).toEndWith("[… display truncated]")
+  }
+  injectChild("item/agentMessage/delta", { itemId: "item-64", delta: "!" })
+  expect(feed.snapshot()).toEqual(bounded)
   expect(other.snapshot()?.items).toEqual([])
   expect(JSON.stringify(bounded)).not.toContain("PRIVATE_NOT_CACHED")
   const before = invalidations
