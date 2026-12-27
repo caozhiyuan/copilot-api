@@ -212,3 +212,11 @@ Remote still requires its separate password. Session cookies are Secure, HttpOnl
 - The service returns untrusted model/tool output as text. It does not log conversation bodies. Keep credentials and unrelated private files out of prompts, tool output, and project content. A model could still include sensitive content in its responses; use this tool only within the authorized trust boundary.
 
 The App Server is a versioned protocol. See the [official documentation](https://developers.openai.com/codex/app-server). The gateway's existing npm, Docker, native, and Electron releases do not import this package or start its port.
+
+## Independent npm releases (maintainers)
+
+Remote has its own package version in `packages/remote/package.json` and its own [release workflow](../../.github/workflows/release-remote.yml). Update that version and review the Remote changes, then tag the approved commit with `remote-v<version>` (for example, `remote-v0.1.0`) and push that specific tag when ready. The workflow rejects a mismatched tag, verifies the installed tarball, and publishes that exact artifact to npm. Stable releases use `latest`; a prerelease such as `remote-v0.2.0-beta.1` uses the `beta` npm dist-tag. This tag does not trigger the gateway, Desktop, or Docker release workflows.
+
+Before the first automated release, configure npm Trusted Publishing for `@jeffreycao/copilot-remote` with this GitHub repository and workflow filename `release-remote.yml` (see [npm Trusted Publishing](https://docs.npmjs.com/trusted-publishers/)). If npm requires an initial publication before configuring the trusted publisher, complete that one-time setup separately. No persistent npm token is required by this workflow.
+
+**发布维护：** Remote 使用独立版本和 `remote-v<版本号>` Git 标签。发布前确认标签与 `packages/remote/package.json` 中的版本完全一致，并为 `@jeffreycao/copilot-remote` 配置 npm Trusted Publishing（仓库及工作流文件名 `release-remote.yml`）。推送该标签会在构建、测试和实际安装验证通过后发布同一个 tarball，不触发网关、Desktop 或 Docker 发布。
