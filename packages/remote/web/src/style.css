@@ -393,3 +393,7 @@ h1, h2 { margin: 0; }
   .model .select-menu { width: min(265px, calc(100vw - 90px)); }
   .questions input { font-size: 16px; }
 }
+
+.subagent-detail-label:has(.subagent-live-indicator) { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.subagent-live-indicator { display: inline-flex; align-items: center; gap: 5px; color: var(--muted); text-transform: none; letter-spacing: 0; font-size: 11px; font-weight: 500; white-space: nowrap; }
+.subagent-live-indicator .dot { width: 6px; height: 6px; }

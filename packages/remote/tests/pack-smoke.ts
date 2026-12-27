@@ -11,7 +11,12 @@ import { tmpdir } from "node:os"
 import { delimiter, dirname, join, resolve } from "node:path"
 import { once } from "node:events"
 import assert from "node:assert/strict"
-import type { HistoryPage, Snapshot, SubagentDetail } from "../src/server/codex"
+import type {
+  HistoryPage,
+  Snapshot,
+  SubagentDetail,
+  SubagentLiveUpdate,
+} from "../src/server/codex"
 
 // Uses the installed npm artifact with a synthetic local stdio child.
 // It deliberately sets an isolated HOME/CODEX_HOME and never calls an upstream model.
@@ -64,6 +69,7 @@ for (const thread of [fixtureHistory("history-cli", "cli"), fixtureHistory("hist
   fixtureHistory("history-archived", "cli", { archived: true })]) threads.set(thread.id, thread)
 let sequence = 0
 let rejectedBeforeDispatch = false
+const childMetadataReads = new Map()
 createInterface({ input: process.stdin }).on("line", (line) => {
   const { id, method, params } = JSON.parse(line)
   const respond = (result) => out({ id, result })
@@ -108,6 +114,29 @@ createInterface({ input: process.stdin }).on("line", (line) => {
     if (!thread || thread.archived) return reject("Unknown thread")
     if (!thread.turns.length) return reject("Empty thread history is not materialized")
     respond({ thread: { ...thread, turns: params.includeTurns ? thread.turns : [] } })
+    if (thread.id.endsWith("-v2-agent") && params.includeTurns === false) {
+      const reads = (childMetadataReads.get(thread.id) || 0) + 1
+      childMetadataReads.set(thread.id, reads)
+      // The installed smoke opens one read-only feed after the existing detail
+      // read. Native notifications, not persisted history, deliver these deltas.
+      if (reads === 4) setTimeout(() => {
+        const childTurn = { id: thread.id + "-live-turn", status: "completed", items: [] }
+        const childItem = { type: "agentMessage", id: thread.id + "-live-item", text: "" }
+        event("turn/started", thread.id, { turn: { id: childTurn.id } })
+        event("item/started", thread.id, { turnId: childTurn.id, item: childItem })
+        event("item/agentMessage/delta", thread.id, { turnId: childTurn.id, itemId: childItem.id, delta: "Streaming child" })
+        event("item/agentMessage/delta", "unrelated-child", { turnId: "unrelated-turn", itemId: "unrelated-item", delta: "PRIVATE_UNRELATED_STREAM" })
+        event("item/commandExecution/outputDelta", thread.id, { turnId: childTurn.id, itemId: "private-tool", delta: "PRIVATE_TOOL_STREAM" })
+        setTimeout(() => {
+          const complete = { ...childItem, text: "Streaming child reply" }
+          childTurn.items.push(complete)
+          thread.turns.push(childTurn)
+          event("item/agentMessage/delta", thread.id, { turnId: childTurn.id, itemId: childItem.id, delta: " reply" })
+          event("item/completed", thread.id, { turnId: childTurn.id, item: complete })
+          event("turn/completed", thread.id, { turn: { id: childTurn.id, status: "completed" } })
+        }, 350)
+      }, 300)
+    }
   }
   if (method === "thread/resume") {
     if (!thread || thread.archived || !thread.turns.length || thread.parentThreadId) return reject("Cannot resume an empty, unknown, archived, or child thread")
@@ -710,6 +739,79 @@ process.stdin.resume()
     }),
   })
   assert.equal(forbiddenRead.status, 409)
+  assert.ok(v2)
+  const liveQuery = (childId: string) =>
+    "/api/subagents/events?"
+    + new URLSearchParams({ parentThreadId: secondThread, childId }).toString()
+  assert.equal(
+    (
+      await request(liveQuery("unrelated-child"), {
+        headers: { Cookie: cookie ?? "" },
+      })
+    ).status,
+    409,
+  )
+  const childAbort = new AbortController()
+  const childTimeout = setTimeout(() => childAbort.abort(), 10_000)
+  const childEvents = await request(liveQuery(v2.id), {
+    headers: { Cookie: cookie ?? "" },
+    signal: childAbort.signal,
+  })
+  assert.equal(childEvents.status, 200)
+  assert.ok(childEvents.body)
+  const childReader = childEvents.body.getReader()
+  const childDecoder = new TextDecoder()
+  let childBuffer = ""
+  async function childFrame(): Promise<{ event: string; data: unknown }> {
+    for (;;) {
+      const boundary = childBuffer.indexOf("\n\n")
+      if (boundary >= 0) {
+        const frame = childBuffer.slice(0, boundary)
+        childBuffer = childBuffer.slice(boundary + 2)
+        const kind = /^event: (.+)$/m.exec(frame)?.[1]
+        const data = /^data: (.+)$/m.exec(frame)?.[1]
+        if (kind) return { event: kind, data: data ? JSON.parse(data) : null }
+        continue
+      }
+      const { done, value } = await childReader.read()
+      if (done) throw new Error("Subagent stream closed before expected event")
+      childBuffer += childDecoder.decode(value, { stream: true })
+    }
+  }
+  const childInitial = await childFrame()
+  assert.equal(childInitial.event, "detail")
+  const childDetail = childInitial.data as SubagentDetail
+  assert.equal(childDetail.agent.id, v2.id)
+  assert.ok(childDetail.messages.some((m) => m.text === "Fixture child reply"))
+  let sawPartial = false
+  let sawSettled = false
+  for (let i = 0; i < 20; i++) {
+    const frame = await childFrame()
+    if (frame.event !== "activity") continue
+    const activity = frame.data as SubagentLiveUpdate
+    assert.equal(activity.parentThreadId, secondThread)
+    assert.equal(activity.childId, v2.id)
+    assert.ok(!JSON.stringify(activity).includes("PRIVATE_"))
+    const message = activity.items.find((m) => m.id === v2.id + "-live-item")
+    if (message?.text === "Streaming child" && !message.complete)
+      sawPartial = true
+    if (activity.settled > 0) {
+      assert.equal(message?.text, "Streaming child reply")
+      assert.equal(message?.complete, true)
+      sawSettled = true
+      break
+    }
+  }
+  assert.ok(sawPartial)
+  assert.ok(sawSettled)
+  const finalChild = (await (
+    await post(
+      "subagents/read",
+      { parentThreadId: secondThread, childId: v2.id },
+      auth,
+    )
+  ).json()) as SubagentDetail
+  assert.ok(finalChild.messages.some((m) => m.text === "Streaming child reply"))
   assert.deepEqual((await getState()).messages, withAgents.messages)
   await post(
     "messages",
@@ -730,6 +832,14 @@ process.stdin.resume()
   )
   const restoredFirst = (await selectedSecond.json()) as Snapshot
   assert.equal(restoredFirst.activeThreadId, firstThread)
+  // The feed is scoped to its verified parent and must close on switching.
+  try {
+    const ended = await childFrame()
+    assert.equal(ended.event, "closed")
+  } finally {
+    clearTimeout(childTimeout)
+    childAbort.abort()
+  }
   assert.deepEqual(restoredFirst.subagents, [])
   assert.equal(restoredFirst.contextUsage, null)
   const resumedSecond = await post(

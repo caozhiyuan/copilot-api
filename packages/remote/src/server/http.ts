@@ -11,6 +11,8 @@ import {
   type HistoryPage,
   type Snapshot,
   type SubagentDetail,
+  type SubagentFeed,
+  type SubagentLiveUpdate,
 } from "./codex"
 
 interface Controller {
@@ -21,6 +23,11 @@ interface Controller {
   listHistory(projectId: string, cursor?: string): Promise<HistoryPage>
   resumeHistory(projectId: string, threadId: string): Promise<void>
   readSubagent(parentThreadId: string, childId: string): Promise<SubagentDetail>
+  watchSubagent(
+    parentThreadId: string,
+    childId: string,
+    notify: () => void,
+  ): Promise<SubagentFeed>
   send(
     threadId: string,
     text: string,
@@ -219,6 +226,47 @@ function messageOptions(body: Record<string, unknown>): MessageOptions {
 
 function optionalField(body: Record<string, unknown>, key: string) {
   return body[key] === undefined ? undefined : stringField(body, key)
+}
+
+function publicSubagentDetail(detail: SubagentDetail): SubagentDetail {
+  return {
+    parentThreadId: detail.parentThreadId,
+    agent: {
+      id: detail.agent.id,
+      name: detail.agent.name,
+      status: detail.agent.status,
+      model: detail.agent.model,
+      effort: detail.agent.effort,
+      prompt: detail.agent.prompt,
+    },
+    available: detail.available,
+    messages:
+      detail.available ?
+        detail.messages.map(({ id, role, text }) => ({ id, role, text }))
+      : [],
+    ...(detail.reason && { reason: detail.reason }),
+  }
+}
+
+function publicSubagentActivity(
+  update: SubagentLiveUpdate,
+): SubagentLiveUpdate {
+  return {
+    parentThreadId: update.parentThreadId,
+    childId: update.childId,
+    revision: update.revision,
+    settled: update.settled,
+    items: update.items.map(
+      ({ id, role, text, partial, complete, revision }) => ({
+        id,
+        role,
+        text,
+        partial,
+        complete,
+        revision,
+      }),
+    ),
+  }
 }
 
 interface Session {
@@ -556,6 +604,170 @@ export function createApp(options: AppOptions) {
     }
     return c.json(controller.snapshot())
   })
+  app.get("/api/subagents/events", async (c) => {
+    // EventSource cannot attach CSRF headers; this is a same-origin, cookie-
+    // authenticated read. Reject same-site siblings too, if the browser
+    // supplies fetch metadata. Existing middleware handles Host and Origin.
+    if (c.req.header("sec-fetch-site") === "same-site")
+      return c.json({ error: "Unexpected origin." }, 403)
+    const query = new URL(c.req.url).searchParams
+    if ([...query].length !== 2)
+      throw new BadRequest("Expected parentThreadId and childId only.")
+    const fields = Object.fromEntries(query)
+    const parentThreadId = stringField(fields, "parentThreadId")
+    const childId = stringField(fields, "childId")
+    const session = c.get("session")
+    if (session.streams.size >= maxStreams)
+      return c.json({ error: "Too many connections." }, 429)
+
+    let feed: SubagentFeed | undefined
+    let control: ReadableStreamDefaultController<Uint8Array> | undefined
+    let heartbeat: ReturnType<typeof setInterval> | undefined
+    let timer: ReturnType<typeof setTimeout> | undefined
+    let dirty = true
+    let ended = false
+    const releaseFeed = () => {
+      const current = feed
+      feed = undefined
+      try {
+        current?.close()
+      } catch {
+        /* already closed */
+      }
+    }
+    const end = (discard = false) => {
+      if (ended) return
+      ended = true
+      session.streams.delete(revokeStream)
+      c.req.raw.signal.removeEventListener("abort", revokeStream)
+      clearInterval(heartbeat)
+      clearTimeout(timer)
+      releaseFeed()
+      try {
+        // Logout/expiry must drop a potentially unread queued detail or
+        // activity chunk, not let the revoked browser drain it later.
+        if (discard) control?.error(new Error("Stream closed."))
+        else control?.close()
+      } catch {
+        /* already canceled */
+      }
+    }
+    const revokeStream = () => end(true)
+    function validSession() {
+      if (
+        session.expires > now()
+        && sessions.get(c.get("sessionId")) === session
+      )
+        return true
+      if (sessions.get(c.get("sessionId")) === session)
+        revoke(c.get("sessionId"))
+      else revokeStream()
+      return false
+    }
+    const sendEvent = (event: string, data: unknown) =>
+      control?.enqueue(
+        encoder.encode(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`),
+      )
+    const flush = (checkScope = false) => {
+      if (ended || !feed || !control || !validSession()) return
+      if (!dirty && !checkScope) return
+      try {
+        const update = feed.snapshot()
+        if (
+          !update
+          || update.parentThreadId !== parentThreadId
+          || update.childId !== childId
+        ) {
+          // Do not let a browser drain previously queued private detail when
+          // the parent/scope has been invalidated. A normal closed event is
+          // safe only when there is no unread queued chunk.
+          if ((control.desiredSize ?? 0) <= 0) revokeStream()
+          else {
+            sendEvent("closed", {})
+            end()
+          }
+          return
+        }
+        if (!dirty || timer || (control.desiredSize ?? 0) <= 0) return
+        dirty = false
+        sendEvent("activity", publicSubagentActivity(update))
+      } catch {
+        revokeStream()
+      }
+    }
+    const notify = () => {
+      if (ended) return
+      dirty = true
+      if (!control) return
+      // Check scope immediately under backpressure: the browser must not be
+      // able to drain a private chunk during the coalescing window after a
+      // parent change. Activity itself remains throttled to 75 ms.
+      if ((control.desiredSize ?? 0) <= 0) flush(true)
+      if (ended || timer) return
+      timer = setTimeout(() => {
+        timer = undefined
+        flush()
+      }, 75)
+      timer.unref?.()
+    }
+
+    // Reserve the slot before the asynchronous native metadata read. Logout
+    // or request abort can revoke the reservation even during that read.
+    session.streams.add(revokeStream)
+    c.req.raw.signal.addEventListener("abort", revokeStream, { once: true })
+    if (c.req.raw.signal.aborted) revokeStream()
+    if (ended) return c.body(null, 204)
+    try {
+      feed = await controller.watchSubagent(parentThreadId, childId, notify)
+      assertAuthorized(c)
+      if (ended) {
+        releaseFeed()
+        return c.body(null, 204)
+      }
+      const initial = feed.snapshot()
+      if (
+        !initial
+        || initial.parentThreadId !== parentThreadId
+        || initial.childId !== childId
+        || feed.detail.parentThreadId !== parentThreadId
+        || feed.detail.agent.id !== childId
+      )
+        throw new RemoteActionError(
+          "thread_mismatch",
+          "Child detail scope mismatch",
+        )
+    } catch (error) {
+      releaseFeed()
+      revokeStream()
+      assertAuthorized(c)
+      throw error
+    }
+
+    const stream = new ReadableStream<Uint8Array>({
+      start(streamController) {
+        control = streamController
+        if (!validSession()) return
+        try {
+          sendEvent("detail", publicSubagentDetail(feed!.detail))
+          heartbeat = setInterval(() => {
+            if (!validSession() || ended) return
+            flush(true)
+            if (!ended && !dirty && (control?.desiredSize ?? 0) > 0)
+              control?.enqueue(encoder.encode(": heartbeat\n\n"))
+          }, 15_000)
+          heartbeat.unref?.()
+        } catch {
+          revokeStream()
+        }
+      },
+      pull: () => flush(),
+      cancel: revokeStream,
+    })
+    return c.body(stream, 200, {
+      "Content-Type": "text/event-stream; charset=utf-8",
+      "X-Accel-Buffering": "no",
+    })
+  })
   app.post("/api/subagents/read", async (c) => {
     const body = await authorizedBody(c)
     if (Object.keys(body).length !== 2)
@@ -570,23 +782,7 @@ export function createApp(options: AppOptions) {
       // operation-specific error) to a session that expired or was revoked.
       assertAuthorized(c)
     }
-    return c.json({
-      parentThreadId: detail.parentThreadId,
-      agent: {
-        id: detail.agent.id,
-        name: detail.agent.name,
-        status: detail.agent.status,
-        model: detail.agent.model,
-        effort: detail.agent.effort,
-        prompt: detail.agent.prompt,
-      },
-      available: detail.available,
-      messages:
-        detail.available ?
-          detail.messages.map(({ id, role, text }) => ({ id, role, text }))
-        : [],
-      ...(detail.reason && { reason: detail.reason }),
-    } satisfies SubagentDetail)
+    return c.json(publicSubagentDetail(detail))
   })
   app.post("/api/messages", async (c) => {
     const body = await authorizedBody(c, maxMessageBytes)

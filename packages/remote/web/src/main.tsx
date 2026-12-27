@@ -15,6 +15,8 @@ import type {
   Snapshot,
   Subagent,
   SubagentDetail,
+  SubagentLiveUpdate,
+  SubagentLiveItem,
   SubagentStatus,
 } from "../../src/server/codex"
 
@@ -159,6 +161,13 @@ function App() {
   const currentThread = useRef<string | null>(null)
   const conversation = useRef<HTMLDivElement>(null)
   const keepBottom = useRef(true)
+
+  const closeSubagent = useCallback(() => {
+    setSelectedSubagent(null)
+    requestAnimationFrame(() => {
+      if (subagentTrigger.current?.isConnected) subagentTrigger.current.focus()
+    })
+  }, [])
 
   const resetSession = useCallback(() => {
     setSession({ authenticated: false })
@@ -1151,15 +1160,10 @@ function App() {
           key={selectedSubagent.parentThreadId + ":" + activeChild.id}
           parentThreadId={selectedSubagent.parentThreadId}
           agent={activeChild}
+          parentBusy={state?.busy ?? false}
           csrf={session.csrf}
           onUnauthorized={resetSession}
-          onClose={() => {
-            setSelectedSubagent(null)
-            requestAnimationFrame(() => {
-              if (subagentTrigger.current?.isConnected)
-                subagentTrigger.current.focus()
-            })
-          }}
+          onClose={closeSubagent}
         />
       )}
       {archiveTarget && (
@@ -1333,12 +1337,14 @@ const detailUnavailableText: Record<
 function SubagentDetails({
   parentThreadId,
   agent,
+  parentBusy,
   csrf,
   onClose,
   onUnauthorized,
 }: {
   parentThreadId: string
   agent: Subagent
+  parentBusy: boolean
   csrf: string
   onClose: () => void
   onUnauthorized: () => void
@@ -1346,14 +1352,21 @@ function SubagentDetails({
   const dialog = useRef<HTMLDialogElement>(null)
   const backButton = useRef<HTMLButtonElement>(null)
   const [detail, setDetail] = useState<SubagentDetail | null>(null)
+  const [overlay, setOverlay] = useState<SubagentLiveItem[]>([])
+  const [nativeLive, setNativeLive] = useState(false)
   const [error, setError] = useState("")
   const [loading, setLoading] = useState(true)
   const [fetching, setFetching] = useState(true)
-  const readPending = useRef(false)
-  const [revision, setRevision] = useState(0)
+  const monitor = useRef({ status: agent.status, parentBusy })
+  const runtime = useRef<{
+    retry: () => void
+    statusChanged: (previous: {
+      status: SubagentStatus
+      parentBusy: boolean
+    }) => void
+  } | null>(null)
   const titleId = useId()
   const childId = agent.id
-  const running = agent.status === "running"
 
   useEffect(() => {
     const node = dialog.current
@@ -1365,12 +1378,100 @@ function SubagentDetails({
   }, [])
 
   useEffect(() => {
-    const controller = new AbortController()
+    const previous = monitor.current
+    monitor.current = { status: agent.status, parentBusy }
+    runtime.current?.statusChanged(previous)
+  }, [agent.status, parentBusy])
+
+  useEffect(() => {
+    let disposed = false
+    let source: EventSource | null = null
+    let awaitingInitial = false
+    let connectedLive = false
+    let initialReceived = false
+    let initialTimer: ReturnType<typeof setTimeout> | undefined
     let timer: ReturnType<typeof setTimeout> | undefined
+    let inFlight: AbortController | null = null
+    let forcedRead = false
+    let calibrate = false
+    let seenRevision = -1
+    let seenSettled = 0
+    let liveItems: SubagentLiveItem[] = []
+    const covered = new Map<string, number>()
+
+    const active = () => {
+      const { status, parentBusy } = monitor.current
+      return (
+        parentBusy
+        || status === "running"
+        || status === "pendingInit"
+        || status === "unknown"
+      )
+    }
+    const visible = () => !disposed && !document.hidden
+    const stopTimer = () => {
+      if (timer !== undefined) clearTimeout(timer)
+      timer = undefined
+    }
+    const closeStream = () => {
+      if (initialTimer !== undefined) clearTimeout(initialTimer)
+      initialTimer = undefined
+      source?.close()
+      source = null
+      awaitingInitial = false
+      connectedLive = false
+      setNativeLive(false)
+    }
+    const invalidate = () => {
+      disposed = true
+      stopTimer()
+      closeStream()
+      inFlight?.abort()
+      setDetail(null)
+      setOverlay([])
+      onClose()
+    }
+    const resetOverlay = () => {
+      seenRevision = -1
+      seenSettled = 0
+      covered.clear()
+      liveItems = []
+      setOverlay([])
+    }
+    const publishOverlay = () => {
+      setOverlay(
+        liveItems.filter(
+          (item) => item.revision > (covered.get(item.id) ?? -1),
+        ),
+      )
+    }
+    const validDetail = (result: SubagentDetail) =>
+      result?.parentThreadId === parentThreadId && result.agent?.id === childId
+
+    function queueRead(delay = 4000, force = false, finalReplay = false) {
+      if (force) forcedRead = true
+      if (finalReplay) calibrate = true
+      if (!visible() || awaitingInitial || inFlight) return
+      if (!forcedRead && (connectedLive || !active())) return
+      stopTimer()
+      timer = setTimeout(() => {
+        timer = undefined
+        void read()
+      }, delay)
+    }
+
     async function read() {
-      readPending.current = true
+      if (!visible() || awaitingInitial || inFlight) return
+      if (!forcedRead && (connectedLive || !active())) return
+      const controller = new AbortController()
+      inFlight = controller
+      const mustRead = forcedRead
+      const finalReplay = calibrate
+      const watermark = seenRevision
+      forcedRead = false
+      calibrate = false
+      let delayed = false
       setFetching(true)
-      let poll = running
       try {
         const result = await api<SubagentDetail>(
           "subagents/read",
@@ -1378,52 +1479,214 @@ function SubagentDetails({
           csrf,
           controller.signal,
         )
-        if (controller.signal.aborted) return
-        if (
-          result.parentThreadId !== parentThreadId
-          || result.agent.id !== childId
-        ) {
-          setDetail(null)
-          setError("The subagent is no longer available in this conversation.")
-          poll = false
-        } else {
-          setDetail(result)
-          setError("")
+        if (!visible() || controller.signal.aborted) return
+        if (!validDetail(result)) {
+          invalidate()
+          return
+        }
+        initialReceived = true
+        setDetail(result)
+        setError("")
+        if (!result.available) {
+          closeStream()
+          resetOverlay()
+          delayed = true
+        } else if (finalReplay) {
+          const persistedItems = new Map(
+            result.messages.map((item) => [item.id, item]),
+          )
+          for (const item of liveItems) {
+            const persisted = persistedItems.get(item.id)
+            // A persisted page may lag the native completion. An identical ID
+            // alone does not prove the live text has been durably replayed.
+            if (
+              item.revision <= watermark
+              && persisted?.role === item.role
+              && (!item.text || persisted.text.includes(item.text))
+            )
+              covered.set(item.id, item.revision)
+          }
+          while (covered.size > 256) {
+            const oldest = covered.keys().next().value
+            if (oldest === undefined) break
+            covered.delete(oldest)
+          }
+          publishOverlay()
         }
       } catch (reason: unknown) {
-        if (controller.signal.aborted) return
-        setDetail(null)
+        if (!visible() || controller.signal.aborted) return
         if (reason instanceof HttpError && reason.status === 401) {
-          poll = false
+          disposed = true
+          stopTimer()
+          closeStream()
+          setDetail(null)
+          setOverlay([])
           onUnauthorized()
+        } else if (
+          reason instanceof HttpError
+          && reason.status === 409
+          && reason.code === "busy"
+        ) {
+          // Aborting a browser read cannot cancel an already-started native
+          // read. Busy is temporary, never proof of revoked authorization.
+          forcedRead ||= mustRead || finalReplay || active()
+          calibrate ||= finalReplay
+          delayed = true
+          setError("History read is busy. Retrying shortly.")
         } else if (
           reason instanceof HttpError
           && [403, 404, 409].includes(reason.status)
         ) {
-          poll = false
-          setError("The subagent is no longer available in this conversation.")
+          invalidate()
         } else {
-          setError("Unable to read subagent details. Try again.")
+          setError("Unable to refresh subagent details. Try again.")
+          delayed = true
         }
       } finally {
-        if (!controller.signal.aborted) {
-          readPending.current = false
-          setFetching(false)
-          setLoading(false)
-          // Schedule only after the prior request has settled.
-          if (poll) timer = setTimeout(() => void read(), 4000)
+        if (inFlight === controller) {
+          inFlight = null
+          if (visible() && !controller.signal.aborted) {
+            setLoading(false)
+            setFetching(false)
+            if (forcedRead || calibrate) queueRead(delayed ? 4000 : 0)
+            else if (!source && active() && !delayed) connect()
+            else queueRead(4000)
+          }
         }
       }
     }
-    setLoading(true)
-    setDetail(null)
-    setError("")
-    void read()
-    return () => {
-      controller.abort()
-      if (timer !== undefined) clearTimeout(timer)
+
+    function connect() {
+      if (!visible() || source || inFlight) return
+      stopTimer()
+      resetOverlay()
+      const address =
+        "/api/subagents/events?"
+        + new URLSearchParams({ parentThreadId, childId }).toString()
+      const stream = new EventSource(address)
+      source = stream
+      awaitingInitial = true
+      connectedLive = false
+      setFetching(true)
+      const current = () => visible() && source === stream
+      const fallback = () => {
+        if (!current()) return
+        closeStream()
+        // EventSource hides HTTP status; a bounded POST can distinguish a
+        // transient busy read from revoked authentication or project scope.
+        queueRead(initialReceived ? 4000 : 0, true)
+      }
+      initialTimer = setTimeout(fallback, 7000)
+      stream.addEventListener("detail", (event: MessageEvent<string>) => {
+        if (!current()) return
+        try {
+          const result = JSON.parse(event.data) as SubagentDetail
+          if (!validDetail(result)) {
+            invalidate()
+            return
+          }
+          if (initialTimer !== undefined) clearTimeout(initialTimer)
+          initialTimer = undefined
+          awaitingInitial = false
+          initialReceived = true
+          resetOverlay()
+          setDetail(result)
+          setError("")
+          setLoading(false)
+          setFetching(false)
+          if (!result.available) {
+            closeStream()
+            queueRead(4000)
+          } else if (forcedRead || calibrate) queueRead(0)
+          else queueRead(4000)
+        } catch {
+          fallback()
+        }
+      })
+      stream.addEventListener("activity", (event: MessageEvent<string>) => {
+        if (!current()) return
+        try {
+          const update = JSON.parse(event.data) as SubagentLiveUpdate
+          if (
+            update.parentThreadId !== parentThreadId
+            || update.childId !== childId
+          ) {
+            invalidate()
+            return
+          }
+          if (update.revision <= seenRevision) return
+          seenRevision = update.revision
+          liveItems = update.items
+          publishOverlay()
+          // The revision-zero initial snapshot is only a baseline; a nonzero
+          // revision is evidence of an observed native event, not a timer.
+          if (update.revision > 0) {
+            connectedLive = true
+            setNativeLive(true)
+            if (!forcedRead && !calibrate) stopTimer()
+          }
+          if (update.settled > seenSettled) {
+            seenSettled = update.settled
+            queueRead(0, true, true)
+          }
+        } catch {
+          fallback()
+        }
+      })
+      stream.addEventListener("closed", () => {
+        if (current()) invalidate()
+      })
+      stream.onerror = fallback
     }
-  }, [parentThreadId, childId, csrf, running, revision, onUnauthorized])
+
+    runtime.current = {
+      retry: () => queueRead(0, true, true),
+      statusChanged: (previous) => {
+        const next = monitor.current
+        const terminal = !["running", "pendingInit", "unknown"].includes(
+          next.status,
+        )
+        if (
+          (next.status !== previous.status && terminal)
+          || (previous.parentBusy && !next.parentBusy)
+        ) {
+          queueRead(0, true, true)
+        } else if (!connectedLive && active()) queueRead(4000)
+      },
+    }
+    const visibilityChanged = () => {
+      if (document.hidden) {
+        stopTimer()
+        closeStream()
+        inFlight?.abort()
+        inFlight = null
+        setFetching(false)
+      } else if (!disposed) connect()
+    }
+    document.addEventListener("visibilitychange", visibilityChanged)
+    connect()
+    return () => {
+      disposed = true
+      document.removeEventListener("visibilitychange", visibilityChanged)
+      runtime.current = null
+      stopTimer()
+      closeStream()
+      inFlight?.abort()
+      inFlight = null
+    }
+  }, [parentThreadId, childId, csrf, onClose, onUnauthorized])
+
+  const rendered = new Map(
+    (detail?.available ? detail.messages : []).map((item) => [item.id, item]),
+  )
+  for (const item of overlay) {
+    rendered.set(item.id, {
+      id: item.id,
+      role: item.role,
+      text: item.partial ? "… " + item.text : item.text,
+    })
+  }
+  const messages = [...rendered.values()]
 
   return (
     <dialog
@@ -1482,7 +1745,15 @@ function SubagentDetails({
               </div>
             )}
           </section>
-          <h3 className="subagent-detail-label">Recent read-only history</h3>
+          <h3 className="subagent-detail-label">
+            Recent read-only history{" "}
+            {nativeLive && (
+              <span className="subagent-live-indicator">
+                <span className="dot online" />
+                Live activity
+              </span>
+            )}
+          </h3>
           {loading && (
             <p className="detail-placeholder" role="status">
               Loading subagent history…
@@ -1494,9 +1765,7 @@ function SubagentDetails({
               <button
                 type="button"
                 disabled={fetching}
-                onClick={() => {
-                  if (!readPending.current) setRevision((value) => value + 1)
-                }}
+                onClick={() => runtime.current?.retry()}
               >
                 Retry
               </button>
@@ -1512,48 +1781,45 @@ function SubagentDetails({
               <button
                 type="button"
                 disabled={fetching}
-                onClick={() => {
-                  if (!readPending.current) setRevision((value) => value + 1)
-                }}
+                onClick={() => runtime.current?.retry()}
               >
                 Retry
               </button>
             </div>
           )}
-          {!loading && detail?.available && detail.messages.length === 0 && (
+          {!loading && detail?.available && messages.length === 0 && (
             <p className="detail-placeholder">No activity reported yet.</p>
           )}
-          {detail?.available
-            && detail.messages.map((message) => (
-              <article
-                key={message.id}
-                className={"message detail-message " + message.role}
-              >
-                <div className="message-label">
-                  <Icon
-                    name={
-                      message.role === "tool" ? "command"
-                      : message.role === "status" ?
-                        "status"
-                      : "terminal"
-                    }
-                  />
-                  {
-                    {
-                      user: "Parent input",
-                      assistant: "Subagent",
-                      tool: "Tool activity",
-                      status: "Status",
-                    }[message.role]
+          {messages.map((message) => (
+            <article
+              key={message.id}
+              className={"message detail-message " + message.role}
+            >
+              <div className="message-label">
+                <Icon
+                  name={
+                    message.role === "tool" ? "command"
+                    : message.role === "status" ?
+                      "status"
+                    : "terminal"
                   }
-                </div>
-                <div className="message-content">
-                  {message.role === "assistant" ?
-                    <MessageText text={message.text} />
-                  : message.text}
-                </div>
-              </article>
-            ))}
+                />
+                {
+                  {
+                    user: "Parent input",
+                    assistant: "Subagent",
+                    tool: "Tool activity",
+                    status: "Status",
+                  }[message.role]
+                }
+              </div>
+              <div className="message-content">
+                {message.role === "assistant" ?
+                  <MessageText text={message.text} />
+                : message.text}
+              </div>
+            </article>
+          ))}
         </div>
         <footer className="subagent-detail-footer">
           <Icon name="lock" /> Read-only child activity · Your main conversation

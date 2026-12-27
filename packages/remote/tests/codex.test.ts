@@ -131,6 +131,28 @@ readline.createInterface({input:process.stdin}).on("line", line => {
         if(params.threadId==="detail-missing") return errorResponse(id,"thread not loaded: "+params.threadId)
         const readCount=(childReads.get(params.threadId)||0)+1
         childReads.set(params.threadId,readCount)
+        if(params.threadId==="detail-live" && readCount===2) {
+          const childEvent=(method, fields, childId="detail-live")=>send({method,params:{threadId:childId,turnId:"live-turn",...fields}})
+          // A pre-subscription event must not become a hidden child cache.
+          childEvent("item/agentMessage/delta",{itemId:"pre-watch",delta:"PRIVATE_BEFORE_FEED"})
+          setTimeout(()=>{
+            childEvent("turn/started",{turn:{id:"live-turn"}})
+            childEvent("item/started",{item:{id:"live-text",type:"agentMessage",text:""}})
+            childEvent("item/agentMessage/delta",{itemId:"live-text",delta:"Live "})
+            childEvent("item/agentMessage/delta",{itemId:"suffix",delta:"suffix only"})
+            childEvent("item/started",{item:{id:"live-tool",type:"commandExecution",status:"inProgress",command:"PRIVATE_RAW_COMMAND",cwd:"PRIVATE_CWD",aggregatedOutput:"PRIVATE_OUTPUT"}})
+            childEvent("item/reasoning/delta",{itemId:"hidden-reasoning",delta:"PRIVATE_REASONING"})
+            childEvent("item/agentMessage/delta",{itemId:"foreign-text",delta:"PRIVATE_FOREIGN"},"detail-v2")
+          },100)
+          setTimeout(()=>{
+            childEvent("item/agentMessage/delta",{itemId:"live-text",delta:"reply"})
+            childEvent("item/completed",{item:{id:"live-text",type:"agentMessage",text:"Live reply"}})
+            childEvent("item/agentMessage/delta",{itemId:"live-text",delta:"PRIVATE_LATE"})
+            childEvent("item/completed",{item:{id:"live-tool",type:"commandExecution",status:"completed",aggregatedOutput:"PRIVATE_TOOL_RESULT"}})
+            childEvent("turn/completed",{turn:{id:"live-turn",status:"completed"}})
+            childEvent("turn/completed",{turn:{id:"live-turn",status:"completed"}})
+          },300)
+        }
         const wrongParent=params.threadId==="detail-wrong-parent"
         const wrongCwd=params.threadId==="detail-wrong-cwd" || (params.threadId==="detail-moved" && readCount>1)
         return respond(id,{thread:{
@@ -310,7 +332,7 @@ readline.createInterface({input:process.stdin}).on("line", line => {
           v2("self",current.id,"started","/root/self","hidden","high")
         ]
         if(prompt.startsWith("child-details")) {
-          for(const id of ["detail-v2","detail-legacy","detail-missing","detail-ephemeral","detail-wrong-parent","detail-wrong-cwd","detail-moved","detail-unsupported","detail-big","detail-timeout","detail-delay"]) {
+          for(const id of ["detail-live","detail-v2","detail-legacy","detail-missing","detail-ephemeral","detail-wrong-parent","detail-wrong-cwd","detail-moved","detail-unsupported","detail-big","detail-timeout","detail-delay"]) {
             current.subagentItems.push(v2("activity-"+id,id,"started","/root/"+id,"model-c","high"))
           }
         }
@@ -1086,6 +1108,298 @@ test("reads bounded paginated and legacy child details using verified parent met
     calls.split("\n").filter((m) => m === "thread/turns/list"),
   ).toHaveLength(1)
   expect(calls).not.toContain("thread/resume")
+})
+
+test("streams only a verified open child feed, canonical item completion replaces deltas, and no global data leaks", async () => {
+  await controller.createThread("p")
+  await controller.send(
+    draftId(),
+    "child-details",
+    undefined,
+    undefined,
+    "live",
+  )
+  await until(() => !controller.snapshot().busy)
+  let notified = 0
+  const feed = await controller.watchSubagent(
+    "remote-thread",
+    "detail-live",
+    () => {
+      notified++
+    },
+  )
+  expect(feed.detail.available).toBe(true)
+  expect(feed.snapshot()).toEqual({
+    parentThreadId: "remote-thread",
+    childId: "detail-live",
+    revision: 0,
+    settled: 0,
+    items: [],
+  })
+  await until(() => (feed.snapshot()?.items.length ?? 0) >= 3)
+  const live = feed.snapshot()!
+  expect(live.items.find((item) => item.id === "live-text")).toMatchObject({
+    text: "Live ",
+    role: "assistant",
+    partial: false,
+    complete: false,
+  })
+  expect(live.items.find((item) => item.id === "suffix")).toMatchObject({
+    text: "suffix only",
+    partial: true,
+    complete: false,
+  })
+  expect(live.items.find((item) => item.id === "live-tool")?.text).toBe(
+    "Command execution: inProgress",
+  )
+  expect(JSON.stringify(live)).not.toContain("PRIVATE_")
+  await until(() => feed.snapshot()?.settled === 1)
+  const done = feed.snapshot()!
+  expect(done.revision).toBeGreaterThan(live.revision)
+  expect(done.items.find((item) => item.id === "live-text")).toMatchObject({
+    text: "Live reply",
+    partial: false,
+    complete: true,
+  })
+  expect(done.items.find((item) => item.id === "live-tool")).toMatchObject({
+    text: "Command execution: completed",
+    complete: true,
+  })
+  expect(JSON.stringify(done)).not.toContain("PRIVATE_")
+  expect(notified).toBe(done.revision)
+  expect(JSON.stringify(controller.snapshot())).not.toContain("Live reply")
+  expect(controller.snapshot().busy).toBe(false)
+  feed.close()
+  feed.close()
+  expect(feed.snapshot()).toBeNull()
+  const reopened = await controller.watchSubagent(
+    "remote-thread",
+    "detail-live",
+    () => {},
+  )
+  expect(reopened.snapshot()?.items).toEqual([])
+  reopened.close()
+  const trace = await readFile(join(project, "fixture-rpc.log"), "utf8")
+  expect(trace).not.toContain("thread/resume")
+  expect(trace).not.toContain("thread/subscribe")
+})
+
+function injectChild(
+  method: string,
+  fields: Record<string, unknown>,
+  childId = "detail-v2",
+) {
+  // Deterministic synthetic native notifications for state-machine edge cases.
+  const receiver = controller as unknown as {
+    receive: (message: Record<string, unknown>) => void
+  }
+  receiver.receive({
+    method,
+    params: { threadId: childId, turnId: "synthetic-turn", ...fields },
+  })
+}
+
+test("bounds live messages, isolates viewers and discards old feeds after project or conversation change", async () => {
+  await controller.close()
+  let allow = true
+  controller = new CodexController({
+    codexPath: join(root, "codex"),
+    dataDir: data,
+    projects: [],
+    getProjects: async () =>
+      allow ? [{ id: "p", name: "Project", path: project }] : [],
+    onChange: () => {},
+    env: { ...process.env, FIXTURE_PROJECT: project },
+  })
+  await controller.start()
+  await controller.createThread("p")
+  await controller.send(
+    draftId(),
+    "child-details",
+    undefined,
+    undefined,
+    "live",
+  )
+  await until(() => !controller.snapshot().busy)
+  await expect(
+    controller.watchSubagent("remote-thread", "detail-wrong-parent", () => {}),
+  ).rejects.toThrow()
+  await expect(
+    controller.watchSubagent("remote-thread", "detail-wrong-cwd", () => {}),
+  ).rejects.toThrow()
+  await expect(
+    controller.watchSubagent("remote-thread", "detail-unsupported", () => {}),
+  ).rejects.toThrow()
+  await expect(
+    controller.watchSubagent("remote-thread", "foreign-id", () => {}),
+  ).rejects.toThrow()
+  injectChild("item/agentMessage/delta", {
+    itemId: "no-feed",
+    delta: "PRIVATE_NOT_CACHED",
+  })
+  let invalidations = 0
+  const feed = await controller.watchSubagent(
+    "remote-thread",
+    "detail-v2",
+    () => {
+      invalidations++
+    },
+  )
+  const other = await controller.watchSubagent(
+    "remote-thread",
+    "detail-legacy",
+    () => {},
+  )
+  expect(feed.snapshot()?.items).toEqual([])
+  for (let i = 0; i < 65; i++)
+    injectChild("item/agentMessage/delta", {
+      itemId: "item-" + i,
+      delta: "测试".repeat(10000),
+    })
+  const bounded = feed.snapshot()!
+  expect(bounded.items.length).toBeLessThanOrEqual(50)
+  expect(
+    bounded.items.every((item) => Buffer.byteLength(item.text) <= 16 * 1024),
+  ).toBe(true)
+  expect(
+    bounded.items.reduce((sum, item) => sum + Buffer.byteLength(item.text), 0),
+  ).toBeLessThanOrEqual(128 * 1024)
+  expect(other.snapshot()?.items).toEqual([])
+  expect(JSON.stringify(bounded)).not.toContain("PRIVATE_NOT_CACHED")
+  const before = invalidations
+  await controller.createThread("p")
+  expect(feed.snapshot()).toBeNull()
+  expect(other.snapshot()).toBeNull()
+  expect(invalidations).toBe(before + 1)
+  await controller.selectThread("remote-thread")
+  const revoked = await controller.watchSubagent(
+    "remote-thread",
+    "detail-v2",
+    () => {
+      invalidations++
+    },
+  )
+  allow = false
+  await expect(
+    controller.readSubagent("remote-thread", "detail-v2"),
+  ).rejects.toThrow()
+  expect(revoked.snapshot()).toBeNull()
+  expect(controller.snapshot().subagents).toEqual([])
+  const finalCount = invalidations
+  injectChild("item/agentMessage/delta", {
+    itemId: "late",
+    delta: "PRIVATE_REVOKED",
+  })
+  expect(invalidations).toBe(finalCount)
+})
+
+test("callback errors unregister a live feed and disconnect invalidates other viewers", async () => {
+  await controller.createThread("p")
+  await controller.send(
+    draftId(),
+    "child-details",
+    undefined,
+    undefined,
+    "live",
+  )
+  await until(() => !controller.snapshot().busy)
+  const throwing = await controller.watchSubagent(
+    "remote-thread",
+    "detail-v2",
+    () => {
+      throw new Error("consumer closed")
+    },
+  )
+  injectChild("item/agentMessage/delta", { itemId: "one", delta: "message" })
+  expect(throwing.snapshot()).toBeNull()
+  const remaining = await controller.watchSubagent(
+    "remote-thread",
+    "detail-v2",
+    () => {},
+  )
+  injectChild("item/agentMessage/delta", { itemId: "two", delta: "fresh" })
+  expect(remaining.snapshot()?.items.map((item) => item.text)).toEqual([
+    "fresh",
+  ])
+  await controller.close()
+  expect(remaining.snapshot()).toBeNull()
+})
+
+test("explicit native child cwd or parent changes invalidate verified live feeds immediately", async () => {
+  await controller.createThread("p")
+  await controller.send(
+    draftId(),
+    "child-details",
+    undefined,
+    undefined,
+    "live",
+  )
+  await until(() => !controller.snapshot().busy)
+  let notifications = 0
+  const first = await controller.watchSubagent(
+    "remote-thread",
+    "detail-v2",
+    () => {
+      notifications++
+    },
+  )
+  injectChild("thread/settings/updated", { threadSettings: { cwd: project } })
+  expect(first.snapshot()).not.toBeNull()
+  injectChild("thread/settings/updated", { threadSettings: { cwd: root } })
+  expect(first.snapshot()).toBeNull()
+  expect(notifications).toBe(1)
+
+  const second = await controller.watchSubagent(
+    "remote-thread",
+    "detail-v2",
+    () => {
+      notifications++
+    },
+  )
+  const receiver = controller as unknown as {
+    receive: (message: Record<string, unknown>) => void
+  }
+  receiver.receive({
+    method: "thread/started",
+    params: {
+      thread: {
+        id: "detail-v2",
+        parentThreadId: "unrelated-parent",
+        cwd: project,
+      },
+    },
+  })
+  expect(second.snapshot()).toBeNull()
+  expect(notifications).toBe(2)
+})
+
+test("limits concurrent verified feeds and releases capacity on close", async () => {
+  await controller.createThread("p")
+  await controller.send(
+    draftId(),
+    "child-details",
+    undefined,
+    undefined,
+    "live",
+  )
+  await until(() => !controller.snapshot().busy)
+  const feeds = []
+  for (let i = 0; i < 8; i++)
+    feeds.push(
+      await controller.watchSubagent("remote-thread", "detail-v2", () => {}),
+    )
+  await expect(
+    controller.watchSubagent("remote-thread", "detail-v2", () => {}),
+  ).rejects.toThrow("Too many subagent feeds")
+  feeds[0].close()
+  const replacement = await controller.watchSubagent(
+    "remote-thread",
+    "detail-v2",
+    () => {},
+  )
+  expect(replacement.snapshot()?.revision).toBe(0)
+  replacement.close()
+  for (const feed of feeds) feed.close()
 })
 
 test("rejects unknown children, wrong parent and cwd before reading history; unsupported is unavailable", async () => {

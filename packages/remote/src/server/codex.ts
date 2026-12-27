@@ -52,6 +52,35 @@ export type SubagentDetail = {
   messages: Message[]
   reason?: SubagentReadReason
 }
+export type SubagentLiveItem = Message & {
+  partial: boolean
+  complete: boolean
+  revision: number
+}
+export type SubagentLiveUpdate = {
+  parentThreadId: string
+  childId: string
+  revision: number
+  settled: number
+  items: SubagentLiveItem[]
+}
+export type SubagentFeed = {
+  detail: SubagentDetail
+  snapshot: () => SubagentLiveUpdate | null
+  close: () => void
+}
+type LiveFeed = {
+  parent: SavedThread
+  childId: string
+  epoch: number
+  process: ChildProcessWithoutNullStreams
+  notify: () => void
+  revision: number
+  settled: number
+  turnId: string | null
+  settledTurns: Set<string>
+  items: Map<string, SubagentLiveItem>
+}
 type SubagentReadReason =
   | "history_unavailable"
   | "metadata_unavailable"
@@ -194,6 +223,7 @@ const MAX_SUBAGENT_READ_LINE = 2 * 1024 * 1024
 const MAX_SUBAGENT_MESSAGES = 50
 const MAX_SUBAGENT_MESSAGE_TEXT = 16 * 1024
 const MAX_SUBAGENT_TRANSCRIPT = 128 * 1024
+const MAX_SUBAGENT_FEEDS = 8
 const SUBAGENT_READ_TIMEOUT = 6000
 const MAX_TRANSCRIPT = 2 * 1024 * 1024
 const MAX_THREADS = 500
@@ -221,6 +251,17 @@ function clip(value: string, limit = MAX_TEXT): string {
       value.slice(0, limit) + "\n[… display truncated]"
     : value
 }
+function clipLiveText(value: string): string {
+  if (Buffer.byteLength(value) <= MAX_SUBAGENT_MESSAGE_TEXT) return value
+  const suffix = "\n[… display truncated]"
+  const bytes = Buffer.from(value)
+  return (
+    bytes
+      .subarray(0, MAX_SUBAGENT_MESSAGE_TEXT - Buffer.byteLength(suffix) - 3)
+      .toString("utf8") + suffix
+  )
+}
+
 function subagentStatus(value: unknown): SubagentStatus | null {
   switch (value) {
     case "pendingInit":
@@ -415,6 +456,7 @@ export class CodexController {
   private historyCandidates = new Map<string, HistoryCandidate>()
   private historyCursors = new Map<string, HistoryCursor>()
   private subagentEpoch = 0
+  private subagentFeeds = new Set<LiveFeed>()
   private nextId = 0
   private threads: SavedThread[] = []
   // A single unsent draft belongs only to Remote, not to the Codex store.
@@ -769,6 +811,7 @@ export class CodexController {
     this.projectTimer = undefined
     const child = this.child
     this.child = null
+    this.clearSubagentFeeds()
     child?.kill()
     for (const pending of this.pending.values()) {
       clearTimeout(pending.timer)
@@ -931,6 +974,7 @@ export class CodexController {
       ) || null
     this.subagents.clear()
     this.subagentEpoch++
+    this.clearSubagentFeeds()
     this.contextUsage = null
     this.pendingCompactions.clear()
   }
@@ -1034,7 +1078,12 @@ export class CodexController {
     })
     if (this.subagents.size > MAX_SUBAGENTS) {
       const oldest = this.subagents.keys().next().value
-      if (oldest) this.subagents.delete(oldest)
+      if (oldest) {
+        this.subagents.delete(oldest)
+        for (const feed of this.subagentFeeds) {
+          if (feed.childId === oldest) this.closeSubagentFeed(feed, true)
+        }
+      }
     }
   }
 
@@ -1281,6 +1330,8 @@ export class CodexController {
       this.serverRequest(message.id, method, params)
       return
     }
+    if (method === "thread/started" || method === "thread/settings/updated")
+      this.validateLiveFeedMetadata(method, params)
     if (method === "thread/tokenUsage/updated") {
       const usage = parseContextUsage(params.tokenUsage)
       if (!usage) return
@@ -1306,7 +1357,10 @@ export class CodexController {
     }
     // The deprecated contextCompacted notification is intentionally ignored;
     // the canonical ContextCompaction item carries its own stable ID.
-    if (params.threadId !== this.activeThreadId) return
+    if (params.threadId !== this.activeThreadId) {
+      this.receiveSubagentEvent(method, params)
+      return
+    }
     if (
       this.activeThreadId
       && !this.allowedThread(this.activeThreadId)
@@ -2197,6 +2251,223 @@ export class CodexController {
         this.readingHistory = false
       }
     })
+  }
+
+  private feedAllowed(feed: LiveFeed): boolean {
+    return (
+      this.subagentFeeds.has(feed)
+      && this.child === feed.process
+      && this.subagentEpoch === feed.epoch
+      && this.activeThreadId === feed.parent.id
+      && this.subagents.has(feed.childId)
+      && this.threadAllowed(feed.parent)
+      && this.threads.some(
+        (parent) =>
+          parent.id === feed.parent.id
+          && parent.projectId === feed.parent.projectId
+          && samePath(parent.path, feed.parent.path),
+      )
+    )
+  }
+
+  private notifyFeed(feed: LiveFeed) {
+    // Consumer callbacks must never interrupt the native parent event loop.
+    try {
+      feed.notify()
+    } catch {
+      this.closeSubagentFeed(feed)
+    }
+  }
+
+  private closeSubagentFeed(feed: LiveFeed, notify = false) {
+    if (!this.subagentFeeds.delete(feed)) return
+    feed.items.clear()
+    feed.settledTurns.clear()
+    if (notify) this.notifyFeed(feed)
+  }
+
+  private clearSubagentFeeds() {
+    for (const feed of this.subagentFeeds) this.closeSubagentFeed(feed, true)
+  }
+
+  private validateLiveFeedMetadata(method: string, params: RecordValue) {
+    // Official v0.180 metadata notifications report actual cwd (and, on
+    // thread/started, the exact parent). Invalidate on a confirmed change.
+    const started = method === "thread/started"
+    const metadata = object(started ? params.thread : params.threadSettings)
+    const id = string(started ? metadata.id : params.threadId)
+    if (!id) return
+    for (const feed of this.subagentFeeds) {
+      if (id !== feed.childId && id !== feed.parent.id) continue
+      if (
+        ("cwd" in metadata && !samePath(string(metadata.cwd), feed.parent.path))
+        || (started
+          && id === feed.childId
+          && (("parentThreadId" in metadata
+            && metadata.parentThreadId !== feed.parent.id)
+            || metadata.ephemeral === true))
+      )
+        this.closeSubagentFeed(feed, true)
+    }
+  }
+
+  private receiveSubagentEvent(method: string, params: RecordValue) {
+    const childId = string(params.threadId)
+    if (!childId || !this.subagents.has(childId)) return
+    for (const feed of this.subagentFeeds) {
+      if (feed.childId !== childId) continue
+      if (!this.feedAllowed(feed)) {
+        this.closeSubagentFeed(feed, true)
+        continue
+      }
+      if (method === "turn/started" || method === "turn/completed") {
+        const id = string(object(params.turn).id)
+        if (!id || id.length > 128 || feed.settledTurns.has(id)) continue
+        if (method === "turn/started") {
+          if (feed.turnId === id) continue
+          feed.turnId = id
+        } else {
+          feed.settled++
+          feed.settledTurns.add(id)
+          if (feed.settledTurns.size > MAX_SUBAGENT_MESSAGES) {
+            const oldest = feed.settledTurns.values().next().value
+            if (oldest) feed.settledTurns.delete(oldest)
+          }
+          if (feed.turnId === id) feed.turnId = null
+        }
+        feed.revision++
+        this.notifyFeed(feed)
+        continue
+      }
+      if (
+        method !== "item/started"
+        && method !== "item/completed"
+        && method !== "item/agentMessage/delta"
+        && method !== "item/plan/delta"
+      )
+        continue
+
+      const item = object(params.item)
+      const lifecycle = method === "item/started" || method === "item/completed"
+      const id = string(lifecycle ? item.id : params.itemId)
+      if (!id || id.length > 128) continue
+      const old = feed.items.get(id)
+      // A late duplicate start/delta cannot overwrite a canonical completion.
+      if (old?.complete) continue
+      let message: Message | undefined
+      let partial = false
+      const complete = method === "item/completed"
+      if (!complete && feed.settledTurns.has(string(params.turnId))) continue
+      if (lifecycle) {
+        message = subagentMessages([item], feed.parent.id)[0]
+        if (!message && method === "item/started") {
+          // Native text starts often have an empty prefix.
+          if (item.type === "agentMessage")
+            message = { id, role: "assistant", text: "" }
+          if (item.type === "plan")
+            message = { id, role: "status", text: "Plan: " }
+        }
+        if (!message) continue
+        // A replayed start must not erase already observed deltas.
+        if (method === "item/started" && old) continue
+      } else {
+        const delta = string(params.delta)
+        if (!delta) continue
+        const role = method === "item/plan/delta" ? "status" : "assistant"
+        if (old && old.role !== role) continue
+        partial = old?.partial ?? true
+        message = {
+          id,
+          role,
+          text: (old?.text ?? (role === "status" ? "Plan: " : "")) + delta,
+        }
+      }
+      const next: SubagentLiveItem = {
+        ...message,
+        text: clipLiveText(message.text),
+        partial,
+        complete,
+        revision: feed.revision + 1,
+      }
+      if (
+        old
+        && old.text === next.text
+        && old.complete === next.complete
+        && old.partial === next.partial
+      )
+        continue
+      feed.revision++
+      feed.items.set(id, next)
+      let size = [...feed.items.values()].reduce(
+        (n, item) => n + Buffer.byteLength(item.text),
+        0,
+      )
+      for (const [key, item] of feed.items) {
+        if (
+          feed.items.size <= MAX_SUBAGENT_MESSAGES
+          && size <= MAX_SUBAGENT_TRANSCRIPT
+        )
+          break
+        feed.items.delete(key)
+        size -= Buffer.byteLength(item.text)
+      }
+      this.notifyFeed(feed)
+    }
+  }
+
+  async watchSubagent(
+    parentThreadId: string,
+    childId: string,
+    notify: () => void,
+  ): Promise<SubagentFeed> {
+    if (this.subagentFeeds.size >= MAX_SUBAGENT_FEEDS)
+      throw new RemoteActionError("busy", "Too many subagent feeds")
+    const epoch = this.subagentEpoch
+    const process = this.child
+    const detail = await this.readSubagent(parentThreadId, childId)
+    if (!detail.available)
+      throw new RemoteActionError(
+        "read_rejected",
+        "Subagent history unavailable",
+      )
+    if (!process || this.child !== process || this.subagentEpoch !== epoch)
+      throw new RemoteActionError("unknown_thread", "Unknown subagent")
+    if (this.subagentFeeds.size >= MAX_SUBAGENT_FEEDS)
+      throw new RemoteActionError("busy", "Too many subagent feeds")
+    const feed: LiveFeed = {
+      parent: this.saved(parentThreadId),
+      childId,
+      epoch,
+      process,
+      notify,
+      revision: 0,
+      settled: 0,
+      turnId: null,
+      settledTurns: new Set(),
+      items: new Map(),
+    }
+    this.subagentFeeds.add(feed)
+    if (!this.feedAllowed(feed)) {
+      this.closeSubagentFeed(feed)
+      throw new RemoteActionError("unknown_thread", "Unknown subagent")
+    }
+    return {
+      detail,
+      snapshot: () => {
+        if (!this.feedAllowed(feed)) {
+          this.closeSubagentFeed(feed)
+          return null
+        }
+        return {
+          parentThreadId,
+          childId,
+          revision: feed.revision,
+          settled: feed.settled,
+          items: structuredClone([...feed.items.values()]),
+        }
+      },
+      close: () => this.closeSubagentFeed(feed),
+    }
   }
 
   async readSubagent(
