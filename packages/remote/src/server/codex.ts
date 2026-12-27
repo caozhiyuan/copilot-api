@@ -119,12 +119,17 @@ export type HistoryEntry = {
   title: string
   updatedAt: number
   source: HistorySourceKind
-  status: "idle" | "notLoaded"
+  status: "idle" | "notLoaded" | "active"
 }
 
 export type HistoryPage = {
   entries: HistoryEntry[]
   nextCursor: string | null
+}
+
+export type HistoryView = {
+  entry: HistoryEntry
+  messages: Message[]
 }
 
 type HistoryCandidate = { projectId: string; path: string; expiresAt: number }
@@ -640,7 +645,10 @@ function toolSummary(item: RecordValue): string {
   return lines.join("\n")
 }
 
-function subagentMessages(items: unknown[], parentThreadId: string): Message[] {
+function historyMessages(
+  items: unknown[],
+  delegationParentId?: string,
+): Message[] {
   const messages: Message[] = []
   let size = 0
   for (const value of items) {
@@ -670,7 +678,8 @@ function subagentMessages(items: unknown[], parentThreadId: string): Message[] {
         // Explicit native V2 delegation may carry the parent-issued task in
         // an envelope. Show only its input, never source metadata or tool results.
         if (
-          item.kind !== "delegation"
+          !delegationParentId
+          || item.kind !== "delegation"
           || item.isSteer === true
           || typeof item.output !== "string"
         )
@@ -679,7 +688,7 @@ function subagentMessages(items: unknown[], parentThreadId: string): Message[] {
           /^<codex_delegation>\s*<source_thread_id>([^<]+)<\/source_thread_id>\s*<input>([\s\S]*)<\/input>\s*<\/codex_delegation>$/.exec(
             item.output.trim(),
           )
-        if (!match || match[1] !== parentThreadId) continue
+        if (!match || match[1] !== delegationParentId) continue
         role = "user"
         text = match[2].trim()
         break
@@ -2159,7 +2168,7 @@ export class CodexController {
     return draft.id
   }
 
-  private async resumeTurns(threadId: string) {
+  private async readRecentTurns(threadId: string) {
     // Read newest first and shrink oversized pages. Never hydrate the entire
     // rollout in thread/resume, even for an already indexed conversation.
     let limit = HISTORY_PAGE_SIZE
@@ -2240,7 +2249,7 @@ export class CodexController {
               "thread_mismatch",
               "Codex thread project mismatch",
             )
-          const turns = await this.resumeTurns(threadId)
+          const turns = await this.readRecentTurns(threadId)
           await this.refreshProjects()
           this.saved(threadId)
           await assertProjectPath(entry.path)
@@ -2631,7 +2640,11 @@ export class CodexController {
     }
   }
 
-  private historyEntry(value: unknown, project: Project): HistoryEntry | null {
+  private historyEntry(
+    value: unknown,
+    project: Project,
+    allowActive = false,
+  ): HistoryEntry | null {
     const thread = object(value)
     const id = string(thread.id)
     const source = thread.source
@@ -2645,7 +2658,9 @@ export class CodexController {
       || thread.archived === true
       || !samePath(string(thread.cwd), project.path)
       || !isHistorySourceKind(source)
-      || (status !== "idle" && status !== "notLoaded")
+      || (status !== "idle"
+        && status !== "notLoaded"
+        && (!allowActive || status !== "active"))
       || typeof updatedAt !== "number"
       || !Number.isFinite(updatedAt)
       || updatedAt < 0
@@ -2681,7 +2696,7 @@ export class CodexController {
   }
 
   private async historyRead(
-    method: "thread/list" | "thread/read",
+    method: "thread/list" | "thread/read" | "thread/items/list",
     params: RecordValue,
   ): Promise<unknown> {
     try {
@@ -2696,23 +2711,30 @@ export class CodexController {
     }
   }
 
+  private async checkHistoryProject(
+    projectId: string,
+    child: ChildProcessWithoutNullStreams | null,
+    path?: string,
+  ): Promise<Project> {
+    await this.refreshProjects()
+    if (!child || this.child !== child)
+      throw new RemoteActionError("disconnected", "Codex is disconnected")
+    const project = this.project(projectId)
+    if (path && !samePath(project.path, path))
+      throw new RemoteActionError("project_changed", "Project path changed")
+    await assertProjectPath(project.path)
+    if (!child || this.child !== child)
+      throw new RemoteActionError("disconnected", "Codex is disconnected")
+    const current = this.project(projectId)
+    if (!samePath(current.path, project.path))
+      throw new RemoteActionError("project_changed", "Project path changed")
+    return current
+  }
+
   async listHistory(projectId: string, cursor?: string): Promise<HistoryPage> {
     const child = this.child
-    const check = async (path?: string) => {
-      await this.refreshProjects()
-      if (!child || this.child !== child)
-        throw new RemoteActionError("disconnected", "Codex is disconnected")
-      const project = this.project(projectId)
-      if (path && !samePath(project.path, path))
-        throw new RemoteActionError("project_changed", "Project path changed")
-      await assertProjectPath(project.path)
-      if (!child || this.child !== child)
-        throw new RemoteActionError("disconnected", "Codex is disconnected")
-      const current = this.project(projectId)
-      if (!samePath(current.path, project.path))
-        throw new RemoteActionError("project_changed", "Project path changed")
-      return current
-    }
+    const check = (path?: string) =>
+      this.checkHistoryProject(projectId, child, path)
     const project = await check()
     this.pruneHistory()
     let nativeCursor: string | undefined
@@ -2741,7 +2763,7 @@ export class CodexController {
     const entries: HistoryEntry[] = []
     const seen = new Set<string>()
     for (const value of array(result.data).slice(0, HISTORY_PAGE_SIZE)) {
-      const entry = this.historyEntry(value, project)
+      const entry = this.historyEntry(value, project, true)
       if (!entry || seen.has(entry.id)) continue
       const owned = this.threads.find((t) => t.id === entry.id)
       if (
@@ -2782,6 +2804,98 @@ export class CodexController {
     return { entries, nextCursor }
   }
 
+  async viewHistory(projectId: string, threadId: string): Promise<HistoryView> {
+    const child = this.child
+    const project = await this.checkHistoryProject(projectId, child)
+    const check = async () => {
+      await this.checkHistoryProject(projectId, child, project.path)
+      const owned = this.threads.find((thread) => thread.id === threadId)
+      if (
+        owned
+        && (owned.projectId !== projectId
+          || !samePath(owned.path, project.path))
+      )
+        throw new RemoteActionError(
+          "thread_mismatch",
+          "Codex history project mismatch",
+        )
+    }
+    const eligible = (value: unknown): HistoryEntry => {
+      const entry = this.historyEntry(value, project, true)
+      if (!entry || entry.id !== threadId)
+        throw new RemoteActionError(
+          "thread_mismatch",
+          "Codex history is no longer eligible",
+        )
+      return entry
+    }
+    const listed = async () => {
+      await check()
+      // The current provider and non-archived constraint are enforced by the
+      // exact native list filter. Native thread/read itself can read archived
+      // threads. Reapply the filter on every refresh, including after reading.
+      const page = object(
+        await this.historyRead("thread/list", {
+          ...this.historyFilter(project),
+          includedThreadIds: [threadId],
+          limit: 1,
+        }),
+      )
+      await check()
+      const entries = array(page.data)
+      if (entries.length !== 1) throw this.historyExpired()
+      return eligible(entries[0])
+    }
+    const readMetadata = async () => {
+      await check()
+      const response = object(
+        await this.historyRead("thread/read", {
+          threadId,
+          includeTurns: false,
+        }),
+      )
+      await check()
+      eligible(response.thread)
+      return object(response.thread)
+    }
+
+    // Unlike Resume, this never loads a thread in the local app server. An
+    // exact authorized list recheck lets a visible preview refresh even after
+    // the original list cursor/candidate expires. Do not infer the external
+    // client's activity from this app server's local status.
+    await listed()
+    const metadata = await readMetadata()
+    let items: unknown[]
+    if (metadata.historyMode === "paginated") {
+      const page = object(
+        await this.historyRead("thread/items/list", {
+          threadId,
+          limit: MAX_SUBAGENT_MESSAGES,
+          sortDirection: "desc",
+        }),
+      )
+      if (!Array.isArray(page.data))
+        throw new RemoteActionError(
+          "read_rejected",
+          "Missing conversation history",
+        )
+      items = array(page.data)
+        .slice(0, MAX_SUBAGENT_MESSAGES)
+        .reverse()
+        .map((entry) => object(entry).item)
+    } else {
+      // Legacy rollouts do not implement item pagination. Reuse the bounded
+      // newest-turn read with oversized-page fallback; never request all turns.
+      const turns = await this.readRecentTurns(threadId)
+      items = turns.flatMap((turn) =>
+        array(turn.items).slice(-MAX_SUBAGENT_MESSAGES),
+      )
+    }
+    await readMetadata()
+    const entry = await listed()
+    return { entry, messages: historyMessages(items) }
+  }
+
   async resumeHistory(projectId: string, threadId: string): Promise<void> {
     await this.refreshProjects()
     const existingState = this.states.get(threadId)
@@ -2810,33 +2924,8 @@ export class CodexController {
         let contextRestore: PendingContextResume | null = null
         try {
           const child = this.child
-          const check = async (path?: string) => {
-            await this.refreshProjects()
-            if (!child || this.child !== child)
-              throw new RemoteActionError(
-                "disconnected",
-                "Codex is disconnected",
-              )
-            const project = this.project(projectId)
-            if (path && !samePath(project.path, path))
-              throw new RemoteActionError(
-                "project_changed",
-                "Project path changed",
-              )
-            await assertProjectPath(project.path)
-            if (!child || this.child !== child)
-              throw new RemoteActionError(
-                "disconnected",
-                "Codex is disconnected",
-              )
-            const current = this.project(projectId)
-            if (!samePath(current.path, project.path))
-              throw new RemoteActionError(
-                "project_changed",
-                "Project path changed",
-              )
-            return current
-          }
+          const check = (path?: string) =>
+            this.checkHistoryProject(projectId, child, path)
           const project = await check()
           this.pruneHistory()
           const cached = this.historyCandidates.get(threadId)
@@ -2911,7 +3000,7 @@ export class CodexController {
           await check(project.path)
           const thread = object(result.thread)
           const history = eligible(thread)
-          const turns = await this.resumeTurns(threadId)
+          const turns = await this.readRecentTurns(threadId)
           await check(project.path)
           if (turns.some((turn) => turn.status === "inProgress"))
             throw new RemoteActionError(
@@ -3082,7 +3171,7 @@ export class CodexController {
       const complete = method === "item/completed"
       if (!complete && feed.settledTurns.has(string(params.turnId))) continue
       if (lifecycle) {
-        message = subagentMessages([item], feed.parent.id)[0]
+        message = historyMessages([item], feed.parent.id)[0]
         if (!message && method === "item/started") {
           // Native text starts often have an empty prefix.
           if (item.type === "agentMessage")
@@ -3331,7 +3420,7 @@ export class CodexController {
             .reverse()
             .map((entry: unknown) => object(entry).item)
         : array(object(data[0]).items)
-      const messages = subagentMessages(items, parentThreadId)
+      const messages = historyMessages(items, parentThreadId)
       const legacyTurnId = !paginated && string(object(data[0]).id)
 
       // Verify the child's own metadata again: its cwd must not have moved to

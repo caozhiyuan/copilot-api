@@ -12,6 +12,7 @@ import { createRoot } from "react-dom/client"
 import type {
   HistoryEntry,
   HistoryPage,
+  HistoryView,
   Snapshot,
   Subagent,
   SubagentDetail,
@@ -2116,7 +2117,9 @@ function HistoryDialog({
   const dialog = useRef<HTMLDialogElement>(null)
   const closeButton = useRef<HTMLButtonElement>(null)
   const cancelButton = useRef<HTMLButtonElement>(null)
-  const selectedButton = useRef<HTMLButtonElement | null>(null)
+  const returnFocus = useRef<{ id: string; action: "view" | "resume" } | null>(
+    null,
+  )
   const pageRequest = useRef<AbortController | null>(null)
   const resumePending = useRef(false)
   const [entries, setEntries] = useState<HistoryEntry[]>([])
@@ -2126,6 +2129,7 @@ function HistoryDialog({
   const [error, setError] = useState("")
   const [resumeError, setResumeError] = useState("")
   const [selected, setSelected] = useState<HistoryEntry | null>(null)
+  const [viewing, setViewing] = useState<HistoryEntry | null>(null)
   const titleId = useId()
   const projectId = project.id
 
@@ -2174,6 +2178,7 @@ function HistoryDialog({
         setEntries([])
         setCursor(null)
         setSelected(null)
+        setViewing(null)
         if (reason instanceof HttpError && reason.status === 401)
           onUnauthorized()
         else
@@ -2207,9 +2212,26 @@ function HistoryDialog({
   function backToList() {
     if (resumePending.current) return
     setSelected(null)
+    setViewing(null)
     setResumeError("")
-    requestAnimationFrame(() => selectedButton.current?.focus())
+    requestAnimationFrame(() => {
+      const target = returnFocus.current
+      const button =
+        target
+        && dialog.current?.querySelector<HTMLButtonElement>(
+          `[data-history-id="${CSS.escape(target.id)}"][data-history-action="${target.action}"]`,
+        )
+      const focusTarget =
+        button && !button.disabled ? button : closeButton.current
+      focusTarget?.focus()
+    })
   }
+
+  const updateEntry = useCallback((entry: HistoryEntry) => {
+    setEntries((previous) =>
+      previous.map((item) => (item.id === entry.id ? entry : item)),
+    )
+  }, [])
 
   function dismiss() {
     if (resumePending.current) return
@@ -2219,6 +2241,7 @@ function HistoryDialog({
   async function resume() {
     if (
       !selected
+      || selected.status === "active"
       || disabled
       || loading
       || pageRequest.current
@@ -2268,7 +2291,18 @@ function HistoryDialog({
           </button>
         </header>
         <div className="history-scroll">
-          {selected ?
+          {viewing ?
+            <HistoryPreview
+              key={viewing.id}
+              entry={viewing}
+              projectId={projectId}
+              csrf={csrf}
+              disabled={disabled}
+              onBack={backToList}
+              onEntry={updateEntry}
+              onUnauthorized={onUnauthorized}
+            />
+          : selected ?
             <section className="history-confirmation">
               <div className="history-selected-title">
                 <Icon name="chat" />
@@ -2312,8 +2346,9 @@ function HistoryDialog({
             </section>
           : <>
               <p className="history-intro">
-                Resume a saved native Codex conversation in this project.
-                Resumed conversations appear in Recents.
+                View saved progress or resume a native Codex conversation in
+                this project. Only resumed conversations appear in Recents.
+                Reported activity may lag; stop external work before resuming.
               </p>
               {error && (
                 <div className="history-notice" role="alert">
@@ -2329,7 +2364,7 @@ function HistoryDialog({
               )}
               {!loading && !error && entries.length === 0 && (
                 <p className="history-empty">
-                  No resumable conversations found in this project.
+                  No saved conversations found in this project.
                 </p>
               )}
               <ul className="history-list">
@@ -2344,20 +2379,54 @@ function HistoryDialog({
                           undefined,
                           { dateStyle: "medium", timeStyle: "short" },
                         )}
+                        {entry.status === "active" && (
+                          <span className="history-reported-active">
+                            {" "}
+                            · Reported active
+                          </span>
+                        )}
                       </span>
                     </div>
-                    <button
-                      type="button"
-                      className="history-resume"
-                      aria-label={`Resume ${entry.title}`}
-                      disabled={disabled || loading}
-                      onClick={(event) => {
-                        selectedButton.current = event.currentTarget
-                        setSelected(entry)
-                      }}
-                    >
-                      Resume <Icon name="chevron-right" />
-                    </button>
+                    <div className="history-row-actions">
+                      <button
+                        type="button"
+                        className="history-view"
+                        aria-label={`View ${entry.title}`}
+                        data-history-id={entry.id}
+                        data-history-action="view"
+                        disabled={disabled || loading}
+                        onClick={() => {
+                          returnFocus.current = { id: entry.id, action: "view" }
+                          setViewing(entry)
+                        }}
+                      >
+                        View
+                      </button>
+                      <button
+                        type="button"
+                        className="history-resume"
+                        aria-label={`Resume ${entry.title}`}
+                        title={
+                          entry.status === "active" ?
+                            "Codex reports active work"
+                          : undefined
+                        }
+                        data-history-id={entry.id}
+                        data-history-action="resume"
+                        disabled={
+                          disabled || loading || entry.status === "active"
+                        }
+                        onClick={() => {
+                          returnFocus.current = {
+                            id: entry.id,
+                            action: "resume",
+                          }
+                          setSelected(entry)
+                        }}
+                      >
+                        Resume <Icon name="chevron-right" />
+                      </button>
+                    </div>
                   </li>
                 ))}
               </ul>
@@ -2385,6 +2454,159 @@ function HistoryDialog({
         </footer>
       </div>
     </dialog>
+  )
+}
+
+function HistoryPreview({
+  entry,
+  projectId,
+  csrf,
+  disabled,
+  onBack,
+  onEntry,
+  onUnauthorized,
+}: {
+  entry: HistoryEntry
+  projectId: string
+  csrf: string
+  disabled: boolean
+  onBack: () => void
+  onEntry: (entry: HistoryEntry) => void
+  onUnauthorized: () => void
+}) {
+  const [result, setResult] = useState<HistoryView | null>(null)
+  const [loading, setLoading] = useState(true)
+  const [error, setError] = useState("")
+  const request = useRef<AbortController | null>(null)
+  const back = useRef<HTMLButtonElement>(null)
+  const threadId = entry.id
+
+  const refresh = useCallback(async () => {
+    if (request.current) return
+    const controller = new AbortController()
+    request.current = controller
+    // Do not leave a possibly revoked or archived transcript visible during a
+    // fresh read. A failed read must never restore the old contents.
+    setResult(null)
+    setLoading(true)
+    setError("")
+    try {
+      const received = await api<HistoryView>(
+        "history/view",
+        { projectId, threadId },
+        csrf,
+        controller.signal,
+      )
+      if (controller.signal.aborted) return
+      if (
+        received.entry.id !== threadId
+        || received.entry.projectId !== projectId
+        || !Array.isArray(received.messages)
+        || received.messages.some(
+          (message) =>
+            typeof message.id !== "string"
+            || typeof message.text !== "string"
+            || !["user", "assistant", "tool", "status"].includes(message.role),
+        )
+      )
+        throw new Error("History view mismatch")
+      setResult({
+        entry: received.entry,
+        messages: received.messages.slice(-50),
+      })
+      onEntry(received.entry)
+    } catch (reason: unknown) {
+      if (controller.signal.aborted) return
+      if (reason instanceof HttpError && reason.status === 401) {
+        onUnauthorized()
+        return
+      }
+      setError(
+        reason instanceof HttpError ?
+          reason.message
+        : "Unable to view history. Try refreshing.",
+      )
+    } finally {
+      if (request.current === controller) {
+        request.current = null
+        setLoading(false)
+      }
+    }
+  }, [csrf, projectId, threadId, onEntry, onUnauthorized])
+
+  useEffect(() => {
+    back.current?.focus()
+    void refresh()
+    return () => {
+      request.current?.abort()
+      request.current = null
+    }
+  }, [refresh])
+
+  return (
+    <section className="history-preview" aria-label="Read-only conversation">
+      <div className="history-preview-toolbar">
+        <div className="history-preview-actions">
+          <button
+            type="button"
+            className="history-view"
+            ref={back}
+            onClick={onBack}
+          >
+            <Icon name="back" /> Back to history
+          </button>
+          <button
+            type="button"
+            className="history-view"
+            disabled={disabled || loading}
+            onClick={() => void refresh()}
+          >
+            {loading ? "Refreshing…" : "Refresh"}
+          </button>
+        </div>
+        <h3>{result?.entry.title ?? entry.title}</h3>
+        <p className="history-intro">
+          Read-only · Latest saved progress may lag. Refresh manually to check
+          for new messages. External running or completion status is not
+          verified.
+        </p>
+      </div>
+      {loading && (
+        <p className="history-loading" role="status">
+          Loading saved progress…
+        </p>
+      )}
+      {error && (
+        <div className="history-notice" role="alert">
+          {error}
+        </div>
+      )}
+      {result && result.messages.length === 0 && (
+        <p className="history-empty">No saved messages to show.</p>
+      )}
+      {result?.messages.map((message) => (
+        <article
+          className={`message detail-message ${message.role}`}
+          key={message.id}
+        >
+          <div className="message-label">
+            {
+              {
+                user: "User",
+                assistant: "Codex",
+                tool: "Tool activity",
+                status: "Status",
+              }[message.role]
+            }
+          </div>
+          <div className="message-content">
+            {message.role === "assistant" ?
+              <MessageText text={message.text} />
+            : message.text}
+          </div>
+        </article>
+      ))}
+    </section>
   )
 }
 

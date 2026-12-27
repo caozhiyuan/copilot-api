@@ -9,6 +9,7 @@ import { maxImages, maxImageBytes, type MessageOptions } from "../composer"
 import {
   RemoteActionError,
   type HistoryPage,
+  type HistoryView,
   type Snapshot,
   type SubagentDetail,
   type SubagentFeed,
@@ -21,6 +22,7 @@ interface Controller {
   selectThread(threadId: string): Promise<unknown>
   archiveThread(threadId: string): Promise<unknown>
   listHistory(projectId: string, cursor?: string): Promise<HistoryPage>
+  viewHistory(projectId: string, threadId: string): Promise<HistoryView>
   resumeHistory(projectId: string, threadId: string): Promise<void>
   readSubagent(parentThreadId: string, childId: string): Promise<SubagentDetail>
   watchSubagent(
@@ -633,6 +635,29 @@ export function createApp(options: AppOptions) {
       ),
       nextCursor: page.nextCursor,
     } satisfies HistoryPage)
+  })
+  app.post("/api/history/view", async (c) => {
+    const body = await authorizedBody(c)
+    if (Object.keys(body).length !== 2)
+      throw new BadRequest("Expected projectId and threadId only.")
+    const projectId = stringField(body, "projectId", 128)
+    const threadId = stringField(body, "threadId")
+    let view: HistoryView
+    try {
+      view = await controller.viewHistory(projectId, threadId)
+    } finally {
+      assertAuthorized(c)
+    }
+    if (view.entry.id !== threadId || view.entry.projectId !== projectId)
+      throw new RemoteActionError(
+        "thread_mismatch",
+        "History view scope mismatch",
+      )
+    const { id, title, updatedAt, source, status } = view.entry
+    return c.json({
+      entry: { id, projectId, title, updatedAt, source, status },
+      messages: view.messages.map(({ id, role, text }) => ({ id, role, text })),
+    } satisfies HistoryView)
   })
   app.post("/api/history/resume", async (c) => {
     const body = await authorizedBody(c)
