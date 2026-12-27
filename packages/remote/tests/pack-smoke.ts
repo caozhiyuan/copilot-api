@@ -11,6 +11,7 @@ import { tmpdir } from "node:os"
 import { delimiter, dirname, join, resolve } from "node:path"
 import { once } from "node:events"
 import assert from "node:assert/strict"
+import { applySnapshotPatch, type SnapshotPatch } from "../src/snapshot-patch"
 import type {
   HistoryPage,
   HistoryView,
@@ -778,10 +779,13 @@ process.stdin.resume()
     () => parentStreamAbort.abort(),
     10_000,
   )
-  const stream = await request(scopedPath("/api/events", firstDraft), {
-    headers: { Cookie: cookie, "Accept-Encoding": "gzip, deflate, br" },
-    signal: parentStreamAbort.signal,
-  })
+  const stream = await request(
+    scopedPath("/api/events", firstDraft) + "&patch=1",
+    {
+      headers: { Cookie: cookie, "Accept-Encoding": "gzip, deflate, br" },
+      signal: parentStreamAbort.signal,
+    },
+  )
   assert.equal(stream.status, 200)
   assert.equal(stream.headers.get("cache-control"), "no-store")
   assert.equal(stream.headers.get("x-accel-buffering"), "no")
@@ -803,6 +807,8 @@ process.stdin.resume()
     let initialWait = false
     let thinking = false
     let workingAfterThinking = false
+    let base: Snapshot | null = null
+    let sequence = 0
     let firstPartial = false
     let secondPartial = false
     let finished = false
@@ -822,7 +828,21 @@ process.stdin.resume()
         !data.includes("PRIVATE_"),
         "Private reasoning or foreign data leaked",
       )
-      const snapshot = JSON.parse(data) as Snapshot
+      const incremental = frame.startsWith("event: patch\n")
+      if (incremental) {
+        assert.ok(base)
+        base = applySnapshotPatch(
+          base,
+          JSON.parse(data) as SnapshotPatch,
+          ++sequence,
+        )
+        assert.ok(base)
+      } else {
+        assert.ok(frame.startsWith("event: state\n"))
+        base = JSON.parse(data) as Snapshot
+        sequence = 0
+      }
+      const snapshot: Snapshot = base
       if (snapshot.activeThreadId === firstDraft) {
         assert.equal(snapshot.materializedDraftId, null)
         continue
@@ -878,6 +898,9 @@ process.stdin.resume()
       if (assistant[0]?.text === "fixture reply" && snapshot.busy) {
         assert.equal(snapshot.activity, "responding")
         assert.ok(firstPartial)
+        assert.ok(incremental)
+        assert.ok(data.includes('"append":" reply"'))
+        assert.ok(!data.includes("fixture reply"))
         secondPartial = true
       }
       if (!snapshot.busy && assistant[0]?.text === "fixture reply: hello") {

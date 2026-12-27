@@ -9,6 +9,7 @@ import {
   type SubagentFeed,
   type SubagentLiveUpdate,
 } from "../src/server/codex"
+import { applySnapshotPatch, type SnapshotPatch } from "../src/snapshot-patch"
 import { createApp, hashPassword } from "../src/server/http"
 
 const origin = "https://remote.example.test"
@@ -1395,6 +1396,159 @@ describe("Remote HTTP boundaries", () => {
     expect((await f.request("/api/logout-all", {}, authB)).status).toBe(200)
     for (const reader of [readerA, readerB, readerOverview])
       await expect(reader.read()).rejects.toThrow("Stream closed.")
+    f.close()
+  })
+
+  test("opt-in SSE patches reconstruct the exact snapshot without resending history", async () => {
+    const f = await fixture()
+    const auth = await f.login()
+    const path = "/api/events?threadId=t1&patch=1"
+    for (const bad of [
+      path + "&patch=1",
+      path + "&extra=1",
+      path + "0",
+      "/api/events?patch=1",
+      "/api/state?threadId=t1&patch=1",
+    ]) {
+      expect((await f.request(bad, undefined, auth)).status).toBe(400)
+    }
+    const history = {
+      id: "old",
+      role: "user" as const,
+      text: "history".repeat(4000),
+    }
+    f.snapshot.threads = [
+      { id: "t1", projectId: "p1", title: "Test", busy: true },
+    ]
+    f.snapshot.activeThreadId = "t1"
+    f.snapshot.activeTurnId = "turn"
+    f.snapshot.busy = true
+    f.snapshot.messages = [history]
+    const open = async () =>
+      (await f.request(path, undefined, auth)).body!.getReader()
+    const reader = await open()
+    const first = await sseEvent(reader)
+    expect(first).toEqual({ event: "state", data: f.snapshot })
+    let base = first.data as Snapshot
+    let sequence = 0
+    async function update(change: Partial<Snapshot>) {
+      Object.assign(f.snapshot, change)
+      f.notify()
+      const frame = await sseEvent(reader)
+      expect(frame.event).toBe("patch")
+      expect(JSON.stringify(frame.data)).not.toContain("history")
+      const patch = frame.data as SnapshotPatch
+      const next = applySnapshotPatch(base, patch, ++sequence)
+      expect(next).toEqual(f.snapshot)
+      base = next!
+      return patch
+    }
+    const user = { id: "u", role: "user" as const, text: "hello" }
+    const tool = { id: "tool", role: "tool" as const, text: "running" }
+    const reply = { id: "a", role: "assistant" as const, text: "测试😀" }
+    f.notify() // An unchanged snapshot consumes no sequence number.
+    expect((await update({ messages: [history, user] })).messages).toEqual([
+      { index: 1, message: user },
+    ])
+    expect(await update({ activity: "thinking" })).toEqual({
+      threadId: "t1",
+      sequence: 2,
+      fields: { activity: "thinking" },
+    })
+    await update({
+      messages: [history, user, tool, reply],
+      activity: "responding",
+    })
+    const done = { ...tool, text: "completed" }
+    const longer = { ...reply, text: reply.text + "\nmore" }
+    const patch = await update({ messages: [history, user, done, longer] })
+    expect(patch.messages).toEqual([
+      { index: 2, message: done },
+      { index: 3, id: "a", offset: 4, append: "\nmore" },
+    ])
+    const correction = await update({
+      messages: [history, user, done, { ...reply, text: "final" }],
+    })
+    expect(correction.messages).toEqual([
+      { index: 3, message: { ...reply, text: "final" } },
+    ])
+    delete f.snapshot.activity
+    const stopped = await update({
+      activeTurnId: null,
+      busy: false,
+      approvals: [],
+      contextUsage: { usedTokens: 10, windowTokens: null },
+    })
+    expect(stopped.clearActivity).toBe(true)
+    expect(stopped.messages).toBeUndefined()
+    expect(base.activity).toBeUndefined()
+
+    // Rotation can evict the oldest entry without shrinking the array.
+    f.snapshot.messages = [user, done, reply, { ...user, id: "next" }]
+    f.notify()
+    expect(await sseEvent(reader)).toEqual({ event: "state", data: f.snapshot })
+    f.snapshot.messages = [user]
+    f.notify()
+    expect(await sseEvent(reader)).toEqual({ event: "state", data: f.snapshot })
+    await reader.cancel()
+    const reconnected = await open()
+    expect(await sseEvent(reconnected)).toEqual({
+      event: "state",
+      data: f.snapshot,
+    })
+    f.snapshot.activeThreadId = null
+    f.snapshot.messages = []
+    f.notify()
+    expect(await sseEvent(reconnected)).toEqual({
+      event: "state",
+      data: f.snapshot,
+    })
+    await reconnected.cancel()
+    f.close()
+  })
+
+  test("slow readers coalesce from their own last enqueued text and legacy readers receive full snapshots", async () => {
+    const f = await fixture()
+    const auth = await f.login()
+    const path = "/api/events?threadId=t1"
+    f.snapshot.threads = [{ id: "t1", projectId: "p1", title: "Test" }]
+    f.snapshot.activeThreadId = "t1"
+    const reply = { id: "a", role: "assistant" as const, text: "prefix" }
+    f.snapshot.messages = [reply]
+    const slow = (
+      await f.request(path + "&patch=1", undefined, auth)
+    ).body!.getReader()
+    const legacy = (await f.request(path, undefined, auth)).body!.getReader()
+    await sseEvent(legacy)
+    const initial = structuredClone(f.snapshot)
+    for (const suffix of ["a", "ab", "abc"]) {
+      f.snapshot.messages = [{ ...reply, text: reply.text + suffix }]
+      f.notify()
+      expect(await sseEvent(legacy)).toEqual({
+        event: "state",
+        data: f.snapshot,
+      })
+    }
+    expect(await sseEvent(slow)).toEqual({ event: "state", data: initial })
+    const delta = await sseEvent(slow)
+    expect(delta).toEqual({
+      event: "patch",
+      data: {
+        threadId: "t1",
+        sequence: 1,
+        messages: [{ id: "a", index: 0, offset: 6, append: "abc" }],
+      },
+    })
+    const patch = delta.data as SnapshotPatch
+    expect(applySnapshotPatch(initial, patch, 1)).toEqual(f.snapshot)
+    expect(applySnapshotPatch(initial, patch, 2)).toBeNull()
+    expect(
+      applySnapshotPatch(initial, { ...patch, threadId: "t2" }, 1),
+    ).toBeNull()
+    expect(applySnapshotPatch(f.snapshot, patch, 1)).toBeNull()
+    expect(initial.messages[0].text).toBe("prefix")
+    await slow.cancel()
+    await legacy.cancel()
     f.close()
   })
 
