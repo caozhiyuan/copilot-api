@@ -28,9 +28,12 @@ interface Session {
 class HttpError extends Error {
   status: number
 
-  constructor(status: number, message: string) {
+  code?: string
+
+  constructor(status: number, message: string, code?: string) {
     super(message)
     this.status = status
+    this.code = code
   }
 }
 
@@ -64,7 +67,16 @@ async function api<T>(
       data && typeof data === "object" && "error" in data ?
         data.error
       : undefined
-    throw new HttpError(response.status, message ?? "Request failed")
+    const code =
+      (
+        data
+        && typeof data === "object"
+        && "code" in data
+        && typeof data.code === "string"
+      ) ?
+        data.code
+      : undefined
+    throw new HttpError(response.status, message ?? "Request failed", code)
   }
   return data as T
 }
@@ -101,6 +113,7 @@ function App() {
     originalDraftId?: string
     payload: string
     requestId: string
+    uncertain?: boolean
   } | null>(null)
   const currentThread = useRef<string | null>(null)
   const conversation = useRef<HTMLDivElement>(null)
@@ -111,6 +124,8 @@ function App() {
     setState(null)
     setLive(false)
     setDraft("")
+    setModel("")
+    setEffort("")
     setPassword("")
     setArchiveTarget(null)
     setHistoryProjectId(null)
@@ -168,6 +183,8 @@ function App() {
             retry.current = { ...pending, threadId: received.activeThreadId }
           } else {
             setDraft("")
+            setModel("")
+            setEffort("")
             retry.current = null
           }
           keepBottom.current = true
@@ -234,7 +251,10 @@ function App() {
     historyProjectId === selectedProject ?
       state?.projects.find((item) => item.id === historyProjectId)
     : null
-  const selectedModel = state?.models.find((item) => item.id === model)
+  // Only send explicit overrides. The native thread owns its current settings.
+  const selectedModel = state?.models.find(
+    (item) => item.id === (model || state.activeModel),
+  )
   const selectedEffort = selectedModel?.efforts.includes(effort) ? effort : ""
   const active =
     state?.draft && state.draft.id === state.activeThreadId ?
@@ -261,6 +281,13 @@ function App() {
       return true
     } catch (reason: unknown) {
       if (reason instanceof HttpError && reason.status === 401) resetSession()
+      if (
+        path === "messages"
+        && reason instanceof HttpError
+        && reason.code === "dispatch_unknown"
+        && retry.current
+      )
+        retry.current.uncertain = true
       onError(reason instanceof Error ? reason.message : "Request failed")
       return false
     } finally {
@@ -298,7 +325,7 @@ function App() {
     const message = {
       threadId: state.activeThreadId,
       text: draft,
-      ...(selectedModel && { model: selectedModel.id }),
+      ...(model && selectedModel && { model: selectedModel.id }),
       ...(selectedEffort && { effort: selectedEffort }),
     }
     const { threadId, ...content } = message
@@ -306,6 +333,19 @@ function App() {
     if (typeof crypto.randomUUID !== "function") {
       setError("Remote requires a secure browser context (HTTPS or loopback).")
       return
+    }
+    if (
+      retry.current?.uncertain
+      && retry.current.payload === payload
+      && retry.current.threadId === threadId
+    ) {
+      if (
+        !window.confirm(
+          "The previous message may already have run. Send it again?",
+        )
+      )
+        return
+      retry.current = null
     }
     if (
       retry.current?.payload !== payload
@@ -326,6 +366,8 @@ function App() {
       })
     ) {
       setDraft("")
+      setModel("")
+      setEffort("")
       retry.current = null
     }
   }
@@ -745,14 +787,16 @@ function App() {
               <div className="options">
                 <CompactSelect
                   label="Model"
-                  value={selectedModel?.id ?? ""}
+                  value={model}
                   disabled={!canSwitch}
                   choices={[
-                    { value: "", label: "Default model" },
-                    ...(state?.models.map((item) => ({
-                      value: item.id,
-                      label: item.name,
-                    })) ?? []),
+                    { value: "", label: state?.activeModel || "Default model" },
+                    ...(state?.models
+                      .filter((item) => item.id !== state.activeModel)
+                      .map((item) => ({
+                        value: item.id,
+                        label: item.name,
+                      })) ?? []),
                   ]}
                   onChange={(value) => {
                     setModel(value)
@@ -765,17 +809,24 @@ function App() {
                     value={selectedEffort}
                     disabled={!canSwitch}
                     choices={[
-                      { value: "", label: "Default" },
-                      ...selectedModel.efforts.map((value) => ({
-                        value,
-                        label: value,
-                      })),
+                      {
+                        value: "",
+                        label: (!model && state?.activeEffort) || "Default",
+                      },
+                      ...selectedModel.efforts
+                        .filter(
+                          (value) => model || value !== state?.activeEffort,
+                        )
+                        .map((value) => ({
+                          value,
+                          label: value,
+                        })),
                     ]}
                     onChange={setEffort}
                   />
                 )}
               </div>
-              {state?.busy && active ?
+              {state?.busy && state.activeThreadId ?
                 <button
                   type="button"
                   className="send-action stop-action"
@@ -783,7 +834,7 @@ function App() {
                   title="Stop"
                   disabled={!canWrite}
                   onClick={() =>
-                    void action("interrupt", { threadId: active.id })
+                    void action("interrupt", { threadId: state.activeThreadId })
                   }
                 >
                   <Icon name="stop" />

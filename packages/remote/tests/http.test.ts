@@ -52,6 +52,8 @@ async function fixture(configuredOrigin = origin) {
     threads: [],
     draft: null,
     activeThreadId: null,
+    activeModel: null,
+    activeEffort: null,
     models: [],
     messages: [],
     subagents: [],
@@ -155,9 +157,9 @@ async function fixture(configuredOrigin = origin) {
 describe("Remote HTTP boundaries", () => {
   test("requires HTTPS even on loopback", async () => {
     for (const insecureOrigin of [
-      "http://127.0.0.1:4747",
-      "http://localhost:4747",
-      "http://[::1]:4747",
+      "http://127.0.0.1:4151",
+      "http://localhost:4151",
+      "http://[::1]:4151",
       "http://remote.example.test",
     ]) {
       await expect(fixture(insecureOrigin)).rejects.toThrow(

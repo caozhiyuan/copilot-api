@@ -77,7 +77,8 @@ createInterface({ input: process.stdin }).on("line", (line) => {
   if (method === "thread/resume") {
     if (!thread || thread.archived || !thread.turns.length || thread.parentThreadId) return reject("Cannot resume an empty, unknown, archived, or child thread")
     if (thread.fixtureTokenUsage) event("thread/tokenUsage/updated", thread.id, { turnId: thread.turns.at(-1).id, tokenUsage: thread.fixtureTokenUsage })
-    respond({ thread })
+    if (!params.excludeTurns) return reject("Expected metadata only")
+    respond({ thread: { ...thread, turns: [] } })
   }
   if (method === "thread/items/list") {
     if (!thread || thread.historyMode !== "paginated" || !params.limit || params.limit > 50 || params.sortDirection !== "desc") return reject("Unsupported item page")
@@ -85,7 +86,7 @@ createInterface({ input: process.stdin }).on("line", (line) => {
     respond({ data, nextCursor: null, backwardsCursor: null })
   }
   if (method === "thread/turns/list") {
-    if (!thread || thread.historyMode !== "legacy" || !params.limit || params.limit > 3 || params.sortDirection !== "desc") return reject("Unsupported turn page")
+    if (!thread || (thread.parentThreadId && thread.historyMode !== "legacy") || params.itemsView !== "full" || !params.limit || params.limit > (thread.parentThreadId ? 3 : 20) || params.sortDirection !== "desc") return reject("Unsupported turn page")
     respond({ data: thread.turns.slice().reverse().slice(0, params.limit), nextCursor: null, backwardsCursor: null })
   }
   if (method === "thread/archive") {

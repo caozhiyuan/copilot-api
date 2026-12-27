@@ -25,8 +25,8 @@ afterEach(async () => {
 })
 
 test("creates a short-lived server leaf signed by a dedicated CA; retains no CA private key", async () => {
-  const files = await generateTls(home, "https://127.0.0.1:4747")
-  const credentials = await loadTls(files, "https://127.0.0.1:4747")
+  const files = await generateTls(home, "https://127.0.0.1:4151")
+  const credentials = await loadTls(files, "https://127.0.0.1:4151")
   const ca = new X509Certificate(await readFile(files.ca))
   const leaf = new X509Certificate(credentials.cert)
   expect(ca.ca).toBe(true)
@@ -50,7 +50,7 @@ test("validates DNS subject alternative name, rejects wrong host, key, and paths
   const second = await generateTls(home, "https://localhost")
   expect(first.directory).not.toBe(second.directory)
   await expect(
-    loadTls(first, "https://remote.example.test:4747"),
+    loadTls(first, "https://remote.example.test:4151"),
   ).resolves.toBeDefined()
   await expect(loadTls(first, "https://example.test")).rejects.toThrow(
     "Subject Alternative Name",

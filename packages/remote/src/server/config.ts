@@ -218,7 +218,7 @@ export async function createConfig(
     passwordHash: string
   },
 ) {
-  const port = options.port ?? 4747
+  const port = options.port ?? 4151
   const host = options.host
   const endpoint = validateEndpoint(
     host,

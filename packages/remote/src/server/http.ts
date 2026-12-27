@@ -92,6 +92,10 @@ const actionMessages: Record<RemoteActionError["code"], string> = {
     "Codex no longer has this conversation. Archive the stale entry or start a new conversation.",
   history_expired:
     "This history listing expired. Refresh the list and try again.",
+  dispatch_unknown:
+    "Delivery could not be confirmed. Check the conversation before sending again.",
+  history_too_large:
+    "The latest history is too large to display. Open it in Codex or select another conversation.",
   draft_start_rejected:
     "Codex dropped the new conversation before its first message. Your draft is still available; try sending it again.",
   codex_rejected:

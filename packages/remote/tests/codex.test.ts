@@ -40,7 +40,7 @@ const detailItems = [
   {id:"child-other-delegation",type:"functionCallOutput",kind:"delegation",isSteer:false,output:"<codex_delegation><source_thread_id>foreign-parent</source_thread_id><input>PRIVATE_FOREIGN</input></codex_delegation>"},
   {id:"child-delegation",type:"functionCallOutput",kind:"delegation",isSteer:false,output:"<codex_delegation><source_thread_id>remote-thread</source_thread_id><input>Parent delegated task</input></codex_delegation>"}
 ]
-let current, prompt, n=0, next=0
+let current, prompt, n=0, next=0, restoredTurns=[]
 const send = (value) => process.stdout.write(JSON.stringify(value) + "\n")
 const respond = (id, result) => send({ id, result })
 const errorResponse = (id, message, code=-32600) => send({id,error:{code,message}})
@@ -156,12 +156,19 @@ readline.createInterface({input:process.stdin}).on("line", line => {
       return respond(id,result)
     }
     case "thread/turns/list":
+      if(params.threadId===current?.id) {
+        if(params.itemsView!=="full"||params.sortDirection!=="desc"||params.limit>20||!params.limit)
+          return errorResponse(id,"Expected bounded newest-first page",-32603)
+        if(current.large && params.limit===20)
+          return respond(id,{data:[{items:[{text:"x".repeat(17*1024*1024)}]}]})
+        return respond(id,{data:restoredTurns.slice().reverse().slice(0,params.limit),nextCursor:null})
+      }
       if(params.threadId!=="detail-legacy"||params.limit!==1||params.itemsView!=="full"||params.sortDirection!=="desc")
         return errorResponse(id,"Unexpected legacy page",-32603)
       return respond(id,{data:[{id:"agent-turn",items:detailItems}],nextCursor:null,backwardsCursor:null})
     case "thread/resume": {
+      if(Object.keys(params).length!==2||!params.excludeTurns) return errorResponse(id,"Expected metadata-only resume",-32603)
       if(params.threadId.startsWith("history-")) {
-        if(Object.keys(params).length!==1) return errorResponse(id,"No resume overrides allowed",-32603)
         if(params.threadId==="history-resume-fail") {
           tokenEvent(params.threadId,99999,100000)
           return errorResponse(id,"Native resume unavailable",-32603)
@@ -171,7 +178,7 @@ readline.createInterface({input:process.stdin}).on("line", line => {
         current={id:found.id,cwd:found.cwd,active:false}
         live.set(current.id,current)
         const status=params.threadId==="history-resume-active"?{type:"active"}:{type:"idle"}
-        const turns=[{
+        restoredTurns=[{
           id:"historical-turn",status:params.threadId==="history-turn-active"?"inProgress":"completed",
           items:[{id:"historical-user",type:"userMessage",content:[{type:"text",text:"Prior user request"}]},
             {id:"historical-assistant",type:"agentMessage",text:"Prior Codex reply"}]
@@ -179,8 +186,8 @@ readline.createInterface({input:process.stdin}).on("line", line => {
         tokenEvent("foreign-context",777777,1)
         tokenEvent(found.id,12345,400000)
         if(process.env.FIXTURE_DELAY_HISTORY==="1")
-          return setTimeout(()=>respond(id,{thread:{...found,status,turns}}),250)
-        return respond(id,{thread:{...found,status,turns}})
+          return setTimeout(()=>respond(id,{model:"m",reasoningEffort:"high",thread:{...found,status,turns:[]}}),250)
+        return respond(id,{model:"m",reasoningEffort:"high",thread:{...found,status,turns:[]}})
       }
       // Match real Codex: an empty loaded thread has no persisted rollout.
       if(!persisted[params.threadId]) return errorResponse(id,"no rollout found for thread id "+params.threadId)
@@ -188,7 +195,9 @@ readline.createInterface({input:process.stdin}).on("line", line => {
       live.set(current.id,current)
       if(current.contextUsage) tokenEvent(current.id,current.contextUsage.last,current.contextUsage.window)
       tokenEvent("foreign-context",777777,1)
-      return respond(id,{thread:metadata(current,[{id:"done",status:"completed",items:[{type:"agentMessage",id:"a",text:"Saved reply"},...(current.subagentItems||[]),...(current.contextItems||[])]}])})
+      restoredTurns=[{id:"done",status:"completed",items:[{type:"agentMessage",id:"a",text:"Saved reply"},...(current.subagentItems||[]),...(current.contextItems||[])]}]
+      if(current.large) restoredTurns.push({id:"next",status:"completed",items:[{type:"agentMessage",id:"b",text:"Latest reply"}]})
+      return respond(id,{thread:metadata(current),model:current.model,reasoningEffort:current.effort})
     }
     case "thread/archive": {
       const found=live.get(params.threadId)||persisted[params.threadId]
@@ -203,6 +212,9 @@ readline.createInterface({input:process.stdin}).on("line", line => {
       prompt=params.input[0].text;
       if(prompt==="missing-turn") return errorResponse(id,"thread not found: "+params.threadId)
       current.active=true
+      current.model=params.model||current.model
+      current.effort=params.effort||current.effort
+      current.large=prompt==="large-history"
       current.failArchive=prompt==="archive-fail"
       persist(current)
       if(prompt==="turn-uncertain") return errorResponse(id,"turn dispatch failed",-32603)
@@ -815,25 +827,33 @@ test("uncertain dispatch retains materialized native index and deduplicates draf
   const id = draftId()
   await expect(
     controller.send(id, "turn-uncertain", undefined, undefined, "1"),
-  ).rejects.toThrow("Codex rejected")
+  ).rejects.toMatchObject({ code: "dispatch_unknown" })
   expect(controller.snapshot().draft).toBeNull()
   expect(controller.snapshot().materializedDraftId).toBe(id)
   expect(controller.snapshot().activeThreadId).toBe("remote-thread")
   expect(controller.snapshot().threads[0]?.id).toBe("remote-thread")
-  await controller.send(id, "turn-uncertain", undefined, undefined, "1")
-  await controller.send(
-    "remote-thread",
-    "turn-uncertain",
-    undefined,
-    undefined,
-    "1",
-  )
+  for (const alias of [id, "remote-thread"]) {
+    await expect(
+      controller.send(alias, "turn-uncertain", undefined, undefined, "1"),
+    ).rejects.toMatchObject({ code: "dispatch_unknown" })
+  }
   const trace = await readFile(join(project, "fixture-rpc.log"), "utf8")
   expect(trace.split("\n").filter((m) => m === "turn/start")).toHaveLength(1)
   const stored = JSON.parse(
     await readFile(join(data, "threads.json"), "utf8"),
   ) as { id: string }[]
   expect(stored[0].id).toBe("remote-thread")
+  await controller.send(
+    "remote-thread",
+    "confirmed resend",
+    undefined,
+    undefined,
+    "2",
+  )
+  await until(() => !controller.snapshot().busy)
+  expect(controller.snapshot().messages.map((m) => m.text)).toContain(
+    "confirmed resend",
+  )
 })
 
 test("definite missing native handle rolls back pre-dispatch history and preserves the local draft for retry", async () => {
@@ -1233,6 +1253,8 @@ test("lists only scoped idle native histories, uses an opaque page cursor and re
   const resumed = controller.snapshot()
   expect(resumed.draft).toBeNull()
   expect(resumed.activeThreadId).toBe("history-desktop")
+  expect(resumed.activeModel).toBe("m")
+  expect(resumed.activeEffort).toBe("high")
   expect(resumed.threads.map((t) => t.id)).toEqual(["history-desktop"])
   expect(resumed.messages.map((m) => m.text)).toEqual([
     "Prior user request",
@@ -1569,3 +1591,28 @@ test("dropping project trust while restored token usage is buffered never expose
   expect(controller.snapshot().contextUsage).toBeNull()
   expect(controller.snapshot().threads).toEqual([])
 })
+
+test("resuming oversized history shrinks the page, preserves order and restores model settings", async () => {
+  await controller.createThread("p")
+  await controller.send(draftId(), "large-history", "m", "high", "1")
+  await until(() => !controller.snapshot().busy)
+  expect(controller.snapshot().activeModel).toBe("m")
+  expect(controller.snapshot().activeEffort).toBe("high")
+  await controller.createThread("p")
+  expect(controller.snapshot().activeModel).toBeNull()
+  expect(controller.snapshot().activeEffort).toBeNull()
+  await controller.selectThread("remote-thread")
+  const state = controller.snapshot()
+  expect(state.messages.map((m) => m.text)).toEqual([
+    "Saved reply",
+    "Latest reply",
+  ])
+  expect(state.activeModel).toBe("m")
+  expect(state.activeEffort).toBe("high")
+  expect(state.error).toBeNull()
+  await controller.send("remote-thread", "Continue", undefined, "high", "2")
+  await until(() => !controller.snapshot().busy)
+  expect(controller.snapshot().messages.map((m) => m.text)).toContain(
+    "Continue",
+  )
+}, 10000)

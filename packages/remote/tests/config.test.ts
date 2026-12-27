@@ -34,7 +34,7 @@ test("secure local HTTPS, canonical project, exclusive initialization and rotati
     host: "127.0.0.1",
     passwordHash,
   })
-  expect(config.origin).toBe("https://127.0.0.1:4747")
+  expect(config.origin).toBe("https://127.0.0.1:4151")
   expect(config.host).toBe("127.0.0.1")
   if (!generated) throw new Error("Expected generated TLS certificate")
   expect(config.tls).toEqual({ cert: generated.cert, key: generated.key })
@@ -63,10 +63,10 @@ test("refuses cleartext network origins, mismatched port, unknown executable and
     passwordHash,
   })
   for (const origin of [
-    "http://192.0.2.1:4747",
-    "http://localhost:4747",
+    "http://192.0.2.1:4151",
+    "http://localhost:4151",
     "https://127.0.0.1:1234",
-    "https://192.168.1.20:4747",
+    "https://192.168.1.20:4151",
     "https://remote.example/path",
     "https://remote.example?token=x",
   ]) {
@@ -81,7 +81,7 @@ test("refuses cleartext network origins, mismatched port, unknown executable and
     "172.32.1.2",
   ]) {
     await expect(
-      validateConfig({ ...config, host, origin: `https://${host}:4747` }),
+      validateConfig({ ...config, host, origin: `https://${host}:4151` }),
     ).rejects.toThrow()
   }
   for (const host of [
@@ -96,7 +96,7 @@ test("refuses cleartext network origins, mismatched port, unknown executable and
         await validateConfig({
           ...config,
           host,
-          origin: `https://${host}:4747`,
+          origin: `https://${host}:4151`,
         })
       ).host,
     ).toBe(host)
@@ -123,10 +123,10 @@ test("refuses cleartext network origins, mismatched port, unknown executable and
     (
       await validateConfig({
         ...config,
-        origin: "https://remote.internal.example:4747",
+        origin: "https://remote.internal.example:4151",
       })
     ).origin,
-  ).toBe("https://remote.internal.example:4747")
+  ).toBe("https://remote.internal.example:4151")
 })
 
 test("requires both explicit PEM files and allows a certificate supplied by the operator", async () => {

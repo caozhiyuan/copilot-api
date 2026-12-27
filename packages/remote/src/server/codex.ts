@@ -90,6 +90,8 @@ export type Snapshot = {
   draft: Thread | null
   materializedDraftId?: string | null
   activeThreadId: string | null
+  activeModel: string | null
+  activeEffort: string | null
   models: Model[]
   messages: Message[]
   contextUsage: ContextUsage | null
@@ -132,6 +134,8 @@ export type RemoteActionCode =
   | "thread_not_idle"
   | "thread_missing"
   | "draft_start_rejected"
+  | "dispatch_unknown"
+  | "history_too_large"
   | "codex_rejected"
   | "resume_rejected"
   | "read_rejected"
@@ -344,9 +348,8 @@ export class CodexController {
   private projectTimer: ReturnType<typeof setInterval> | undefined
   private projectRefresh: Promise<void> | undefined
   private pending = new Map<number, Pending>()
-  // Track the one outstanding child read even after a timeout, until its
-  // eventual response is consumed. Late oversized reads must not kill Codex.
-  private readOnlyIds = new Set<number>()
+  // Retain per-request limits until late responses have drained, even after timeout.
+  private readOnlyIds = new Map<number, number>()
   private readingSubagent = false
   private readingHistory = false
   private historyCandidates = new Map<string, HistoryCandidate>()
@@ -358,6 +361,8 @@ export class CodexController {
   private draft: SavedThread | null = null
   private materializedDraftId: string | null = null
   private models: Model[] = []
+  private activeModel: string | null = null
+  private activeEffort: string | null = null
   private activeThreadId: string | null = null
   private turnId: string | null = null
   private messages: Message[] = []
@@ -371,7 +376,7 @@ export class CodexController {
   private approvals = new Map<string, PendingApproval>()
   // Only small, complete patch descriptions can be approved from this client.
   private patches = new Map<string, string>()
-  private requestIds = new Set<string>()
+  private requests = new Map<string, "pending" | "sent" | "unknown">()
   private busy = false
   private changing = false
   private error: string | null = null
@@ -404,6 +409,8 @@ export class CodexController {
       materializedDraftId: activeAllowed ? this.materializedDraftId : null,
       activeThreadId: activeAllowed || this.busy ? this.activeThreadId : null,
       models: this.models,
+      activeModel: activeAllowed ? this.activeModel : null,
+      activeEffort: activeAllowed ? this.activeEffort : null,
       messages: activeAllowed ? this.messages : [],
       contextUsage: activeAllowed ? this.contextUsage : null,
       subagents:
@@ -595,6 +602,7 @@ export class CodexController {
       if (discardingReadId !== null) {
         const boundary = chunk.indexOf("\n")
         if (boundary < 0) return
+        this.rejectOversizedRead(discardingReadId)
         this.readOnlyIds.delete(discardingReadId)
         discardingReadId = null
         chunk = chunk.slice(boundary + 1)
@@ -604,20 +612,22 @@ export class CodexController {
         const newline = partial.indexOf("\n")
         const length = newline < 0 ? partial.length : newline
         const readId = this.readOnlyResultId(partial)
-        const limit = readId === null ? MAX_LINE : MAX_SUBAGENT_READ_LINE
+        const limit =
+          readId === null ? MAX_LINE : (
+            (this.readOnlyIds.get(readId) ?? MAX_LINE)
+          )
         if (length > limit) {
           if (readId === null) {
             this.failed("Codex protocol response exceeds size limit")
             return
           }
-          // Official JSONRPCResponse encodes id before result. Only discard a
-          // known child-read success frame; unrelated oversized frames still fail.
-          this.rejectOversizedRead(readId)
+          // Discard only known history responses, never arbitrary notifications.
           if (newline < 0) {
             partial = ""
             discardingReadId = readId
             return
           }
+          this.rejectOversizedRead(readId)
           this.readOnlyIds.delete(readId)
           partial = partial.slice(newline + 1)
           continue
@@ -735,7 +745,12 @@ export class CodexController {
     )
     if (!match) return null
     const id = Number(match[1])
-    return this.readOnlyIds.has(id) ? id : null
+    return (
+        this.readOnlyIds.has(id)
+          || this.pending.get(id)?.method === "thread/resume"
+      ) ?
+        id
+      : null
   }
 
   private rejectOversizedRead(id: number) {
@@ -743,19 +758,25 @@ export class CodexController {
     if (!pending) return
     this.pending.delete(id)
     clearTimeout(pending.timer)
-    pending.reject(new SubagentReadError("history_too_large"))
+    pending.reject(
+      pending.method === "thread/resume" ?
+        new RemoteActionError("history_too_large", "Resume response too large")
+      : new SubagentReadError("history_too_large"),
+    )
   }
 
   private readOnlyCall(
     method:
       "thread/read" | "thread/items/list" | "thread/turns/list" | "thread/list",
     params: RecordValue,
+    resumePage = false,
   ): Promise<unknown> {
-    if (this.readOnlyIds.size)
+    // A previous conversation's child read may still be draining after a switch.
+    if (this.readOnlyIds.size >= (resumePage ? 2 : 1))
       return Promise.reject(new SubagentReadError("read_timeout"))
     return new Promise((resolve, reject) => {
       const id = ++this.nextId
-      this.readOnlyIds.add(id)
+      this.readOnlyIds.set(id, resumePage ? MAX_LINE : MAX_SUBAGENT_READ_LINE)
       const timer = setTimeout(() => {
         // Keep the ID until the late response arrives, but never interrupt a
         // parent turn just because a read-only detail request timed out.
@@ -817,7 +838,15 @@ export class CodexController {
     }
   }
 
-  private resetConversationMetadata() {
+  private resetConversationMetadata(result?: RecordValue) {
+    const thread = object(result?.thread)
+    this.activeModel = string(result?.model) || string(thread.model) || null
+    this.activeEffort =
+      string(
+        result && "reasoningEffort" in result ?
+          result.reasoningEffort
+        : thread.reasoningEffort,
+      ) || null
     this.subagents.clear()
     this.subagentEpoch++
     this.contextUsage = null
@@ -1368,6 +1397,47 @@ export class CodexController {
     })
   }
 
+  private async resumeTurns(threadId: string) {
+    // Read newest first and shrink oversized pages. Never hydrate the entire
+    // rollout in thread/resume, even for an already indexed conversation.
+    let limit = HISTORY_PAGE_SIZE
+    for (;;) {
+      try {
+        const page = object(
+          await this.readOnlyCall(
+            "thread/turns/list",
+            {
+              threadId,
+              sortDirection: "desc",
+              itemsView: "full",
+              limit,
+            },
+            true,
+          ),
+        )
+        if (!Array.isArray(page.data))
+          throw new RemoteActionError(
+            "read_rejected",
+            "Missing conversation history",
+          )
+        return array(page.data).slice(0, limit).reverse().map(object)
+      } catch (error) {
+        if (!(error instanceof SubagentReadError)) throw error
+        if (error.reason !== "history_too_large")
+          throw new RemoteActionError(
+            "read_rejected",
+            "History read unavailable",
+          )
+        if (limit === 1)
+          throw new RemoteActionError(
+            "history_too_large",
+            "Latest turn too large",
+          )
+        limit = Math.floor(limit / 2)
+      }
+    }
+  }
+
   async selectThread(threadId: string): Promise<void> {
     return this.exclusive(async () => {
       await this.refreshProjects()
@@ -1382,7 +1452,9 @@ export class CodexController {
         entry.path,
       )
       try {
-        const result = object(await this.call("thread/resume", { threadId }))
+        const result = object(
+          await this.call("thread/resume", { threadId, excludeTurns: true }),
+        )
         await this.refreshProjects()
         this.saved(threadId)
         const thread = object(result.thread)
@@ -1391,25 +1463,47 @@ export class CodexController {
             "thread_mismatch",
             "Codex thread project mismatch",
           )
-        this.draft = null
-        this.materializedDraftId = null
-        this.activeThreadId = threadId
-        this.messages = []
-        this.resetConversationMetadata()
-        this.patches.clear()
-        for (const turn of array(thread.turns).slice(-MAX_MESSAGES)) {
-          for (const item of array(object(turn).items).slice(-MAX_MESSAGES))
-            this.item(item)
-          if (object(turn).status === "inProgress") {
-            this.busy = true
-            this.turnId = string(object(turn).id)
-          }
-        }
-        this.applyContextResume(contextRestore)
+        const turns = await this.resumeTurns(threadId)
+        await this.refreshProjects()
+        this.saved(threadId)
+        this.restoreConversation(contextRestore, result, turns)
       } finally {
         this.endContextResume(contextRestore)
       }
     })
+  }
+
+  private restoreConversation(
+    context: PendingContextResume,
+    result: RecordValue,
+    turns: RecordValue[],
+  ) {
+    this.draft = null
+    this.materializedDraftId = null
+    this.activeThreadId = context.threadId
+    this.messages = []
+    this.resetConversationMetadata(result)
+    this.patches.clear()
+    for (const turn of turns) {
+      for (const item of array(turn.items).slice(-MAX_MESSAGES)) this.item(item)
+      if (turn.status === "inProgress") {
+        this.busy = true
+        this.turnId = string(turn.id)
+      }
+    }
+    this.applyContextResume(context)
+  }
+
+  private alreadySent(key: string): boolean {
+    const state = this.requests.get(key)
+    if (state === "pending")
+      throw new RemoteActionError("busy", "Message dispatch in progress")
+    if (state === "unknown")
+      throw new RemoteActionError(
+        "dispatch_unknown",
+        "Message delivery is uncertain",
+      )
+    return state === "sent"
   }
 
   async send(
@@ -1423,12 +1517,12 @@ export class CodexController {
       throw new Error("Invalid request ID")
     const key = threadId + ":" + requestId
     // A retry may still target the original draft ID after it was materialized.
-    if (this.requestIds.has(key)) return
+    if (this.alreadySent(key)) return
     await this.refreshProjects()
     if (!this.allowedThread(threadId))
       throw new RemoteActionError("unknown_thread", "Unknown thread")
     return this.exclusive(async () => {
-      if (this.requestIds.has(key)) return
+      if (this.alreadySent(key)) return
       const draft = this.draft?.id === threadId ? this.draft : null
       const entry = draft ?? this.saved(threadId)
       const checkAccess = () => {
@@ -1444,14 +1538,16 @@ export class CodexController {
       checkAccess()
       if (!text.trim() || text.length > MAX_TEXT)
         throw new Error("Invalid message")
-      const selected = this.models.find((m) => m.id === model)
+      const selected = this.models.find(
+        (m) => m.id === (model || this.activeModel),
+      )
       if (
         (model && !selected)
         || (effort && !selected?.efforts.includes(effort))
       )
         throw new Error("Unsupported model or effort")
       await assertProjectPath(entry.path)
-      if (this.requestIds.size + (draft ? 2 : 1) > 10_000)
+      if (this.requests.size + (draft ? 2 : 1) > 10_000)
         throw new Error("Request history limit reached; restart Remote")
       await this.refreshProjects()
       checkAccess()
@@ -1509,7 +1605,7 @@ export class CodexController {
         this.materializedDraftId = draft.id
         this.activeThreadId = nativeThreadId
         this.messages = []
-        this.resetConversationMetadata()
+        this.resetConversationMetadata(result)
         this.patches.clear()
       } else if (entry.title === "New conversation") {
         const originalTitle = entry.title
@@ -1525,8 +1621,11 @@ export class CodexController {
       }
       // Once dispatch can have occurred, retain both aliases and the native
       // index even for uncertain failures. Never replay the user message.
-      this.requestIds.add(key)
-      this.requestIds.add(nativeThreadId + ":" + requestId)
+      const record = (status: "pending" | "sent" | "unknown") => {
+        this.requests.set(key, status)
+        this.requests.set(nativeThreadId + ":" + requestId, status)
+      }
+      record("pending")
       this.busy = true
       this.changed()
       try {
@@ -1538,16 +1637,30 @@ export class CodexController {
             ...(effort ? { effort } : {}),
           }),
         )
+        record("sent")
+        if (this.allowedThread(nativeThreadId)) {
+          if (model && model !== this.activeModel) {
+            this.activeModel = model
+            this.activeEffort = null
+          }
+          if (effort) this.activeEffort = effort
+        }
         const turn = object(result.turn)
         // turn/completed may arrive before the RPC response.
         if (this.busy) this.turnId = string(turn.id) || this.turnId
       } catch (err) {
+        record("unknown")
         if (
-          draft
-          && err instanceof MissingThreadError
+          err instanceof MissingThreadError
           && !this.turnId
           && this.activeThreadId === nativeThreadId
         ) {
+          this.requests.delete(key)
+          this.requests.delete(nativeThreadId + ":" + requestId)
+          if (!draft) {
+            this.clearTurn("failed")
+            throw err
+          }
           // The native handle was missing before turn admission. No user
           // message ran, so restore the same local draft for an explicit retry.
           const remaining = this.threads.filter(
@@ -1561,8 +1674,6 @@ export class CodexController {
             throw error
           }
           this.threads = remaining
-          this.requestIds.delete(key)
-          this.requestIds.delete(nativeThreadId + ":" + requestId)
           this.materializedDraftId = null
           this.draft = this.threadAllowed(draft) ? draft : null
           this.activeThreadId = this.draft?.id ?? null
@@ -1574,8 +1685,11 @@ export class CodexController {
             "Codex dropped the new conversation before its first message. Your draft is still available; try sending it again.",
           )
         }
-        this.clearTurn("failed")
-        throw err
+        this.clearTurn("delivery unconfirmed")
+        throw new RemoteActionError(
+          "dispatch_unknown",
+          "Message delivery is uncertain",
+        )
       }
     })
   }
@@ -1883,15 +1997,15 @@ export class CodexController {
           projectId,
           project.path,
         )
-        const result = object(await this.call("thread/resume", { threadId }))
+        const result = object(
+          await this.call("thread/resume", { threadId, excludeTurns: true }),
+        )
         await check(project.path)
         const thread = object(result.thread)
         const history = eligible(thread)
-        if (
-          array(thread.turns).some(
-            (turn) => object(turn).status === "inProgress",
-          )
-        )
+        const turns = await this.resumeTurns(threadId)
+        await check(project.path)
+        if (turns.some((turn) => turn.status === "inProgress"))
           throw new RemoteActionError(
             "thread_not_idle",
             "Codex conversation is active",
@@ -1911,17 +2025,7 @@ export class CodexController {
           throw error
         }
         this.threads = next
-        this.draft = null
-        this.materializedDraftId = null
-        this.activeThreadId = threadId
-        this.messages = []
-        this.resetConversationMetadata()
-        this.patches.clear()
-        for (const turn of array(thread.turns).slice(-MAX_MESSAGES)) {
-          for (const item of array(object(turn).items).slice(-MAX_MESSAGES))
-            this.item(item)
-        }
-        this.applyContextResume(contextRestore)
+        this.restoreConversation(contextRestore, result, turns)
       } finally {
         if (contextRestore) this.endContextResume(contextRestore)
         this.readingHistory = false
