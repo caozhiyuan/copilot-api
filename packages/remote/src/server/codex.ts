@@ -60,11 +60,13 @@ export type SubagentLiveItem = Message & {
   complete: boolean
   revision: number
 }
+export type TurnActivity = "working" | "thinking" | "responding"
 export type SubagentLiveUpdate = {
   parentThreadId: string
   childId: string
   revision: number
   settled: number
+  activity?: TurnActivity
   items: SubagentLiveItem[]
 }
 export type SubagentFeed = {
@@ -82,6 +84,7 @@ type LiveFeed = {
   settled: number
   turnId: string | null
   settledTurns: Set<string>
+  activity: TurnActivityTracker
   items: Map<string, SubagentLiveItem>
 }
 type SubagentReadReason =
@@ -167,6 +170,7 @@ export type Snapshot = {
   subagents: Subagent[]
   approvals: Approval[]
   busy: boolean
+  activity?: TurnActivity
   error: string | null
 }
 type Options = {
@@ -566,6 +570,81 @@ const MAX_ACTIVE_THREADS = 4
 const MAX_LOADED_THREADS = 64
 const MAX_DRAFTS = 32
 
+const reasoningMethods = new Set([
+  "item/reasoning/summaryTextDelta",
+  "item/reasoning/summaryPartAdded",
+  "item/reasoning/textDelta",
+])
+
+function itemLifecycle(method: string): boolean {
+  return method === "item/started" || method === "item/completed"
+}
+
+function reasoningEvent(method: string, params: RecordValue): boolean {
+  return (
+    reasoningMethods.has(method)
+    || (itemLifecycle(method) && object(params.item).type === "reasoning")
+  )
+}
+
+function activityItemId(method: string, params: RecordValue): string {
+  return string(itemLifecycle(method) ? object(params.item).id : params.itemId)
+}
+
+// Only track opaque bounded IDs and a coarse phase. Reading, storing or
+// exposing reasoning/summary text is intentionally not part of the tracker.
+class TurnActivityTracker {
+  private reasoning = new Set<string>()
+  private responding = new Set<string>()
+  private settled = new Set<string>()
+
+  get phase(): TurnActivity {
+    return (
+      this.responding.size ? "responding"
+      : this.reasoning.size ? "thinking"
+      : "working"
+    )
+  }
+
+  hasSettled(id: string) {
+    return this.settled.has(id)
+  }
+
+  reset() {
+    this.reasoning.clear()
+    this.responding.clear()
+    this.settled.clear()
+  }
+
+  private remember(set: Set<string>, id: string) {
+    set.add(id)
+    if (set.size > MAX_MESSAGES) set.delete(set.values().next().value!)
+  }
+
+  observe(method: string, params: RecordValue): boolean {
+    const item = object(params.item)
+    const id = activityItemId(method, params)
+    if (!id || id.length > 128 || this.hasSettled(id)) return false
+    const before = this.phase
+    const reasoning = reasoningEvent(method, params)
+    const publicText =
+      itemLifecycle(method) ?
+        item.type === "agentMessage" || item.type === "plan"
+      : method === "item/agentMessage/delta" || method === "item/plan/delta"
+    if (!reasoning && !publicText) return false
+    if (method === "item/completed") {
+      this.reasoning.delete(id)
+      this.responding.delete(id)
+      this.remember(this.settled, id)
+    } else if (reasoning) {
+      this.remember(this.reasoning, id)
+    } else if (string(itemLifecycle(method) ? item.text : params.delta)) {
+      this.remember(this.responding, id)
+    }
+    return this.phase !== before
+  }
+}
+
 class ConversationState {
   id: string
   draft: SavedThread | null
@@ -578,6 +657,7 @@ class ConversationState {
   fast = false
   turnId: string | null = null
   settledTurns = new Set<string>()
+  activity = new TurnActivityTracker()
   messages: Message[] = []
   contextUsage: ContextUsage | null = null
   pendingCompactions = new Map<string, string | null>()
@@ -705,6 +785,15 @@ export class CodexController {
         }),
       ),
       busy: !!state && (state.busy || state.changing),
+      ...((
+        allowed
+        && this.child
+        && (state.busy || state.reserved)
+        && !state.approvals.size
+        && !state.pendingCompactions.size
+      ) ?
+        { activity: state.activity.phase }
+      : {}),
       error: this.error,
     })
   }
@@ -1067,6 +1156,7 @@ export class CodexController {
       state.busy = false
       state.reserved = false
       state.turnId = null
+      state.activity.reset()
     }
     this.error = message
     this.changed()
@@ -1235,6 +1325,7 @@ export class CodexController {
     this.clearSubagentFeeds(state.id)
     state.contextUsage = null
     state.pendingCompactions.clear()
+    state.activity.reset()
   }
 
   private contextResumeAllowed(pending: PendingContextResume): boolean {
@@ -1455,7 +1546,7 @@ export class CodexController {
       case "agentMessage":
       case "plan": {
         const text = string(item.text)
-        if (text || !started || !state.messages.some((m) => m.id === id)) {
+        if (!started || (text && !state.messages.some((m) => m.id === id))) {
           this.upsert(state, { id, role: "assistant", text: clip(text) })
         }
         break
@@ -1543,6 +1634,7 @@ export class CodexController {
     state.patches.clear()
     state.busy = false
     state.turnId = null
+    state.activity.reset()
     if (state.id && !this.allowedThread(state.id)) {
       state.materializedDraftId = null
       this.dropState(state)
@@ -1697,6 +1789,23 @@ export class CodexController {
         || (state.turnId && state.turnId !== eventTurn))
     )
       return
+    const trackActivity =
+      !!state.busy && !!state.turnId && eventTurn === state.turnId
+    if (reasoningEvent(method, params)) {
+      if (trackActivity && state.activity.observe(method, params))
+        this.changed()
+      return
+    }
+    if (trackActivity) {
+      if (
+        (method === "item/started"
+          || method === "item/agentMessage/delta"
+          || method === "item/plan/delta")
+        && state.activity.hasSettled(activityItemId(method, params))
+      )
+        return
+      state.activity.observe(method, params)
+    }
     switch (method) {
       case "turn/started": {
         const id = string(object(params.turn).id)
@@ -1705,6 +1814,7 @@ export class CodexController {
         // Otherwise ignore replays of an already settled turn.
         if (state.settledTurns.has(id) && !state.reserved) return
         state.settledTurns.delete(id)
+        if (state.turnId !== id) state.activity.reset()
         state.turnId = id
         state.busy = true
         break
@@ -2861,6 +2971,7 @@ export class CodexController {
     if (!this.subagentFeeds.delete(feed)) return
     feed.items.clear()
     feed.settledTurns.clear()
+    feed.activity.reset()
     if (notify) this.notifyFeed(feed)
   }
 
@@ -2919,6 +3030,7 @@ export class CodexController {
         if (!id || id.length > 128 || feed.settledTurns.has(id)) continue
         if (method === "turn/started") {
           if (feed.turnId === id) continue
+          feed.activity.reset()
           feed.turnId = id
         } else {
           feed.settled++
@@ -2927,10 +3039,22 @@ export class CodexController {
             const oldest = feed.settledTurns.values().next().value
             if (oldest) feed.settledTurns.delete(oldest)
           }
-          if (feed.turnId === id) feed.turnId = null
+          if (feed.turnId === id) {
+            feed.turnId = null
+            feed.activity.reset()
+          }
         }
         feed.revision++
         this.notifyFeed(feed)
+        continue
+      }
+      const trackActivity =
+        !!feed.turnId && string(params.turnId) === feed.turnId
+      if (reasoningEvent(method, params)) {
+        if (trackActivity && feed.activity.observe(method, params)) {
+          feed.revision++
+          this.notifyFeed(feed)
+        }
         continue
       }
       if (
@@ -2952,6 +3076,8 @@ export class CodexController {
       let partial = false
       const complete = method === "item/completed"
       if (!complete && feed.settledTurns.has(string(params.turnId))) continue
+      const phaseChanged =
+        trackActivity && feed.activity.observe(method, params)
       if (lifecycle) {
         message = historyMessages([item], feed.parent.id)[0]
         if (!message && method === "item/started") {
@@ -2961,9 +3087,21 @@ export class CodexController {
           if (item.type === "plan")
             message = { id, role: "status", text: "Plan: " }
         }
-        if (!message) continue
+        if (!message) {
+          if (phaseChanged) {
+            feed.revision++
+            this.notifyFeed(feed)
+          }
+          continue
+        }
         // A replayed start must not erase already observed deltas.
-        if (method === "item/started" && old) continue
+        if (method === "item/started" && old) {
+          if (phaseChanged) {
+            feed.revision++
+            this.notifyFeed(feed)
+          }
+          continue
+        }
       } else {
         const delta = string(params.delta)
         if (!delta || old?.text.endsWith(truncationSuffix)) continue
@@ -2990,6 +3128,7 @@ export class CodexController {
         && old.text === next.text
         && old.complete === next.complete
         && old.partial === next.partial
+        && !phaseChanged
       )
         continue
       feed.revision++
@@ -3048,6 +3187,7 @@ export class CodexController {
       settled: 0,
       turnId: null,
       settledTurns: new Set(),
+      activity: new TurnActivityTracker(),
       items: new Map(),
     }
     this.subagentFeeds.add(feed)
@@ -3067,6 +3207,7 @@ export class CodexController {
           childId,
           revision: feed.revision,
           settled: feed.settled,
+          ...(feed.turnId && { activity: feed.activity.phase }),
           items: structuredClone([...feed.items.values()]),
         }
       },

@@ -437,3 +437,8 @@ h1, h2 { margin: 0; }
   .history-view { min-height: 43px; }
   .history-preview-toolbar { top: -17px; }
 }
+
+.turn-activity { display: flex; align-items: center; gap: 8px; width: min(100%, 760px); margin: 4px auto 16px; font-size: 13px; line-height: 1.5; color: var(--muted); }
+.activity-dot { width: 7px; height: 7px; flex: none; border-radius: 50%; background: var(--muted); animation: activity-pulse 1.8s ease-in-out infinite; }
+@keyframes activity-pulse { 0%, 100% { opacity: .5; } 50% { opacity: 1; } }
+@media (prefers-reduced-motion: reduce) { .activity-dot { animation: none; } }

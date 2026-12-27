@@ -268,6 +268,7 @@ function publicSubagentActivity(
     childId: update.childId,
     revision: update.revision,
     settled: update.settled,
+    ...(update.activity && { activity: update.activity }),
     items: update.items.map(
       ({ id, turnId, role, text, partial, complete, revision }) => ({
         id,

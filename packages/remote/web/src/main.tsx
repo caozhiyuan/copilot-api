@@ -14,6 +14,7 @@ import type {
   HistoryPage,
   HistoryView,
   Snapshot,
+  TurnActivity,
   Subagent,
   SubagentDetail,
   SubagentLiveUpdate,
@@ -89,6 +90,27 @@ async function api<T>(
     throw new HttpError(response.status, message ?? "Request failed", code)
   }
   return data as T
+}
+
+function turnActivity(value: unknown): TurnActivity | null {
+  return value === "working" || value === "thinking" || value === "responding" ?
+      value
+    : null
+}
+
+const activityLabels: Record<TurnActivity, string> = {
+  working: "Working…",
+  thinking: "Thinking…",
+  responding: "Responding…",
+}
+
+function ActivityIndicator({ activity }: { activity: TurnActivity }) {
+  return (
+    <div className="turn-activity" role="status" aria-live="polite">
+      <span className="activity-dot" aria-hidden="true" />
+      {activityLabels[activity]}
+    </div>
+  )
 }
 
 function App() {
@@ -405,6 +427,19 @@ function App() {
     state?.draft && state.draft.id === state.activeThreadId ?
       state.draft
     : state?.threads.find((item) => item.id === state.activeThreadId)
+  const activity =
+    (
+      live
+      && active
+      && state?.busy
+      && !state.approvals.some((item) => item.threadId === active.id)
+      && !state.messages.some(
+        (message) =>
+          message.role === "status" && message.text === "Compacting context…",
+      )
+    ) ?
+      turnActivity(state.activity)
+    : null
   const activeChild =
     selectedSubagent && active?.id === selectedSubagent.parentThreadId ?
       state?.subagents?.find((agent) => agent.id === selectedSubagent.childId)
@@ -1094,6 +1129,7 @@ function App() {
                   </div>
                 </section>,
             )}
+          {activity && <ActivityIndicator activity={activity} />}
         </div>
         <div className="compose">
           {(error || state?.error) && (
@@ -1630,6 +1666,7 @@ function SubagentDetails({
   const [detail, setDetail] = useState<SubagentDetail | null>(null)
   const [overlay, setOverlay] = useState<SubagentLiveItem[]>([])
   const [nativeLive, setNativeLive] = useState(false)
+  const [childActivity, setChildActivity] = useState<TurnActivity | null>(null)
   const [error, setError] = useState("")
   const [loading, setLoading] = useState(true)
   const [fetching, setFetching] = useState(true)
@@ -1696,6 +1733,7 @@ function SubagentDetails({
       awaitingInitial = false
       connectedLive = false
       setNativeLive(false)
+      setChildActivity(null)
     }
     const invalidate = () => {
       disposed = true
@@ -1712,6 +1750,7 @@ function SubagentDetails({
       covered.clear()
       liveItems = []
       setOverlay([])
+      setChildActivity(null)
     }
     const publishOverlay = () => {
       setOverlay(
@@ -1876,6 +1915,9 @@ function SubagentDetails({
           if (update.revision <= seenRevision) return
           seenRevision = update.revision
           liveItems = update.items
+          // Only the verified live child feed may report a transient phase.
+          // A settled or absent phase clears the indicator.
+          setChildActivity(turnActivity(update.activity))
           publishOverlay()
           // The revision-zero initial snapshot is only a baseline; a nonzero
           // revision is evidence of an observed native event, not a timer.
@@ -1909,6 +1951,8 @@ function SubagentDetails({
           (next.status !== previous.status && terminal)
           || (previous.parentBusy && !next.parentBusy)
         ) {
+          if (next.status !== previous.status && terminal)
+            setChildActivity(null)
           queueRead(0, true)
         } else if (!connectedLive && active()) queueRead(4000)
       },
@@ -2084,6 +2128,7 @@ function SubagentDetails({
               </div>
             </article>
           ))}
+          {childActivity && <ActivityIndicator activity={childActivity} />}
         </div>
         <footer className="subagent-detail-footer">
           <Icon name="lock" /> Read-only child activity · Your main conversation
