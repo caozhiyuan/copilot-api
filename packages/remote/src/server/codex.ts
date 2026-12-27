@@ -312,6 +312,306 @@ function parseContextUsage(value: unknown): ContextUsage | null {
   }
 }
 
+// Native parsed actions are helpful, but their command strings are not a
+// secret-safe argv format. Only display fixed, recognized command tokens.
+const COMMAND_PREFIXES: Readonly<Record<string, readonly string[]>> = {
+  bun: ["test", "run", "build", "install", "fmt", "lint", "x"],
+  npm: ["test", "run", "install", "ci", "exec", "pack", "publish"],
+  pnpm: ["test", "run", "install", "exec", "build", "lint"],
+  yarn: ["test", "run", "install", "build", "lint"],
+  git: [
+    "status",
+    "diff",
+    "log",
+    "show",
+    "rev-parse",
+    "branch",
+    "fetch",
+    "push",
+    "pull",
+    "add",
+    "commit",
+    "merge",
+    "rebase",
+    "checkout",
+    "switch",
+    "reset",
+    "stash",
+    "ls-files",
+  ],
+  cargo: ["test", "check", "build", "fmt", "clippy", "run"],
+  go: ["test", "build", "fmt", "vet", "run", "mod", "version"],
+  dotnet: ["test", "build", "restore", "format", "run"],
+  docker: [
+    "ps",
+    "images",
+    "build",
+    "compose",
+    "run",
+    "logs",
+    "inspect",
+    "pull",
+    "push",
+  ],
+  kubectl: ["get", "describe", "logs", "apply", "diff"],
+  mvn: ["test", "verify", "compile", "package", "clean"],
+  gradle: ["test", "build", "check", "assemble", "clean"],
+  node: [],
+  python: [],
+  python3: [],
+  pytest: [],
+  tsc: [],
+  eslint: [],
+  prettier: [],
+  rustc: [],
+  java: [],
+  javac: [],
+  rg: [],
+  grep: [],
+  cat: [],
+  head: [],
+  tail: [],
+  ls: [],
+  dir: [],
+  find: [],
+  sed: [],
+  awk: [],
+  sort: [],
+  wc: [],
+  curl: [],
+  wget: [],
+  bash: [],
+  sh: [],
+  zsh: [],
+  fish: [],
+  powershell: [],
+  pwsh: [],
+  cmd: [],
+  env: [],
+  make: [],
+  cmake: [],
+  "get-content": [],
+  "get-childitem": [],
+  "select-string": [],
+  "get-location": [],
+  "resolve-path": [],
+  "test-path": [],
+  "get-item": [],
+  where: [],
+  findstr: [],
+  type: [],
+  pwd: [],
+  cd: [],
+}
+const COMMAND_FLAGS = new Set([
+  "--isolate",
+  "--coverage",
+  "--noEmit",
+  "--check",
+  "--watch",
+  "--help",
+  "--version",
+  "--short",
+  "--stat",
+  "--oneline",
+  "--cached",
+  "--staged",
+  "--name-only",
+  "--name-status",
+  "--quiet",
+  "--verbose",
+  "--all",
+  "--porcelain",
+  "--locked",
+  "--offline",
+  "--dry-run",
+  "--frozen-lockfile",
+  "--no-install",
+  "--no-cache",
+  "--release",
+  "-v",
+  "-h",
+  "-q",
+  "-Recurse",
+  "-Force",
+  "-Name",
+  "-Directory",
+  "-File",
+  "-SimpleMatch",
+])
+const COMMON_SCRIPTS = new Set([
+  "test",
+  "lint",
+  "typecheck",
+  "build",
+  "check",
+  "format",
+  "fmt",
+])
+
+function safeCommandPrefix(raw: unknown): string | null {
+  const command = string(raw).trim()
+  if (!command) return null
+  // Only split a simple prefix; quote/expansion/operator/assignment tokens
+  // are not parsed and end the displayed prefix.
+  const match =
+    /^(?:"([A-Za-z0-9_./:\\ -]+)"|([A-Za-z0-9_./:\\-]+))(?=\s|$)/.exec(command)
+  if (!match) return null
+  const executable = match[1] ?? match[2]
+  if (executable.includes("://")) return null
+  const rest = command.slice(match[0].length).trim()
+  const words = [executable, ...(rest ? rest.split(/\s+/, 15) : [])]
+  const executableName = executable
+    .split(/[\\/]/)
+    .pop()!
+    .replace(/\.(?:exe|cmd|bat)$/i, "")
+  const name = executableName.toLowerCase()
+  const prefixes =
+    Object.hasOwn(COMMAND_PREFIXES, name) ? COMMAND_PREFIXES[name] : undefined
+  if (!prefixes) return null
+  const safe = [executableName]
+  let i = 1
+  if (prefixes.includes(words[i])) {
+    safe.push(words[i++])
+    if (
+      ["bun", "npm", "pnpm", "yarn"].includes(name)
+      && safe[1] === "run"
+      && COMMON_SCRIPTS.has(words[i])
+    )
+      safe.push(words[i++])
+  }
+  while (i < words.length && i < 8 && COMMAND_FLAGS.has(words[i]))
+    safe.push(words[i++])
+  if (i < words.length) safe.push("…")
+  return safe.join(" ")
+}
+
+function safeCommandSummary(item: RecordValue): string | null {
+  const actions = array(item.commandActions)
+  if (actions.length) {
+    const parts: string[] = []
+    let omitted = actions.length > 3
+    for (const action of actions.slice(0, 3)) {
+      const value = object(action)
+      const kind = string(value.type)
+      let safe =
+        ["read", "listFiles", "search", "unknown"].includes(kind) ?
+          safeCommandPrefix(value.command)
+        : null
+      if (!safe && ["read", "listFiles", "search"].includes(kind)) {
+        const name = safeFileBasename(value.path)
+        const label =
+          kind === "read" ? "Read"
+          : kind === "listFiles" ? "List files"
+          : "Search"
+        safe =
+          label
+          + (name ? " " + name
+          : kind === "read" ? " file"
+          : "")
+      }
+      if (safe) parts.push(safe)
+      else omitted = true
+    }
+    if (parts.length) return parts.join(" · ") + (omitted ? " · …" : "")
+  }
+  return safeCommandPrefix(item.command)
+}
+
+// Labels are not arbitrary arguments: reject control characters, markup,
+// URLs, assignments and common credential shapes; never echo rejected input.
+function credentialLikeLabel(name: string): boolean {
+  if (
+    /(?:^|[._-])(?:sk[-_]|gh[pousr]_|github_pat_|xox[baprs]-|eyJ[A-Za-z0-9]|AKIA[A-Z0-9])/i.test(
+      name,
+    )
+  )
+    return true
+  // Reject long, uninterrupted mixed alphanumeric values as potential keys.
+  return (name.match(/[A-Za-z0-9]{24,}/g) ?? []).some(
+    (part) => /[0-9]/.test(part) && /[A-Za-z]/.test(part),
+  )
+}
+
+function safeToolIdentifier(value: unknown): string | null {
+  const name = string(value)
+  return (
+      /^[A-Za-z][A-Za-z0-9_.-]{0,47}$/.test(name) && !credentialLikeLabel(name)
+    ) ?
+      name
+    : null
+}
+
+function safeFileBasename(value: unknown): string | null {
+  const path = string(value)
+  if (
+    path.includes("://")
+    || [...path].some((c) => c.charCodeAt(0) < 32 || c.charCodeAt(0) === 127)
+  )
+    return null
+  const name = path.split(/[\\/]/).pop() ?? ""
+  if (
+    !/^[A-Za-z0-9_.-]{1,64}$/.test(name)
+    || name === "."
+    || name === ".."
+    || credentialLikeLabel(name)
+  )
+    return null
+  return name
+}
+
+function subagentToolSummary(item: RecordValue): string {
+  const status = string(item.status)
+  const knownStatus = [
+    "inProgress",
+    "completed",
+    "failed",
+    "declined",
+  ].includes(status)
+  const label =
+    item.type === "commandExecution" ? "Command execution"
+    : item.type === "fileChange" ? "File change"
+    : item.type === "mcpToolCall" ? "MCP tool"
+    : "Dynamic tool"
+  const lines = [label + (knownStatus ? ": " + status : "")]
+  if (item.type === "commandExecution") {
+    const summary = safeCommandSummary(item)
+    if (summary) lines.push(summary)
+  } else if (item.type === "fileChange") {
+    const changes = array(item.changes)
+    const names: string[] = []
+    let omitted = changes.length > 5
+    for (const change of changes.slice(0, 5)) {
+      const name = safeFileBasename(object(change).path)
+      if (name) {
+        if (!names.includes(name)) names.push(name)
+      } else omitted = true
+    }
+    if (names.length) lines.push(names.join(", ") + (omitted ? ", …" : ""))
+  } else {
+    const server =
+      item.type === "mcpToolCall" ? safeToolIdentifier(item.server) : null
+    const tool = safeToolIdentifier(item.tool)
+    if (server || tool) lines.push([server, tool].filter(Boolean).join(" / "))
+  }
+  const metrics: string[] = []
+  if (
+    item.type === "commandExecution"
+    && typeof item.exitCode === "number"
+    && Number.isSafeInteger(item.exitCode)
+    && Math.abs(item.exitCode) <= 0x7fffffff
+  )
+    metrics.push("Exit " + item.exitCode)
+  if (
+    typeof item.durationMs === "number"
+    && Number.isSafeInteger(item.durationMs)
+    && item.durationMs >= 0
+  )
+    metrics.push(item.durationMs + " ms")
+  if (metrics.length) lines.push(metrics.join(" · "))
+  return lines.join("\n")
+}
+
 function subagentMessages(items: unknown[], parentThreadId: string): Message[] {
   const messages: Message[] = []
   let size = 0
@@ -360,21 +660,10 @@ function subagentMessages(items: unknown[], parentThreadId: string): Message[] {
       case "fileChange":
       case "mcpToolCall":
       case "dynamicToolCall": {
-        // Never copy command lines, filesystem paths, diffs or tool output.
+        // Summarize only approved command tokens and safe labels. Never
+        // echo arbitrary arguments, paths, diffs, output, or tool payloads.
         role = "tool"
-        const status = string(item.status)
-        const known = [
-          "inProgress",
-          "completed",
-          "failed",
-          "declined",
-        ].includes(status)
-        const label =
-          item.type === "commandExecution" ? "Command execution"
-          : item.type === "fileChange" ? "File change"
-          : item.type === "mcpToolCall" ? "MCP tool"
-          : "Dynamic tool"
-        text = label + (known ? ": " + status : "")
+        text = subagentToolSummary(item)
         break
       }
       default:

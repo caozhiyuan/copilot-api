@@ -29,14 +29,14 @@ const live = new Map()
 const childReads = new Map()
 const detailItems = [
   {id:"child-user",type:"userMessage",content:[{type:"text",text:"Review task"},{type:"localImage",path:"PRIVATE_IMAGE_PATH"}]},
-  {id:"child-command",type:"commandExecution",status:"completed",command:"PRIVATE_COMMAND",cwd:"PRIVATE_OTHER_PROJECT",aggregatedOutput:"PRIVATE_COMMAND_LOG"},
+  {id:"child-command",type:"commandExecution",status:"completed",command:"/bin/bash -lc 'PRIVATE_COMMAND'",commandActions:[{type:"unknown",command:"bun test --isolate --coverage PRIVATE_TEST_PATH"}],cwd:"PRIVATE_OTHER_PROJECT",aggregatedOutput:"PRIVATE_COMMAND_LOG",exitCode:0,durationMs:120},
   {id:"child-plan",type:"plan",text:"Check tests"},
-  {id:"child-file",type:"fileChange",status:"failed",changes:[{path:"PRIVATE_FILE",diff:"PRIVATE_DIFF"}]},
+  {id:"child-file",type:"fileChange",status:"failed",changes:[{path:"/PRIVATE_OTHER_PROJECT/config.ts",diff:"PRIVATE_DIFF"}]},
   {id:"child-thinking",type:"reasoning",summary:["PRIVATE_REASONING"],content:["PRIVATE_REASONING"]},
   {id:"child-answer",type:"agentMessage",text:"Review complete"},
   {id:"child-tool",type:"functionCallOutput",output:"PRIVATE_TOOL_LOG"},
-  {id:"child-mcp",type:"mcpToolCall",status:"completed",server:"PRIVATE_SERVER",arguments:{secret:"PRIVATE_ARG"},result:"PRIVATE_RESULT"},
-  {id:"child-dynamic",type:"dynamicToolCall",status:"failed",tool:"PRIVATE_NAME",arguments:{secret:"PRIVATE_ARG"},contentItems:["PRIVATE_RESULT"]},
+  {id:"child-mcp",type:"mcpToolCall",status:"completed",server:"workspace",tool:"search_files",arguments:{secret:"PRIVATE_ARG"},result:"PRIVATE_RESULT"},
+  {id:"child-dynamic",type:"dynamicToolCall",status:"failed",tool:"run_check",arguments:{secret:"PRIVATE_ARG"},contentItems:["PRIVATE_RESULT"]},
   {id:"child-other-delegation",type:"functionCallOutput",kind:"delegation",isSteer:false,output:"<codex_delegation><source_thread_id>foreign-parent</source_thread_id><input>PRIVATE_FOREIGN</input></codex_delegation>"},
   {id:"child-delegation",type:"functionCallOutput",kind:"delegation",isSteer:false,output:"<codex_delegation><source_thread_id>remote-thread</source_thread_id><input>Parent delegated task</input></codex_delegation>"}
 ]
@@ -140,7 +140,7 @@ readline.createInterface({input:process.stdin}).on("line", line => {
             childEvent("item/started",{item:{id:"live-text",type:"agentMessage",text:""}})
             childEvent("item/agentMessage/delta",{itemId:"live-text",delta:"Live "})
             childEvent("item/agentMessage/delta",{itemId:"suffix",delta:"suffix only"})
-            childEvent("item/started",{item:{id:"live-tool",type:"commandExecution",status:"inProgress",command:"PRIVATE_RAW_COMMAND",cwd:"PRIVATE_CWD",aggregatedOutput:"PRIVATE_OUTPUT"}})
+            childEvent("item/started",{item:{id:"live-tool",type:"commandExecution",status:"inProgress",command:"git status --short",cwd:"PRIVATE_CWD",aggregatedOutput:"PRIVATE_OUTPUT"}})
             childEvent("item/reasoning/delta",{itemId:"hidden-reasoning",delta:"PRIVATE_REASONING"})
             childEvent("item/agentMessage/delta",{itemId:"foreign-text",delta:"PRIVATE_FOREIGN"},"detail-v2")
           },100)
@@ -148,7 +148,7 @@ readline.createInterface({input:process.stdin}).on("line", line => {
             childEvent("item/agentMessage/delta",{itemId:"live-text",delta:"reply"})
             childEvent("item/completed",{item:{id:"live-text",type:"agentMessage",text:"Live reply"}})
             childEvent("item/agentMessage/delta",{itemId:"live-text",delta:"PRIVATE_LATE"})
-            childEvent("item/completed",{item:{id:"live-tool",type:"commandExecution",status:"completed",aggregatedOutput:"PRIVATE_TOOL_RESULT"}})
+            childEvent("item/completed",{item:{id:"live-tool",type:"commandExecution",status:"completed",command:"git status --short",aggregatedOutput:"PRIVATE_TOOL_RESULT",exitCode:0,durationMs:25}})
             childEvent("turn/completed",{turn:{id:"live-turn",status:"completed"}})
             childEvent("turn/completed",{turn:{id:"live-turn",status:"completed"}})
           },300)
@@ -1086,12 +1086,12 @@ test("reads bounded paginated and legacy child details using verified parent met
   expect(result.agent.id).toBe("detail-v2")
   expect(result.messages.map((m) => m.text)).toEqual([
     "Review task",
-    "Command execution: completed",
+    "Command execution: completed\nbun test --isolate --coverage …\nExit 0 · 120 ms",
     "Plan: Check tests",
-    "File change: failed",
+    "File change: failed\nconfig.ts",
     "Review complete",
-    "MCP tool: completed",
-    "Dynamic tool: failed",
+    "MCP tool: completed\nworkspace / search_files",
+    "Dynamic tool: failed\nrun_check",
     "Parent delegated task",
   ])
   expect(JSON.stringify(result)).not.toContain("PRIVATE_")
@@ -1153,7 +1153,7 @@ test("streams only a verified open child feed, canonical item completion replace
     complete: false,
   })
   expect(live.items.find((item) => item.id === "live-tool")?.text).toBe(
-    "Command execution: inProgress",
+    "Command execution: inProgress\ngit status --short",
   )
   expect(JSON.stringify(live)).not.toContain("PRIVATE_")
   await until(() => feed.snapshot()?.settled === 1)
@@ -1165,7 +1165,7 @@ test("streams only a verified open child feed, canonical item completion replace
     complete: true,
   })
   expect(done.items.find((item) => item.id === "live-tool")).toMatchObject({
-    text: "Command execution: completed",
+    text: "Command execution: completed\ngit status --short\nExit 0 · 25 ms",
     complete: true,
   })
   expect(JSON.stringify(done)).not.toContain("PRIVATE_")
@@ -1201,6 +1201,235 @@ function injectChild(
     params: { threadId: childId, turnId: "synthetic-turn", ...fields },
   })
 }
+
+test("projects safe command prefixes and tool labels consistently for live and history without copying arbitrary arguments", async () => {
+  await controller.createThread("p")
+  await controller.send(
+    draftId(),
+    "child-details",
+    undefined,
+    undefined,
+    "summary",
+  )
+  await until(() => !controller.snapshot().busy)
+  const feed = await controller.watchSubagent(
+    "remote-thread",
+    "detail-v2",
+    () => {},
+  )
+  const items = [
+    {
+      id: "env",
+      type: "commandExecution",
+      status: "completed",
+      command: "API_KEY=PRIVATE_KEY bun test",
+    },
+    {
+      id: "curl",
+      type: "commandExecution",
+      status: "failed",
+      command:
+        'curl -H "Authorization: Bearer PRIVATE_HEADER" https://example.invalid/PRIVATE_URL',
+    },
+    {
+      id: "script",
+      type: "commandExecution",
+      status: "completed",
+      command: 'node -e "PRIVATE_SCRIPT"',
+    },
+    {
+      id: "git-config",
+      type: "commandExecution",
+      status: "completed",
+      command: "git -c http.extraHeader=PRIVATE_HEADER status",
+    },
+    {
+      id: "custom-run",
+      type: "commandExecution",
+      status: "completed",
+      command: "bun run PRIVATE_SCRIPT --coverage",
+    },
+    {
+      id: "known-run",
+      type: "commandExecution",
+      status: "completed",
+      command: "bun run typecheck --noEmit",
+    },
+    {
+      id: "url",
+      type: "commandExecution",
+      status: "completed",
+      command: "https://PRIVATE_URL/bun",
+    },
+    {
+      id: "malformed",
+      type: "commandExecution",
+      status: "PRIVATE_STATUS",
+      command: { secret: "PRIVATE_JSON" },
+      exitCode: "PRIVATE_EXIT",
+      durationMs: -1,
+    },
+    {
+      id: "wrapper",
+      type: "commandExecution",
+      status: "completed",
+      command: "bash -lc PRIVATE_SCRIPT",
+      commandActions: [
+        { type: "unknown", command: "bun test --isolate --coverage" },
+        {
+          type: "search",
+          command: 'rg "PRIVATE_QUERY" PRIVATE_PATH',
+          query: "PRIVATE_QUERY",
+          path: "PRIVATE_PATH",
+        },
+        { type: "unknown", command: "PRIVATE_WRAPPER" },
+        { type: "unknown", command: "git status" },
+      ],
+    },
+    {
+      id: "files",
+      type: "fileChange",
+      status: "completed",
+      changes: [
+        { path: "/PRIVATE_DIR/ok.ts", diff: "PRIVATE_DIFF" },
+        { path: "D:\\PRIVATE_DIR\\readme.md" },
+        { path: "/PRIVATE_DIR/<script>" },
+        { path: "/PRIVATE_DIR/sk-PRIVATE_KEY" },
+        { path: "/PRIVATE_DIR/" + "x".repeat(100) },
+        { path: "/PRIVATE_DIR/omitted.ts" },
+      ],
+    },
+    {
+      id: "mcp",
+      type: "mcpToolCall",
+      status: "completed",
+      server: "<PRIVATE_SERVER>",
+      tool: "search_files",
+      arguments: { token: "PRIVATE_ARG" },
+      result: "PRIVATE_RESULT",
+    },
+    {
+      id: "dynamic",
+      type: "dynamicToolCall",
+      status: "failed",
+      tool: "sk-PRIVATE_KEY",
+      contentItems: ["PRIVATE_RESULT"],
+      error: "PRIVATE_ERROR",
+    },
+    {
+      id: "win",
+      type: "commandExecution",
+      status: "completed",
+      command: '"C:\\Program Files\\Git\\bin\\git.exe" status --short',
+    },
+    {
+      id: "ps",
+      type: "commandExecution",
+      status: "completed",
+      command: "Get-ChildItem -Recurse PRIVATE_PATH",
+    },
+    {
+      id: "parsed-class",
+      type: "commandExecution",
+      status: "completed",
+      command: "pwsh -Command PRIVATE_SCRIPT",
+      commandActions: [
+        {
+          type: "read",
+          command: "PRIVATE_WRAPPER",
+          path: "D:\\PRIVATE_DIR\\config.ts",
+          name: "PRIVATE_NAME",
+        },
+        {
+          type: "search",
+          command: "PRIVATE_WRAPPER",
+          query: "PRIVATE_QUERY",
+          path: "https://PRIVATE_URL/hidden.txt",
+        },
+        {
+          type: "listFiles",
+          command: "PRIVATE_WRAPPER",
+          path: "/PRIVATE_DIR" + String.fromCharCode(10) + "/hidden.txt",
+        },
+      ],
+    },
+    {
+      id: "opaque",
+      type: "mcpToolCall",
+      status: "completed",
+      server: "aB123456789xyz87654321ABCDEF",
+      tool: "search_files",
+    },
+    {
+      id: "opaque-file",
+      type: "fileChange",
+      status: "completed",
+      changes: [{ path: "/private/aB123456789xyz87654321ABCDEF.txt" }],
+    },
+    {
+      id: "long-tool",
+      type: "dynamicToolCall",
+      status: "completed",
+      tool: "x".repeat(200),
+    },
+  ]
+  for (const item of items) injectChild("item/completed", { item })
+  injectChild("item/completed", {
+    item: {
+      id: "child-command",
+      type: "commandExecution",
+      status: "completed",
+      command: "/bin/bash -lc PRIVATE_COMMAND",
+      commandActions: [
+        {
+          type: "unknown",
+          command: "bun test --isolate --coverage PRIVATE_TEST_PATH",
+        },
+      ],
+      exitCode: 0,
+      durationMs: 120,
+    },
+  })
+  const live = feed.snapshot()!
+  const byId = Object.fromEntries(
+    live.items.map((item) => [item.id, item.text]),
+  )
+  expect(byId).toMatchObject({
+    env: "Command execution: completed",
+    curl: "Command execution: failed\ncurl …",
+    script: "Command execution: completed\nnode …",
+    "git-config": "Command execution: completed\ngit …",
+    "custom-run": "Command execution: completed\nbun run …",
+    "known-run": "Command execution: completed\nbun run typecheck --noEmit",
+    url: "Command execution: completed",
+    malformed: "Command execution",
+    wrapper:
+      "Command execution: completed\nbun test --isolate --coverage · rg … · …",
+    files: "File change: completed\nok.ts, readme.md, …",
+    mcp: "MCP tool: completed\nsearch_files",
+    dynamic: "Dynamic tool: failed",
+    "long-tool": "Dynamic tool: completed",
+    win: "Command execution: completed\ngit status --short",
+    ps: "Command execution: completed\nGet-ChildItem -Recurse …",
+    "parsed-class":
+      "Command execution: completed\nRead config.ts · Search · List files",
+    opaque: "MCP tool: completed\nsearch_files",
+    "opaque-file": "File change: completed",
+  })
+  expect(byId["child-command"]).toBe(
+    feed.detail.messages.find((item) => item.id === "child-command")?.text
+      ?? "",
+  )
+  expect(JSON.stringify(live)).not.toContain("PRIVATE_")
+  expect(JSON.stringify(live)).not.toContain("<script>")
+  expect(JSON.stringify(live)).not.toContain("omitted.ts")
+  expect(JSON.stringify(live)).not.toContain("aB123456789xyz87654321ABCDEF")
+  expect(JSON.stringify(live)).not.toContain("hidden.txt")
+  expect(
+    live.items.every((item) => item.role === "tool" && item.complete),
+  ).toBe(true)
+  feed.close()
+})
 
 test("bounds live messages, isolates viewers and discards old feeds after project or conversation change", async () => {
   await controller.close()

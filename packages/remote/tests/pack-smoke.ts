@@ -122,16 +122,20 @@ createInterface({ input: process.stdin }).on("line", (line) => {
       if (reads === 4) setTimeout(() => {
         const childTurn = { id: thread.id + "-live-turn", status: "completed", items: [] }
         const childItem = { type: "agentMessage", id: thread.id + "-live-item", text: "" }
+        const commandItem = { type: "commandExecution", id: thread.id + "-live-command", command: "git status --short --token PRIVATE_COMMAND_SECRET", status: "inProgress", aggregatedOutput: "PRIVATE_COMMAND_OUTPUT" }
         event("turn/started", thread.id, { turn: { id: childTurn.id } })
+        event("item/started", thread.id, { turnId: childTurn.id, item: commandItem })
         event("item/started", thread.id, { turnId: childTurn.id, item: childItem })
         event("item/agentMessage/delta", thread.id, { turnId: childTurn.id, itemId: childItem.id, delta: "Streaming child" })
         event("item/agentMessage/delta", "unrelated-child", { turnId: "unrelated-turn", itemId: "unrelated-item", delta: "PRIVATE_UNRELATED_STREAM" })
         event("item/commandExecution/outputDelta", thread.id, { turnId: childTurn.id, itemId: "private-tool", delta: "PRIVATE_TOOL_STREAM" })
         setTimeout(() => {
           const complete = { ...childItem, text: "Streaming child reply" }
-          childTurn.items.push(complete)
+          const completedCommand = { ...commandItem, status: "completed", exitCode: 0, durationMs: 275 }
+          childTurn.items.push(completedCommand, complete)
           thread.turns.push(childTurn)
           event("item/agentMessage/delta", thread.id, { turnId: childTurn.id, itemId: childItem.id, delta: " reply" })
+          event("item/completed", thread.id, { turnId: childTurn.id, item: completedCommand })
           event("item/completed", thread.id, { turnId: childTurn.id, item: complete })
           event("turn/completed", thread.id, { turn: { id: childTurn.id, status: "completed" } })
         }, 350)
@@ -206,7 +210,9 @@ createInterface({ input: process.stdin }).on("line", (line) => {
         const childTurn = { id: id + "-turn", status: "completed", items: [
           { type: "userMessage", id: id + "-input", content: [{ type: "text", text: "Inspect the fixture" }] },
           { type: "plan", id: id + "-plan", text: "Review fixture tests" },
-          { type: "commandExecution", id: id + "-command", command: "private command fixture", aggregatedOutput: "private result fixture", status: "completed" },
+          { type: "commandExecution", id: id + "-command", command: "bun test --isolate --coverage --token PRIVATE_COMMAND_SECRET", aggregatedOutput: "private result fixture", status: "completed", exitCode: 0, durationMs: 1800 },
+          { type: "fileChange", id: id + "-files", changes: [{ path: process.env.HOME + "/private-directory/config.ts", kind: {type:"update"}, diff: "PRIVATE_FILE_DIFF" }], status: "completed" },
+          { type: "mcpToolCall", id: id + "-mcp", server: "fixture", tool: "search_files", arguments: { value: "PRIVATE_TOOL_ARG" }, result: "PRIVATE_TOOL_RESULT", status: "completed" },
           { type: "agentMessage", id: id + "-reply", text: "Fixture child reply" },
         ] }
         threads.set(id, { id, cwd: thread.cwd, parentThreadId: thread.id, historyMode, ephemeral: false, status: { type: "idle" }, turns: [childTurn] })
@@ -721,8 +727,27 @@ process.stdin.resume()
     assert.ok(
       detail.messages.some((message) => message.text === "Fixture child reply"),
     )
-    assert.ok(detail.messages.some((message) => message.role === "tool"))
-    assert.ok(!JSON.stringify(detail).includes("private command fixture"))
+    assert.ok(
+      detail.messages.some(
+        (message) =>
+          message.role === "tool"
+          && message.text.includes("bun test --isolate"),
+      ),
+    )
+    assert.ok(
+      detail.messages.some(
+        (message) =>
+          message.role === "tool" && message.text.includes("config.ts"),
+      ),
+    )
+    assert.ok(
+      detail.messages.some(
+        (message) =>
+          message.role === "tool" && message.text.includes("search_files"),
+      ),
+    )
+    assert.ok(!JSON.stringify(detail).includes("private-directory"))
+    assert.ok(!JSON.stringify(detail).includes("PRIVATE_"))
     assert.ok(!JSON.stringify(detail).includes("private result fixture"))
   }
   const forbiddenRead = await request("/api/subagents/read", {
@@ -784,6 +809,7 @@ process.stdin.resume()
   assert.equal(childDetail.agent.id, v2.id)
   assert.ok(childDetail.messages.some((m) => m.text === "Fixture child reply"))
   let sawPartial = false
+  let sawToolStart = false
   let sawSettled = false
   for (let i = 0; i < 20; i++) {
     const frame = await childFrame()
@@ -793,9 +819,18 @@ process.stdin.resume()
     assert.equal(activity.childId, v2.id)
     assert.ok(!JSON.stringify(activity).includes("PRIVATE_"))
     const message = activity.items.find((m) => m.id === v2.id + "-live-item")
+    const tool = activity.items.find((m) => m.id === v2.id + "-live-command")
     if (message?.text === "Streaming child" && !message.complete)
       sawPartial = true
+    if (tool?.text.includes("git status --short") && !tool.complete)
+      sawToolStart = true
     if (activity.settled > 0) {
+      assert.ok(tool?.text.includes("git status --short"))
+      assert.ok(tool?.complete)
+      assert.equal(
+        activity.items.filter((m) => m.id === v2.id + "-live-command").length,
+        1,
+      )
       assert.equal(message?.text, "Streaming child reply")
       assert.equal(message?.complete, true)
       sawSettled = true
@@ -803,6 +838,7 @@ process.stdin.resume()
     }
   }
   assert.ok(sawPartial)
+  assert.ok(sawToolStart)
   assert.ok(sawSettled)
   const finalChild = (await (
     await post(
@@ -812,6 +848,12 @@ process.stdin.resume()
     )
   ).json()) as SubagentDetail
   assert.ok(finalChild.messages.some((m) => m.text === "Streaming child reply"))
+  assert.ok(
+    finalChild.messages.some(
+      (m) => m.role === "tool" && m.text.includes("git status --short"),
+    ),
+  )
+  assert.ok(!JSON.stringify(finalChild).includes("PRIVATE_"))
   assert.deepEqual((await getState()).messages, withAgents.messages)
   await post(
     "messages",
