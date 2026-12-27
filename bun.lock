@@ -110,7 +110,7 @@
     },
     "packages/remote": {
       "name": "@jeffreycao/copilot-remote",
-      "version": "0.1.2",
+      "version": "0.1.3",
       "bin": {
         "copilot-remote": "./dist/cli.js",
       },
