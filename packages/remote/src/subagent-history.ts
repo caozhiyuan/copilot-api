@@ -24,6 +24,9 @@ function splitToolSummary(text: string) {
 }
 
 export function mergeToolMetrics(live: string, history: string) {
+  // Web search has no native timing metrics. A query like "250 ms" is
+  // public search text, not a duration to merge from a saved tool summary.
+  if (/^Web search(?:[:\n]|$)/.test(live)) return live
   const current = splitToolSummary(live)
   const saved = splitToolSummary(history)
   // One source may have the status line but no command summary.

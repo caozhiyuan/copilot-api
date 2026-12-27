@@ -70,7 +70,89 @@ function safeFileBasename(value: unknown): string | null {
   return name
 }
 
-export function toolSummary(item: RecordValue): string {
+// Web search actions are public tool inputs, not result payloads. Keep the
+// summary bounded and plain text. URLs are reduced to their origin so URLs
+// containing userinfo, private paths or access tokens do not get reproduced.
+function safeSearchOrigin(value: unknown): string {
+  const url = string(value)
+  if (!url || url.length > MAX_COMMAND_TEXT) return ""
+  try {
+    const parsed = new URL(url)
+    if (
+      !["http:", "https:"].includes(parsed.protocol)
+      || credentialLikeLabel(parsed.hostname)
+    )
+      return ""
+    return clip(parsed.origin, 512)
+  } catch {
+    return ""
+  }
+}
+
+function searchText(value: unknown): string {
+  const text = clip(string(value), 512)
+    .replace(/\p{Cc}+/gu, " ")
+    .trim()
+    .replace(
+      /\b[a-z][a-z0-9+.-]*:\/\/[^\s"'<>]+/gi,
+      (url) => safeSearchOrigin(url) || "[URL omitted]",
+    )
+  // Do not echo recognizable credentials. Search inputs are otherwise shown
+  // to the authorized viewer, as with the native shell command summary.
+  if (
+    /\b(?:bearer\s+\S+|(?:api[-_ ]?key|access[-_ ]?token|refresh[-_ ]?token|secret|password|authorization)\s*[:=]\s*\S+)/i.test(
+      text,
+    )
+    || text.split(/[^A-Za-z0-9_.-]+/).some(credentialLikeLabel)
+  )
+    return "[Sensitive text omitted]"
+  return text
+}
+
+function webSearchSummary(item: RecordValue, started?: boolean): string {
+  // Unlike command/MCP items, the native WebSearchItem has no status. Live
+  // lifecycle events establish it; saved items need a recorded completion.
+  const completed =
+    started === false
+    || (started === undefined
+      && typeof item.completedAtMs === "number"
+      && Number.isSafeInteger(item.completedAtMs)
+      && item.completedAtMs > 0)
+  const lines = [
+    "Web search"
+      + (started === true ? ": inProgress"
+      : completed ? ": completed"
+      : ""),
+  ]
+  const action = object(item.action)
+  if (action.type === "openPage" || action.type === "findInPage") {
+    const url = safeSearchOrigin(action.url)
+    const label = action.type === "openPage" ? "Open page" : "Find in page"
+    lines.push(label + (url ? ": " + url : ""))
+    if (action.type === "findInPage") {
+      const pattern = searchText(action.pattern)
+      if (pattern) lines.push(pattern)
+    }
+  } else {
+    const queries =
+      action.type === "search" ?
+        [
+          ...new Set(
+            [action.query, ...array(action.queries).slice(0, 5)]
+              .map(searchText)
+              .filter(Boolean),
+          ),
+        ].slice(0, 5)
+      : []
+    const fallback = !queries.length && searchText(item.query)
+    if (queries.length) lines.push(...queries)
+    else if (fallback) lines.push(fallback)
+  }
+  return lines.join("\n")
+}
+
+export function toolSummary(item: RecordValue, started?: boolean): string {
+  if (item.type === "webSearch") return webSearchSummary(item, started)
   const status = string(item.status)
   const knownStatus = [
     "inProgress",
@@ -172,6 +254,7 @@ export function completedThought(
 export function historyMessages(
   items: unknown[],
   delegationParentId?: string,
+  started?: boolean,
 ): Message[] {
   const messages: Message[] = []
   let size = 0
@@ -223,11 +306,12 @@ export function historyMessages(
       case "commandExecution":
       case "fileChange":
       case "mcpToolCall":
-      case "dynamicToolCall": {
-        // Display bounded shell command text and safe labels only; never
-        // echo raw tool results, diffs, output, or non-shell tool payloads.
+      case "dynamicToolCall":
+      case "webSearch": {
+        // Display bounded native shell/search inputs and safe labels only;
+        // never echo raw tool results, diffs, output, or arbitrary payloads.
         role = "tool"
-        text = toolSummary(item)
+        text = toolSummary(item, started)
         break
       }
       default:
