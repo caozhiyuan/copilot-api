@@ -7,6 +7,7 @@
 - `packages/core/`: private `@copilot-api/core` workspace package holding browser-safe contract types, config validation, and client presets shared by the gateway and desktop app, with its own `tsconfig.json` and `tests/`.
 - `packages/cluster/`: private Node/Bun adapters for PostgreSQL and Redis. Import through package subpaths. Keep backend selection in the host and use shared contracts from core; cluster must not depend on runtime or the gateway. Only the `-native-cluster` Docker image and explicit `bun run build:native:cluster` binary enable shared backends in distributions. Source checkouts retain cluster support for development and migration tooling.
 - `packages/runtime/`: private `@copilot-api/runtime` workspace package holding Node-side config, auth/OAuth, catalog, storage, and host utilities shared by the gateway and Electron main process, with its own `tsconfig.json` and `tests/`.
+- `packages/remote/`: independent Codex Remote CLI and browser UI workspace with its own build, tests, and typecheck; do not include Remote in gateway or desktop distributions.
 - `desktop/`: Electron app workspace package (`copilot-api-desktop`, managed by the root `bun.lock` with `bunfig.toml` isolated linking) with its own ESLint/TypeScript configs; root ESLint excludes both `desktop/` and `plugin/`.
 
 ## Commands
@@ -16,11 +17,12 @@ Run from the repository root unless noted:
 - `bun run dev` / `bun run start`: watch / production API entrypoint, with system CA enabled.
 - `bun run build`: package build; `bun run build:desktop`: desktop server bundle.
 - `bun run typecheck` / `bun run lint`: gateway type checks and lint with Bun 1.5+.
-- `bun run typecheck:all` / `bun run lint:all`: gateway, workspace package, and desktop checks.
+- `bun run typecheck:all` / `bun run lint:all`: gateway, workspace package (including Remote), and desktop checks.
 - `bun run test:packages`: run the core, cluster, and runtime tests; use e.g. `bun run --cwd packages/cluster test` for one package.
 - Run a specific test file with `bun test --isolate tests/provider-resolver.test.ts`. Use an explicit path for tests that read changed files at runtime or launch them as subprocesses.
-- Run tests affected by uncommitted changes with `bun run test:changed`. Changes in `packages/` run the full suite because Bun's changed-test selection can miss imports through workspace packages.
+- Run tests affected by uncommitted changes with `bun run test:changed`. Changes in `packages/`, shared root package/config files, or test runner/preload files run the full suite because Bun's changed-test selection can miss workspace imports and shared configuration.
 - Run the full gateway, workspace package, desktop, and plugin test suite with `bun run test:full`.
+- `bun run test:remote` / `bun run typecheck:remote` / `bun run build:remote`: independent Remote checks and package build.
 - `bun run --cwd desktop test`: desktop tests; `bun run --cwd desktop build`: Electron app build.
 
 ## Code Style

@@ -1023,7 +1023,7 @@ function App() {
               placeholder={
                 active ?
                   state?.busy ?
-                    "Steer the current turn…"
+                    "Send to current turn…"
                   : "Message Codex…"
                 : "Choose a conversation first"
               }
@@ -1201,16 +1201,8 @@ function App() {
                   />
                 )}
               </div>
-              {state?.busy && state.activeThreadId ?
-                <div className="turn-actions">
-                  {state.activeTurnId && (
-                    <button
-                      className="steer-action primary"
-                      disabled={!canSteer}
-                    >
-                      {steering ? "Steering…" : "Steer"}
-                    </button>
-                  )}
+              <div className="turn-actions">
+                {state?.busy && state.activeThreadId && (
                   <button
                     type="button"
                     className="send-action stop-action"
@@ -1225,16 +1217,18 @@ function App() {
                   >
                     <Icon name="stop" />
                   </button>
-                </div>
-              : <button
+                )}
+                <button
                   className="send-action primary"
-                  aria-label="Send"
-                  title="Send"
-                  disabled={!active || !canSend || !canSwitch}
+                  aria-label={state?.busy ? "Send to current turn" : "Send"}
+                  title={state?.busy ? "Send to current turn" : "Send"}
+                  disabled={
+                    state?.busy ? !canSteer : !active || !canSend || !canSwitch
+                  }
                 >
                   <Icon name="send" />
                 </button>
-              }
+              </div>
             </div>
           </form>
           <div className="composer-footer">
@@ -1263,8 +1257,7 @@ function App() {
               )}
             </div>
             <span className="composer-hint">
-              Enter to {state?.busy ? "steer" : "send"} · Shift+Enter for a new
-              line
+              Enter to send · Shift+Enter for a new line
             </span>
             {active && state?.contextUsage && (
               <ContextUsage usage={state.contextUsage} />

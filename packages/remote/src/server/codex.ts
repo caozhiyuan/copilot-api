@@ -163,6 +163,8 @@ export type Snapshot = {
 }
 type Options = {
   codexPath: string
+  // Internal executable argument prefix for cross-platform protocol fixtures.
+  codexArgs?: readonly string[]
   projects: Project[]
   getProjects?: () => Promise<Project[]>
   dataDir: string
@@ -1022,8 +1024,9 @@ export class CodexController {
     // Do not use a shell: the operator chooses a real native Codex executable.
     const child = spawn(
       this.options.codexPath,
-      ["app-server", "--listen", "stdio://"],
+      [...(this.options.codexArgs ?? []), "app-server", "--listen", "stdio://"],
       {
+        shell: false,
         env: this.options.env ?? process.env,
         stdio: ["pipe", "pipe", "pipe"],
         windowsHide: true,

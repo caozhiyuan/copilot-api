@@ -17,7 +17,8 @@ let project: string
 let data: string
 let controller: CodexController
 const fixture = String.raw`
-#!/usr/bin/env node
+// Run through the test runner's native executable, not a Unix shebang.
+if (JSON.stringify(process.argv.slice(2))!==JSON.stringify(["app-server","--listen","stdio://"])) process.exit(2)
 const readline = require("node:readline")
 const fs = require("node:fs")
 const path = require("node:path")
@@ -401,15 +402,22 @@ async function until(predicate: () => boolean) {
   }
   throw new Error("Timed out waiting for fixture")
 }
+// Explicit argv preserves a path containing spaces on every OS, without
+// relying on executable permissions, a .cmd shim, or a shell.
+function fixtureCommand() {
+  return {
+    codexPath: process.execPath,
+    codexArgs: [join(root, "mock codex.js")],
+  }
+}
 beforeEach(async () => {
   root = await realpath(await mkdtemp(join(tmpdir(), "remote-codex-")))
   project = join(root, "project")
   data = join(root, "data")
   await mkdir(project)
-  const codexPath = join(root, "codex")
-  await writeFile(codexPath, fixture, { mode: 0o700 })
+  await writeFile(fixtureCommand().codexArgs[0], fixture)
   controller = new CodexController({
-    codexPath,
+    ...fixtureCommand(),
     dataDir: data,
     projects: [{ id: "p", name: "Project", path: project }],
     onChange: () => {},
@@ -747,7 +755,7 @@ test("revoked project hides native turn id and prevents steer without stopping a
   await controller.close()
   let allow = true
   controller = new CodexController({
-    codexPath: join(root, "codex"),
+    ...fixtureCommand(),
     dataDir: data,
     projects: [],
     getProjects: async () =>
@@ -778,7 +786,7 @@ test("restarts and restores only Remote-owned threads", async () => {
   await until(() => !controller.snapshot().busy)
   await controller.close()
   controller = new CodexController({
-    codexPath: join(root, "codex"),
+    ...fixtureCommand(),
     dataDir: data,
     projects: [{ id: "p", name: "Project", path: project }],
     onChange: () => {},
@@ -795,7 +803,7 @@ test("refreshes imported project access and preserves only stop ability after in
   let allow = true
   const imported = { id: "imported", name: "Imported", path: project }
   controller = new CodexController({
-    codexPath: join(root, "codex"),
+    ...fixtureCommand(),
     dataDir: data,
     projects: [],
     getProjects: async () => (allow ? [imported] : []),
@@ -838,7 +846,7 @@ test("declines pending approval when a fresh project check detects revoked acces
   await controller.close()
   let allow = true
   controller = new CodexController({
-    codexPath: join(root, "codex"),
+    ...fixtureCommand(),
     dataDir: data,
     projects: [],
     getProjects: async () =>
@@ -865,7 +873,7 @@ test("manual projects win over imported aliases and hidden persisted entries sur
   await until(() => !controller.snapshot().busy)
   await controller.close()
   controller = new CodexController({
-    codexPath: join(root, "codex"),
+    ...fixtureCommand(),
     dataDir: data,
     projects: [],
     getProjects: async () => [],
@@ -876,7 +884,7 @@ test("manual projects win over imported aliases and hidden persisted entries sur
   expect(controller.snapshot().threads).toEqual([])
   await controller.close()
   controller = new CodexController({
-    codexPath: join(root, "codex"),
+    ...fixtureCommand(),
     dataDir: data,
     projects: [{ id: "p", name: "Manual", path: project }],
     getProjects: async () => [
@@ -895,7 +903,7 @@ test("polls and revokes the imported project list without a browser action", asy
   await controller.close()
   let allow = true
   controller = new CodexController({
-    codexPath: join(root, "codex"),
+    ...fixtureCommand(),
     dataDir: data,
     projects: [],
     getProjects: async () =>
@@ -925,7 +933,7 @@ test("a malformed Codex configuration immediately revokes imports on action", as
     `[projects.${JSON.stringify(project)}]\ntrust_level = "trusted"\n`,
   )
   controller = new CodexController({
-    codexPath: join(root, "codex"),
+    ...fixtureCommand(),
     dataDir: data,
     projects: [],
     getProjects: () => readCodexProjects({ CODEX_HOME: codexHome }),
@@ -972,7 +980,7 @@ test("does not resurrect empty drafts after Remote's app-server restarts", async
   await controller.createThread("p")
   await controller.close()
   controller = new CodexController({
-    codexPath: join(root, "codex"),
+    ...fixtureCommand(),
     dataDir: data,
     projects: [{ id: "p", name: "Project", path: project }],
     onChange: () => {},
@@ -1012,7 +1020,7 @@ test("archives completed threads using native archive, preserving Codex history"
   expect(actualHistory["remote-thread"].archived).toBe(true)
   await controller.close()
   controller = new CodexController({
-    codexPath: join(root, "codex"),
+    ...fixtureCommand(),
     dataDir: data,
     projects: [{ id: "p", name: "Project", path: project }],
     onChange: () => {},
@@ -1038,7 +1046,7 @@ test("removes only an explicitly missing stale index entry and retains ambiguous
     ),
   )
   controller = new CodexController({
-    codexPath: join(root, "codex"),
+    ...fixtureCommand(),
     dataDir: data,
     projects: [{ id: "p", name: "Project", path: project }],
     onChange: () => {},
@@ -1089,7 +1097,7 @@ test("does not remove local index when Codex archive itself rejects the request"
 test("a revoked project after draft index write but before dispatch does not persist an unsent draft", async () => {
   await controller.close()
   controller = new CodexController({
-    codexPath: join(root, "codex"),
+    ...fixtureCommand(),
     dataDir: data,
     projects: [],
     getProjects: async () => {
@@ -1121,7 +1129,7 @@ test("a revoked project after draft index write but before dispatch does not per
 test("native thread/start failure retains the same local draft and creates no recent history", async () => {
   await controller.close()
   controller = new CodexController({
-    codexPath: join(root, "codex"),
+    ...fixtureCommand(),
     dataDir: data,
     projects: [{ id: "p", name: "Project", path: project }],
     onChange: () => {},
@@ -1297,7 +1305,7 @@ test("revoking a trusted project hides its subagent metadata", async () => {
   await controller.close()
   let allow = true
   controller = new CodexController({
-    codexPath: join(root, "codex"),
+    ...fixtureCommand(),
     dataDir: data,
     projects: [],
     getProjects: async () =>
@@ -1745,7 +1753,7 @@ test("bounds live messages, isolates viewers and discards old feeds after projec
   await controller.close()
   let allow = true
   controller = new CodexController({
-    codexPath: join(root, "codex"),
+    ...fixtureCommand(),
     dataDir: data,
     projects: [],
     getProjects: async () =>
@@ -2088,7 +2096,7 @@ test("revoked parent project blocks a delayed child response", async () => {
   await controller.close()
   let allow = true
   controller = new CodexController({
-    codexPath: join(root, "codex"),
+    ...fixtureCommand(),
     dataDir: data,
     projects: [],
     getProjects: async () =>
@@ -2310,7 +2318,7 @@ test("ignores a native history ID already owned by another project", async () =>
     ]),
   )
   controller = new CodexController({
-    codexPath: join(root, "codex"),
+    ...fixtureCommand(),
     dataDir: data,
     projects: [
       { id: "p", name: "Project", path: project },
@@ -2364,7 +2372,7 @@ test("history candidates and opaque cursors expire and are bound to the register
   const other = join(root, "other-project")
   await mkdir(other)
   controller = new CodexController({
-    codexPath: join(root, "codex"),
+    ...fixtureCommand(),
     dataDir: data,
     projects: [
       { id: "p", name: "Project", path: project },
@@ -2399,7 +2407,7 @@ test("revoked history project invalidates cached candidate and requires a fresh 
   await controller.close()
   let allow = true
   controller = new CodexController({
-    codexPath: join(root, "codex"),
+    ...fixtureCommand(),
     dataDir: data,
     projects: [],
     getProjects: async () =>
@@ -2580,7 +2588,7 @@ test("revoking the active project's trust clears context usage and compaction me
   await controller.close()
   let allow = true
   controller = new CodexController({
-    codexPath: join(root, "codex"),
+    ...fixtureCommand(),
     dataDir: data,
     projects: [],
     getProjects: async () =>
@@ -2611,7 +2619,7 @@ test("dropping project trust while restored token usage is buffered never expose
   await controller.close()
   let allow = true
   controller = new CodexController({
-    codexPath: join(root, "codex"),
+    ...fixtureCommand(),
     dataDir: data,
     projects: [],
     getProjects: async () =>

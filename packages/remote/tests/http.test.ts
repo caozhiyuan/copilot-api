@@ -127,6 +127,7 @@ async function fixture(configuredOrigin = origin) {
   let listHistory = async (): Promise<HistoryPage> => historyPage
   let resumeHistory = (): Promise<void> => Promise.resolve()
   let steerAction = (): Promise<void> => Promise.resolve()
+  let dispatchMutation = (): Promise<void> => Promise.resolve()
   const calls: Array<unknown> = []
   const snapshot = {
     projects: [{ id: "p1", name: "Project 1" }],
@@ -150,13 +151,16 @@ async function fixture(configuredOrigin = origin) {
     snapshot: () => snapshot,
     createThread: async (id: string) => {
       calls.push(id)
+      await dispatchMutation()
     },
     selectThread: async (id: string) => {
       calls.push(id)
       if (selectError) throw selectError
+      await dispatchMutation()
     },
     archiveThread: async (id: string) => {
       calls.push(["archive", id])
+      await dispatchMutation()
     },
     readSubagent: async (parentThreadId: string, childId: string) => {
       calls.push(["subagent", parentThreadId, childId])
@@ -191,9 +195,11 @@ async function fixture(configuredOrigin = origin) {
     },
     interrupt: async (id: string) => {
       calls.push(id)
+      await dispatchMutation()
     },
     approve: async (...args: unknown[]) => {
       calls.push(args)
+      await dispatchMutation()
     },
   }
   const server = createApp({
@@ -261,6 +267,9 @@ async function fixture(configuredOrigin = origin) {
     },
     setSteer(steer: () => Promise<void>) {
       steerAction = steer
+    },
+    setDispatchMutation(dispatch: () => Promise<void>) {
+      dispatchMutation = dispatch
     },
     expire: () => {
       now += 1001
@@ -892,6 +901,65 @@ describe("Remote HTTP boundaries", () => {
       }
     }
   })
+
+  const mutations = [
+    ["/api/threads", { projectId: "p1" }, "p1"],
+    ["/api/threads/select", { threadId: "t1" }, "t1"],
+    ["/api/threads/archive", { threadId: "t1" }, ["archive", "t1"]],
+    ["/api/interrupt", { threadId: "t1" }, "t1"],
+    [
+      "/api/approval",
+      { threadId: "t1", approvalId: "a1", decision: "accept" },
+      ["t1", "a1", "accept"],
+    ],
+  ] as const
+
+  test("authorized conversation mutations still return the current snapshot", async () => {
+    const f = await fixture()
+    const auth = await f.login()
+    for (const [path, body] of mutations) {
+      const response = await f.request(path, body, auth)
+      expect(response.status).toBe(200)
+      expect(await response.json()).toEqual(f.snapshot)
+    }
+    expect(f.calls).toEqual(mutations.map(([, , args]) => args))
+    f.close()
+  })
+
+  for (const [path, body] of mutations) {
+    test(`${path} cannot return a snapshot or dispatch failure after session revocation`, async () => {
+      for (const action of ["logout-all", "expire"] as const) {
+        for (const reject of [false, true]) {
+          const f = await fixture()
+          const auth = await f.login()
+          const started = Promise.withResolvers<void>()
+          const dispatched = Promise.withResolvers<void>()
+          f.setDispatchMutation(() => {
+            started.resolve()
+            return dispatched.promise
+          })
+          const pending = f.request(path, body, auth)
+          await started.promise
+          if (action === "logout-all") {
+            expect((await f.request("/api/logout-all", {}, auth)).status).toBe(
+              200,
+            )
+          } else {
+            f.expire()
+          }
+          if (reject)
+            dispatched.reject(
+              new RemoteActionError("dispatch_unknown", "private RPC data"),
+            )
+          else dispatched.resolve()
+          const response = await pending
+          expect(response.status).toBe(401)
+          expect(await response.json()).toEqual({ error: "Sign in required." })
+          f.close()
+        }
+      }
+    })
+  }
 
   test("scoped child SSE requires exact query and same-origin cookie authentication", async () => {
     const f = await fixture()

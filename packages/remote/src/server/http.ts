@@ -549,21 +549,33 @@ export function createApp(options: AppOptions) {
   }
 
   app.post("/api/threads", async (c) => {
-    await controller.createThread(
-      stringField(await authorizedBody(c), "projectId"),
-    )
+    try {
+      await controller.createThread(
+        stringField(await authorizedBody(c), "projectId"),
+      )
+    } finally {
+      assertAuthorized(c)
+    }
     return c.json(controller.snapshot())
   })
   app.post("/api/threads/select", async (c) => {
-    await controller.selectThread(
-      stringField(await authorizedBody(c), "threadId"),
-    )
+    try {
+      await controller.selectThread(
+        stringField(await authorizedBody(c), "threadId"),
+      )
+    } finally {
+      assertAuthorized(c)
+    }
     return c.json(controller.snapshot())
   })
   app.post("/api/threads/archive", async (c) => {
-    await controller.archiveThread(
-      stringField(await authorizedBody(c), "threadId"),
-    )
+    try {
+      await controller.archiveThread(
+        stringField(await authorizedBody(c), "threadId"),
+      )
+    } finally {
+      assertAuthorized(c)
+    }
     return c.json(controller.snapshot())
   })
   app.post("/api/history/list", async (c) => {
@@ -861,7 +873,13 @@ export function createApp(options: AppOptions) {
     return c.json(controller.snapshot())
   })
   app.post("/api/interrupt", async (c) => {
-    await controller.interrupt(stringField(await authorizedBody(c), "threadId"))
+    try {
+      await controller.interrupt(
+        stringField(await authorizedBody(c), "threadId"),
+      )
+    } finally {
+      assertAuthorized(c)
+    }
     return c.json(controller.snapshot())
   })
   app.post("/api/approval", async (c) => {
@@ -869,11 +887,15 @@ export function createApp(options: AppOptions) {
     const decision = body.decision
     if (decision !== "accept" && decision !== "decline")
       throw new BadRequest("Invalid approval decision.")
-    await controller.approve(
-      stringField(body, "threadId"),
-      stringField(body, "approvalId"),
-      decision,
-    )
+    try {
+      await controller.approve(
+        stringField(body, "threadId"),
+        stringField(body, "approvalId"),
+        decision,
+      )
+    } finally {
+      assertAuthorized(c)
+    }
     return c.json(controller.snapshot())
   })
 
