@@ -1,4 +1,4 @@
-import { type ChildProcessWithoutNullStreams } from "node:child_process"
+import type { ChildProcessWithoutNullStreams } from "node:child_process"
 import { truncationSuffix } from "../subagent-history"
 import type {
   SavedThread,

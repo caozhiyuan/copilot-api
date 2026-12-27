@@ -8,7 +8,7 @@ const reasoningMethods = new Set([
   "item/reasoning/textDelta",
 ])
 
-export function itemLifecycle(method: string): boolean {
+function itemLifecycle(method: string): boolean {
   return method === "item/started" || method === "item/completed"
 }
 

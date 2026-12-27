@@ -8,9 +8,10 @@ export const MAX_TEXT = 64 * 1024
 const MAX_COMMAND_TEXT = 4096
 export const MAX_MESSAGES = 200
 export const MAX_SUBAGENT_MESSAGES = 50
-export const MAX_SUBAGENT_MESSAGE_TEXT = 16 * 1024
+const MAX_SUBAGENT_MESSAGE_TEXT = 16 * 1024
 export const MAX_SUBAGENT_TRANSCRIPT = 128 * 1024
 export const MAX_TRANSCRIPT = 2 * 1024 * 1024
+
 export function clip(value: string, limit = MAX_TEXT): string {
   if (value.length <= limit) return value
   const last = value.charCodeAt(limit - 1)
@@ -26,6 +27,7 @@ export function clipLiveText(value: string): string {
   while ((bytes[end] & 0xc0) === 0x80) end--
   return bytes.toString("utf8", 0, end) + truncationSuffix
 }
+
 // Labels are not arbitrary arguments: reject control characters, markup,
 // URLs, assignments and common credential shapes; never echo rejected input.
 function credentialLikeLabel(name: string): boolean {
