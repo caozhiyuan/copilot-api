@@ -1202,6 +1202,68 @@ function injectChild(
   })
 }
 
+test("child command summaries distinguish file reads and never join lines", async () => {
+  await controller.createThread("p")
+  await controller.send(
+    draftId(),
+    "child-details",
+    undefined,
+    undefined,
+    "reads",
+  )
+  await until(() => !controller.snapshot().busy)
+  const feed = await controller.watchSubagent(
+    "remote-thread",
+    "detail-v2",
+    () => {},
+  )
+  const cases: [string, string, string?][] = [
+    ["cat src/config.ts", "cat config.ts", "/PRIVATE_DIR/src/config.ts"],
+    ["cat /PRIVATE_DIR/server.ts", "cat server.ts"],
+    [
+      "Get-Content -LiteralPath 'C:\\PRIVATE_DIR\\file.ts'",
+      "Get-Content file.ts",
+      "C:\\PRIVATE_DIR\\file.ts",
+    ],
+    ["Get-Content -Path src/server.ts", "Get-Content server.ts"],
+    [
+      "sed -n 1,5p /PRIVATE_DIR/README.md",
+      "sed … (README.md)",
+      "/PRIVATE_DIR/README.md",
+    ],
+    [
+      "cat /PRIVATE_DIR/sk-PRIVATE_KEY.txt",
+      "cat …",
+      "/PRIVATE_DIR/sk-PRIVATE_KEY.txt",
+    ],
+    ["cat $PRIVATE_NAME.txt", "cat …"],
+    ["cat first.ts && cat PRIVATE_NAME.txt", "cat …"],
+    ["cat https://example.invalid/PRIVATE_NAME.txt", "cat …"],
+    ["git\npush --dry-run", "git …"],
+    ["git status\r\n--short", "git status …"],
+    ["bun run\u2028test", "bun run …"],
+    ["git status --short\n", "git status --short"],
+  ]
+  for (const [index, [command, summary, path]] of cases.entries()) {
+    const id = "cmd-" + index
+    const commandActions = path ? [{ type: "read", command, path }] : []
+    injectChild("item/completed", {
+      item: {
+        id,
+        type: "commandExecution",
+        status: "completed",
+        command,
+        commandActions,
+      },
+    })
+    expect(feed.snapshot()?.items.at(-1)?.text).toBe(
+      "Command execution: completed\n" + summary,
+    )
+  }
+  expect(JSON.stringify(feed.snapshot())).not.toContain("PRIVATE_")
+  feed.close()
+})
+
 test("projects safe command prefixes and tool labels consistently for live and history without copying arbitrary arguments", async () => {
   await controller.createThread("p")
   await controller.send(

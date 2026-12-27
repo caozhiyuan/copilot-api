@@ -449,8 +449,11 @@ const COMMON_SCRIPTS = new Set([
   "fmt",
 ])
 
-function safeCommandPrefix(raw: unknown): string | null {
-  const command = string(raw).trim()
+function safeCommandPrefix(raw: unknown, readPath?: unknown): string | null {
+  const source = string(raw).trim()
+  // A line break separates commands, not arguments of the same command.
+  const newline = source.search(/[\r\n\u2028\u2029]/)
+  const command = newline < 0 ? source : source.slice(0, newline)
   if (!command) return null
   // Only split a simple prefix; quote/expansion/operator/assignment tokens
   // are not parsed and end the displayed prefix.
@@ -469,6 +472,20 @@ function safeCommandPrefix(raw: unknown): string | null {
   const prefixes =
     Object.hasOwn(COMMAND_PREFIXES, name) ? COMMAND_PREFIXES[name] : undefined
   if (!prefixes) return null
+  // Prefer Codex's parsed read path. Without one, accept only a single
+  // literal filename with an extension, never arbitrary command arguments.
+  if (newline < 0) {
+    const reader = name === "cat" || name === "get-content"
+    const operand =
+      name === "get-content" ? rest.replace(/^-(?:Literal)?Path\s+/i, "") : rest
+    const simple =
+      reader && /^(?!-)[A-Za-z0-9_./:\\-]+\.[A-Za-z0-9]+$/.test(operand)
+    const file = safeFileBasename(readPath ?? (simple ? operand : null))
+    if (file) {
+      if (reader) return executableName + " " + file
+      return executableName + " … (" + file + ")"
+    }
+  }
   const safe = [executableName]
   let i = 1
   if (prefixes.includes(words[i])) {
@@ -482,7 +499,7 @@ function safeCommandPrefix(raw: unknown): string | null {
   }
   while (i < words.length && i < 8 && COMMAND_FLAGS.has(words[i]))
     safe.push(words[i++])
-  if (i < words.length) safe.push("…")
+  if (i < words.length || newline >= 0) safe.push("…")
   return safe.join(" ")
 }
 
@@ -496,7 +513,10 @@ function safeCommandSummary(item: RecordValue): string | null {
       const kind = string(value.type)
       let safe =
         ["read", "listFiles", "search", "unknown"].includes(kind) ?
-          safeCommandPrefix(value.command)
+          safeCommandPrefix(
+            value.command,
+            kind === "read" ? value.path : undefined,
+          )
         : null
       if (!safe && ["read", "listFiles", "search"].includes(kind)) {
         const name = safeFileBasename(value.path)

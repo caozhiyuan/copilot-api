@@ -26,7 +26,7 @@ import {
   maxImages,
   type Question,
 } from "../../src/composer"
-import { replayedItems } from "../../src/subagent-history"
+import { mergeToolMetrics, replayedItems } from "../../src/subagent-history"
 import "./style.css"
 
 interface Session {
@@ -1664,10 +1664,15 @@ function SubagentDetails({
     (detail?.available ? detail.messages : []).map((item) => [item.id, item]),
   )
   for (const item of overlay) {
+    const saved = rendered.get(item.id)
+    const text =
+      item.role === "tool" && item.complete && saved?.role === "tool" ?
+        mergeToolMetrics(item.text, saved.text)
+      : item.text
     rendered.set(item.id, {
       id: item.id,
       role: item.role,
-      text: item.partial ? "… " + item.text : item.text,
+      text: item.partial ? "… " + text : text,
     })
   }
   const messages = [...rendered.values()]

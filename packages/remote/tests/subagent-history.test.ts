@@ -1,6 +1,10 @@
 import { expect, test } from "bun:test"
 import type { SubagentLiveItem } from "../src/server/codex"
-import { replayedItems, truncationSuffix } from "../src/subagent-history"
+import {
+  mergeToolMetrics,
+  replayedItems,
+  truncationSuffix,
+} from "../src/subagent-history"
 
 function live(
   id: string,
@@ -42,6 +46,31 @@ test("history settles a missed tool completion without rolling back a newer even
   expect(
     replayedItems({ messages: [done] }, [{ ...start, revision: 2 }], 1),
   ).toEqual([])
+})
+
+test("completed tool replay adds missing metrics and preserves newer live details", () => {
+  const text = "Command execution: completed\ngit status --short"
+  const summary = live("call", text, { role: "tool" })
+  const exit = text + "\nExit 0"
+  const time = text + "\n25 ms"
+  const full = text + "\nExit 0 · 25 ms"
+  const saved = { ...summary, text: full }
+  for (const value of [text, exit, time]) {
+    const item = { ...summary, text: value }
+    expect(replayedItems({ messages: [saved] }, [item], 1)).toEqual([item])
+    expect(replayedItems({ messages: [item] }, [saved], 1)).toEqual([])
+  }
+  expect(mergeToolMetrics("Command execution: completed", full)).toBe(full)
+  expect(mergeToolMetrics(exit, "Command execution: completed\n25 ms")).toBe(
+    full,
+  )
+  expect(mergeToolMetrics(exit, time)).toBe(full)
+  expect(mergeToolMetrics(time, exit)).toBe(full)
+  expect(mergeToolMetrics(full, text + "\nExit -1 · 42 ms")).toBe(full)
+  expect(mergeToolMetrics(text, "Command execution: failed\nExit 1")).toBe(text)
+  expect(mergeToolMetrics(text, text + "\nunknown")).toBe(text)
+  expect(mergeToolMetrics(text, text)).toBe(text)
+  expect(replayedItems({ messages: [saved] }, [summary], 0)).toEqual([])
 })
 
 test("a bounded history drops older overlay entries and preserves the live tail", () => {

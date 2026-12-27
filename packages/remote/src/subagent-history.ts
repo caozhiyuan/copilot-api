@@ -2,8 +2,35 @@ import type { SubagentDetail, SubagentLiveItem } from "./server/codex"
 
 export const truncationSuffix = "\n[… display truncated]"
 
+// Only the server's final metrics line may supplement a completed tool.
+// Keep the live command, status and any values already reported.
+function splitToolSummary(text: string) {
+  const metrics = /\n(?:(Exit -?\d+)(?: · (\d+ ms))?|(\d+ ms))$/.exec(text)
+  return {
+    body: metrics ? text.slice(0, metrics.index) : text,
+    exit: metrics?.[1],
+    duration: metrics?.[2] ?? metrics?.[3],
+  }
+}
+
+export function mergeToolMetrics(live: string, history: string) {
+  const current = splitToolSummary(live)
+  const saved = splitToolSummary(history)
+  // One source may have the status line but no command summary.
+  if (current.body.split("\n", 1)[0] !== saved.body.split("\n", 1)[0])
+    return live
+  const body = current.body.includes("\n") ? current.body : saved.body
+  const metrics = [
+    current.exit ?? saved.exit,
+    current.duration ?? saved.duration,
+  ].filter(Boolean)
+  return metrics.length ? body + "\n" + metrics.join(" · ") : live
+}
+
 function matchesText(item: SubagentLiveItem, text: string) {
   if (text === item.text) return true
+  if (item.role === "tool" && item.complete)
+    return mergeToolMetrics(item.text, text) === text
   if (item.text.endsWith(truncationSuffix)) {
     const prefix = item.text.slice(0, -truncationSuffix.length)
     return item.partial ? text.includes(prefix) : text.startsWith(prefix)
