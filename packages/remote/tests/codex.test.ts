@@ -200,7 +200,8 @@ readline.createInterface({input:process.stdin}).on("line", line => {
         return respond(id,{thread:{
           id:params.threadId,parentThreadId:wrongParent?"foreign-parent":current.id,
           cwd:wrongCwd?path.dirname(current.cwd):current.cwd,ephemeral:params.threadId==="detail-ephemeral",
-          historyMode:params.threadId==="detail-legacy"?"legacy":"paginated",turns:[]
+          historyMode:["detail-legacy","detail-late-legacy"].includes(params.threadId)?"legacy":"paginated",turns:[],
+          ...(params.threadId.startsWith("detail-late-")&&{status:{type:params.threadId==="detail-late-idle"&&readCount>1?"idle":"active"}})
         }})
       }
       if(params.threadId==="broken-read") return errorResponse(id,"failed to read persisted history",-32603)
@@ -264,6 +265,13 @@ readline.createInterface({input:process.stdin}).on("line", line => {
         if(current.large && params.limit===20)
           return respond(id,{data:[{items:[{text:"x".repeat(17*1024*1024)}]}]})
         return respond(id,{data:restoredTurns.slice().reverse().slice(0,params.limit),nextCursor:null})
+      }
+      if(params.threadId.startsWith("detail-late-")) {
+        const legacy=params.threadId==="detail-late-legacy"
+        if(params.limit!==1||params.sortDirection!=="desc"||params.itemsView!==(legacy?"full":"notLoaded")) return errorResponse(id,"Invalid active turn probe")
+        if(params.threadId==="detail-late-unsupported") return errorResponse(id,"Unsupported turn probe",-32601)
+        if(params.threadId==="detail-late-race") send({method:"turn/completed",params:{threadId:params.threadId,turn:{id:"existing-turn",status:"completed"}}})
+        return respond(id,{data:[{id:"existing-turn",status:"inProgress",items:legacy?detailItems:[]}],nextCursor:null})
       }
       if(params.threadId!=="detail-legacy"||params.limit!==1||params.itemsView!=="full"||params.sortDirection!=="desc")
         return errorResponse(id,"Unexpected legacy page",-32603)
@@ -496,7 +504,9 @@ readline.createInterface({input:process.stdin}).on("line", line => {
           v2("self",current.id,"started","/root/self","hidden","high")
         ]
         if(prompt.startsWith("child-details")) {
-          for(const id of ["detail-live","detail-v2","detail-legacy","detail-missing","detail-ephemeral","detail-wrong-parent","detail-wrong-cwd","detail-moved","detail-unsupported","detail-big","detail-timeout","detail-delay"]) {
+          const details=["detail-live","detail-v2","detail-legacy","detail-missing","detail-ephemeral","detail-wrong-parent","detail-wrong-cwd","detail-moved","detail-unsupported","detail-big","detail-timeout","detail-delay"]
+          if(prompt==="child-details-late") details.push("detail-late-paginated","detail-late-legacy","detail-late-unsupported","detail-late-race","detail-late-idle")
+          for(const id of details) {
             current.subagentItems.push(v2("activity-"+id,id,"started","/root/"+id,"model-c","high"))
           }
         }
@@ -1741,6 +1751,17 @@ test("scopes thinking and responding to the active native turn, streams text, an
   expect(initial.activity).toBe("working")
   const emit = (method: string, fields: Record<string, unknown>) =>
     injectNative(threadId, method, { turnId, ...fields })
+  // A tool, and the model wait that follows it, cannot imply reasoning.
+  const tool = {
+    id: "non-reasoning-tool",
+    type: "commandExecution",
+    status: "inProgress",
+    command: "git status --short",
+  }
+  emit("item/started", { item: tool })
+  expect(controller.snapshot().activity).toBe("working")
+  emit("item/completed", { item: { ...tool, status: "completed" } })
+  expect(controller.snapshot().activity).toBe("working")
   injectNative("foreign-parent", "item/reasoning/textDelta", {
     turnId,
     itemId: "PRIVATE_FOREIGN_REASON",
@@ -1770,8 +1791,18 @@ test("scopes thinking and responding to the active native turn, streams text, an
   }
   expect(JSON.stringify(controller.snapshot())).not.toContain("PRIVATE_")
   expect(controller.snapshot(null).activity).toBeUndefined()
+  expect(controller.snapshot().messages.some((m) => m.text === "Thought")).toBe(
+    false,
+  )
+  emit("item/completed", { item: reason })
   emit("item/completed", { item: reason })
   expect(controller.snapshot().activity).toBe("working")
+  const thoughts = controller
+    .snapshot()
+    .messages.filter((m) => m.text === "Thought")
+  expect(thoughts).toHaveLength(1)
+  expect(thoughts[0]?.id).toMatch(/^thought:[a-f0-9]{64}$/)
+  expect(thoughts[0]?.role).toBe("status")
   emit("item/reasoning/textDelta", {
     itemId: reason.id,
     delta: "PRIVATE_LATE_REASON",
@@ -1859,6 +1890,16 @@ test("verified child feed reports only coarse native thinking state and visible 
   expect(feed.snapshot()?.activity).toBeUndefined()
   injectChild("turn/started", { turn: { id: "synthetic-turn" } })
   expect(feed.snapshot()?.activity).toBe("working")
+  const tool = {
+    id: "child-non-reasoning-tool",
+    type: "dynamicToolCall",
+    tool: "lookup",
+    status: "inProgress",
+  }
+  injectChild("item/started", { item: tool })
+  expect(feed.snapshot()?.activity).toBe("working")
+  injectChild("item/completed", { item: { ...tool, status: "completed" } })
+  expect(feed.snapshot()?.activity).toBe("working")
   injectChild(
     "item/reasoning/textDelta",
     { itemId: "PRIVATE_CHILD_ID", delta: "PRIVATE_CHILD_REASON" },
@@ -1876,7 +1917,7 @@ test("verified child feed reports only coarse native thinking state and visible 
     delta: "PRIVATE_CHILD_MORE",
   })
   expect(notified).toBe(count)
-  expect(feed.snapshot()?.items).toEqual([])
+  expect(feed.snapshot()?.items?.map(({ id }) => id)).toEqual([tool.id])
   injectChild("item/agentMessage/delta", {
     itemId: "child-answer",
     delta: "Visible child partial",
@@ -1884,16 +1925,22 @@ test("verified child feed reports only coarse native thinking state and visible 
   expect(feed.snapshot()).toMatchObject({
     activity: "responding",
     items: [
+      { id: tool.id, complete: true },
       { id: "child-answer", text: "Visible child partial", complete: false },
     ],
   })
-  injectChild("item/completed", {
-    item: {
-      type: "reasoning",
-      id: "PRIVATE_CHILD_ID",
-      summary: ["PRIVATE_CHILD_FINAL"],
-    },
-  })
+  const completedReason = {
+    type: "reasoning",
+    id: "PRIVATE_CHILD_ID",
+    summary: ["PRIVATE_CHILD_FINAL"],
+  }
+  expect(feed.snapshot()?.items.some((m) => m.text === "Thought")).toBe(false)
+  injectChild("item/completed", { item: completedReason })
+  injectChild("item/completed", { item: completedReason })
+  const thoughts = feed.snapshot()?.items.filter((m) => m.text === "Thought")
+  expect(thoughts).toHaveLength(1)
+  expect(thoughts?.[0]?.id).toMatch(/^thought:[a-f0-9]{64}$/)
+  expect(thoughts?.[0]).toMatchObject({ role: "status", complete: true })
   injectChild("item/completed", {
     item: {
       type: "agentMessage",
@@ -1906,10 +1953,89 @@ test("verified child feed reports only coarse native thinking state and visible 
     turn: { id: "synthetic-turn", status: "completed" },
   })
   expect(feed.snapshot()?.activity).toBeUndefined()
+  expect(feed.snapshot()?.items.filter((m) => m.text === "Thought")).toEqual(
+    thoughts,
+  )
   expect(JSON.stringify(feed.snapshot())).not.toContain("PRIVATE_")
   expect(controller.snapshot().activity).toBeUndefined()
   expect(JSON.stringify(controller.snapshot())).not.toContain("Visible child")
   feed.close()
+})
+
+test("late and reconnected child feeds seed only verified active turn IDs", async () => {
+  await controller.createThread("p")
+  await controller.send(
+    draftId(),
+    "child-details-late",
+    undefined,
+    undefined,
+    "late-child",
+  )
+  await until(() => !controller.snapshot().busy)
+  for (const childId of ["detail-late-paginated", "detail-late-legacy"]) {
+    for (let reconnect = 0; reconnect < 2; reconnect++) {
+      const feed = await controller.watchSubagent(
+        "remote-thread",
+        childId,
+        () => {},
+      )
+      expect(feed.detail.available).toBe(true)
+      // Active native turn is working, not invented thinking or text.
+      expect(feed.snapshot()?.activity).toBe("working")
+      expect(feed.snapshot()?.items).toEqual([])
+      injectNative(childId, "item/reasoning/summaryTextDelta", {
+        turnId: "unrelated-turn",
+        itemId: "old-reason",
+        delta: "PRIVATE_STALE",
+      })
+      expect(feed.snapshot()?.activity).toBe("working")
+      injectNative(childId, "item/reasoning/summaryTextDelta", {
+        turnId: "existing-turn",
+        itemId: "opaque-reason",
+        delta: "PRIVATE_REASONING",
+      })
+      expect(feed.snapshot()?.activity).toBe("thinking")
+      injectNative(childId, "item/agentMessage/delta", {
+        turnId: "existing-turn",
+        itemId: "late-visible",
+        delta: "Public partial",
+      })
+      expect(feed.snapshot()?.activity).toBe("responding")
+      expect(feed.snapshot()?.items).toMatchObject([
+        {
+          id: "late-visible",
+          text: "Public partial",
+          partial: true,
+          complete: false,
+        },
+      ])
+      expect(JSON.stringify(feed.snapshot())).not.toContain("PRIVATE_")
+      feed.close()
+    }
+  }
+  for (const childId of [
+    "detail-late-unsupported",
+    "detail-late-race",
+    "detail-late-idle",
+  ]) {
+    const feed = await controller.watchSubagent(
+      "remote-thread",
+      childId,
+      () => {},
+    )
+    expect(feed.detail.available).toBe(true)
+    // A failed probe, settled turn, or now-idle metadata cannot seed activity.
+    expect(feed.snapshot()?.activity).toBeUndefined()
+    injectNative(childId, "item/reasoning/summaryTextDelta", {
+      turnId: "existing-turn",
+      itemId: "stale-reason",
+      delta: "PRIVATE_STALE",
+    })
+    expect(feed.snapshot()?.activity).toBeUndefined()
+    injectNative(childId, "turn/started", { turn: { id: "new-native-turn" } })
+    expect(feed.snapshot()?.activity).toBe("working")
+    feed.close()
+  }
 })
 
 test("child shell commands preserve native arguments, paths and line breaks within a fixed bound", async () => {
@@ -2773,6 +2899,7 @@ test("views fresh independently persisted history without resuming or disturbing
         durationMs: 20,
         result: "PRIVATE_TOOL_RESULT",
       },
+      { ...items[3], completedAtMs: 1760000001000 },
       { id: "new", type: "agentMessage", text: "Second saved progress" },
     ]),
   )
@@ -2790,6 +2917,7 @@ test("views fresh independently persisted history without resuming or disturbing
       "Check build",
       "First saved progress",
       "MCP tool: completed\nworkspace / search_files\n20 ms",
+      "Thought",
       "Second saved progress",
     ])
     expect(JSON.stringify(next)).not.toContain("PRIVATE_")
