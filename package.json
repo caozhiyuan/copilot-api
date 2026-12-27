@@ -44,6 +44,7 @@
     "build:native:windows:medium": "bun -e \"if (process.platform !== 'win32') throw new Error('Windows only')\" && bun run build:native && icacls.exe ./dist-native/copilot-api-native.exe /setintegritylevel M /L",
     "build:web": "bun run --cwd desktop build:web",
     "build:website": "bun run --cwd website build",
+    "build:remote": "bun run --cwd packages/remote build",
     "dev:website": "bun run --cwd website dev",
     "preview:website": "bun run --cwd website preview",
     "dev": "NODE_USE_SYSTEM_CA=1 bun run --watch ./src/main.ts",
@@ -57,10 +58,12 @@
     "start:web": "bun run build:web && bun run start start",
     "test:changed": "bun tests/run-changed-tests.ts",
     "test:full": "bun test --isolate --parallel=4 --path-ignore-patterns= tests packages/core/tests packages/cluster/tests packages/runtime/tests desktop/tests plugin",
+    "test:remote": "bun run --cwd packages/remote test",
     "test:packages": "bun run --cwd packages/core test && bun run --cwd packages/cluster test && bun run --cwd packages/runtime test",
     "typecheck": "bun check",
     "typecheck:all": "bun run typecheck && bun run typecheck:packages && bun run --cwd desktop typecheck",
     "typecheck:packages": "bun run --cwd packages/core typecheck && bun run --cwd packages/cluster typecheck && bun run --cwd packages/runtime typecheck",
+    "typecheck:remote": "bun run --cwd packages/remote typecheck",
     "typecheck:desktop": "bun run --cwd desktop typecheck"
   },
   "simple-git-hooks": {

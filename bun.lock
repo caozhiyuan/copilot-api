@@ -108,6 +108,27 @@
         "zod": "^4.6.7",
       },
     },
+    "packages/remote": {
+      "name": "@jeffreycao/copilot-remote",
+      "version": "0.1.0",
+      "bin": {
+        "copilot-remote": "./dist/cli.js",
+      },
+      "dependencies": {
+        "@hono/node-server": "^2.1.13",
+        "hono": "^4.13.27",
+      },
+      "devDependencies": {
+        "@types/node": "^24.19.5",
+        "@types/react": "^18.3.33",
+        "@types/react-dom": "^18.3.7",
+        "react": "^18.3.1",
+        "react-dom": "^18.3.1",
+        "tsdown": "^0.23.10",
+        "typescript": "^5.9.3",
+        "vite": "^6.4.6",
+      },
+    },
     "packages/runtime": {
       "name": "@copilot-api/runtime",
       "version": "0.0.0",
@@ -471,6 +492,8 @@
     "@img/sharp-win32-x64": ["@img/sharp-win32-x64@0.35.6", "", { "os": "win32", "cpu": "x64" }, "sha512-EUgDbmorr4LYwGXHxhioVad3HkCu3kFVuuDzIQqEKrk6XwOCxXEIgqQchMdZpzfb1rnWLa/jDlC2ZLU5hz6zNQ=="],
 
     "@ioredis/commands": ["@ioredis/commands@1.4.0", "", {}, "sha512-aFT2yemJJo+TZCmieA7qnYGQooOS7QfNmYrzGtsYd3g9j5iDP8AimYYAesf79ohjbLG12XxC4nG5DyEnC88AsQ=="],
+
+    "@jeffreycao/copilot-remote": ["@jeffreycao/copilot-remote@workspace:packages/remote"],
 
     "@jridgewell/gen-mapping": ["@jridgewell/gen-mapping@0.3.13", "", { "dependencies": { "@jridgewell/sourcemap-codec": "^1.5.0", "@jridgewell/trace-mapping": "^0.3.24" } }, "sha512-2kkt/7niJ6MgEPxF0bYdQ6etZaA+fQvDcLKckhy1yIQOzaoKjBBjSj63/aLVjYE3qhRt5dvM+uUyfCg6UKCBbA=="],
 

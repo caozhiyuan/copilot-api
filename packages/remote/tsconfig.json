@@ -1,0 +1,11 @@
+{
+  "extends": "../../tsconfig.json",
+  "compilerOptions": {
+    "lib": ["ESNext", "DOM", "DOM.Iterable"],
+    "types": ["bun", "node"],
+    "jsx": "react-jsx",
+    "paths": {}
+  },
+  "include": ["src/**/*", "tests/**/*", "web/**/*", "tsdown.config.ts", "vite.config.ts"],
+  "exclude": ["node_modules", "dist"]
+}

@@ -1,0 +1,781 @@
+import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process"
+import { randomUUID } from "node:crypto"
+import { promises as fs } from "node:fs"
+import { join } from "node:path"
+
+export type Project = { id: string; name: string; path: string }
+type Thread = { id: string; projectId: string; title: string }
+type SavedThread = Thread & { path: string }
+type Message = {
+  id: string
+  role: "user" | "assistant" | "tool" | "status"
+  text: string
+}
+type Approval = {
+  id: string
+  threadId: string
+  kind: string
+  description: string
+}
+type Model = { id: string; name: string; efforts: string[] }
+export type Snapshot = {
+  projects: { id: string; name: string }[]
+  threads: Thread[]
+  activeThreadId: string | null
+  models: Model[]
+  messages: Message[]
+  approvals: Approval[]
+  busy: boolean
+  error: string | null
+}
+type Options = {
+  codexPath: string
+  projects: Project[]
+  dataDir: string
+  onChange: () => void
+  env?: NodeJS.ProcessEnv
+}
+
+type RecordValue = Record<string, unknown>
+type RpcId = string | number
+type Pending = {
+  resolve: (value: unknown) => void
+  reject: (error: Error) => void
+  timer: ReturnType<typeof setTimeout>
+}
+type PendingApproval = Approval & {
+  rpcId: RpcId
+  turnId: string
+  itemId: string
+  timer: ReturnType<typeof setTimeout>
+}
+const MAX_LINE = 16 * 1024 * 1024
+const MAX_TEXT = 64 * 1024
+const MAX_MESSAGES = 200
+const MAX_TRANSCRIPT = 2 * 1024 * 1024
+const MAX_THREADS = 500
+const REQUEST_TIMEOUT = 60_000
+const APPROVAL_TIMEOUT = 5 * 60_000
+
+function object(value: unknown): RecordValue {
+  return typeof value === "object" && value !== null && !Array.isArray(value) ?
+      (value as RecordValue)
+    : {}
+}
+function string(value: unknown): string {
+  return typeof value === "string" ? value : ""
+}
+function array(value: unknown): unknown[] {
+  return Array.isArray(value) ? value : []
+}
+function clip(value: string, limit = MAX_TEXT): string {
+  return value.length > limit ?
+      value.slice(0, limit) + "\n[… display truncated]"
+    : value
+}
+function rpcId(value: unknown): value is RpcId {
+  return typeof value === "string" || typeof value === "number"
+}
+function samePath(a: string, b: string): boolean {
+  return process.platform === "win32" ?
+      a.toLowerCase() === b.toLowerCase()
+    : a === b
+}
+
+export class CodexController {
+  private readonly options: Options
+  private child: ChildProcessWithoutNullStreams | null = null
+  private pending = new Map<number, Pending>()
+  private nextId = 0
+  private threads: SavedThread[] = []
+  private models: Model[] = []
+  private activeThreadId: string | null = null
+  private turnId: string | null = null
+  private messages: Message[] = []
+  private approvals = new Map<string, PendingApproval>()
+  // Only small, complete patch descriptions can be approved from this client.
+  private patches = new Map<string, string>()
+  private requestIds = new Set<string>()
+  private busy = false
+  private changing = false
+  private error: string | null = null
+
+  constructor(options: Options) {
+    this.options = options
+  }
+
+  snapshot(): Snapshot {
+    return structuredClone({
+      projects: this.options.projects.map(({ id, name }) => ({ id, name })),
+      threads: this.threads.map(({ id, projectId, title }) => ({
+        id,
+        projectId,
+        title,
+      })),
+      activeThreadId: this.activeThreadId,
+      models: this.models,
+      messages: this.messages,
+      approvals: [...this.approvals.values()].map(
+        ({ id, threadId, kind, description }) => ({
+          id,
+          threadId,
+          kind,
+          description,
+        }),
+      ),
+      busy: this.busy || this.changing,
+      error: this.error,
+    })
+  }
+
+  private changed() {
+    this.options.onChange()
+  }
+
+  private project(id: string): Project {
+    const project = this.options.projects.find((p) => p.id === id)
+    if (!project) throw new Error("Unknown project")
+    return project
+  }
+
+  private saved(id: string): SavedThread {
+    const thread = this.threads.find((t) => t.id === id)
+    if (
+      !thread
+      || !samePath(thread.path, this.project(thread.projectId).path)
+    ) {
+      throw new Error("Unknown thread")
+    }
+    return thread
+  }
+
+  private get indexPath() {
+    return join(this.options.dataDir, "threads.json")
+  }
+
+  private async loadIndex() {
+    try {
+      const stat = await fs.stat(this.indexPath)
+      if (stat.size > 1024 * 1024) throw new Error("Thread index too large")
+      const parsed: unknown = JSON.parse(
+        await fs.readFile(this.indexPath, "utf8"),
+      )
+      if (!Array.isArray(parsed)) throw new Error("Invalid thread index")
+      this.threads = parsed.slice(0, MAX_THREADS).flatMap((entry: unknown) => {
+        const t = object(entry)
+        const project = this.options.projects.find((p) => p.id === t.projectId)
+        const id = string(t.id)
+        const path = string(t.path)
+        return project && id && samePath(path, project.path) ?
+            [
+              {
+                id,
+                path,
+                projectId: project.id,
+                title: clip(string(t.title), 120),
+              },
+            ]
+          : []
+      })
+    } catch (err) {
+      if (object(err).code !== "ENOENT")
+        throw new Error("Cannot read Remote thread index")
+    }
+  }
+
+  private async saveIndex() {
+    const temp = this.indexPath + "." + randomUUID() + ".tmp"
+    try {
+      await fs.writeFile(temp, JSON.stringify(this.threads), {
+        flag: "wx",
+        mode: 0o600,
+      })
+      await fs.rename(temp, this.indexPath)
+    } catch {
+      await fs.unlink(temp).catch(() => {})
+      throw new Error("Cannot save Remote thread index")
+    }
+  }
+
+  async start(): Promise<void> {
+    if (this.child) throw new Error("Already started")
+    await fs.mkdir(this.options.dataDir, { recursive: true, mode: 0o700 })
+    await this.loadIndex()
+    // Do not use a shell: the operator chooses a real native Codex executable.
+    const child = spawn(
+      this.options.codexPath,
+      ["app-server", "--listen", "stdio://"],
+      {
+        env: this.options.env ?? process.env,
+        stdio: ["pipe", "pipe", "pipe"],
+        windowsHide: true,
+        cwd: this.options.dataDir,
+      },
+    )
+    this.child = child
+    // Drain stderr without forwarding potentially sensitive local diagnostic output.
+    child.stderr.resume()
+    child.on("error", () => this.failed("Cannot start Codex App Server"))
+    child.stdin.on("error", () => this.failed("Codex connection closed"))
+    child.on("close", () => this.failed("Codex connection closed"))
+    child.stdout.setEncoding("utf8")
+    let partial = ""
+    child.stdout.on("data", (chunk: string) => {
+      if (this.child !== child) return
+      partial += chunk
+      let newline = partial.indexOf("\n")
+      while (newline >= 0) {
+        if (newline > MAX_LINE) {
+          this.failed("Codex protocol response exceeds size limit")
+          return
+        }
+        const line = partial.slice(0, newline).trim()
+        partial = partial.slice(newline + 1)
+        if (line) {
+          try {
+            this.receive(object(JSON.parse(line)))
+          } catch {
+            this.failed("Invalid Codex protocol response")
+            return
+          }
+        }
+        newline = partial.indexOf("\n")
+      }
+      if (partial.length > MAX_LINE)
+        this.failed("Codex protocol response exceeds size limit")
+    })
+    try {
+      await this.call("initialize", {
+        clientInfo: {
+          name: "copilot-remote",
+          title: "Copilot Remote",
+          version: "0.1.0",
+        },
+      })
+      this.write({ method: "initialized" })
+      const catalog = object(await this.call("model/list", { limit: 100 }))
+      this.models = array(catalog.data)
+        .slice(0, 100)
+        .flatMap((value) => {
+          const m = object(value)
+          const id = string(m.model) || string(m.id)
+          return id && m.hidden !== true ?
+              [
+                {
+                  id,
+                  name: string(m.displayName) || id,
+                  efforts: array(m.supportedReasoningEfforts)
+                    .map((e) => string(object(e).reasoningEffort))
+                    .filter(Boolean),
+                },
+              ]
+            : []
+        })
+      this.changed()
+    } catch (err) {
+      this.failed("Unable to initialize Codex App Server")
+      throw err
+    }
+  }
+
+  private failed(message: string) {
+    const child = this.child
+    this.child = null
+    child?.kill()
+    for (const pending of this.pending.values()) {
+      clearTimeout(pending.timer)
+      pending.reject(new Error(message))
+    }
+    this.pending.clear()
+    this.clearApprovals()
+    this.busy = false
+    this.turnId = null
+    this.error = message
+    this.changed()
+  }
+
+  async close(): Promise<void> {
+    const child = this.child
+    const finished =
+      child && child.exitCode === null && child.signalCode === null ?
+        new Promise<void>((resolve) => child.once("close", () => resolve()))
+      : Promise.resolve()
+    this.failed("Codex App Server stopped")
+    let timeout: ReturnType<typeof setTimeout> | undefined
+    try {
+      await Promise.race([
+        finished,
+        new Promise<void>((resolve) => {
+          timeout = setTimeout(() => {
+            child?.kill("SIGKILL")
+            resolve()
+          }, 3000)
+        }),
+      ])
+    } finally {
+      clearTimeout(timeout)
+    }
+  }
+
+  private write(message: RecordValue) {
+    if (!this.child || !this.child.stdin.writable)
+      throw new Error("Codex connection closed")
+    this.child.stdin.write(JSON.stringify(message) + "\n")
+  }
+
+  private call(method: string, params: RecordValue): Promise<unknown> {
+    return new Promise((resolve, reject) => {
+      const id = ++this.nextId
+      const timer = setTimeout(() => {
+        // A timed-out RPC may already have applied its writes; do not retry.
+        this.failed("Codex request timed out; restart Remote before continuing")
+      }, REQUEST_TIMEOUT)
+      this.pending.set(id, { resolve, reject, timer })
+      try {
+        this.write({ id, method, params })
+      } catch {
+        this.failed("Codex connection closed")
+      }
+    })
+  }
+
+  private upsert(message: Message) {
+    const previous = this.messages.findIndex((m) => m.id === message.id)
+    if (previous >= 0) this.messages[previous] = message
+    else {
+      this.messages.push(message)
+    }
+    let size = this.messages.reduce(
+      (total, item) => total + item.text.length,
+      0,
+    )
+    while (this.messages.length > MAX_MESSAGES || size > MAX_TRANSCRIPT) {
+      size -= this.messages.shift()?.text.length ?? 0
+    }
+  }
+
+  private item(value: unknown, started = false) {
+    const item = object(value)
+    const id = string(item.id)
+    if (!id) return
+    switch (item.type) {
+      case "userMessage":
+        this.upsert({
+          id,
+          role: "user",
+          text: clip(
+            array(item.content)
+              .map((part) => string(object(part).text))
+              .join("\n"),
+          ),
+        })
+        break
+      case "agentMessage":
+      case "plan": {
+        const text = string(item.text)
+        if (text || !started || !this.messages.some((m) => m.id === id)) {
+          this.upsert({ id, role: "assistant", text: clip(text) })
+        }
+        break
+      }
+      case "commandExecution":
+        this.upsert({
+          id,
+          role: "tool",
+          text: clip(
+            "Command: " + string(item.command) + "\n" + string(item.status),
+            4096,
+          ),
+        })
+        break
+      case "fileChange": {
+        const files = array(item.changes)
+        const details = files.map((v) => {
+          const change = object(v)
+          const kind = object(change.kind)
+          const action = string(kind.type)
+          if (
+            !string(change.path)
+            || typeof change.diff !== "string"
+            || !["add", "delete", "update"].includes(action)
+            || (action === "update"
+              && kind.move_path !== null
+              && typeof kind.move_path !== "string")
+          )
+            return null
+          const destination =
+            action === "update" && typeof kind.move_path === "string" ?
+              " → " + kind.move_path
+            : ""
+          return (
+            action.toUpperCase()
+            + ": "
+            + string(change.path)
+            + destination
+            + "\n"
+            + change.diff
+          )
+        })
+        const patch = details.join("\n\n")
+        if (
+          started
+          && details.length
+          && details.every((v) => v !== null)
+          && patch.length <= MAX_TEXT
+        ) {
+          this.patches.set(id, patch)
+          if (this.patches.size > MAX_MESSAGES)
+            this.patches.delete(this.patches.keys().next().value!)
+        }
+        this.upsert({
+          id,
+          role: "tool",
+          text: clip(
+            "File changes: "
+              + files.map((v) => string(object(v).path)).join(", ")
+              + "\n"
+              + string(item.status),
+            4096,
+          ),
+        })
+        break
+      }
+    }
+  }
+
+  private rejectItemApprovals(itemId: string) {
+    for (const approval of this.approvals.values()) {
+      if (approval.itemId !== itemId) continue
+      this.approvals.delete(approval.id)
+      clearTimeout(approval.timer)
+      this.write({ id: approval.rpcId, result: { decision: "decline" } })
+    }
+  }
+
+  private clearApprovals() {
+    for (const p of this.approvals.values()) clearTimeout(p.timer)
+    this.approvals.clear()
+  }
+
+  private clearTurn(status: string) {
+    this.clearApprovals()
+    this.patches.clear()
+    this.busy = false
+    this.turnId = null
+    if (status)
+      this.upsert({ id: randomUUID(), role: "status", text: "Turn " + status })
+  }
+
+  private receive(message: RecordValue) {
+    const method = string(message.method)
+    if (!method) {
+      if (typeof message.id !== "number") return
+      const pending = this.pending.get(message.id)
+      if (!pending) return
+      this.pending.delete(message.id)
+      clearTimeout(pending.timer)
+      if (message.error) pending.reject(new Error("Codex rejected the request"))
+      else pending.resolve(message.result)
+      return
+    }
+    const params = object(message.params)
+    if (rpcId(message.id)) {
+      this.serverRequest(message.id, method, params)
+      return
+    }
+    if (params.threadId !== this.activeThreadId) return
+    switch (method) {
+      case "turn/started":
+        this.turnId = string(object(params.turn).id)
+        this.busy = true
+        break
+      case "turn/completed":
+        if (this.turnId && object(params.turn).id !== this.turnId) return
+        this.clearTurn(string(object(params.turn).status))
+        break
+      case "item/started":
+        this.item(params.item, true)
+        break
+      case "item/completed":
+        this.item(params.item)
+        this.rejectItemApprovals(string(object(params.item).id))
+        this.patches.delete(string(object(params.item).id))
+        break
+      case "item/agentMessage/delta":
+      case "item/plan/delta": {
+        const id = string(params.itemId)
+        if (!id) return
+        const existing = this.messages.find((m) => m.id === id)?.text ?? ""
+        if (existing.length < MAX_TEXT)
+          this.upsert({
+            id,
+            role: "assistant",
+            text: clip(existing + string(params.delta)),
+          })
+        break
+      }
+      case "item/fileChange/patchUpdated":
+        // An updated patch must be reviewed anew; don't reuse old details.
+        this.rejectItemApprovals(string(params.itemId))
+        this.patches.delete(string(params.itemId))
+        break
+      case "serverRequest/resolved":
+        for (const p of this.approvals.values()) {
+          if (p.rpcId === params.requestId) {
+            clearTimeout(p.timer)
+            this.approvals.delete(p.id)
+          }
+        }
+        break
+      default:
+        return
+    }
+    this.changed()
+  }
+
+  private serverRequest(id: RpcId, method: string, params: RecordValue) {
+    const command = method === "item/commandExecution/requestApproval"
+    const file = method === "item/fileChange/requestApproval"
+    if (!command && !file) {
+      // Never grant permissions, credentials, dynamic tools or legacy approvals.
+      this.write({
+        id,
+        error: {
+          code: -32601,
+          message: "Remote does not support this request",
+        },
+      })
+      return
+    }
+    const threadId = string(params.threadId)
+    const turnId = string(params.turnId)
+    const reason = string(params.reason)
+    const description = (
+      command ?
+        [
+          string(params.command),
+          "Working directory: " + string(params.cwd),
+          reason,
+        ].join("\n")
+      : [this.patches.get(string(params.itemId)) || "", reason].join("\n"))
+      .split("")
+      .map((c) => {
+        const n = c.charCodeAt(0)
+        const hidden =
+          (n < 32 && n !== 9 && n !== 10)
+          || (n >= 127 && n <= 159)
+          || (n >= 0x200b && n <= 0x200f)
+          || (n >= 0x202a && n <= 0x202e)
+          || (n >= 0x2060 && n <= 0x206f)
+          || n === 0xfeff
+        return hidden ? "\\u" + n.toString(16).padStart(4, "0") : c
+      })
+      .join("")
+    if (
+      !this.busy
+      || threadId !== this.activeThreadId
+      || !turnId
+      || (this.turnId && turnId !== this.turnId)
+      || (command
+        && ((params.kind !== undefined && params.kind !== "command")
+          || !string(params.command)
+          || !string(params.cwd)
+          || params.networkApprovalContext != null))
+      || (file
+        && (!this.patches.has(string(params.itemId))
+          || params.grantRoot != null))
+      || description.length > MAX_TEXT
+      || this.approvals.size >= 16
+    ) {
+      this.write({ id, result: { decision: "decline" } })
+      return
+    }
+    if ([...this.approvals.values()].some((p) => p.rpcId === id)) return
+    const approvalId = randomUUID()
+    const timer = setTimeout(() => {
+      if (this.approvals.delete(approvalId)) {
+        try {
+          this.write({ id, result: { decision: "decline" } })
+        } catch {
+          /* Codex has already disconnected. */
+        }
+        this.changed()
+      }
+    }, APPROVAL_TIMEOUT)
+    this.approvals.set(approvalId, {
+      id: approvalId,
+      threadId,
+      turnId,
+      itemId: string(params.itemId),
+      rpcId: id,
+      kind: command ? "command" : "fileChange",
+      description,
+      timer,
+    })
+    this.changed()
+  }
+
+  private async exclusive<T>(fn: () => Promise<T>): Promise<T> {
+    if (this.busy || this.changing)
+      throw new Error("A Codex operation is in progress")
+    if (!this.child) throw new Error("Codex is disconnected")
+    this.changing = true
+    this.error = null
+    this.changed()
+    try {
+      return await fn()
+    } finally {
+      this.changing = false
+      this.changed()
+    }
+  }
+
+  async createThread(projectId: string): Promise<void> {
+    return this.exclusive(async () => {
+      const project = this.project(projectId)
+      if (this.threads.length >= MAX_THREADS)
+        throw new Error("Remote thread limit reached")
+      if (!samePath(await fs.realpath(project.path), project.path))
+        throw new Error("Project path changed")
+      const result = object(
+        await this.call("thread/start", {
+          cwd: project.path,
+          ephemeral: false,
+        }),
+      )
+      const thread = object(result.thread)
+      const id = string(thread.id)
+      if (!id || !samePath(string(thread.cwd), project.path))
+        throw new Error("Codex thread project mismatch")
+      const entry = {
+        id,
+        projectId,
+        path: project.path,
+        title: "New conversation",
+      }
+      this.threads.unshift(entry)
+      try {
+        await this.saveIndex()
+      } catch (error) {
+        this.threads.shift()
+        throw error
+      }
+      this.activeThreadId = id
+      this.messages = []
+    })
+  }
+
+  async selectThread(threadId: string): Promise<void> {
+    return this.exclusive(async () => {
+      const entry = this.saved(threadId)
+      if (!samePath(await fs.realpath(entry.path), entry.path))
+        throw new Error("Project path changed")
+      if (this.activeThreadId === threadId) return
+      const result = object(await this.call("thread/resume", { threadId }))
+      const thread = object(result.thread)
+      if (thread.id !== threadId || !samePath(string(thread.cwd), entry.path))
+        throw new Error("Codex thread project mismatch")
+      this.activeThreadId = threadId
+      this.messages = []
+      this.patches.clear()
+      for (const turn of array(thread.turns).slice(-MAX_MESSAGES)) {
+        for (const item of array(object(turn).items).slice(-MAX_MESSAGES))
+          this.item(item)
+        if (object(turn).status === "inProgress") {
+          this.busy = true
+          this.turnId = string(object(turn).id)
+        }
+      }
+    })
+  }
+
+  async send(
+    threadId: string,
+    text: string,
+    model: string | undefined,
+    effort: string | undefined,
+    requestId: string,
+  ): Promise<void> {
+    const entry = this.saved(threadId)
+    const key = threadId + ":" + requestId
+    if (!requestId || requestId.length > 128)
+      throw new Error("Invalid request ID")
+    if (this.requestIds.has(key)) return
+    return this.exclusive(async () => {
+      if (threadId !== this.activeThreadId)
+        throw new Error("Select the conversation first")
+      if (!text.trim() || text.length > MAX_TEXT)
+        throw new Error("Invalid message")
+      const selected = this.models.find((m) => m.id === model)
+      if (
+        (model && !selected)
+        || (effort && !selected?.efforts.includes(effort))
+      )
+        throw new Error("Unsupported model or effort")
+      if (!samePath(await fs.realpath(entry.path), entry.path))
+        throw new Error("Project path changed")
+      // Retain IDs even for uncertain outcomes. An HTTP retry must not start a second turn.
+      if (this.requestIds.size >= 10_000)
+        throw new Error("Request history limit reached; restart Remote")
+      if (entry.title === "New conversation") {
+        entry.title = clip(text.replace(/\s+/g, " ").trim(), 100)
+        try {
+          await this.saveIndex()
+        } catch (error) {
+          entry.title = "New conversation"
+          throw error
+        }
+      }
+      this.requestIds.add(key)
+      this.busy = true
+      this.changed()
+      try {
+        const result = object(
+          await this.call("turn/start", {
+            threadId,
+            input: [{ type: "text", text, text_elements: [] }],
+            ...(model ? { model } : {}),
+            ...(effort ? { effort } : {}),
+          }),
+        )
+        const turn = object(result.turn)
+        // turn/completed may arrive before the RPC response.
+        if (this.busy) this.turnId = string(turn.id) || this.turnId
+      } catch (err) {
+        this.clearTurn("failed")
+        throw err
+      }
+    })
+  }
+
+  async interrupt(threadId: string): Promise<void> {
+    this.saved(threadId)
+    if (threadId !== this.activeThreadId || !this.busy || !this.turnId)
+      throw new Error("No active turn")
+    await this.call("turn/interrupt", { threadId, turnId: this.turnId })
+  }
+
+  async approve(
+    threadId: string,
+    approvalId: string,
+    decision: "accept" | "decline",
+  ): Promise<void> {
+    this.saved(threadId)
+    const approval = this.approvals.get(approvalId)
+    if (
+      !approval
+      || threadId !== this.activeThreadId
+      || approval.threadId !== threadId
+      || (this.turnId && approval.turnId !== this.turnId)
+      || (decision !== "accept" && decision !== "decline")
+    ) {
+      throw new Error("Approval is no longer pending")
+    }
+    // Remove synchronously before writing so concurrent clients cannot resolve twice.
+    this.approvals.delete(approvalId)
+    clearTimeout(approval.timer)
+    this.write({ id: approval.rpcId, result: { decision } })
+    this.changed()
+    return Promise.resolve()
+  }
+}

@@ -7,6 +7,7 @@ COPY bunfig.toml package.json bun.lock ./
 COPY packages/cluster/package.json ./packages/cluster/
 COPY packages/core/package.json ./packages/core/
 COPY packages/runtime/package.json ./packages/runtime/
+COPY packages/remote/package.json ./packages/remote/
 COPY desktop/package.json ./desktop/
 COPY website/package.json ./website/
 RUN ELECTRON_SKIP_BINARY_DOWNLOAD=1 bun install --frozen-lockfile
@@ -62,6 +63,7 @@ COPY bunfig.toml package.json bun.lock ./
 COPY packages/cluster/package.json ./packages/cluster/
 COPY packages/core/package.json ./packages/core/
 COPY packages/runtime/package.json ./packages/runtime/
+COPY packages/remote/package.json ./packages/remote/
 COPY desktop/package.json ./desktop/
 COPY website/package.json ./website/
 RUN bun install --filter "@jeffreycao/copilot-api" --frozen-lockfile --production --ignore-scripts --no-cache

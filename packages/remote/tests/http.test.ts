@@ -1,0 +1,248 @@
+import { describe, expect, test } from "bun:test"
+
+import { createApp, hashPassword } from "../src/server/http"
+
+const origin = "https://remote.example.test"
+const password = "a-private-local-password"
+const passwordHash = await hashPassword(password)
+
+async function fixture() {
+  let now = 1000
+  const calls: Array<unknown> = []
+  const snapshot = {
+    projects: [{ id: "p1", name: "Project 1" }],
+    threads: [],
+    activeThreadId: null,
+    models: [],
+    messages: [],
+    approvals: [],
+    busy: false,
+    error: null,
+  }
+  const controller = {
+    snapshot: () => snapshot,
+    createThread: async (id: string) => {
+      calls.push(id)
+    },
+    selectThread: async (id: string) => {
+      calls.push(id)
+    },
+    send: async (...args: unknown[]) => {
+      calls.push(args)
+    },
+    interrupt: async (id: string) => {
+      calls.push(id)
+    },
+    approve: async (...args: unknown[]) => {
+      calls.push(args)
+    },
+  }
+  const server = createApp({
+    controller,
+    origin,
+    passwordHash,
+    webDir: "/nonexistent",
+    now: () => now,
+    lifetimeMs: 1000,
+  })
+  function request(
+    path: string,
+    body?: unknown,
+    headers: Record<string, string> = {},
+  ) {
+    return server.app.request(origin + path, {
+      headers: {
+        host: new URL(origin).host,
+        origin,
+        ...(body === undefined ? {} : { "content-type": "application/json" }),
+        ...headers,
+      },
+      method: body === undefined ? "GET" : "POST",
+      body: body === undefined ? undefined : JSON.stringify(body),
+    })
+  }
+  async function login() {
+    const response = await request("/api/login", { password })
+    expect(response.status).toBe(200)
+    const attrs = response.headers.get("set-cookie") ?? ""
+    expect(attrs).toContain("HttpOnly")
+    expect(attrs).toContain("SameSite=Strict")
+    expect(attrs).toContain("Secure")
+    const payload = (await response.json()) as { csrf: string }
+    return { cookie: attrs.split(";")[0], "x-csrf-token": payload.csrf }
+  }
+  return {
+    ...server,
+    request,
+    login,
+    calls,
+    snapshot,
+    expire: () => {
+      now += 1001
+    },
+  }
+}
+
+describe("Remote HTTP boundaries", () => {
+  test("rejects rogue Host, Origin, unauthorized API and CSRF omissions", async () => {
+    const f = await fixture()
+    expect((await f.request("/api/state")).status).toBe(401)
+    expect((await f.request("/api/events")).status).toBe(401)
+    expect((await f.request("/api/threads", { projectId: "p1" })).status).toBe(
+      401,
+    )
+    expect(
+      (await f.request("/api/session", undefined, { host: "attacker.example" }))
+        .status,
+    ).toBe(403)
+    expect(
+      (
+        await f.request(
+          "/api/login",
+          { password },
+          { origin: "https://evil.example" },
+        )
+      ).status,
+    ).toBe(403)
+    const auth = await f.login()
+    expect(
+      (
+        await f.request("/api/events", undefined, {
+          ...auth,
+          "sec-fetch-site": "cross-site",
+        })
+      ).status,
+    ).toBe(403)
+    expect(
+      (
+        await f.request(
+          "/api/threads",
+          { projectId: "p1" },
+          { cookie: auth.cookie },
+        )
+      ).status,
+    ).toBe(403)
+    expect(
+      (
+        await f.request(
+          "/api/threads",
+          { projectId: "p1" },
+          { ...auth, origin: "null" },
+        )
+      ).status,
+    ).toBe(403)
+    expect(f.calls).toEqual([])
+    expect(
+      (await f.request("/api/threads", { projectId: "p1" }, auth)).status,
+    ).toBe(200)
+    expect(f.calls).toEqual(["p1"])
+    f.close()
+  })
+
+  test("validates payload, limits raw RPC and dispatches only typed actions", async () => {
+    const f = await fixture()
+    const auth = await f.login()
+    expect(
+      (
+        await f.request(
+          "/api/messages",
+          { threadId: "t1", text: "a".repeat(131072), requestId: "1" },
+          auth,
+        )
+      ).status,
+    ).toBe(400)
+    expect(
+      (
+        await f.request(
+          "/api/messages",
+          {
+            threadId: "t1",
+            text: "hi",
+            requestId: "1",
+            model: "m1",
+            effort: "high",
+          },
+          auth,
+        )
+      ).status,
+    ).toBe(200)
+    expect(
+      (
+        await f.request(
+          "/api/approval",
+          { threadId: "t1", approvalId: "a1", decision: "acceptForSession" },
+          auth,
+        )
+      ).status,
+    ).toBe(400)
+    expect(
+      (
+        await f.request(
+          "/api/approval",
+          { threadId: "t1", approvalId: "a1", decision: "decline" },
+          auth,
+        )
+      ).status,
+    ).toBe(200)
+    expect(
+      (await f.request("/api/rpc", { method: "command/exec" }, auth)).status,
+    ).toBe(404)
+    expect(
+      (await f.request("/assets/config.json", undefined, auth)).status,
+    ).toBe(404)
+    expect(f.calls).toEqual([
+      ["t1", "hi", "m1", "high", "1"],
+      ["t1", "a1", "decline"],
+    ])
+    f.close()
+  })
+
+  test("SSE sends a snapshot on connect and ends on logout-all, including other sessions", async () => {
+    const f = await fixture()
+    const auth = await f.login()
+    const second = await f.login()
+    const response = await f.request("/api/events", undefined, auth)
+    const reader = response.body!.getReader()
+    const initial = await reader.read()
+    expect(new TextDecoder().decode(initial.value)).toContain("event: state")
+    f.notify()
+    for (let i = 0; i < 20; i++) {
+      f.snapshot.projects[0].name = `Updated ${i}`
+      f.notify()
+    }
+    expect(new TextDecoder().decode((await reader.read()).value)).toContain(
+      "Project 1",
+    )
+    expect(new TextDecoder().decode((await reader.read()).value)).toContain(
+      "Updated 19",
+    )
+    expect((await f.request("/api/logout-all", {}, second)).status).toBe(200)
+    expect((await reader.read()).done).toBe(true)
+    expect((await f.request("/api/state", undefined, auth)).status).toBe(401)
+    expect((await f.request("/api/state", undefined, second)).status).toBe(401)
+    f.close()
+  })
+
+  test("absolute expiry revokes authentication and attached event readers", async () => {
+    const f = await fixture()
+    const auth = await f.login()
+    const response = await f.request("/api/events", undefined, auth)
+    const reader = response.body!.getReader()
+    await reader.read()
+    f.expire()
+    expect((await f.request("/api/state", undefined, auth)).status).toBe(401)
+    expect((await reader.read()).done).toBe(true)
+    f.close()
+  })
+
+  test("bounds repeated login attempts", async () => {
+    const f = await fixture()
+    for (let i = 0; i < 5; i++) {
+      expect(
+        (await f.request("/api/login", { password: "wrong-password" })).status,
+      ).toBe(401)
+    }
+    expect((await f.request("/api/login", { password })).status).toBe(429)
+    f.close()
+  })
+})

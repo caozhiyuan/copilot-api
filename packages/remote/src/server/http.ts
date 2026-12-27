@@ -1,0 +1,487 @@
+import { randomBytes, scrypt, timingSafeEqual } from "node:crypto"
+import { readFile } from "node:fs/promises"
+import { join } from "node:path"
+import { promisify } from "node:util"
+
+import { Hono, type Context } from "hono"
+
+import type { Snapshot } from "./codex"
+
+interface Controller {
+  snapshot(): Snapshot
+  createThread(projectId: string): Promise<unknown>
+  selectThread(threadId: string): Promise<unknown>
+  send(
+    threadId: string,
+    text: string,
+    model: string | undefined,
+    effort: string | undefined,
+    requestId: string,
+  ): Promise<unknown>
+  interrupt(threadId: string): Promise<unknown>
+  approve(
+    threadId: string,
+    approvalId: string,
+    decision: "accept" | "decline",
+  ): Promise<unknown>
+}
+
+const deriveKey = promisify(scrypt)
+const token = () => randomBytes(32).toString("hex")
+const cookieName = "copilot_remote_session"
+const sessionLifetime = 8 * 60 * 60 * 1000
+const maxBodyBytes = 128 * 1024
+const maxSessions = 16
+const maxStreams = 4
+
+export async function hashPassword(password: string): Promise<string> {
+  if (password.length < 12 || Buffer.byteLength(password) > 1024) {
+    throw new Error(
+      "Password must have at least 12 characters and at most 1024 bytes.",
+    )
+  }
+  const salt = randomBytes(16)
+  const key = (await deriveKey(password, salt, 64)) as Buffer
+  return `scrypt:${salt.toString("hex")}:${key.toString("hex")}`
+}
+
+async function verifyPassword(
+  password: string,
+  hash: string,
+): Promise<boolean> {
+  if (Buffer.byteLength(password) > 1024) return false
+  const [, salt, stored] = hash.split(":")
+  const expected = Buffer.from(stored, "hex")
+  const actual = (await deriveKey(
+    password,
+    Buffer.from(salt, "hex"),
+    64,
+  )) as Buffer
+  return timingSafeEqual(expected, actual)
+}
+
+class BadRequest extends Error {}
+class InvalidSession extends Error {}
+
+async function readJson(request: Request): Promise<Record<string, unknown>> {
+  if (
+    !/^application\/json(?:\s*;|$)/i.test(
+      request.headers.get("content-type") ?? "",
+    )
+  ) {
+    throw new BadRequest("Expected JSON.")
+  }
+  if (Number(request.headers.get("content-length")) > maxBodyBytes) {
+    throw new BadRequest("Request is too large.")
+  }
+  const reader = request.body?.getReader()
+  if (!reader) throw new BadRequest("Missing request body.")
+  const chunks: Uint8Array[] = []
+  let timedOut = false
+  const timeout = setTimeout(() => {
+    timedOut = true
+    void reader.cancel().catch(() => undefined)
+  }, 10_000)
+  timeout.unref?.()
+  let length = 0
+  try {
+    for (;;) {
+      const { value, done } = await reader.read()
+      if (done) break
+      length += value.byteLength
+      if (length > maxBodyBytes) {
+        await reader.cancel()
+        throw new BadRequest("Request is too large.")
+      }
+      chunks.push(value)
+    }
+    if (timedOut) throw new BadRequest("Request body timed out.")
+    const value: unknown = JSON.parse(
+      Buffer.concat(chunks, length).toString("utf8"),
+    )
+    if (!value || typeof value !== "object" || Array.isArray(value)) {
+      throw new BadRequest("Expected a JSON object.")
+    }
+    return value as Record<string, unknown>
+  } catch (error) {
+    if (error instanceof BadRequest) throw error
+    throw new BadRequest("Invalid JSON.")
+  } finally {
+    clearTimeout(timeout)
+    reader.releaseLock()
+  }
+}
+
+function stringField(
+  body: Record<string, unknown>,
+  key: string,
+  max = 256,
+): string {
+  const value = body[key]
+  if (
+    typeof value !== "string"
+    || !value.trim()
+    || Buffer.byteLength(value) > max
+  ) {
+    throw new BadRequest(`Invalid ${key}.`)
+  }
+  return value
+}
+
+function optionalField(body: Record<string, unknown>, key: string) {
+  return body[key] === undefined ? undefined : stringField(body, key)
+}
+
+interface Session {
+  csrf: string
+  expires: number
+  streams: Set<() => void>
+}
+
+type Environment = {
+  Variables: { sessionId: string; session: Session }
+}
+
+interface AppOptions {
+  controller: Controller
+  origin: string
+  passwordHash: string
+  webDir: string
+  // Injectable clock and lifetime keep expiry tests independent of wall time.
+  now?: () => number
+  lifetimeMs?: number
+}
+
+export function createApp(options: AppOptions) {
+  const {
+    controller,
+    passwordHash,
+    webDir,
+    now = Date.now,
+    lifetimeMs = sessionLifetime,
+  } = options
+  const expected = new URL(options.origin)
+  if (
+    expected.href !== expected.origin + "/"
+    || expected.username
+    || expected.password
+    || (expected.protocol !== "https:"
+      && !(
+        expected.protocol === "http:"
+        && ["localhost", "127.0.0.1", "[::1]"].includes(expected.hostname)
+      ))
+  ) {
+    throw new Error("Use a loopback HTTP or an explicit HTTPS origin.")
+  }
+  if (!/^scrypt:[a-f\d]{32}:[a-f\d]{128}$/.test(passwordHash)) {
+    throw new Error("Invalid password hash.")
+  }
+
+  const app = new Hono<Environment>()
+  const sessions = new Map<string, Session>()
+  const subscribers = new Set<() => void>()
+  const encoder = new TextEncoder()
+  const secure = expected.protocol === "https:" ? "; Secure" : ""
+  let loginInProgress = false
+  let attempts: number[] = []
+
+  function revoke(id: string) {
+    const session = sessions.get(id)
+    sessions.delete(id)
+    session?.streams.forEach((end) => end())
+  }
+
+  function prune() {
+    for (const [id, session] of sessions) {
+      if (session.expires <= now()) revoke(id)
+    }
+  }
+
+  function sessionId(cookie: string | undefined): string {
+    const parts = (cookie ?? "")
+      .split(";")
+      .map((entry) => entry.trim())
+      .filter((entry) => entry.startsWith(cookieName + "="))
+    if (parts.length !== 1) return ""
+    const id = parts[0].slice(cookieName.length + 1)
+    return /^[a-f\d]{64}$/.test(id) ? id : ""
+  }
+
+  function cookie(id: string, age: number) {
+    return `${cookieName}=${id}; Max-Age=${age}; Path=/; HttpOnly; SameSite=Strict${secure}`
+  }
+
+  app.use("*", async (c, next) => {
+    c.header("Cache-Control", "no-store")
+    c.header("X-Content-Type-Options", "nosniff")
+    c.header("X-Frame-Options", "DENY")
+    c.header("Referrer-Policy", "no-referrer")
+    c.header(
+      "Content-Security-Policy",
+      "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; font-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'",
+    )
+    if (c.req.header("host")?.toLowerCase() !== expected.host.toLowerCase()) {
+      return c.json({ error: "Unexpected host." }, 403)
+    }
+    const originHeader = c.req.header("origin")
+    if (
+      c.req.path.startsWith("/api/")
+      && (c.req.header("sec-fetch-site") === "cross-site"
+        || (originHeader !== undefined && originHeader !== expected.origin))
+    ) {
+      return c.json({ error: "Unexpected origin." }, 403)
+    }
+    if (c.req.method === "POST" && originHeader !== expected.origin) {
+      return c.json({ error: "Unexpected origin." }, 403)
+    }
+    await next()
+  })
+
+  app.get("/api/session", (c) => {
+    prune()
+    const session = sessions.get(sessionId(c.req.header("cookie")))
+    return session ?
+        c.json({ authenticated: true, csrf: session.csrf })
+      : c.json({ authenticated: false })
+  })
+
+  app.post("/api/login", async (c) => {
+    const password = stringField(await readJson(c.req.raw), "password", 1024)
+    attempts = attempts.filter((time) => now() - time < 60_000)
+    // A global bound works behind a reverse proxy without trusting forwarded IPs.
+    if (loginInProgress || attempts.length >= 5) {
+      c.header("Retry-After", "60")
+      return c.json(
+        { error: "Too many login attempts. Try again shortly." },
+        429,
+      )
+    }
+    loginInProgress = true
+    attempts.push(now())
+    try {
+      if (!(await verifyPassword(password, passwordHash))) {
+        return c.json({ error: "Invalid password." }, 401)
+      }
+      prune()
+      revoke(sessionId(c.req.header("cookie")))
+      while (sessions.size >= maxSessions) {
+        const oldest = sessions.keys().next().value
+        if (oldest === undefined) break
+        revoke(oldest)
+      }
+      const id = token()
+      const session: Session = {
+        csrf: token(),
+        expires: now() + lifetimeMs,
+        streams: new Set(),
+      }
+      sessions.set(id, session)
+      c.header("Set-Cookie", cookie(id, Math.floor(lifetimeMs / 1000)))
+      return c.json({ authenticated: true, csrf: session.csrf })
+    } finally {
+      loginInProgress = false
+    }
+  })
+
+  app.use("/api/*", async (c, next) => {
+    prune()
+    const id = sessionId(c.req.header("cookie"))
+    const session = sessions.get(id)
+    if (!session) return c.json({ error: "Sign in required." }, 401)
+    if (
+      c.req.method === "POST"
+      && c.req.header("x-csrf-token") !== session.csrf
+    ) {
+      return c.json({ error: "Invalid CSRF token." }, 403)
+    }
+    c.set("sessionId", id)
+    c.set("session", session)
+    await next()
+  })
+
+  app.post("/api/logout", (c) => {
+    revoke(c.get("sessionId"))
+    c.header("Set-Cookie", cookie("", 0))
+    return c.json({ authenticated: false })
+  })
+
+  app.post("/api/logout-all", (c) => {
+    for (const id of sessions.keys()) revoke(id)
+    c.header("Set-Cookie", cookie("", 0))
+    return c.json({ authenticated: false })
+  })
+
+  app.get("/api/state", (c) => c.json(controller.snapshot()))
+
+  app.get("/api/events", (c) => {
+    const session = c.get("session")
+    if (session.streams.size >= maxStreams)
+      return c.json({ error: "Too many connections." }, 429)
+
+    let control: ReadableStreamDefaultController<Uint8Array>
+    let heartbeat: ReturnType<typeof setInterval> | undefined
+    let closed = false
+    let dirty = true
+    const end = () => {
+      if (closed) return
+      closed = true
+      subscribers.delete(send)
+      session.streams.delete(end)
+      c.req.raw.signal.removeEventListener("abort", end)
+      clearInterval(heartbeat)
+      try {
+        control.close()
+      } catch {
+        /* already canceled */
+      }
+    }
+    const flush = () => {
+      if (closed) return
+      if (session.expires <= now()) {
+        end()
+        return
+      }
+      // Retain only a dirty flag while the network reader catches up.
+      if (!dirty || (control.desiredSize ?? 0) <= 0) return
+      try {
+        dirty = false
+        control.enqueue(
+          encoder.encode(
+            `event: state\ndata: ${JSON.stringify(controller.snapshot())}\n\n`,
+          ),
+        )
+      } catch {
+        end()
+      }
+    }
+    const send = () => {
+      dirty = true
+      flush()
+    }
+    const stream = new ReadableStream<Uint8Array>({
+      start(controller) {
+        control = controller
+        session.streams.add(end)
+        subscribers.add(send)
+        c.req.raw.signal.addEventListener("abort", end, { once: true })
+        send()
+        heartbeat = setInterval(() => {
+          if (session.expires <= now()) {
+            end()
+            return
+          }
+          if ((control.desiredSize ?? 0) <= 0) return
+          if (dirty) {
+            flush()
+            return
+          }
+          try {
+            control.enqueue(encoder.encode(": heartbeat\n\n"))
+          } catch {
+            end()
+          }
+        }, 15_000)
+        heartbeat.unref?.()
+        if (c.req.raw.signal.aborted) end()
+      },
+      pull: flush,
+      cancel: end,
+    })
+    return c.body(stream, 200, {
+      "Content-Type": "text/event-stream; charset=utf-8",
+      "X-Accel-Buffering": "no",
+    })
+  })
+
+  async function authorizedBody(c: Context<Environment>) {
+    const body = await readJson(c.req.raw)
+    prune()
+    if (sessions.get(c.get("sessionId")) !== c.get("session"))
+      throw new InvalidSession()
+    return body
+  }
+
+  app.post("/api/threads", async (c) => {
+    await controller.createThread(
+      stringField(await authorizedBody(c), "projectId"),
+    )
+    return c.json(controller.snapshot())
+  })
+  app.post("/api/threads/select", async (c) => {
+    await controller.selectThread(
+      stringField(await authorizedBody(c), "threadId"),
+    )
+    return c.json(controller.snapshot())
+  })
+  app.post("/api/messages", async (c) => {
+    const body = await authorizedBody(c)
+    await controller.send(
+      stringField(body, "threadId"),
+      stringField(body, "text", 64 * 1024),
+      optionalField(body, "model"),
+      optionalField(body, "effort"),
+      stringField(body, "requestId"),
+    )
+    return c.json(controller.snapshot())
+  })
+  app.post("/api/interrupt", async (c) => {
+    await controller.interrupt(stringField(await authorizedBody(c), "threadId"))
+    return c.json(controller.snapshot())
+  })
+  app.post("/api/approval", async (c) => {
+    const body = await authorizedBody(c)
+    const decision = body.decision
+    if (decision !== "accept" && decision !== "decline")
+      throw new BadRequest("Invalid approval decision.")
+    await controller.approve(
+      stringField(body, "threadId"),
+      stringField(body, "approvalId"),
+      decision,
+    )
+    return c.json(controller.snapshot())
+  })
+
+  app.get("/", async (c) => {
+    try {
+      return c.html(await readFile(join(webDir, "index.html"), "utf8"))
+    } catch {
+      return c.text("Remote UI is not built.", 503)
+    }
+  })
+  app.get("/assets/:file", async (c) => {
+    const name = c.req.param("file")
+    if (!/^[\w-]+\.(?:js|css)$/.test(name)) return c.notFound()
+    try {
+      const content = await readFile(join(webDir, "assets", name))
+      return c.body(new Uint8Array(content), 200, {
+        "Content-Type":
+          name.endsWith(".js") ?
+            "text/javascript; charset=utf-8"
+          : "text/css; charset=utf-8",
+      })
+    } catch {
+      return c.notFound()
+    }
+  })
+
+  app.onError((error, c) => {
+    if (error instanceof BadRequest)
+      return c.json({ error: error.message }, 400)
+    if (error instanceof InvalidSession)
+      return c.json({ error: "Sign in required." }, 401)
+    return c.json(
+      { error: "Operation failed. Check the current state and try again." },
+      409,
+    )
+  })
+
+  return {
+    app,
+    notify() {
+      subscribers.forEach((send) => send())
+    },
+    close() {
+      for (const id of sessions.keys()) revoke(id)
+    },
+  }
+}
