@@ -103,13 +103,13 @@ copilot-remote start
 - Linux/WSL：`${XDG_DATA_HOME:-$HOME/.local/share}/copilot-remote`
 - 可在本地通过 `COPILOT_REMOTE_HOME` 覆盖。
 
-`config.json` 保存监听地址、端口、预期浏览器 Origin、TLS 证书和密钥路径（HTTPS 模式）、Codex 可执行文件路径、本地项目注册信息、可选的 Codex 项目导入参数，以及加盐的 scrypt 密码哈希（不会保存明文密码）。会话索引包含线程 ID、项目映射和简短标题。会话历史仍保存在 Codex 原有的本地存储中。
+`config.json` 保存监听地址、端口、预期 Origin、获授权 HTTPS 反向代理的可选 `publicOrigin`、TLS 证书和密钥路径（HTTPS 模式）、Codex 可执行文件路径、本地项目注册信息、可选的 Codex 项目导入参数，以及加盐的 scrypt 密码哈希（不会保存明文密码）。会话索引包含线程 ID、项目映射和简短标题。会话历史仍保存在 Codex 原有的本地存储中。
 
 编辑配置或使用 `copilot-remote passwd` 修改密码前，请先停止 Remote。保持项目 ID 不变；路径必须能够解析到已注册的目录。请勿与其他用户共享此数据目录。Unix 系统以受限权限创建文件；Windows 上请将目录保存在自己的用户配置目录中，并设置适当的 ACL。异常退出后，必须**确认没有 Remote 进程正在运行**，才可删除 `remote.lock`。
 
 ## HTTPS 与证书信任
 
-私有网络访问始终使用 HTTPS。只在同一台电脑上调试时，可以初始化一个显式启用 HTTP 的新配置，无须生成证书：
+其他设备访问时必须使用 HTTPS。只在同一台电脑上调试时，可以初始化一个显式启用 HTTP 的新配置，无须生成证书：
 
 ```sh
 copilot-remote init --host 127.0.0.1 --loopback-http --project /path/to/project
@@ -117,6 +117,15 @@ copilot-remote start
 ```
 
 在这台电脑上打开 **http://127.0.0.1:4151**。此模式只接受字面地址 127.0.0.1 和配置的端口，不接受局域网地址、域名或转发的 Origin。仍需使用 Remote 密码登录，且执行严格的 Host、Origin 和 CSRF 校验。会话 Cookie 继续使用 Secure、HttpOnly 和 SameSite=Strict；请使用支持环回地址 Secure Cookie 的浏览器，否则使用默认 HTTPS 模式。请勿通过公网隧道暴露本地调试监听端口。
+
+如果在同一台电脑上使用**获授权的 HTTPS 反向代理**，可在初始化时指定唯一的外部浏览器 Origin：
+
+```sh
+copilot-remote init --host 127.0.0.1 --loopback-http --public-origin https://remote.example.test --project /path/to/project
+copilot-remote start
+```
+
+`init` 会将可选的 `publicOrigin` 字段保存到 `config.json` 中，`start` 无须额外参数。也可以在停止 Remote 后，直接在已启用环回 HTTP 的配置中添加或移除该字段。它必须是唯一、规范的 `https://` Origin，不包含路径、末尾斜杠、凭据、查询参数或片段。如果代理使用非默认的 HTTPS 端口，应在 Origin 中注明（无须与本地监听端口相同）。代理须为此 Origin 提供有效的 TLS，通过本机 IPv4 环回 HTTP 连接 Remote，保留原始 Host 和 Origin 标头，并仅允许获授权的客户端访问。建议使用专属域名。Remote 不信任转发的 Host、协议或身份标头。此模式拒绝浏览器直接访问本地 HTTP Origin，请仅使用配置中的 HTTPS Origin。密码认证、Secure/HttpOnly/SameSite=Strict Cookie、CSRF 校验、会话撤销和 SSE 保持不变。代理的 TLS 和访问策略由部署者负责；不要暴露 HTTP 后端或绕过网络、设备限制。
 
 如果未指定 `--cert` 和 `--key`，初始化时会生成私有 CA 及服务器证书，后者的主体备用名称（SAN）与配置的 HTTPS Origin 匹配。签发后，CA 签名私钥会被销毁。CLI 会输出公开的 `ca.pem` 文件路径及其 SHA-256 指纹。请将服务器私钥安全保存在宿主机，**绝不要传输到浏览器或其他设备**。
 

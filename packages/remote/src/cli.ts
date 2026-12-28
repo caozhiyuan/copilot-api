@@ -21,13 +21,14 @@ import { loadTls } from "./server/tls"
 const usage = `Usage:
   copilot-remote init --host <IPv4> [--project <directory>]... [--import-codex-projects]
       [--port 4151] [--origin https://127.0.0.1:4151]
-      [--cert <certificate.pem> --key <private-key.pem> | --loopback-http]
+      [--cert <certificate.pem> --key <private-key.pem> | --loopback-http [--public-origin <https-origin>]]
       [--codex <absolute-path-to-codex>] [--password-stdin]
   copilot-remote start [--keep-awake]
   copilot-remote passwd [--password-stdin]
 
 Local URL: https://127.0.0.1:4151 by default. Use --loopback-http only
-with --host 127.0.0.1 for local HTTP without a certificate. Explicitly choose
+with --host 127.0.0.1 for local HTTP without a certificate. An authorized local
+HTTPS reverse proxy may use --public-origin during init. Explicitly choose
 --host 127.0.0.1 for local-only access, or an authorized private IPv4.
 Supply --project directories or explicitly opt in to trusted Codex project
 import with --import-codex-projects. Supply TLS PEM files or generate a
@@ -145,6 +146,7 @@ async function start(home: string, preventSleep: boolean) {
       controller,
       origin: config.origin,
       loopbackHttp: config.loopbackHttp,
+      publicOrigin: config.publicOrigin,
       passwordHash: config.passwordHash,
       webDir: fileURLToPath(new URL("./web/", import.meta.url)),
     })
@@ -168,7 +170,7 @@ async function start(home: string, preventSleep: boolean) {
       await awake
     }
     console.log(
-      `Copilot Remote listening on ${tls ? "https" : "http"}://${config.host}:${config.port} (origin: ${config.origin})`,
+      `Copilot Remote listening on ${tls ? "https" : "http"}://${config.host}:${config.port} (origin: ${config.publicOrigin ?? config.origin})`,
     )
   } catch (error) {
     await shutdown()
@@ -203,6 +205,7 @@ async function main() {
             host: { type: "string" },
             port: { type: "string" },
             "loopback-http": { type: "boolean" },
+            "public-origin": { type: "string" },
             cert: { type: "string" },
             key: { type: "string" },
             origin: { type: "string" },
@@ -240,6 +243,10 @@ async function main() {
           importCodexProjects,
           host: host!,
           loopbackHttp: values["loopback-http"] === true,
+          publicOrigin:
+            typeof values["public-origin"] === "string" ?
+              values["public-origin"]
+            : undefined,
           cert: typeof values.cert === "string" ? values.cert : undefined,
           key: typeof values.key === "string" ? values.key : undefined,
           port: values.port === undefined ? undefined : Number(values.port),
@@ -249,7 +256,7 @@ async function main() {
           passwordHash,
         })
         console.log(`Remote configured in ${home}. Run copilot-remote start.`)
-        console.log(`Browser URL: ${config.origin}`)
+        console.log(`Browser URL: ${config.publicOrigin ?? config.origin}`)
         if (generated) {
           console.log(
             `Public CA certificate (transfer only this file): ${generated.ca}`,

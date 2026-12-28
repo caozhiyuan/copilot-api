@@ -4,6 +4,7 @@ import { join } from "node:path"
 import { isDeepStrictEqual, promisify } from "node:util"
 
 import { Hono, type Context } from "hono"
+import { validatePublicOrigin } from "./config"
 import type { SnapshotPatch } from "../snapshot-patch"
 import { maxImages, maxImageBytes, type MessageOptions } from "../composer"
 
@@ -350,6 +351,7 @@ interface AppOptions {
   controller: Controller
   origin: string
   loopbackHttp?: boolean
+  publicOrigin?: string
   passwordHash: string
   webDir: string
   // Injectable clock and lifetime keep expiry tests independent of wall time.
@@ -365,19 +367,25 @@ export function createApp(options: AppOptions) {
     now = Date.now,
     lifetimeMs = sessionLifetime,
   } = options
-  const expected = new URL(options.origin)
+  const listenerOrigin = new URL(options.origin)
   if (
-    expected.href !== expected.origin + "/"
-    || expected.username
-    || expected.password
+    listenerOrigin.href !== listenerOrigin.origin + "/"
+    || listenerOrigin.username
+    || listenerOrigin.password
     || (options.loopbackHttp === true ?
-      !expected.port || options.origin !== `http://127.0.0.1:${expected.port}`
-    : expected.protocol !== "https:")
+      !listenerOrigin.port
+      || options.origin !== `http://127.0.0.1:${listenerOrigin.port}`
+    : listenerOrigin.protocol !== "https:")
   ) {
     throw new Error(
       "Use an HTTPS origin or explicitly enable HTTP on 127.0.0.1.",
     )
   }
+  const publicOrigin = validatePublicOrigin(
+    options.publicOrigin,
+    options.loopbackHttp === true,
+  )
+  const expected = publicOrigin ? new URL(publicOrigin) : listenerOrigin
   if (!/^scrypt:[a-f\d]{32}:[a-f\d]{128}$/.test(passwordHash)) {
     throw new Error("Invalid password hash.")
   }
@@ -424,6 +432,9 @@ export function createApp(options: AppOptions) {
       "Content-Security-Policy",
       "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; font-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'",
     )
+    // Use the actual Host and browser Origin, not Forwarded or X-Forwarded-*
+    // claims. With a publicOrigin, no second (direct HTTP) browser origin is
+    // allowed. Only an authorized local proxy may terminate external TLS.
     if (c.req.header("host")?.toLowerCase() !== expected.host.toLowerCase()) {
       return c.json({ error: "Unexpected host." }, 403)
     }

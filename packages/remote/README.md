@@ -103,13 +103,13 @@ Configuration, TLS material and a Remote-owned thread index are stored below a *
 - Linux/WSL: `${XDG_DATA_HOME:-$HOME/.local/share}/copilot-remote`
 - Override locally with `COPILOT_REMOTE_HOME`.
 
-`config.json` stores the listen address, port, expected browser origin, TLS certificate/key locations (in HTTPS mode), Codex executable and local project registrations and optional Codex project-import flag, plus a salted scrypt password hash (never the plaintext password). The thread index contains thread IDs, project mappings and short titles. Conversation history remains in Codex's existing local storage.
+`config.json` stores the listen address, port, expected origin, optional `publicOrigin` for an authorized HTTPS reverse proxy, TLS certificate/key locations (in HTTPS mode), Codex executable and local project registrations and optional Codex project-import flag, plus a salted scrypt password hash (never the plaintext password). The thread index contains thread IDs, project mappings and short titles. Conversation history remains in Codex's existing local storage.
 
 Stop Remote before editing this configuration or rotating the password with `copilot-remote passwd`. Keep project IDs stable; paths must resolve to the registered directories. Do not share this data directory with another user. On Unix files are created with restrictive permissions; on Windows keep the directory under your own user profile with suitable ACLs. After an unclean shutdown, remove `remote.lock` **only after confirming that no Remote process is running**.
 
 ## HTTPS and certificate trust
 
-Private network access always uses HTTPS. For development on the same computer, a new configuration can opt in to HTTP without generating certificates:
+Network access from another device must always use HTTPS. For development on the same computer, a new configuration can opt in to HTTP without generating certificates:
 
 ```sh
 copilot-remote init --host 127.0.0.1 --loopback-http --project /path/to/project
@@ -117,6 +117,15 @@ copilot-remote start
 ```
 
 Open **http://127.0.0.1:4151** on that computer. This mode accepts only the literal IPv4 loopback address with the configured port, not a LAN address, a hostname or a forwarded origin. It still requires the Remote password, an exact Host/Origin and CSRF validation. Session cookies remain Secure, HttpOnly and SameSite=Strict; use a browser that supports Secure cookies on loopback, or use the default HTTPS mode. Do not expose this local development listener through a public tunnel.
+
+For an **authorized HTTPS reverse proxy on the same computer**, initialize with one explicit external browser origin instead:
+
+```sh
+copilot-remote init --host 127.0.0.1 --loopback-http --public-origin https://remote.example.test --project /path/to/project
+copilot-remote start
+```
+
+The optional `publicOrigin` field in `config.json` is persisted by `init`; `start` needs no additional argument. You can also add or remove this field in an existing loopback HTTP configuration while Remote is stopped. It must be a single canonical `https://` origin without a path, trailing slash, credentials, query or fragment. Include a non-default HTTPS port if the proxy uses one (it does not need to match the local listener port). The proxy must enforce valid TLS for this origin, connect to Remote exclusively over local IPv4 loopback HTTP, preserve the original Host and Origin headers, and restrict access to authorized clients. Use a dedicated hostname. Remote does not trust forwarded host, protocol or identity headers. Direct browser requests to the local HTTP origin are rejected in this mode; use only the configured HTTPS origin. Password authentication, Secure/HttpOnly/SameSite=Strict cookies, CSRF checks, session revocation and SSE all remain active. The operator is responsible for the proxy's TLS and access policy; do not expose the HTTP backend or bypass network or device restrictions.
 
 If you omit `--cert` and `--key`, initialization generates a private CA and a server certificate whose subject alternative name (SAN) matches the configured HTTPS origin. The CA signing key is destroyed after issuance. The CLI prints the path to the public `ca.pem` file and its SHA-256 fingerprint. Keep the server's private key local and protected; **never transfer it to a browser or another device**.
 

@@ -20,6 +20,7 @@ export interface RemoteConfig {
   host: string
   tls?: TlsFiles
   loopbackHttp?: true
+  publicOrigin?: string
   port: number
   origin: string
   codexPath: string
@@ -45,6 +46,37 @@ export function remoteHome(
     env.XDG_DATA_HOME || join(homedir(), ".local", "share"),
     "copilot-remote",
   )
+}
+
+function validDnsName(hostname: string): boolean {
+  return (
+    hostname.length <= 253
+    && hostname
+      .split(".")
+      .every((label) => /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/i.test(label))
+  )
+}
+
+// An authorized local TLS-terminating proxy may supply one exact external
+// origin. The listen address and protocol remain independently validated.
+export function validatePublicOrigin(value: unknown, loopbackHttp: boolean) {
+  if (value === undefined) return undefined
+  if (!loopbackHttp)
+    throw new Error("publicOrigin requires loopback HTTP mode.")
+  const url = typeof value === "string" ? URL.parse(value) : null
+  if (
+    !url
+    || url.protocol !== "https:"
+    || value !== url.origin
+    || url.hostname === "0.0.0.0"
+    || url.port === "0"
+    || (isIP(url.hostname) !== 4 && !validDnsName(url.hostname))
+  ) {
+    throw new Error(
+      "publicOrigin must be a single canonical HTTPS origin, with no path or credentials.",
+    )
+  }
+  return url.origin
 }
 
 function validateEndpoint(
@@ -104,12 +136,7 @@ function validateEndpoint(
   if (isIP(hostname) === 4) {
     if (hostname !== host)
       throw new Error("Origin IP must match the listener IP.")
-  } else if (
-    hostname.length > 253
-    || !hostname
-      .split(".")
-      .every((label) => /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/i.test(label))
-  ) {
+  } else if (!validDnsName(hostname)) {
     throw new Error(
       "Origin must use the listener IPv4 or a valid DNS hostname.",
     )
@@ -131,6 +158,7 @@ export async function validateConfig(value: unknown): Promise<RemoteConfig> {
   if (config.loopbackHttp !== undefined && config.loopbackHttp !== true)
     throw new Error("Omit loopbackHttp or explicitly set it to true.")
   const loopbackHttp = config.loopbackHttp === true
+  const publicOrigin = validatePublicOrigin(config.publicOrigin, loopbackHttp)
   const endpoint = validateEndpoint(
     config.host,
     config.port,
@@ -219,6 +247,7 @@ export async function validateConfig(value: unknown): Promise<RemoteConfig> {
   return {
     ...endpoint,
     ...(tls ? { tls } : { loopbackHttp: true }),
+    ...(publicOrigin === undefined ? {} : { publicOrigin }),
     codexPath: config.codexPath,
     passwordHash: config.passwordHash,
     projects,
@@ -240,6 +269,7 @@ export async function createConfig(
     host: string
     origin?: string
     loopbackHttp?: boolean
+    publicOrigin?: string
     port?: number
     cert?: string
     key?: string
@@ -250,6 +280,7 @@ export async function createConfig(
   const port = options.port ?? 4151
   const host = options.host
   const loopbackHttp = options.loopbackHttp === true
+  const publicOrigin = validatePublicOrigin(options.publicOrigin, loopbackHttp)
   const endpoint = validateEndpoint(
     host,
     port,
@@ -297,6 +328,7 @@ export async function createConfig(
     const config = await validateConfig({
       ...endpoint,
       ...(loopbackHttp ? { loopbackHttp: true } : { tls }),
+      publicOrigin,
       codexPath: options.codexPath ?? "codex",
       passwordHash: options.passwordHash,
       projects,
