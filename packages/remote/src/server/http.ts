@@ -349,6 +349,7 @@ type Environment = {
 interface AppOptions {
   controller: Controller
   origin: string
+  loopbackHttp?: boolean
   passwordHash: string
   webDir: string
   // Injectable clock and lifetime keep expiry tests independent of wall time.
@@ -369,9 +370,13 @@ export function createApp(options: AppOptions) {
     expected.href !== expected.origin + "/"
     || expected.username
     || expected.password
-    || expected.protocol !== "https:"
+    || (options.loopbackHttp === true ?
+      !expected.port || options.origin !== `http://127.0.0.1:${expected.port}`
+    : expected.protocol !== "https:")
   ) {
-    throw new Error("Use an HTTPS origin.")
+    throw new Error(
+      "Use an HTTPS origin or explicitly enable HTTP on 127.0.0.1.",
+    )
   }
   if (!/^scrypt:[a-f\d]{32}:[a-f\d]{128}$/.test(passwordHash)) {
     throw new Error("Invalid password hash.")

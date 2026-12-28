@@ -56,6 +56,45 @@ test("secure local HTTPS, canonical project, exclusive initialization and rotati
   })
 })
 
+test("opts in to certificate-free HTTP only on the exact IPv4 loopback endpoint", async () => {
+  const options = {
+    paths: [project],
+    host: "127.0.0.1",
+    passwordHash,
+    loopbackHttp: true,
+  }
+  for (const override of [
+    { cert: "cert.pem" },
+    { key: "key.pem" },
+    { host: "0.0.0.0" },
+    { host: "192.168.1.2" },
+    { host: "127.0.0.2" },
+  ]) {
+    await expect(
+      createConfig(home, { ...options, ...override }),
+    ).rejects.toThrow()
+  }
+  const { config, generated } = await createConfig(home, options)
+  expect(config.origin).toBe("http://127.0.0.1:4151")
+  expect(generated).toBeUndefined()
+  expect(config.tls).toBeUndefined()
+  expect(await loadConfig(home)).toEqual(config)
+  for (const override of [
+    { loopbackHttp: undefined },
+    { loopbackHttp: "true" },
+    { host: "10.1.2.3" },
+    { port: 4152 },
+    { origin: "http://localhost:4151" },
+    { origin: "http://127.1:4151" },
+    { origin: "https://example.org" },
+    { tls: { cert: "/cert.pem", key: "/key.pem" } },
+  ]) {
+    await expect(validateConfig({ ...config, ...override })).rejects.toThrow()
+  }
+  await changePassword(home, await hashPassword("new-local-password"))
+  expect((await loadConfig(home)).loopbackHttp).toBe(true)
+})
+
 test("refuses cleartext network origins, mismatched port, unknown executable and duplicate projects", async () => {
   const { config } = await createConfig(home, {
     paths: [project],
@@ -135,6 +174,7 @@ test("requires both explicit PEM files and allows a certificate supplied by the 
     host: "127.0.0.1",
     passwordHash,
   })
+  if (!config.tls) throw new Error("Expected TLS configuration")
   const second = join(root, "supplied")
   await expect(
     createConfig(second, {

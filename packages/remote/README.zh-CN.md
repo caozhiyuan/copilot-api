@@ -45,7 +45,7 @@ New conversation（新建会话）创建的是尚未发送的草稿，并非最�
 
 要从最近会话中移除一个空闲会话，请选择其归档操作并确认。Remote 将归档 Codex 会话，而非永久删除历史；已归档会话从 Remote 列表移除，可使用 Codex 自身的取消归档操作恢复。如果 Codex 确认旧的本地记录不存在已存储会话，则移除该记录仅清理 Remote 列表。
 
-服务仅支持 HTTPS。初始化时必须使用 `--host` 显式选择监听 IPv4 地址（仅在本机访问时使用 `127.0.0.1`）；该地址会保存，后续 `start` 读取此配置。默认端口为 4151，可通过 `--port` 修改。不支持公网或通配监听地址，也不支持明文 HTTP。允许的网络地址为 RFC 1918 私有 IPv4 和 Tailscale IPv4 地址范围（`100.64.0.0/10`）；环回地址仅用于本机访问。默认 HTTPS Origin 为配置的地址和端口，也可使用 `--origin` 显式设置（证书必须与该 Origin 匹配）。
+默认使用 HTTPS，包括环回地址。初始化时必须使用 `--host` 显式选择监听 IPv4 地址（仅在本机访问时使用 `127.0.0.1`）；该地址会保存，后续 `start` 读取此配置。默认端口为 4151，可通过 `--port` 修改。不支持公网或通配监听地址。允许的网络地址为 RFC 1918 私有 IPv4 和 Tailscale IPv4 地址范围（`100.64.0.0/10`）；环回地址仅用于本机访问。默认 HTTPS Origin 为配置的地址和端口，也可使用 `--origin` 显式设置（证书必须与该 Origin 匹配）。
 
 CLI 在本地提示输入密码，不显示输入内容。`--password-stdin` 可通过经授权的本地密钥管理器或管道读取一行密码；请勿将密码放在 Shell 命令参数、源码文件或浏览器配置中。
 
@@ -103,13 +103,20 @@ copilot-remote start
 - Linux/WSL：`${XDG_DATA_HOME:-$HOME/.local/share}/copilot-remote`
 - 可在本地通过 `COPILOT_REMOTE_HOME` 覆盖。
 
-`config.json` 保存监听地址、端口、预期 HTTPS Origin、TLS 证书和密钥路径、Codex 可执行文件路径、本地项目注册信息、可选的 Codex 项目导入参数，以及加盐的 scrypt 密码哈希（不会保存明文密码）。会话索引包含线程 ID、项目映射和简短标题。会话历史仍保存在 Codex 原有的本地存储中。
+`config.json` 保存监听地址、端口、预期浏览器 Origin、TLS 证书和密钥路径（HTTPS 模式）、Codex 可执行文件路径、本地项目注册信息、可选的 Codex 项目导入参数，以及加盐的 scrypt 密码哈希（不会保存明文密码）。会话索引包含线程 ID、项目映射和简短标题。会话历史仍保存在 Codex 原有的本地存储中。
 
 编辑配置或使用 `copilot-remote passwd` 修改密码前，请先停止 Remote。保持项目 ID 不变；路径必须能够解析到已注册的目录。请勿与其他用户共享此数据目录。Unix 系统以受限权限创建文件；Windows 上请将目录保存在自己的用户配置目录中，并设置适当的 ACL。异常退出后，必须**确认没有 Remote 进程正在运行**，才可删除 `remote.lock`。
 
 ## HTTPS 与证书信任
 
-所有访问均直接使用 HTTPS，包括环回地址的本地调试。不提供 HTTP 监听，也无须配置 NGINX 或 Tailscale Serve。
+私有网络访问始终使用 HTTPS。只在同一台电脑上调试时，可以初始化一个显式启用 HTTP 的新配置，无须生成证书：
+
+```sh
+copilot-remote init --host 127.0.0.1 --loopback-http --project /path/to/project
+copilot-remote start
+```
+
+在这台电脑上打开 **http://127.0.0.1:4151**。此模式只接受字面地址 127.0.0.1 和配置的端口，不接受局域网地址、域名或转发的 Origin。仍需使用 Remote 密码登录，且执行严格的 Host、Origin 和 CSRF 校验。会话 Cookie 继续使用 Secure、HttpOnly 和 SameSite=Strict；请使用支持环回地址 Secure Cookie 的浏览器，否则使用默认 HTTPS 模式。请勿通过公网隧道暴露本地调试监听端口。
 
 如果未指定 `--cert` 和 `--key`，初始化时会生成私有 CA 及服务器证书，后者的主体备用名称（SAN）与配置的 HTTPS Origin 匹配。签发后，CA 签名私钥会被销毁。CLI 会输出公开的 `ca.pem` 文件路径及其 SHA-256 指纹。请将服务器私钥安全保存在宿主机，**绝不要传输到浏览器或其他设备**。
 

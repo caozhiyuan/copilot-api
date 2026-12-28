@@ -45,7 +45,7 @@ Before adopting the same history in Remote, stop work on that conversation in an
 
 To remove an idle conversation from Recent conversations, use its archive action and confirm. Remote archives the Codex conversation rather than permanently deleting its history; archived conversations are removed from the Remote list and can be recovered using Codex's own unarchive controls. If Codex confirms an old local entry has no stored conversation, removing that entry only cleans up the Remote list.
 
-The service is HTTPS-only. You must explicitly select the listener IPv4 using `--host` during initialization (use `127.0.0.1` for local-only access); the address is persisted, and subsequent `start` reads it. The default port is 4151; `--port` changes it. Public or wildcard listen addresses and plain HTTP are not supported. The allowed network addresses are RFC 1918 private IPv4 and the Tailscale IPv4 range (`100.64.0.0/10`); loopback is for local access only. The expected HTTPS origin defaults to the configured host and port, and may be set explicitly with `--origin` (the certificate must match that origin).
+HTTPS is the default, including on loopback. You must explicitly select the listener IPv4 using `--host` during initialization (use `127.0.0.1` for local-only access); the address is persisted, and subsequent `start` reads it. The default port is 4151; `--port` changes it. Public or wildcard listen addresses are not supported. The allowed network addresses are RFC 1918 private IPv4 and the Tailscale IPv4 range (`100.64.0.0/10`); loopback is for local access only. The expected HTTPS origin defaults to the configured host and port, and may be set explicitly with `--origin` (the certificate must match that origin).
 
 The CLI prompts locally without echoing the password. `--password-stdin` accepts one line from an authorized local secret manager or pipe; do not put the password in a shell argument, source file, or browser configuration.
 
@@ -103,13 +103,20 @@ Configuration, TLS material and a Remote-owned thread index are stored below a *
 - Linux/WSL: `${XDG_DATA_HOME:-$HOME/.local/share}/copilot-remote`
 - Override locally with `COPILOT_REMOTE_HOME`.
 
-`config.json` stores the listen address, port, expected HTTPS origin, TLS certificate/key locations, Codex executable and local project registrations and optional Codex project-import flag, plus a salted scrypt password hash (never the plaintext password). The thread index contains thread IDs, project mappings and short titles. Conversation history remains in Codex's existing local storage.
+`config.json` stores the listen address, port, expected browser origin, TLS certificate/key locations (in HTTPS mode), Codex executable and local project registrations and optional Codex project-import flag, plus a salted scrypt password hash (never the plaintext password). The thread index contains thread IDs, project mappings and short titles. Conversation history remains in Codex's existing local storage.
 
 Stop Remote before editing this configuration or rotating the password with `copilot-remote passwd`. Keep project IDs stable; paths must resolve to the registered directories. Do not share this data directory with another user. On Unix files are created with restrictive permissions; on Windows keep the directory under your own user profile with suitable ACLs. After an unclean shutdown, remove `remote.lock` **only after confirming that no Remote process is running**.
 
 ## HTTPS and certificate trust
 
-All access uses HTTPS directly, including loopback development. There is no HTTP listener, and no NGINX or Tailscale Serve setup is necessary.
+Private network access always uses HTTPS. For development on the same computer, a new configuration can opt in to HTTP without generating certificates:
+
+```sh
+copilot-remote init --host 127.0.0.1 --loopback-http --project /path/to/project
+copilot-remote start
+```
+
+Open **http://127.0.0.1:4151** on that computer. This mode accepts only the literal IPv4 loopback address with the configured port, not a LAN address, a hostname or a forwarded origin. It still requires the Remote password, an exact Host/Origin and CSRF validation. Session cookies remain Secure, HttpOnly and SameSite=Strict; use a browser that supports Secure cookies on loopback, or use the default HTTPS mode. Do not expose this local development listener through a public tunnel.
 
 If you omit `--cert` and `--key`, initialization generates a private CA and a server certificate whose subject alternative name (SAN) matches the configured HTTPS origin. The CA signing key is destroyed after issuance. The CLI prints the path to the public `ca.pem` file and its SHA-256 fingerprint. Keep the server's private key local and protected; **never transfer it to a browser or another device**.
 
