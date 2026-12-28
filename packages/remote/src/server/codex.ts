@@ -1,6 +1,5 @@
 import { randomUUID } from "node:crypto"
 import { promises as fs } from "node:fs"
-import { join } from "node:path"
 import type { MessageOptions } from "../composer"
 import type {
   Project,
@@ -28,6 +27,7 @@ import { type PendingContextResume, ConversationState } from "./codex-state"
 import { CodexHistory } from "./codex-history"
 import { CodexSubagents } from "./codex-subagents"
 import { CodexRpc } from "./codex-rpc"
+import { CodexThreadIndex } from "./codex-thread-index"
 import { CodexEvents } from "./codex-events"
 
 export type {
@@ -57,11 +57,10 @@ export class CodexController {
   private projects: Project[]
   private projectTimer: ReturnType<typeof setInterval> | undefined
   private projectRefresh: Promise<void> | undefined
-  private threads: SavedThread[] = []
+  private readonly index: CodexThreadIndex
   private states = new Map<string, ConversationState>()
   // Compatibility selector for internal tests only. HTTP always supplies a scope.
   private selectedId: string | null = null
-  private indexQueue: Promise<void> = Promise.resolve()
   private pendingContextResumes = new Map<string, PendingContextResume>()
   private models: Model[] = []
   private requests = new Map<string, "pending" | "sent" | "unknown">()
@@ -86,7 +85,7 @@ export class CodexController {
 
   private readonly history = new CodexHistory({
     child: () => this.rpc.process,
-    threads: () => this.threads,
+    threads: () => this.index.threads,
     refreshProjects: () => this.refreshProjects(),
     readOnlyCall: (method, params, resume) =>
       this.rpc.readOnlyCall(method, params, resume),
@@ -95,7 +94,7 @@ export class CodexController {
   })
   private readonly subagents = new CodexSubagents({
     child: () => this.rpc.process,
-    threads: () => this.threads,
+    threads: () => this.index.threads,
     refreshProjects: () => this.refreshProjects(),
     readOnlyCall: (method, params) => this.rpc.readOnlyCall(method, params),
     state: (id) => this.states.get(id),
@@ -120,6 +119,7 @@ export class CodexController {
 
   constructor(options: Options) {
     this.options = options
+    this.index = new CodexThreadIndex(options.dataDir)
     this.projects = [...options.projects]
   }
 
@@ -150,7 +150,7 @@ export class CodexController {
     const stopping = !!state?.busy && !allowed
     const metadata = structuredClone({
       projects: this.projects.map(({ id, name }) => ({ id, name })),
-      threads: this.threads
+      threads: this.index.threads
         .filter((t) => this.threadAllowed(t))
         .map(({ id, projectId, title }) => {
           const current = this.states.get(id)
@@ -289,21 +289,6 @@ export class CodexController {
     if (selected) this.selectedId = id
   }
 
-  // Only index mutation/read-modify-write is serialized, never a model turn.
-  private async withIndex<T>(fn: () => Promise<T>): Promise<T> {
-    const previous = this.indexQueue
-    let release!: () => void
-    this.indexQueue = new Promise<void>((resolve) => {
-      release = resolve
-    })
-    await previous
-    try {
-      return await fn()
-    } finally {
-      release()
-    }
-  }
-
   private changed(state?: ConversationState) {
     // A draft-scoped stream remains open until its first send is acknowledged.
     this.options.onChange(state?.id, state?.materializedDraftId)
@@ -324,12 +309,12 @@ export class CodexController {
 
   private allowedThread(id: string): boolean {
     const state = this.states.get(id)
-    const thread = state?.draft ?? this.threads.find((t) => t.id === id)
+    const thread = state?.draft ?? this.index.threads.find((t) => t.id === id)
     return !state?.invalidated && !!thread && this.threadAllowed(thread)
   }
 
   private saved(id: string): SavedThread {
-    const thread = this.threads.find((t) => t.id === id)
+    const thread = this.index.threads.find((t) => t.id === id)
     if (!thread || !this.threadAllowed(thread))
       throw new RemoteActionError("unknown_thread", "Unknown thread")
     return thread
@@ -370,7 +355,7 @@ export class CodexController {
         // and project checks in that operation, not the ownership index yet.
         if (
           !state.loaded
-          && !this.threads.some((entry) => entry.id === state.id)
+          && !this.index.threads.some((entry) => entry.id === state.id)
         )
           continue
         if (!this.allowedThread(state.id)) this.invalidateState(state)
@@ -383,64 +368,11 @@ export class CodexController {
     return this.projectRefresh
   }
 
-  private get indexPath() {
-    return join(this.options.dataDir, "threads.json")
-  }
-
-  private async loadIndex() {
-    this.threads = []
-    try {
-      const stat = await fs.stat(this.indexPath)
-      if (stat.size > 1024 * 1024) throw new Error("Thread index too large")
-      const parsed: unknown = JSON.parse(
-        await fs.readFile(this.indexPath, "utf8"),
-      )
-      if (!Array.isArray(parsed)) throw new Error("Invalid thread index")
-      this.threads = parsed.slice(0, MAX_THREADS).flatMap((entry: unknown) => {
-        const t = object(entry)
-        const projectId = string(t.projectId)
-        const id = string(t.id)
-        const path = string(t.path)
-        // Preserve opaque entries even when project access has been revoked.
-        return projectId && id && path ?
-            [
-              {
-                id,
-                path,
-                projectId,
-                title: clip(string(t.title), 120),
-              },
-            ]
-          : []
-      })
-    } catch (err) {
-      if (object(err).code !== "ENOENT")
-        throw new Error("Cannot read Remote thread index")
-    }
-  }
-
-  private async saveIndex(threads = this.threads) {
-    const temp = this.indexPath + "." + randomUUID() + ".tmp"
-    try {
-      await fs.writeFile(temp, JSON.stringify(threads), {
-        flag: "wx",
-        mode: 0o600,
-      })
-      await fs.rename(temp, this.indexPath)
-    } catch {
-      await fs.unlink(temp).catch(() => {})
-      throw new RemoteActionError(
-        "index_failed",
-        "Cannot save Remote thread index",
-      )
-    }
-  }
-
   async start(): Promise<void> {
     if (this.rpc.process) throw new Error("Already started")
     await fs.mkdir(this.options.dataDir, { recursive: true, mode: 0o700 })
     await this.refreshProjects()
-    await this.loadIndex()
+    await this.index.load()
     this.rpc.start(this.options)
     try {
       await this.rpc.call("initialize", {
@@ -657,7 +589,7 @@ export class CodexController {
       throw new RemoteActionError("disconnected", "Codex is disconnected")
     await this.refreshProjects()
     const project = this.project(projectId)
-    if (this.threads.length >= MAX_THREADS)
+    if (this.index.threads.length >= MAX_THREADS)
       throw new Error("Remote thread limit reached")
     await assertProjectPath(project.path)
     await this.refreshProjects()
@@ -898,7 +830,7 @@ export class CodexController {
         }
         let settings
         if (draft) {
-          if (this.threads.length >= MAX_THREADS)
+          if (this.index.threads.length >= MAX_THREADS)
             throw new Error("Remote thread limit reached")
           const child = this.rpc.process
           const result = object(
@@ -912,7 +844,7 @@ export class CodexController {
           if (
             !nativeThreadId
             || !samePath(string(thread.cwd), draft.path)
-            || this.threads.some((t) => t.id === nativeThreadId)
+            || this.index.threads.some((t) => t.id === nativeThreadId)
           )
             throw new RemoteActionError(
               "thread_mismatch",
@@ -937,18 +869,18 @@ export class CodexController {
           const materialized = { ...draft, id: nativeThreadId, title }
           // Publish the actual native ID to disk immediately before dispatch,
           // but do not publish a fake Recent entry while setup is still pending.
-          await this.withIndex(async () => {
+          await this.index.runExclusive(async () => {
             if (
-              this.threads.length >= MAX_THREADS
-              || this.threads.some((t) => t.id === nativeThreadId)
+              this.index.threads.length >= MAX_THREADS
+              || this.index.threads.some((t) => t.id === nativeThreadId)
               || this.states.has(nativeThreadId)
             )
               throw new RemoteActionError(
                 "thread_mismatch",
                 "Codex thread project mismatch",
               )
-            const next = [materialized, ...this.threads]
-            await this.saveIndex(next)
+            const next = [materialized, ...this.index.threads]
+            await this.index.save(next)
             try {
               await this.refreshProjects()
               checkAccess()
@@ -957,10 +889,10 @@ export class CodexController {
               checkConnection()
             } catch (error) {
               // No turn was dispatched. Roll back the known empty index entry.
-              await this.saveIndex()
+              await this.index.save()
               throw error
             }
-            this.threads = next
+            this.index.threads = next
             state.draft = null
             state.materializedDraftId = draft.id
             this.moveState(state, nativeThreadId)
@@ -969,11 +901,11 @@ export class CodexController {
             state.patches.clear()
           })
         } else if (entry.title === "New conversation") {
-          await this.withIndex(async () => {
+          await this.index.runExclusive(async () => {
             const originalTitle = entry.title
             entry.title = title
             try {
-              await this.saveIndex()
+              await this.index.save()
             } catch (error) {
               entry.title = originalTitle
               throw error
@@ -988,13 +920,7 @@ export class CodexController {
           || !this.rpc.process
         ) {
           if (draft) {
-            await this.withIndex(async () => {
-              const remaining = this.threads.filter(
-                (entry) => entry.id !== nativeThreadId,
-              )
-              await this.saveIndex(remaining)
-              this.threads = remaining
-            })
+            await this.index.remove(nativeThreadId)
             this.dropState(state)
           }
           throw new RemoteActionError("unknown_thread", "Unknown thread")
@@ -1051,13 +977,7 @@ export class CodexController {
             // The native handle was missing before turn admission. No user
             // message ran, so restore the same local draft for an explicit retry.
             try {
-              await this.withIndex(async () => {
-                const remaining = this.threads.filter(
-                  (thread) => thread.id !== nativeThreadId,
-                )
-                await this.saveIndex(remaining)
-                this.threads = remaining
-              })
+              await this.index.remove(nativeThreadId)
             } catch (error) {
               // Preserve the indexed entry if even the rollback write failed.
               this.clearTurn(state, "failed")
@@ -1168,10 +1088,10 @@ export class CodexController {
           // Adopt the same native ID only after the successful verified resume.
           // Failed import leaves the current draft/conversation and index intact.
           if (!existing) {
-            await this.withIndex(async () => {
+            await this.index.runExclusive(async () => {
               if (
-                this.threads.length >= MAX_THREADS
-                || this.threads.some((t) => t.id === threadId)
+                this.index.threads.length >= MAX_THREADS
+                || this.index.threads.some((t) => t.id === threadId)
               )
                 throw this.history.historyExpired()
               const next = [
@@ -1181,16 +1101,16 @@ export class CodexController {
                   title: history.title,
                   path: project.path,
                 },
-                ...this.threads,
+                ...this.index.threads,
               ]
-              await this.saveIndex(next)
+              await this.index.save(next)
               try {
                 await check(project.path)
               } catch (error) {
-                await this.saveIndex()
+                await this.index.save()
                 throw error
               }
-              this.threads = next
+              this.index.threads = next
             })
           }
           this.restoreConversation(state, contextRestore, result, turns)
@@ -1265,11 +1185,7 @@ export class CodexController {
           await this.rpc.call("thread/archive", { threadId })
           archived = true
         }
-        await this.withIndex(async () => {
-          const remaining = this.threads.filter((t) => t.id !== threadId)
-          await this.saveIndex(remaining)
-          this.threads = remaining
-        })
+        await this.index.remove(threadId)
         this.dropState(state)
         return { archived }
       })
