@@ -1277,6 +1277,14 @@ test("manual projects win over imported aliases and hidden persisted entries sur
   expect(controller.snapshot().messages[0]?.text).toBe("Saved reply")
 })
 test("polls and revokes the imported project list without a browser action", async () => {
+  await checkProjectRevocation(false)
+}, 12_000)
+
+test("revokes cached imported conversations after Codex disconnects", async () => {
+  await checkProjectRevocation(true)
+}, 12_000)
+
+async function checkProjectRevocation(disconnect: boolean) {
   await controller.close()
   let allow = true
   controller = new CodexController({
@@ -1290,6 +1298,17 @@ test("polls and revokes the imported project list without a browser action", asy
   })
   await controller.start()
   await controller.createThread("p")
+  if (disconnect) {
+    await controller.send(
+      draftId(),
+      "context-disconnected",
+      undefined,
+      undefined,
+      "disconnect",
+    )
+    await until(() => !!controller.snapshot().error)
+    expect(controller.snapshot().messages.length).toBeGreaterThan(0)
+  }
   allow = false
   // Allow a real periodic refresh without any write or read action triggering it.
   const deadline = Date.now() + 8000
@@ -1297,8 +1316,9 @@ test("polls and revokes the imported project list without a browser action", asy
     await Bun.sleep(50)
   expect(controller.snapshot().projects).toEqual([])
   expect(controller.snapshot().threads).toEqual([])
+  expect(controller.snapshot().messages).toEqual([])
   expect(controller.snapshot().activeThreadId).toBeNull()
-}, 12_000)
+}
 
 test("a malformed Codex configuration immediately revokes imports on action", async () => {
   await controller.close()

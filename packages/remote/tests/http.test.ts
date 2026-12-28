@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test"
+import { scryptSync } from "node:crypto"
 
 import {
   RemoteActionError,
@@ -127,6 +128,7 @@ async function fixture(
   configuredOrigin = origin,
   loopbackHttp = false,
   publicOrigin?: string,
+  hash = passwordHash,
 ) {
   let now = 1000
   let selectError: Error | undefined
@@ -237,7 +239,7 @@ async function fixture(
     origin: configuredOrigin,
     loopbackHttp,
     publicOrigin,
-    passwordHash,
+    passwordHash: hash,
     webDir: "/nonexistent",
     now: () => now,
     lifetimeMs: 1000,
@@ -318,6 +320,30 @@ async function fixture(
 }
 
 describe("Remote HTTP boundaries", () => {
+  test("new passwords reject whitespace but existing passwords still work", async () => {
+    for (const value of [
+      " ".repeat(12),
+      " " + password,
+      password + " ",
+      "local password",
+      "local\tpassword",
+      "local\u3000password",
+    ]) {
+      await expect(hashPassword(value)).rejects.toThrow("whitespace")
+    }
+    const legacy = "local password"
+    const salt = Buffer.alloc(16)
+    const key = scryptSync(legacy, salt, 64)
+    const hash = `scrypt:${salt.toString("hex")}:${key.toString("hex")}`
+    const f = await fixture(origin, false, undefined, hash)
+    try {
+      const login = await f.request("/api/login", { password: legacy })
+      expect(login.status).toBe(200)
+    } finally {
+      f.close()
+    }
+  })
+
   test("requires HTTPS unless loopback HTTP is explicitly enabled", async () => {
     for (const insecureOrigin of [
       "http://127.0.0.1:4151",

@@ -98,6 +98,7 @@ test("lost message responses require confirmation before steering a promoted dra
     )
     await act(async () => emit(selected))
     const input = win.document.querySelector("textarea")!
+    expect(input.maxLength).toBe(20000)
     const typeMessage = () =>
       act(async () => {
         const descriptor = Object.getOwnPropertyDescriptor(

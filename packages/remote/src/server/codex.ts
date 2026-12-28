@@ -479,7 +479,7 @@ export class CodexController {
               ]
             : []
         })
-      if (this.options.getProjects) {
+      if (this.options.getProjects && !this.projectTimer) {
         this.projectTimer = setInterval(() => {
           void this.refreshProjects(false)
         }, 5000)
@@ -493,8 +493,7 @@ export class CodexController {
   }
 
   private failed(message: string) {
-    clearInterval(this.projectTimer)
-    this.projectTimer = undefined
+    // Remote still serves cached conversations, so keep checking project trust.
     this.rpc.disconnect(message, () => this.subagents.clearSubagentFeeds())
     this.history.clear()
     this.pendingContextResumes.clear()
@@ -512,6 +511,8 @@ export class CodexController {
   }
 
   close(): Promise<void> {
+    clearInterval(this.projectTimer)
+    this.projectTimer = undefined
     return this.rpc.close()
   }
 

@@ -117,9 +117,13 @@ const maxSessions = 16
 const maxStreams = 4
 
 export async function hashPassword(password: string): Promise<string> {
-  if (password.length < 12 || Buffer.byteLength(password) > 1024) {
+  if (
+    password.length < 12
+    || Buffer.byteLength(password) > 1024
+    || /\s/.test(password)
+  ) {
     throw new Error(
-      "Password must have at least 12 characters and at most 1024 bytes.",
+      "Password must have at least 12 characters, at most 1024 bytes, and no whitespace.",
     )
   }
   const salt = randomBytes(16)

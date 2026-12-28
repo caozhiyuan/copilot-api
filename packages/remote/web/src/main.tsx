@@ -192,7 +192,8 @@ function App() {
   }, [])
   const { selectedView, viewEpoch, selectView, resetSession } =
     useConversationStream({
-      authenticated,
+      session,
+      setSession,
       setLive,
       currentThread,
       applySnapshot,

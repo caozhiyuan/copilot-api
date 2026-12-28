@@ -310,7 +310,7 @@ export function Composer({
             || (state?.busy && !state.activeTurnId)
           }
           value={draft}
-          maxLength={32768}
+          maxLength={20000}
           rows={2}
           enterKeyHint="send"
           onPaste={(event) => {

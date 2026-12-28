@@ -2,6 +2,7 @@ import { expect, test } from "bun:test"
 import { Window } from "happy-dom"
 import { act, createElement, useState } from "react"
 import { createRoot } from "react-dom/client"
+import type { Session } from "../web/src/api"
 import { useConversationStream } from "../web/src/useConversationStream"
 
 test("only closed streams back off, resume in the foreground and stop on expiry", async () => {
@@ -17,6 +18,9 @@ test("only closed streams back off, resume in the foreground and stop on expiry"
     },
   })
   let authenticated = true
+  let csrf = "first"
+  let currentCsrf: string | undefined
+  let pending: ((response: Response) => void) | undefined
   let live = false
   const streams: Stream[] = []
   class Stream extends EventTarget {
@@ -42,7 +46,12 @@ test("only closed streams back off, resume in the foreground and stop on expiry"
     document: win.document,
     EventSource: Stream,
     IS_REACT_ACT_ENVIRONMENT: true,
-    fetch: () => Response.json({ authenticated }),
+    fetch: () =>
+      csrf === "pending" ?
+        new Promise<Response>((resolve) => {
+          pending = resolve
+        })
+      : Response.json({ authenticated, csrf }),
   }
   const previous = Object.getOwnPropertyDescriptors(globalThis)
   const options = {
@@ -56,11 +65,13 @@ test("only closed streams back off, resume in the foreground and stop on expiry"
     setError: () => {},
   }
   function Viewer() {
-    const [signedIn, setSignedIn] = useState(true)
+    const [session, setSession] = useState<Session>({ authenticated, csrf })
+    currentCsrf = session.csrf
     useConversationStream({
       ...options,
-      authenticated: signedIn,
-      clearSession: () => setSignedIn(false),
+      session,
+      setSession,
+      clearSession: () => setSession({ authenticated: false }),
     })
     return null
   }
@@ -97,6 +108,18 @@ test("only closed streams back off, resume in the foreground and stop on expiry"
         await act(async () => old.state())
         expect(live).toBe(false)
       }
+      await act(async () => current().state())
+      expect(live).toBe(true)
+      expect(currentCsrf).toBe("first")
+      // Another tab signs in while the disconnect check is still pending.
+      csrf = "pending"
+      await act(async () => current().onerror!())
+      csrf = "second"
+      await act(async () => current().state())
+      expect(currentCsrf).toBe("second")
+      expect(live).toBe(false)
+      await act(async () => pending!(Response.json({ authenticated: false })))
+      expect(currentCsrf).toBe("second")
       await act(async () => current().state())
       expect(live).toBe(true)
       await fail()

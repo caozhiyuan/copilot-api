@@ -13,7 +13,8 @@ import {
 import { type Session, HttpError, api } from "./api"
 
 export function useConversationStream({
-  authenticated,
+  session,
+  setSession,
   setLive,
   currentThread,
   applySnapshot,
@@ -22,7 +23,8 @@ export function useConversationStream({
   onDisconnect,
   setError,
 }: {
-  authenticated: boolean
+  session: Session | null
+  setSession: (session: Session) => void
   setLive: (live: boolean) => void
   currentThread: MutableRefObject<string | null>
   applySnapshot: (snapshot: Snapshot) => void
@@ -36,6 +38,7 @@ export function useConversationStream({
   const selectedView = useRef<string | null>(null)
   const viewEpoch = useRef(0)
   const retryDelay = useRef(1000)
+  const reconnecting = useRef(false)
   const selectView = useCallback(
     (id: string | null) => {
       if (selectedView.current !== id) {
@@ -51,6 +54,7 @@ export function useConversationStream({
 
   const resetSession = useCallback(() => {
     retryDelay.current = 1000
+    reconnecting.current = false
     clearSession()
     setLive(false)
     selectView(null)
@@ -58,7 +62,7 @@ export function useConversationStream({
   }, [clearSession, selectView, setLive])
 
   useEffect(() => {
-    if (!authenticated) return
+    if (!session?.authenticated) return
     let closed = false
     const epoch = viewEpoch.current
     const scopeIsCurrent = () =>
@@ -118,6 +122,11 @@ export function useConversationStream({
           return
         }
         retryDelay.current = 1000
+        // The earlier check may have failed while the browser was offline.
+        if (reconnecting.current) {
+          reconnecting.current = false
+          checkSession()
+        }
         setLive(true)
       } catch {
         base = null
@@ -155,16 +164,28 @@ export function useConversationStream({
         retryTimer = window.setTimeout(restart, retryDelay.current)
         retryDelay.current = Math.min(retryDelay.current * 2, 15_000)
       }
+      reconnecting.current = true
+      checkSession()
+    }
+    let sessionCheck = 0
+    const checkSession = () => {
+      const check = ++sessionCheck
       void api<Session>("session").then(
         (value) => {
-          if (scopeIsCurrent() && !value.authenticated) {
+          if (!scopeIsCurrent() || check !== sessionCheck) return
+          if (!value.authenticated) {
             resetSession()
             setError("Session expired. Sign in again.")
+          } else if (value.csrf && value.csrf !== session.csrf) {
+            // Another tab signed in. Drop the previous session's private state.
+            resetSession()
+            setSession(value)
           }
         },
         (reason: unknown) => {
           if (
             scopeIsCurrent()
+            && check === sessionCheck
             && reason instanceof HttpError
             && reason.status === 401
           ) {
@@ -181,7 +202,8 @@ export function useConversationStream({
       connection.close()
     }
   }, [
-    authenticated,
+    session,
+    setSession,
     streamEpoch,
     resetSession,
     applySnapshot,
