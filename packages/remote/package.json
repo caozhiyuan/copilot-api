@@ -1,6 +1,6 @@
 {
   "name": "@jeffreycao/copilot-remote",
-  "version": "0.1.7",
+  "version": "0.1.8",
   "type": "module",
   "description": "Private, browser-based remote control for a local Codex app server",
   "license": "MIT",
