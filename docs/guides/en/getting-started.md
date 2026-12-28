@@ -18,7 +18,9 @@ Sign in to GitHub Copilot, Codex, or xAI, or configure an API key for a provider
 
 The commands below use Bun. With Node.js only, replace `bunx --bun @jeffreycao/copilot-api` with `npx @jeffreycao/copilot-api@latest`.
 
-On first use, select a provider and follow the sign-in or API key prompts:
+If you sign in to GitHub on a dedicated `*.ghe.com` domain, use the [enterprise login and startup commands](cli.md#ghe-login) instead.
+
+Otherwise, select a provider and follow the sign-in or API key prompts:
 
 ```sh
 bunx --bun @jeffreycao/copilot-api auth login
