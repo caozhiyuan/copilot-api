@@ -256,7 +256,9 @@ async function main() {
           passwordHash,
         })
         console.log(`Remote configured in ${home}. Run copilot-remote start.`)
-        console.log(`Browser URL: ${config.publicOrigin ?? config.origin}`)
+        console.log(`Browser URL: ${config.origin}`)
+        if (config.publicOrigin)
+          console.log(`Proxy URL: ${config.publicOrigin}`)
         if (generated) {
           console.log(
             `Public CA certificate (transfer only this file): ${generated.ca}`,

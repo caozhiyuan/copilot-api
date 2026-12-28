@@ -385,7 +385,8 @@ export function createApp(options: AppOptions) {
     options.publicOrigin,
     options.loopbackHttp === true,
   )
-  const expected = publicOrigin ? new URL(publicOrigin) : listenerOrigin
+  const browserOrigins = [listenerOrigin]
+  if (publicOrigin) browserOrigins.push(new URL(publicOrigin))
   if (!/^scrypt:[a-f\d]{32}:[a-f\d]{128}$/.test(passwordHash)) {
     throw new Error("Invalid password hash.")
   }
@@ -432,21 +433,21 @@ export function createApp(options: AppOptions) {
       "Content-Security-Policy",
       "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; font-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'",
     )
-    // Use the actual Host and browser Origin, not Forwarded or X-Forwarded-*
-    // claims. With a publicOrigin, no second (direct HTTP) browser origin is
-    // allowed. Only an authorized local proxy may terminate external TLS.
-    if (c.req.header("host")?.toLowerCase() !== expected.host.toLowerCase()) {
+    // Match Host and Origin as one pair. Forwarded headers never select a
+    // browser origin; a proxy must preserve the original Host.
+    const host = c.req.header("host")?.toLowerCase()
+    if (!browserOrigins.some((url) => url.host === host)) {
       return c.json({ error: "Unexpected host." }, 403)
     }
-    const originHeader = c.req.header("origin")
+    const origin = c.req.header("origin")
+    const api = c.req.path.startsWith("/api/")
     if (
-      c.req.path.startsWith("/api/")
-      && (c.req.header("sec-fetch-site") === "cross-site"
-        || (originHeader !== undefined && originHeader !== expected.origin))
+      (api && c.req.header("sec-fetch-site") === "cross-site")
+      || ((c.req.method === "POST" || (api && origin !== undefined))
+        && !browserOrigins.some(
+          (url) => url.host === host && url.origin === origin,
+        ))
     ) {
-      return c.json({ error: "Unexpected origin." }, 403)
-    }
-    if (c.req.method === "POST" && originHeader !== expected.origin) {
       return c.json({ error: "Unexpected origin." }, 403)
     }
     await next()

@@ -125,7 +125,7 @@ copilot-remote init --host 127.0.0.1 --loopback-http --public-origin https://rem
 copilot-remote start
 ```
 
-`init` 会将可选的 `publicOrigin` 字段保存到 `config.json` 中，`start` 无须额外参数。也可以在停止 Remote 后，直接在已启用环回 HTTP 的配置中添加或移除该字段。它必须是唯一、规范的 `https://` Origin，不包含路径、末尾斜杠、凭据、查询参数或片段。如果代理使用非默认的 HTTPS 端口，应在 Origin 中注明（无须与本地监听端口相同）。代理须为此 Origin 提供有效的 TLS，通过本机 IPv4 环回 HTTP 连接 Remote，保留原始 Host 和 Origin 标头，并仅允许获授权的客户端访问。建议使用专属域名。Remote 不信任转发的 Host、协议或身份标头。此模式拒绝浏览器直接访问本地 HTTP Origin，请仅使用配置中的 HTTPS Origin。密码认证、Secure/HttpOnly/SameSite=Strict Cookie、CSRF 校验、会话撤销和 SSE 保持不变。代理的 TLS 和访问策略由部署者负责；不要暴露 HTTP 后端或绕过网络、设备限制。
+`init` 会将可选的 `publicOrigin` 字段保存到 `config.json` 中，`start` 无须额外参数。也可以在停止 Remote 后，直接在已启用环回 HTTP 的配置中添加或移除该字段。它必须是唯一、规范的 `https://` Origin，不包含路径、末尾斜杠、凭据、查询参数或片段。如果代理使用非默认的 HTTPS 端口，应在 Origin 中注明（无须与本地监听端口相同）。代理须为此 Origin 提供有效的 TLS，通过本机 IPv4 环回 HTTP 连接 Remote，保留原始 Host 和 Origin 标头，并仅允许获授权的客户端访问。建议使用专属域名。Remote 不信任转发的 Host、协议或身份标头。本机浏览器仍可直接访问本地 HTTP 地址，代理客户端使用配置的 HTTPS 地址。Host 和浏览器 Origin 必须对应同一个地址，不能混用。两个地址的主机名不同时，需要分别登录。密码认证、Secure/HttpOnly/SameSite=Strict Cookie、CSRF 校验、会话撤销和 SSE 保持不变。代理的 TLS 和访问策略由部署者负责；不要暴露 HTTP 后端或绕过网络、设备限制。
 
 如果未指定 `--cert` 和 `--key`，初始化时会生成私有 CA 及服务器证书，后者的主体备用名称（SAN）与配置的 HTTPS Origin 匹配。签发后，CA 签名私钥会被销毁。CLI 会输出公开的 `ca.pem` 文件路径及其 SHA-256 指纹。请将服务器私钥安全保存在宿主机，**绝不要传输到浏览器或其他设备**。
 
