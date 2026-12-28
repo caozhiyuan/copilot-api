@@ -152,6 +152,20 @@ copilot-remote start
 
 指定的私钥必须保存在宿主机。监听 IP 或 Origin 发生变化时，请先停止 Remote，然后在独立的本地数据目录中重新初始化（设置 `COPILOT_REMOTE_HOME`），或更新本地配置中的监听地址、匹配的 Origin 以及有效的证书和私钥。仅在需要时信任 CA；从客户端信任存储区移除已停用的 CA。
 
+### 可选双向 TLS（客户端证书）
+
+启用 HTTPS 时，初始化增加 `--client-ca /path/to/client-ca.pem` 后，每个连接都必须在 HTTP 请求处理之前出示由指定专用 CA 签发的有效 TLS 客户端证书。Remote 独立密码和会话保护仍然生效。不指定该参数时，原有 HTTPS 和环回 HTTP 部署不变。客户端 CA 文件必须包含有效的 PEM CA 证书，不能与 `--loopback-http` 一起使用。
+
+```sh
+copilot-remote init --host 127.0.0.1 --port 4151 --project /path/to/project \
+  --client-ca /path/to/client-ca.pem
+copilot-remote start
+```
+
+如果经过授权的纯 TCP 传输连接到环回监听地址，双向 TLS 还允许显式指定一个不同的 HTTPS `--origin`（包括不同端口），例如 `--origin https://203.0.113.10:8443`。服务器证书必须与此 Origin 匹配，TLS 必须在 Remote 本身终止；在反向代理处终止 TLS 不能代替 Remote 验证浏览器客户端证书。监听地址仍仅允许明确的私有或环回 IPv4，且仅接受配置的 HTTPS Origin。请遵守网络和设备管理策略，该功能不代表获得暴露公司工作站的授权。
+
+使用自己控制的专用客户端 CA，为每个获授权设备签发用于客户端身份验证的证书。将客户端证书及其私钥（通常为有密码保护的 PKCS#12 文件）导入设备证书存储。如果服务器使用私有 CA 签发的证书，还需单独信任已核验的公开服务器 CA。绝不要将服务器私钥或 CA 签名私钥放在客户端设备上。需要替换客户端信任根时，停止 Remote，修改本地配置中的绝对路径 `tls.clientCa`，再重启。设备凭据遗失后，撤销 Remote 浏览器会话并轮换专用 CA，仅向剩余获授权设备签发新证书。Remote 不提供单张证书撤销功能，也不信任 HTTP 标头提供的证书身份。
+
 ### 手动生成证书（OpenSSL）
 
 除非需要自行创建或管理证书，否则建议使用初始化时的内置证书生成功能。在 Linux、macOS 或 WSL 中手动生成时，请确认 `openssl version` 显示 OpenSSL 1.1.1 或更新版本（macOS 可能自带 LibreSSL，请使用 PATH 中受信任的 OpenSSL 安装）。将 `IP` 替换为实际的私有监听地址。以下命令请在本地 Shell 中以自己的用户账号运行，而不是在仓库目录中运行：

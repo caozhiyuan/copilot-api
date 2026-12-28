@@ -181,3 +181,154 @@ test("rejects an expired certificate and malformed certificate", async () => {
     "Invalid TLS certificate",
   )
 }, 30_000)
+
+async function makeClientCertificate(name: string) {
+  const ca = join(home, name + "-ca.pem")
+  const caKey = join(home, name + "-ca.key")
+  const cert = join(home, name + ".pem")
+  const key = join(home, name + ".key")
+  const csr = join(home, name + ".csr")
+  const extensions = join(home, name + ".cnf")
+  const run = promisify(execFile)
+  await run("openssl", [
+    "req",
+    "-x509",
+    "-newkey",
+    "rsa:2048",
+    "-nodes",
+    "-days",
+    "2",
+    "-subj",
+    "/CN=" + name + " CA",
+    "-addext",
+    "basicConstraints=critical,CA:TRUE,pathlen:0",
+    "-addext",
+    "keyUsage=critical,keyCertSign,cRLSign",
+    "-keyout",
+    caKey,
+    "-out",
+    ca,
+  ])
+  await run("openssl", [
+    "req",
+    "-new",
+    "-newkey",
+    "rsa:2048",
+    "-nodes",
+    "-subj",
+    "/CN=" + name,
+    "-keyout",
+    key,
+    "-out",
+    csr,
+  ])
+  await writeFile(
+    extensions,
+    "basicConstraints=critical,CA:FALSE\nkeyUsage=critical,digitalSignature\nextendedKeyUsage=clientAuth\n",
+  )
+  await run("openssl", [
+    "x509",
+    "-req",
+    "-in",
+    csr,
+    "-CA",
+    ca,
+    "-CAkey",
+    caKey,
+    "-set_serial",
+    "1",
+    "-days",
+    "1",
+    "-extfile",
+    extensions,
+    "-out",
+    cert,
+  ])
+  return { ca, cert: await readFile(cert), key: await readFile(key) }
+}
+
+test("Bun HTTPS refuses absent and untrusted client certificates before HTTP even with permissive TLS environment", async () => {
+  const files = await generateTls(home, "https://127.0.0.1")
+  const trusted = await makeClientCertificate("trusted")
+  const unrelated = await makeClientCertificate("unrelated")
+  const tls = await loadTls(
+    { ...files, clientCa: trusted.ca },
+    "https://127.0.0.1",
+  )
+  const ca = await readFile(files.ca)
+  const previous = process.env.NODE_TLS_REJECT_UNAUTHORIZED
+  process.env.NODE_TLS_REJECT_UNAUTHORIZED = "0"
+  let requests = 0
+  const server = Bun.serve({
+    hostname: "127.0.0.1",
+    port: 0,
+    tls: { ...tls, minVersion: "TLSv1.2" },
+    fetch: () => {
+      requests++
+      return new Response("authenticated")
+    },
+  })
+  try {
+    const request = (client?: { cert: Buffer; key: Buffer }) =>
+      new Promise<string>((resolve, reject) => {
+        get(
+          {
+            hostname: "127.0.0.1",
+            port: server.port,
+            ca,
+            rejectUnauthorized: true,
+            agent: false,
+            ...client,
+          },
+          (result) => {
+            let body = ""
+            result.on("data", (chunk) => {
+              body += chunk
+            })
+            result.on("end", () => resolve(body))
+          },
+        ).on("error", reject)
+      })
+    await expect(request()).rejects.toThrow()
+    await expect(
+      request({ cert: unrelated.cert, key: unrelated.key }),
+    ).rejects.toThrow()
+    expect(requests).toBe(0)
+    await expect(
+      request({ cert: trusted.cert, key: trusted.key }),
+    ).resolves.toBe("authenticated")
+    expect(requests).toBe(1)
+  } finally {
+    await server.stop(true)
+    if (previous === undefined) delete process.env.NODE_TLS_REJECT_UNAUTHORIZED
+    else process.env.NODE_TLS_REJECT_UNAUTHORIZED = previous
+  }
+}, 30_000)
+
+test("client CA requires a readable absolute PEM CA file and never accepts an invalid or leaf certificate", async () => {
+  const files = await generateTls(home, "https://localhost")
+  const origin = "https://localhost"
+  await expect(
+    loadTls({ ...files, clientCa: "relative.pem" }, origin),
+  ).rejects.toThrow("absolute")
+  await expect(
+    loadTls({ ...files, clientCa: join(home, "missing.pem") }, origin),
+  ).rejects.toThrow("Cannot read")
+  await expect(
+    loadTls({ ...files, clientCa: files.cert }, origin),
+  ).rejects.toThrow("CA file")
+  const invalid = join(home, "invalid.pem")
+  for (const contents of [
+    "",
+    "invalid",
+    (await readFile(files.ca, "utf8")) + "\ninvalid",
+  ]) {
+    await writeFile(invalid, contents)
+    await expect(
+      loadTls({ ...files, clientCa: invalid }, origin),
+    ).rejects.toThrow("CA file")
+  }
+  const tls = await loadTls({ ...files, clientCa: files.ca }, origin)
+  expect(tls).toMatchObject({ requestCert: true, rejectUnauthorized: true })
+  expect(await loadTls(files, origin)).not.toHaveProperty("requestCert")
+}, 30_000)
