@@ -73,13 +73,39 @@ copilot-api auth copilot --use work
 copilot-api auth copilot --remove other-account
 ```
 
-Use an alias, `@username`, or GitHub user ID to select or remove an account. Switch away from an active account before removing it. On first use of account management, the existing `github_token` is imported as the active account. For GitHub Enterprise, sign in again on the current enterprise domain to add its first managed account. An existing enterprise token can still start the gateway.
+Use an alias, `@username`, or GitHub user ID to select or remove an account. Switch away from an active account before removing it. On first use of account management, the existing `github_token` is imported as the active account.
 
 The CLI validates Copilot access before saving the selected account. Restart the gateway or call `POST /admin/config/reload` with your admin key to apply the selection. In the desktop app or the web console (`/console`), open GitHub Copilot from the authorization page and choose **Use** to switch a running local gateway. Switching between saved accounts doesn't require signing in again.
 
+<a id="ghe-login"></a>
+
+##### GitHub Enterprise Cloud on `*.ghe.com`
+
+Use the host where you sign in to GitHub. If that is `github.com`, omit `--enterprise-url`, even if your organization uses SSO. If your enterprise has a dedicated domain, replace `company.ghe.com` below with your actual hostname, **not** the literal wildcard or an API URL.
+
+```sh
+npx @jeffreycao/copilot-api@latest --enterprise-url=company.ghe.com auth login --provider copilot --alias work
+```
+
+Open the device login URL printed by the CLI, verify the enterprise hostname, and complete sign-in with your organization's identity provider if prompted. Check which account is active (`*`) on that host:
+
+```sh
+npx @jeffreycao/copilot-api@latest --enterprise-url=company.ghe.com auth copilot --list
+```
+
+If needed, run `auth copilot --use work` with the same `--enterprise-url`. Saved accounts are separate per domain. An existing enterprise token can still start the gateway, but sign in once on that domain to add the account to the list.
+
+Start the gateway with the **same host**. Remove any `COPILOT_API_GITHUB_TOKEN` or `GITHUB_COPILOT_PROVIDER_BASE_URL` overrides intended for another host.
+
+```sh
+npx @jeffreycao/copilot-api@latest --enterprise-url=company.ghe.com start
+```
+
+You can set `COPILOT_API_ENTERPRISE_URL=company.ghe.com` instead of repeating the flag. To return to GitHub.com, stop the gateway, unset that variable if set, and start again without `--enterprise-url`. Reloading the configuration alone does not change the host.
+
 ##### Enterprise Managed Users and Microsoft Entra ID
 
-Enterprise Managed User (EMU) accounts, whose usernames end with an underscore and the enterprise's short code (for example, `octocat_example`), use the same device code sign-in:
+On GitHub.com, Enterprise Managed User (EMU) accounts, whose usernames end with an underscore and the enterprise's short code (for example, `octocat_example`), use the same device code sign-in:
 
 1. Run `copilot-api auth login --provider copilot --alias work` and open the displayed URL.
 2. If GitHub asks you to sign in, enter the managed username and choose **Sign in with your identity provider** ([GitHub documentation](https://docs.github.com/enterprise-cloud@latest/authentication/authenticating-with-single-sign-on/authenticating-with-a-managed-user-account)). Your identity provider, such as Microsoft Entra ID, completes the sign-in.

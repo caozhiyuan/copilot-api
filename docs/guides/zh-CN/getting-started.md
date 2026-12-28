@@ -22,7 +22,9 @@ Copilot API 把多个模型服务接到同一个本地地址。Claude Code、Ope
 
 下面的命令使用 Bun。如果只安装了 Node.js，将 `bunx --bun @jeffreycao/copilot-api` 换成 `npx @jeffreycao/copilot-api@latest` 即可。
 
-首次使用时，运行以下命令，按提示选择服务并完成登录或填写 API Key：
+如果你通过 `*.ghe.com` 专属域名登录 GitHub，请改用[企业登录和启动命令](cli.md#ghe-login)。
+
+其他情况请运行以下命令，按提示选择服务并完成登录或填写 API Key：
 
 ```sh
 bunx --bun @jeffreycao/copilot-api auth login

@@ -77,13 +77,39 @@ copilot-api auth copilot --use work
 copilot-api auth copilot --remove other-account
 ```
 
-切换和移除时可使用别名、`@用户名` 或 GitHub 用户 ID。要移除当前账号，请先切换到其他账号。首次管理账号时，已有的 `github_token` 会导入为当前账号。GitHub Enterprise 用户需要在当前企业域重新登录一次，再管理该域的账号。已有企业 token 仍可用于启动网关。
+切换和移除时可使用别名、`@用户名` 或 GitHub 用户 ID。要移除当前账号，请先切换到其他账号。首次管理账号时，已有的 `github_token` 会导入为当前账号。
 
 CLI 会先验证 Copilot 授权，再保存所选账号。重启网关或用管理员密钥调用 `POST /admin/config/reload` 即可应用。在桌面端或 Web 控制台（`/console`）打开授权页的 GitHub Copilot 账号列表，点击 **使用** 即可切换运行中的本地网关。在已保存的账号之间切换无需重新登录。
 
+<a id="ghe-login"></a>
+
+##### 使用 GitHub Enterprise Cloud 专属域名 `*.ghe.com` 登录
+
+请以实际登录 GitHub 的域名为准。如果在 `github.com` 登录，即使组织使用单点登录（SSO），也无需传入 `--enterprise-url`。如果企业使用专属域名，请将下面的 `company.ghe.com` 替换为实际域名，**不要**填写通配符或 API 地址。
+
+```sh
+npx @jeffreycao/copilot-api@latest --enterprise-url=company.ghe.com auth login --provider copilot --alias work
+```
+
+打开 CLI 显示的设备登录网址，核对企业域名，按提示通过组织的身份提供商完成登录。查看该域名下的当前账号（标有 `*`）：
+
+```sh
+npx @jeffreycao/copilot-api@latest --enterprise-url=company.ghe.com auth copilot --list
+```
+
+如需切换，请使用相同的 `--enterprise-url` 运行 `auth copilot --use work`。各域名的账号列表相互独立。已有的企业 token 仍可用于启动网关，但要将账号加入列表，需要在对应域名下登录一次。
+
+使用**同一个域名**启动网关。如果之前为其他域名设置过 `COPILOT_API_GITHUB_TOKEN` 或 `GITHUB_COPILOT_PROVIDER_BASE_URL`，请先取消设置。
+
+```sh
+npx @jeffreycao/copilot-api@latest --enterprise-url=company.ghe.com start
+```
+
+也可以设置环境变量 `COPILOT_API_ENTERPRISE_URL=company.ghe.com`，无需每次传入该参数。要切回 GitHub.com，请停止网关，取消设置该环境变量（如已设置），然后不带 `--enterprise-url` 重新启动。仅重新加载配置不会更改域名。
+
 ##### Enterprise Managed Users 与 Microsoft Entra ID
 
-Enterprise Managed User（EMU）账号的用户名以下划线和企业短代码结尾（例如 `octocat_example`），同样使用设备码登录：
+在 GitHub.com 上，Enterprise Managed User（EMU）账号的用户名以下划线和企业短代码结尾（例如 `octocat_example`），同样使用设备码登录：
 
 1. 运行 `copilot-api auth login --provider copilot --alias work`，打开显示的网址。
 2. 如果 GitHub 要求登录，输入托管用户名，然后选择 **Sign in with your identity provider**（[GitHub 文档](https://docs.github.com/enterprise-cloud@latest/authentication/authenticating-with-single-sign-on/authenticating-with-a-managed-user-account)），由 Microsoft Entra ID 等身份提供商完成登录。
