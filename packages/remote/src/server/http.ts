@@ -70,6 +70,7 @@ function snapshotPatch(
 
 interface Controller {
   snapshot(threadId?: string | null): Snapshot
+  promotedThreadId(draftId: string): string | null
   createThread(projectId: string): Promise<string>
   selectThread(threadId: string): Promise<unknown>
   archiveThread(threadId: string): Promise<unknown>
@@ -924,6 +925,21 @@ export function createApp(options: AppOptions) {
     }
     return c.json(publicSubagentDetail(detail))
   })
+  // The browser already receives state over SSE. Preserve full responses for
+  // older clients and return only the IDs needed to adopt a promoted draft.
+  function actionResponse(
+    c: Context<Environment>,
+    threadId: string,
+    message = false,
+  ) {
+    if (c.req.header("Prefer") !== "return=minimal")
+      return c.json(controller.snapshot(threadId))
+    const activeThreadId = message && controller.promotedThreadId(threadId)
+    return activeThreadId ?
+        c.json({ activeThreadId, materializedDraftId: threadId })
+      : c.body(null, 204)
+  }
+
   app.post("/api/messages", async (c) => {
     const body = await authorizedBody(c, maxMessageBytes)
     const options = messageOptions(body)
@@ -944,7 +960,7 @@ export function createApp(options: AppOptions) {
     } finally {
       assertAuthorized(c)
     }
-    return c.json(controller.snapshot(threadId))
+    return actionResponse(c, threadId, true)
   })
   app.post("/api/steer", async (c) => {
     const body = await authorizedBody(c)
@@ -963,7 +979,7 @@ export function createApp(options: AppOptions) {
     } finally {
       assertAuthorized(c)
     }
-    return c.json(controller.snapshot(threadId))
+    return actionResponse(c, threadId)
   })
   app.post("/api/compact", async (c) => {
     const body = await authorizedBody(c)
@@ -975,7 +991,7 @@ export function createApp(options: AppOptions) {
     } finally {
       assertAuthorized(c)
     }
-    return c.json(controller.snapshot(threadId))
+    return actionResponse(c, threadId)
   })
   app.post("/api/answers", async (c) => {
     const body = await authorizedBody(c)
@@ -1000,7 +1016,7 @@ export function createApp(options: AppOptions) {
     } finally {
       assertAuthorized(c)
     }
-    return c.json(controller.snapshot(threadId))
+    return actionResponse(c, threadId)
   })
   app.post("/api/interrupt", async (c) => {
     const body = await authorizedBody(c)
@@ -1013,7 +1029,7 @@ export function createApp(options: AppOptions) {
     } finally {
       assertAuthorized(c)
     }
-    return c.json(controller.snapshot(threadId))
+    return actionResponse(c, threadId)
   })
   app.post("/api/approval", async (c) => {
     const body = await authorizedBody(c)
@@ -1030,7 +1046,7 @@ export function createApp(options: AppOptions) {
     } finally {
       assertAuthorized(c)
     }
-    return c.json(controller.snapshot(threadId))
+    return actionResponse(c, threadId)
   })
 
   app.get("/", async (c) => {

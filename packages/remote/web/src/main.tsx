@@ -225,7 +225,24 @@ function App() {
     const epoch = viewEpoch.current
     const initiatedThread = currentThread.current
     try {
-      const received = await api<Snapshot>(path, data, session.csrf)
+      if (path === "messages") {
+        const ack = await api<Pick<
+          Snapshot,
+          "activeThreadId" | "materializedDraftId"
+        > | null>(path, data, session.csrf)
+        if (viewEpoch.current !== epoch) return false
+        // SSE may already have promoted a draft before a transport retry.
+        // Never apply a partial acknowledgement as a conversation snapshot.
+        const promotion = ack ?? state
+        if (
+          selectedView.current
+          && promotion?.activeThreadId
+          && promotion.materializedDraftId === selectedView.current
+        )
+          selectView(promotion.activeThreadId)
+        return true
+      }
+      const received = await api<Snapshot | null>(path, data, session.csrf)
       if (path === "logout-all") return true
       if (viewEpoch.current !== epoch) return false
       if (
@@ -253,17 +270,6 @@ function App() {
       ) {
         if (received) applySnapshot(received)
         selectView(null)
-      } else if (
-        path === "messages"
-        && received?.activeThreadId
-        && selectedView.current
-        && received.materializedDraftId === selectedView.current
-      ) {
-        // Keep the draft-scoped stream throughout dispatch so an exact rollback
-        // can be observed. After acceptance adopt the native thread ID.
-        if (currentThread.current !== received.activeThreadId)
-          applySnapshot(received)
-        selectView(received.activeThreadId)
       }
       return true
     } catch (reason: unknown) {

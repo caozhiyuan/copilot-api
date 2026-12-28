@@ -123,15 +123,29 @@ export class CodexController {
     this.projects = [...options.projects]
   }
 
+  private viewState(id: string) {
+    return (
+      this.states.get(id)
+      ?? [...this.states.values()].find(
+        (entry) => entry.materializedDraftId === id,
+      )
+    )
+  }
+
+  promotedThreadId(draftId: string) {
+    const state = this.viewState(draftId)
+    return (
+        state?.loaded
+          && state.materializedDraftId === draftId
+          && this.allowedThread(state.id)
+      ) ?
+        state.id
+      : null
+  }
+
   snapshot(threadId?: string | null): Snapshot {
     const scope = threadId === undefined ? this.selectedId : threadId
-    const state =
-      scope ?
-        (this.states.get(scope)
-        ?? [...this.states.values()].find(
-          (entry) => entry.materializedDraftId === scope,
-        ))
-      : undefined
+    const state = scope ? this.viewState(scope) : undefined
     const allowed = !!state && this.allowedThread(state.id) && state.loaded
     const stopping = !!state?.busy && !allowed
     const metadata = structuredClone({
