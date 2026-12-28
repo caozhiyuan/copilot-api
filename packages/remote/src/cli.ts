@@ -271,7 +271,7 @@ async function main() {
           console.log(`Proxy URL: ${config.publicOrigin}`)
         if (generated) {
           console.log(
-            `Public CA certificate (transfer only this file): ${generated.ca}`,
+            `Server CA certificate (transfer only this file): ${generated.ca}`,
           )
           console.log(`CA SHA-256 fingerprint: ${generated.fingerprint}`)
           console.log(
