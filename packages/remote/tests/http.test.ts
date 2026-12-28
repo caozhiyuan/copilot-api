@@ -260,13 +260,14 @@ async function fixture(
       body: body === undefined ? undefined : JSON.stringify(body),
     })
   }
-  async function login() {
-    const response = await request("/api/login", { password })
+  async function login(headers: Record<string, string> = {}) {
+    const response = await request("/api/login", { password }, headers)
     expect(response.status).toBe(200)
     const attrs = response.headers.get("set-cookie") ?? ""
     expect(attrs).toContain("HttpOnly")
     expect(attrs).toContain("SameSite=Strict")
     expect(attrs).toContain("Secure")
+    expect(attrs.toLowerCase()).not.toContain("domain=")
     const payload = (await response.json()) as { csrf: string }
     return { cookie: attrs.split(";")[0], "x-csrf-token": payload.csrf }
   }
@@ -380,7 +381,7 @@ describe("Remote HTTP boundaries", () => {
     }
   })
 
-  test("an authorized HTTPS proxy origin replaces the browser origin, not the loopback listener", async () => {
+  test("serves loopback and the authorized HTTPS proxy with paired Host and Origin checks", async () => {
     const local = "http://127.0.0.1:4151"
     const external = "https://remote.example.test:8443"
     await expect(fixture(origin, false, external)).rejects.toThrow(
@@ -398,7 +399,9 @@ describe("Remote HTTP boundaries", () => {
         "x-forwarded-port": "8443",
       }
       const rejectedHeaders: Array<Record<string, string>> = [
-        { host: "127.0.0.1:4151", origin: local },
+        { host: "127.0.0.1:4151", origin: external, ...forged },
+        { host: "127.0.0.1:4152", origin: local, ...forged },
+        { host: "localhost:4151", origin: local, ...forged },
         { host: "remote.example.test", ...forged },
         { host: "remote.example.test:8444", ...forged },
         { host: "evil.example.test", ...forged },
@@ -415,6 +418,36 @@ describe("Remote HTTP boundaries", () => {
         ).toBe(403)
       }
       expect((await f.request("/api/state")).status).toBe(401)
+      const localHeaders = { host: new URL(local).host, origin: local }
+      expect(
+        (await f.request("/api/state", undefined, localHeaders)).status,
+      ).toBe(401)
+      const localAuth = await f.login(localHeaders)
+      // Same-origin browser GETs (including EventSource) may omit Origin;
+      // POSTs must still provide it. Only a session cookie authenticates either path.
+      for (const url of [new URL(local), new URL(external)]) {
+        expect(
+          (
+            await f.app.request(local + "/api/session", {
+              headers: { host: url.host },
+            })
+          ).status,
+        ).toBe(200)
+        expect(
+          (
+            await f.app.request(local + "/api/login", {
+              method: "POST",
+              headers: { host: url.host },
+            })
+          ).status,
+        ).toBe(403)
+      }
+      const localStream = await f.app.request(local + "/api/events", {
+        headers: { host: localHeaders.host, cookie: localAuth.cookie },
+      })
+      expect(localStream.status).toBe(200)
+      const localReader = localStream.body!.getReader()
+      expect((await sseEvent(localReader)).event).toBe("state")
       const auth = await f.login()
       expect((await f.request("/api/state", undefined, auth)).status).toBe(200)
       expect(
@@ -439,6 +472,15 @@ describe("Remote HTTP boundaries", () => {
       const reader = stream.body!.getReader()
       expect((await sseEvent(reader)).event).toBe("state")
       expect((await f.request("/api/logout-all", {}, auth)).status).toBe(200)
+      expect((await localReader.read()).done).toBe(true)
+      expect(
+        (
+          await f.request("/api/state", undefined, {
+            ...localHeaders,
+            ...localAuth,
+          })
+        ).status,
+      ).toBe(401)
       expect((await reader.read()).done).toBe(true)
       expect((await f.request("/api/state", undefined, auth)).status).toBe(401)
     } finally {
