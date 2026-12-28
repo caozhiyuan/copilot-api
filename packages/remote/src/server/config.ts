@@ -18,7 +18,9 @@ import { generateTls, loadTls, type TlsFiles } from "./tls"
 
 export interface RemoteConfig {
   host: string
-  tls: TlsFiles
+  tls?: TlsFiles
+  loopbackHttp?: true
+  publicOrigin?: string
   port: number
   origin: string
   codexPath: string
@@ -46,7 +48,43 @@ export function remoteHome(
   )
 }
 
-function validateEndpoint(host: unknown, port: unknown, origin: unknown) {
+function validDnsName(hostname: string): boolean {
+  return (
+    hostname.length <= 253
+    && hostname
+      .split(".")
+      .every((label) => /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/i.test(label))
+  )
+}
+
+// An authorized local TLS-terminating proxy may supply one exact external
+// origin. The listen address and protocol remain independently validated.
+export function validatePublicOrigin(value: unknown, loopbackHttp: boolean) {
+  if (value === undefined) return undefined
+  if (!loopbackHttp)
+    throw new Error("publicOrigin requires loopback HTTP mode.")
+  const url = typeof value === "string" ? URL.parse(value) : null
+  if (
+    !url
+    || url.protocol !== "https:"
+    || value !== url.origin
+    || url.hostname === "0.0.0.0"
+    || url.port === "0"
+    || (isIP(url.hostname) !== 4 && !validDnsName(url.hostname))
+  ) {
+    throw new Error(
+      "publicOrigin must be a single canonical HTTPS origin, with no path or credentials.",
+    )
+  }
+  return url.origin
+}
+
+function validateEndpoint(
+  host: unknown,
+  port: unknown,
+  origin: unknown,
+  loopbackHttp: boolean,
+) {
   if (typeof host !== "string" || isIP(host) !== 4) {
     throw new Error(
       "An explicit loopback, private LAN or Tailscale IPv4 host is required.",
@@ -72,6 +110,14 @@ function validateEndpoint(host: unknown, port: unknown, origin: unknown) {
   ) {
     throw new Error("Port must be between 1024 and 65535.")
   }
+  if (loopbackHttp) {
+    if (host !== "127.0.0.1" || origin !== `http://127.0.0.1:${port}`) {
+      throw new Error(
+        "Loopback HTTP requires the literal 127.0.0.1 listener and matching HTTP origin.",
+      )
+    }
+    return { host, port, origin }
+  }
   if (typeof origin !== "string")
     throw new Error("An HTTPS origin is required.")
   const url = new URL(origin)
@@ -90,12 +136,7 @@ function validateEndpoint(host: unknown, port: unknown, origin: unknown) {
   if (isIP(hostname) === 4) {
     if (hostname !== host)
       throw new Error("Origin IP must match the listener IP.")
-  } else if (
-    hostname.length > 253
-    || !hostname
-      .split(".")
-      .every((label) => /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/i.test(label))
-  ) {
+  } else if (!validDnsName(hostname)) {
     throw new Error(
       "Origin must use the listener IPv4 or a valid DNS hostname.",
     )
@@ -114,8 +155,21 @@ export async function validateConfig(value: unknown): Promise<RemoteConfig> {
   if (!value || typeof value !== "object")
     throw new Error("Invalid remote configuration.")
   const config = value as Partial<RemoteConfig>
-  const endpoint = validateEndpoint(config.host, config.port, config.origin)
-  if (
+  if (config.loopbackHttp !== undefined && config.loopbackHttp !== true)
+    throw new Error("Omit loopbackHttp or explicitly set it to true.")
+  const loopbackHttp = config.loopbackHttp === true
+  const publicOrigin = validatePublicOrigin(config.publicOrigin, loopbackHttp)
+  const endpoint = validateEndpoint(
+    config.host,
+    config.port,
+    config.origin,
+    loopbackHttp,
+  )
+  let tls: TlsFiles | undefined
+  if (loopbackHttp) {
+    if (config.tls !== undefined)
+      throw new Error("Loopback HTTP does not accept TLS configuration.")
+  } else if (
     !config.tls
     || typeof config.tls !== "object"
     || typeof config.tls.cert !== "string"
@@ -126,6 +180,8 @@ export async function validateConfig(value: unknown): Promise<RemoteConfig> {
     throw new Error(
       "HTTPS requires absolute TLS certificate and private key paths. Initialize Remote with TLS.",
     )
+  } else {
+    tls = { cert: config.tls.cert, key: config.tls.key }
   }
   if (
     typeof config.codexPath !== "string"
@@ -190,7 +246,8 @@ export async function validateConfig(value: unknown): Promise<RemoteConfig> {
   }
   return {
     ...endpoint,
-    tls: { cert: config.tls.cert, key: config.tls.key },
+    ...(tls ? { tls } : { loopbackHttp: true }),
+    ...(publicOrigin === undefined ? {} : { publicOrigin }),
     codexPath: config.codexPath,
     passwordHash: config.passwordHash,
     projects,
@@ -211,6 +268,8 @@ export async function createConfig(
     importCodexProjects?: boolean
     host: string
     origin?: string
+    loopbackHttp?: boolean
+    publicOrigin?: string
     port?: number
     cert?: string
     key?: string
@@ -220,10 +279,13 @@ export async function createConfig(
 ) {
   const port = options.port ?? 4151
   const host = options.host
+  const loopbackHttp = options.loopbackHttp === true
+  const publicOrigin = validatePublicOrigin(options.publicOrigin, loopbackHttp)
   const endpoint = validateEndpoint(
     host,
     port,
-    options.origin ?? `https://${host}:${port}`,
+    options.origin ?? `${loopbackHttp ? "http" : "https"}://${host}:${port}`,
+    loopbackHttp,
   )
   const file = join(home, "config.json")
   // Avoid issuing another certificate for an already configured installation.
@@ -235,6 +297,12 @@ export async function createConfig(
     throw new Error(
       "Remote is already configured. Stop it before changing local configuration.",
     )
+  if (
+    loopbackHttp
+    && (options.cert !== undefined || options.key !== undefined)
+  ) {
+    throw new Error("--loopback-http cannot be combined with --cert or --key.")
+  }
   if ((options.cert === undefined) !== (options.key === undefined)) {
     throw new Error(
       "Supply both --cert and --key, or omit both to generate a private CA and certificate.",
@@ -248,23 +316,25 @@ export async function createConfig(
   )
   await mkdir(home, { recursive: true, mode: 0o700 })
   const generated =
-    options.cert === undefined && options.key === undefined ?
+    !loopbackHttp && options.cert === undefined && options.key === undefined ?
       await generateTls(home, endpoint.origin)
     : undefined
   try {
-    const tls: TlsFiles =
-      generated ?
-        { cert: generated.cert, key: generated.key }
-      : { cert: resolve(options.cert!), key: resolve(options.key!) }
+    const tls =
+      generated ? { cert: generated.cert, key: generated.key }
+      : options.cert && options.key ?
+        { cert: resolve(options.cert), key: resolve(options.key) }
+      : undefined
     const config = await validateConfig({
       ...endpoint,
-      tls,
+      ...(loopbackHttp ? { loopbackHttp: true } : { tls }),
+      publicOrigin,
       codexPath: options.codexPath ?? "codex",
       passwordHash: options.passwordHash,
       projects,
       importCodexProjects: options.importCodexProjects === true,
     })
-    await loadTls(config.tls, config.origin)
+    if (config.tls) await loadTls(config.tls, config.origin)
     const handle = await open(file, "wx", 0o600)
     try {
       await handle.writeFile(JSON.stringify(config, null, 2) + "\n")

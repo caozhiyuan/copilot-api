@@ -123,7 +123,11 @@ const historyView: HistoryView = {
   ],
 }
 
-async function fixture(configuredOrigin = origin) {
+async function fixture(
+  configuredOrigin = origin,
+  loopbackHttp = false,
+  publicOrigin?: string,
+) {
   let now = 1000
   let selectError: Error | undefined
   let readChild = async (): Promise<SubagentDetail> => childDetail
@@ -231,6 +235,8 @@ async function fixture(configuredOrigin = origin) {
   const server = createApp({
     controller,
     origin: configuredOrigin,
+    loopbackHttp,
+    publicOrigin,
     passwordHash,
     webDir: "/nonexistent",
     now: () => now,
@@ -242,11 +248,11 @@ async function fixture(configuredOrigin = origin) {
     headers: Record<string, string> = {},
     signal?: AbortSignal,
   ) {
-    return server.app.request(origin + path, {
+    return server.app.request(configuredOrigin + path, {
       signal,
       headers: {
-        host: new URL(origin).host,
-        origin,
+        host: new URL(publicOrigin ?? configuredOrigin).host,
+        origin: publicOrigin ?? configuredOrigin,
         ...(body === undefined ? {} : { "content-type": "application/json" }),
         ...headers,
       },
@@ -311,16 +317,132 @@ async function fixture(configuredOrigin = origin) {
 }
 
 describe("Remote HTTP boundaries", () => {
-  test("requires HTTPS even on loopback", async () => {
+  test("requires HTTPS unless loopback HTTP is explicitly enabled", async () => {
     for (const insecureOrigin of [
       "http://127.0.0.1:4151",
       "http://localhost:4151",
       "http://[::1]:4151",
       "http://remote.example.test",
     ]) {
-      await expect(fixture(insecureOrigin)).rejects.toThrow(
-        "Use an HTTPS origin.",
-      )
+      await expect(fixture(insecureOrigin)).rejects.toThrow("HTTPS origin")
+    }
+  })
+
+  test("loopback HTTP still checks the configured Host, Origin, session and CSRF", async () => {
+    const local = "http://127.0.0.1:4151"
+    const f = await fixture(local, true)
+    try {
+      expect((await f.request("/api/state")).status).toBe(401)
+      expect(
+        (
+          await f.request(
+            "/api/login",
+            { password },
+            { host: "remote.example.test" },
+          )
+        ).status,
+      ).toBe(403)
+      expect(
+        (
+          await f.request(
+            "/api/login",
+            { password },
+            { origin: "https://remote.example.test" },
+          )
+        ).status,
+      ).toBe(403)
+      expect(
+        (
+          await f.request("/api/session", undefined, {
+            host: "remote.example.test",
+            "x-forwarded-host": "127.0.0.1:4151",
+          })
+        ).status,
+      ).toBe(403)
+      const auth = await f.login()
+      expect((await f.request("/api/state", undefined, auth)).status).toBe(200)
+      expect(
+        (await f.request("/api/logout-all", {}, { cookie: auth.cookie }))
+          .status,
+      ).toBe(403)
+      expect((await f.request("/api/logout-all", {}, auth)).status).toBe(200)
+      expect((await f.request("/api/state", undefined, auth)).status).toBe(401)
+    } finally {
+      f.close()
+    }
+    for (const invalid of [
+      "http://localhost:4151",
+      "http://127.1:4151",
+      "http://192.168.1.2:4151",
+      "http://127.0.0.1:4151/path",
+    ]) {
+      await expect(fixture(invalid, true)).rejects.toThrow("HTTPS origin")
+    }
+  })
+
+  test("an authorized HTTPS proxy origin replaces the browser origin, not the loopback listener", async () => {
+    const local = "http://127.0.0.1:4151"
+    const external = "https://remote.example.test:8443"
+    await expect(fixture(origin, false, external)).rejects.toThrow(
+      "publicOrigin requires",
+    )
+    await expect(
+      fixture(local, true, "http://remote.example.test"),
+    ).rejects.toThrow("publicOrigin")
+    const f = await fixture(local, true, external)
+    try {
+      const forged = {
+        forwarded: "host=remote.example.test:8443;proto=https",
+        "x-forwarded-host": "remote.example.test:8443",
+        "x-forwarded-proto": "https",
+        "x-forwarded-port": "8443",
+      }
+      const rejectedHeaders: Array<Record<string, string>> = [
+        { host: "127.0.0.1:4151", origin: local },
+        { host: "remote.example.test", ...forged },
+        { host: "remote.example.test:8444", ...forged },
+        { host: "evil.example.test", ...forged },
+        { origin: local, ...forged },
+        { origin: "http://remote.example.test:8443", ...forged },
+        { origin: "https://evil.example.test", ...forged },
+        { origin: "null", ...forged },
+        { origin: "", ...forged },
+        { "sec-fetch-site": "cross-site", ...forged },
+      ]
+      for (const headers of rejectedHeaders) {
+        expect(
+          (await f.request("/api/login", { password }, headers)).status,
+        ).toBe(403)
+      }
+      expect((await f.request("/api/state")).status).toBe(401)
+      const auth = await f.login()
+      expect((await f.request("/api/state", undefined, auth)).status).toBe(200)
+      expect(
+        (await f.request("/api/events", undefined, { ...auth, origin: local }))
+          .status,
+      ).toBe(403)
+      expect(
+        (
+          await f.request("/api/events", undefined, {
+            ...auth,
+            host: "127.0.0.1:4151",
+            ...forged,
+          })
+        ).status,
+      ).toBe(403)
+      expect(
+        (await f.request("/api/logout-all", {}, { cookie: auth.cookie }))
+          .status,
+      ).toBe(403)
+      const stream = await f.request("/api/events", undefined, auth)
+      expect(stream.status).toBe(200)
+      const reader = stream.body!.getReader()
+      expect((await sseEvent(reader)).event).toBe("state")
+      expect((await f.request("/api/logout-all", {}, auth)).status).toBe(200)
+      expect((await reader.read()).done).toBe(true)
+      expect((await f.request("/api/state", undefined, auth)).status).toBe(401)
+    } finally {
+      f.close()
     }
   })
 

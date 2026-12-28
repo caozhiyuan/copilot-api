@@ -56,6 +56,121 @@ test("secure local HTTPS, canonical project, exclusive initialization and rotati
   })
 })
 
+test("opts in to certificate-free HTTP only on the exact IPv4 loopback endpoint", async () => {
+  const options = {
+    paths: [project],
+    host: "127.0.0.1",
+    passwordHash,
+    loopbackHttp: true,
+  }
+  for (const override of [
+    { cert: "cert.pem" },
+    { key: "key.pem" },
+    { host: "0.0.0.0" },
+    { host: "192.168.1.2" },
+    { host: "127.0.0.2" },
+  ]) {
+    await expect(
+      createConfig(home, { ...options, ...override }),
+    ).rejects.toThrow()
+  }
+  const { config, generated } = await createConfig(home, options)
+  expect(config.origin).toBe("http://127.0.0.1:4151")
+  expect(generated).toBeUndefined()
+  expect(config.tls).toBeUndefined()
+  expect(await loadConfig(home)).toEqual(config)
+  for (const override of [
+    { loopbackHttp: undefined },
+    { loopbackHttp: "true" },
+    { host: "10.1.2.3" },
+    { port: 4152 },
+    { origin: "http://localhost:4151" },
+    { origin: "http://127.1:4151" },
+    { origin: "https://example.org" },
+    { tls: { cert: "/cert.pem", key: "/key.pem" } },
+  ]) {
+    await expect(validateConfig({ ...config, ...override })).rejects.toThrow()
+  }
+  await changePassword(home, await hashPassword("new-local-password"))
+  expect((await loadConfig(home)).loopbackHttp).toBe(true)
+})
+
+test("persists one optional canonical HTTPS origin only with loopback HTTP", async () => {
+  const options = {
+    paths: [project],
+    host: "127.0.0.1",
+    loopbackHttp: true,
+    passwordHash,
+  }
+  const publicOrigin = "https://remote.example.test"
+  for (const override of [
+    { loopbackHttp: false },
+    { host: "192.168.1.2" },
+    { cert: "cert.pem", key: "key.pem" },
+  ]) {
+    await expect(
+      createConfig(home, { ...options, publicOrigin, ...override }),
+    ).rejects.toThrow()
+  }
+  const { config, generated } = await createConfig(home, {
+    ...options,
+    publicOrigin,
+  })
+  expect(config.publicOrigin).toBe(publicOrigin)
+  expect(config.origin).toBe("http://127.0.0.1:4151")
+  expect(config.tls).toBeUndefined()
+  expect(generated).toBeUndefined()
+  expect(await loadConfig(home)).toEqual(config)
+  expect(
+    (
+      await validateConfig({
+        ...config,
+        publicOrigin: "https://remote.example.test:8443",
+      })
+    ).publicOrigin,
+  ).toBe("https://remote.example.test:8443")
+  expect(
+    (
+      await validateConfig({
+        ...config,
+        publicOrigin: "https://127.0.0.1:8443",
+      })
+    ).publicOrigin,
+  ).toBe("https://127.0.0.1:8443")
+  for (const invalid of [
+    null,
+    true,
+    "",
+    "http://remote.example.test",
+    "https://*.example.test",
+    "https://remote_example.test",
+    "https://remote.example.test/",
+    "https://remote.example.test/path",
+    "https://remote.example.test?x=1",
+    "https://remote.example.test#fragment",
+    "https://user:password@remote.example.test",
+    "https://remote.example.test:443",
+    "https://remote.example.test:0",
+    "https://remote.example.test:65536",
+    "https://0.0.0.0",
+    " https://remote.example.test",
+    "https://REMOTE.example.test",
+    "https://remote.example.test,https://other.example.test",
+  ]) {
+    await expect(
+      validateConfig({ ...config, publicOrigin: invalid }),
+    ).rejects.toThrow("publicOrigin")
+  }
+  await expect(
+    validateConfig({ ...config, loopbackHttp: undefined }),
+  ).rejects.toThrow("publicOrigin requires")
+  expect(
+    (await validateConfig({ ...config, publicOrigin: undefined })).publicOrigin,
+  ).toBeUndefined()
+  await changePassword(home, await hashPassword("new-local-password"))
+  expect((await loadConfig(home)).publicOrigin).toBe(publicOrigin)
+})
+
 test("refuses cleartext network origins, mismatched port, unknown executable and duplicate projects", async () => {
   const { config } = await createConfig(home, {
     paths: [project],
@@ -135,6 +250,7 @@ test("requires both explicit PEM files and allows a certificate supplied by the 
     host: "127.0.0.1",
     passwordHash,
   })
+  if (!config.tls) throw new Error("Expected TLS configuration")
   const second = join(root, "supplied")
   await expect(
     createConfig(second, {
