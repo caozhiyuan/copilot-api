@@ -592,6 +592,8 @@ const en = {
     copilotNoAccounts: 'No GitHub Copilot accounts added yet',
     copilotLoginInProgress: 'GitHub sign-in is already in progress.',
     copilotAccountSaved: 'Account saved. Choose Use to switch to it.',
+    copilotSwitchWarning:
+      'Codex history can be tied to your Copilot account. Finish active turns before switching, then start a new Codex session.',
     copilotAccountSelected:
       'Account selected. The gateway will use it on startup.',
     codexAuth: 'Sign in with OpenAI Codex',
