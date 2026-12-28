@@ -152,6 +152,20 @@ copilot-remote start
 
 The supplied key must remain on the host. If the listen IP or origin changes, stop Remote before reinitializing in a separate local data directory (set `COPILOT_REMOTE_HOME`), or update the local configuration with the new listen address, matching origin and valid certificate/key. Keep the CA trusted only as long as necessary; remove any retired CA from client trust stores.
 
+### Optional mutual TLS (client certificates)
+
+With HTTPS enabled, pass `--client-ca /path/to/client-ca.pem` at initialization to require a valid TLS client certificate issued by that dedicated CA on **every** connection, before the HTTP request is processed. The Remote password and session protections remain required. Without this option, existing HTTPS and loopback HTTP installations are unchanged. The client CA must contain valid PEM CA certificates; it cannot be combined with `--loopback-http`.
+
+```sh
+copilot-remote init --host 127.0.0.1 --port 4151 --project /path/to/project \
+  --client-ca /path/to/client-ca.pem
+copilot-remote start
+```
+
+For an authorized TCP-only transport to a loopback listener, mTLS also permits one explicit external HTTPS `--origin` (including a different port), for example `--origin https://203.0.113.10:8443`. The server certificate must match that origin. TLS must terminate at Remote itself; a TLS-terminating proxy cannot substitute for browser client certificate authentication. The listener remains bound to the explicit private or loopback IPv4 address, and only the configured HTTPS origin is accepted. Follow your network and device policies; this does not grant permission to expose a company workstation.
+
+Use a dedicated client CA under your control and issue a client-authentication certificate to each approved device. Import the client certificate and its private key (typically a password-protected PKCS#12 file) into the device's certificate store. If you use a privately issued server certificate, also trust its verified public CA separately. Never place the server private key or CA signing key on a client device. To replace the client trust root, stop Remote and change the absolute `tls.clientCa` path in its local configuration, then restart. If a client credential is lost, revoke Remote browser sessions and rotate the dedicated CA, issuing new certificates only to remaining authorized devices. Remote does not provide individual certificate revocation or trust certificate identity from HTTP headers.
+
 ### Manual certificate generation (OpenSSL)
 
 Use the built-in generation on initialization unless you need to create or manage the certificate yourself. For manual generation on Linux, macOS or WSL, ensure `openssl version` reports OpenSSL 1.1.1 or newer (macOS may ship LibreSSL; use a trusted OpenSSL installation on PATH). Replace `IP` with the actual private listener address. Run the commands below in a local shell under your own user account, not in the repository:

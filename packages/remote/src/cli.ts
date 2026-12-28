@@ -21,7 +21,8 @@ import { loadTls } from "./server/tls"
 const usage = `Usage:
   copilot-remote init --host <IPv4> [--project <directory>]... [--import-codex-projects]
       [--port 4151] [--origin https://127.0.0.1:4151]
-      [--cert <certificate.pem> --key <private-key.pem> | --loopback-http [--public-origin <https-origin>]]
+      [--cert <certificate.pem> --key <private-key.pem>] [--client-ca <ca.pem>]
+      [--loopback-http [--public-origin <https-origin>]]
       [--codex <absolute-path-to-codex>] [--password-stdin]
   copilot-remote start [--keep-awake]
   copilot-remote passwd [--password-stdin]
@@ -33,7 +34,9 @@ HTTPS reverse proxy may use --public-origin during init. Explicitly choose
 Supply --project directories or explicitly opt in to trusted Codex project
 import with --import-codex-projects. Supply TLS PEM files or generate a
 local private CA at initialization
-(requires OpenSSL). Optional --keep-awake requests an idle-sleep inhibitor
+(requires OpenSSL). Optional --client-ca requires a trusted TLS client
+certificate on every HTTPS connection, in addition to the Remote password.
+Optional --keep-awake requests an idle-sleep inhibitor
 while Remote runs (without keeping the screen on).
 `
 
@@ -208,6 +211,7 @@ async function main() {
             "public-origin": { type: "string" },
             cert: { type: "string" },
             key: { type: "string" },
+            "client-ca": { type: "string" },
             origin: { type: "string" },
             codex: { type: "string" },
             "password-stdin": { type: "boolean" },
@@ -249,6 +253,10 @@ async function main() {
             : undefined,
           cert: typeof values.cert === "string" ? values.cert : undefined,
           key: typeof values.key === "string" ? values.key : undefined,
+          clientCa:
+            typeof values["client-ca"] === "string" ?
+              values["client-ca"]
+            : undefined,
           port: values.port === undefined ? undefined : Number(values.port),
           origin: typeof values.origin === "string" ? values.origin : undefined,
           codexPath:
@@ -257,11 +265,13 @@ async function main() {
         })
         console.log(`Remote configured in ${home}. Run copilot-remote start.`)
         console.log(`Browser URL: ${config.origin}`)
+        if (config.tls?.clientCa)
+          console.log("TLS client certificate authentication is required.")
         if (config.publicOrigin)
           console.log(`Proxy URL: ${config.publicOrigin}`)
         if (generated) {
           console.log(
-            `Public CA certificate (transfer only this file): ${generated.ca}`,
+            `Server CA certificate (transfer only this file): ${generated.ca}`,
           )
           console.log(`CA SHA-256 fingerprint: ${generated.fingerprint}`)
           console.log(

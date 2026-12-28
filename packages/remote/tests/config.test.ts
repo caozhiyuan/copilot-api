@@ -11,6 +11,7 @@ import {
   validateConfig,
 } from "../src/server/config"
 import { hashPassword } from "../src/server/http"
+import { generateTls } from "../src/server/tls"
 
 let home: string
 let project: string
@@ -305,4 +306,63 @@ test("exclusive process lock prevents parallel gateway instances and password ch
   }
   const again = await acquireLock(home)
   await again()
+})
+
+test("persists optional client CA and permits one distinct HTTPS origin only for mTLS loopback", async () => {
+  const client = await generateTls(root, "https://localhost")
+  const options = {
+    paths: [project],
+    host: "127.0.0.1",
+    passwordHash,
+    clientCa: client.ca,
+    origin: "https://203.0.113.10:8443",
+  }
+  for (const override of [
+    { loopbackHttp: true },
+    { clientCa: undefined },
+    { clientCa: "" },
+    { host: "0.0.0.0" },
+    { host: "192.168.1.20" },
+    { origin: "http://203.0.113.10:8443" },
+    { origin: "https://0.0.0.0:8443" },
+  ]) {
+    await expect(
+      createConfig(home, { ...options, ...override }),
+    ).rejects.toThrow()
+  }
+  const { config, generated } = await createConfig(home, options)
+  expect(config.host).toBe("127.0.0.1")
+  expect(config.port).toBe(4151)
+  expect(config.origin).toBe(options.origin)
+  expect(config.tls?.clientCa).toBe(client.ca)
+  expect(generated?.cert).toBe(config.tls?.cert)
+  expect(await loadConfig(home)).toEqual(config)
+  for (const clientCa of [undefined, "", "relative.pem", null, true]) {
+    await expect(
+      validateConfig({ ...config, tls: { ...config.tls, clientCa } }),
+    ).rejects.toThrow()
+  }
+  await expect(
+    validateConfig({ ...config, origin: "https://203.0.113.10:0" }),
+  ).rejects.toThrow()
+  await expect(
+    validateConfig({ ...config, loopbackHttp: true }),
+  ).rejects.toThrow()
+  await expect(
+    validateConfig({ ...config, publicOrigin: options.origin }),
+  ).rejects.toThrow()
+  await changePassword(home, await hashPassword("new-local-password"))
+  expect((await loadConfig(home)).tls?.clientCa).toBe(client.ca)
+}, 30_000)
+
+test("invalid client CA aborts initialization without writing a configuration", async () => {
+  await expect(
+    createConfig(home, {
+      paths: [project],
+      host: "127.0.0.1",
+      passwordHash,
+      clientCa: join(root, "missing.pem"),
+    }),
+  ).rejects.toThrow("Cannot read")
+  await expect(loadConfig(home)).rejects.toThrow()
 })

@@ -12,7 +12,7 @@ import { isIP } from "node:net"
 import { isAbsolute, join } from "node:path"
 import { promisify } from "node:util"
 
-export type TlsFiles = { cert: string; key: string }
+export type TlsFiles = { cert: string; key: string; clientCa?: string }
 
 const run = promisify(execFile)
 
@@ -64,7 +64,53 @@ export async function loadTls(files: TlsFiles, origin: string) {
     throw new Error(
       "TLS certificate must contain a Subject Alternative Name matching the HTTPS origin.",
     )
-  return { cert, key }
+  if (files.clientCa === undefined) return { cert, key }
+  if (!isAbsolute(files.clientCa))
+    throw new Error("Client CA certificate path must be absolute.")
+  let clientCa: string
+  try {
+    clientCa = await readFile(files.clientCa, "utf8")
+  } catch {
+    throw new Error("Cannot read the TLS client CA certificate.")
+  }
+  // Never fall back to the runtime's public trust store if a configured CA
+  // is empty, malformed or does not actually contain a CA certificate.
+  const certificates = clientCa.match(
+    /-----BEGIN CERTIFICATE-----[\s\S]+?-----END CERTIFICATE-----/g,
+  )
+  try {
+    if (
+      !certificates?.length
+      || clientCa
+        .replace(
+          /-----BEGIN CERTIFICATE-----[\s\S]+?-----END CERTIFICATE-----/g,
+          "",
+        )
+        .trim()
+    ) {
+      throw new Error("invalid PEM")
+    }
+    for (const pem of certificates) {
+      const ca = new X509Certificate(pem)
+      if (
+        !ca.ca
+        || !(Date.parse(ca.validFrom) <= now && now < Date.parse(ca.validTo))
+      ) {
+        throw new Error("invalid CA")
+      }
+    }
+  } catch {
+    throw new Error(
+      "Client CA file must contain valid, unexpired PEM CA certificates.",
+    )
+  }
+  return {
+    cert,
+    key,
+    ca: clientCa,
+    requestCert: true,
+    rejectUnauthorized: true,
+  }
 }
 
 async function openssl(args: string[]) {

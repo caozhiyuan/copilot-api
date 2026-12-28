@@ -84,6 +84,7 @@ function validateEndpoint(
   port: unknown,
   origin: unknown,
   loopbackHttp: boolean,
+  clientAuth = false,
 ) {
   if (typeof host !== "string" || isIP(host) !== 4) {
     throw new Error(
@@ -121,12 +122,17 @@ function validateEndpoint(
   if (typeof origin !== "string")
     throw new Error("An HTTPS origin is required.")
   const url = new URL(origin)
+  // A loopback-only HTTPS listener can accept one different public origin
+  // when every connection must authenticate with a trusted client certificate.
+  const loopbackMtls = host === "127.0.0.1" && clientAuth
   if (
     url.protocol !== "https:"
     || url.href !== url.origin + "/"
     || url.username
     || url.password
-    || Number(url.port || "443") !== port
+    || url.hostname === "0.0.0.0"
+    || url.port === "0"
+    || (!loopbackMtls && Number(url.port || "443") !== port)
   ) {
     throw new Error(
       "Use an HTTPS origin with the configured listener port and no path.",
@@ -134,7 +140,7 @@ function validateEndpoint(
   }
   const hostname = url.hostname
   if (isIP(hostname) === 4) {
-    if (hostname !== host)
+    if (hostname !== host && !loopbackMtls)
       throw new Error("Origin IP must match the listener IP.")
   } else if (!validDnsName(hostname)) {
     throw new Error(
@@ -159,12 +165,6 @@ export async function validateConfig(value: unknown): Promise<RemoteConfig> {
     throw new Error("Omit loopbackHttp or explicitly set it to true.")
   const loopbackHttp = config.loopbackHttp === true
   const publicOrigin = validatePublicOrigin(config.publicOrigin, loopbackHttp)
-  const endpoint = validateEndpoint(
-    config.host,
-    config.port,
-    config.origin,
-    loopbackHttp,
-  )
   let tls: TlsFiles | undefined
   if (loopbackHttp) {
     if (config.tls !== undefined)
@@ -181,8 +181,26 @@ export async function validateConfig(value: unknown): Promise<RemoteConfig> {
       "HTTPS requires absolute TLS certificate and private key paths. Initialize Remote with TLS.",
     )
   } else {
-    tls = { cert: config.tls.cert, key: config.tls.key }
+    const clientCa = config.tls.clientCa
+    if (
+      clientCa !== undefined
+      && (typeof clientCa !== "string" || !isAbsolute(clientCa))
+    ) {
+      throw new Error("Client CA certificate path must be absolute.")
+    }
+    tls = {
+      cert: config.tls.cert,
+      key: config.tls.key,
+      ...(clientCa === undefined ? {} : { clientCa }),
+    }
   }
+  const endpoint = validateEndpoint(
+    config.host,
+    config.port,
+    config.origin,
+    loopbackHttp,
+    tls?.clientCa !== undefined,
+  )
   if (
     typeof config.codexPath !== "string"
     || !config.codexPath.trim()
@@ -273,6 +291,7 @@ export async function createConfig(
     port?: number
     cert?: string
     key?: string
+    clientCa?: string
     codexPath?: string
     passwordHash: string
   },
@@ -281,11 +300,18 @@ export async function createConfig(
   const host = options.host
   const loopbackHttp = options.loopbackHttp === true
   const publicOrigin = validatePublicOrigin(options.publicOrigin, loopbackHttp)
+  if (loopbackHttp && options.clientCa !== undefined)
+    throw new Error("--client-ca requires HTTPS.")
+  if (options.clientCa !== undefined && !options.clientCa.trim())
+    throw new Error("Supply a client CA certificate path.")
+  const clientCa =
+    options.clientCa === undefined ? undefined : resolve(options.clientCa)
   const endpoint = validateEndpoint(
     host,
     port,
     options.origin ?? `${loopbackHttp ? "http" : "https"}://${host}:${port}`,
     loopbackHttp,
+    clientCa !== undefined,
   )
   const file = join(home, "config.json")
   // Avoid issuing another certificate for an already configured installation.
@@ -320,11 +346,15 @@ export async function createConfig(
       await generateTls(home, endpoint.origin)
     : undefined
   try {
-    const tls =
+    const serverTls =
       generated ? { cert: generated.cert, key: generated.key }
       : options.cert && options.key ?
         { cert: resolve(options.cert), key: resolve(options.key) }
       : undefined
+    const tls = serverTls && {
+      ...serverTls,
+      ...(clientCa === undefined ? {} : { clientCa }),
+    }
     const config = await validateConfig({
       ...endpoint,
       ...(loopbackHttp ? { loopbackHttp: true } : { tls }),
