@@ -126,3 +126,80 @@ test("code blocks stream safely and copy the current contents without the fence"
     }
   }
 })
+
+test("long Markdown streams flush the latest append and finish immediately", async () => {
+  const win = new Window()
+  const container = win.document.createElement("div")
+  const timers = new Map<number, () => void>()
+  let scheduled = 0
+  Object.assign(win, {
+    setTimeout(callback: () => void, delay: number) {
+      expect(delay).toBe(180)
+      timers.set(++scheduled, callback)
+      return scheduled
+    },
+    clearTimeout(id: number) {
+      timers.delete(id)
+    },
+  })
+  const globals = {
+    window: win,
+    document: win.document,
+    IS_REACT_ACT_ENVIRONMENT: true,
+  }
+  const previous = Object.getOwnPropertyDescriptors(globalThis)
+  try {
+    for (const [name, value] of Object.entries(globals))
+      Object.defineProperty(globalThis, name, {
+        configurable: true,
+        value,
+        writable: true,
+      })
+    const root = createRoot(container as unknown as HTMLElement)
+    let flushes = 0
+    const onFlush = () => {
+      flushes++
+    }
+    const update = (text: string, streaming = true) =>
+      act(async () => {
+        root.render(createElement(MessageText, { text, streaming, onFlush }))
+      })
+    const long = "a".repeat(4096)
+    try {
+      await update("short")
+      await update("short **reply**")
+      expect(container.querySelector("strong")?.textContent).toBe("reply")
+      await update(long)
+      const before = flushes
+      await update(long + " 1")
+      await update(long + " 12")
+      expect(scheduled).toBe(1)
+      expect(container.textContent).toBe(long)
+      await act(async () => timers.get(1)!())
+      expect(flushes).toBe(before + 1)
+      expect(container.textContent).toBe(long + " 12")
+      await update(long + " 123")
+      expect(timers.size).toBe(1)
+      await update(long + " 1234", false)
+      expect(container.textContent).toBe(long + " 1234")
+      expect(timers.size).toBe(0)
+      await update(long)
+      await update(long + " old")
+      await update("corrected " + long)
+      expect(container.textContent).toBe("corrected " + long)
+      expect(timers.size).toBe(0)
+      await update("corrected " + long + " pending")
+      expect(timers.size).toBe(1)
+    } finally {
+      await act(async () => root.unmount())
+    }
+    expect(timers.size).toBe(0)
+  } finally {
+    await win.happyDOM.close()
+    for (const name of Object.keys(globals)) {
+      const descriptor = previous[name]
+      if (descriptor) Object.defineProperty(globalThis, name, descriptor)
+      else Reflect.deleteProperty(globalThis, name)
+    }
+  }
+})
