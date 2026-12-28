@@ -6,6 +6,7 @@ test("lost message responses require confirmation before steering a promoted dra
   const win = new Window({ url: "https://remote.example.test" })
   win.document.body.innerHTML = '<div id="root"></div>'
   const calls: string[] = []
+  let minimal = true
   let lostResponse = true
   let confirmed = false
   let prompts = 0
@@ -53,11 +54,21 @@ test("lost message responses require confirmation before steering a promoted dra
     document: win.document,
     EventSource: Stream,
     IS_REACT_ACT_ENVIRONMENT: true,
-    fetch: (path: string) => {
+    fetch: (path: string, init: RequestInit) => {
       if (path === "/api/session")
         return Response.json({ authenticated: true, csrf: "test" })
       if (path === "/api/threads") return Response.json(selected)
       calls.push(path)
+      if (
+        minimal
+        && new Headers(init.headers).get("Prefer") === "return=minimal"
+      )
+        return calls.length === 1 ?
+            Response.json({
+              activeThreadId: "native",
+              materializedDraftId: draft.id,
+            })
+          : new Response(null, { status: 204 })
       if (path === "/api/messages") {
         emit(running)
         if (lostResponse) throw new TypeError("Response lost")
@@ -102,6 +113,27 @@ test("lost message responses require confirmation before steering a promoted dra
           .querySelector<HTMLButtonElement>("button.send-action.primary")!
           .click(),
       )
+    // A minimal promotion can arrive before SSE. Wait for the native stream
+    // to populate the view, then accept an empty ACK without switching again.
+    await typeMessage()
+    await send()
+    expect(streams.at(-1)).toBe("/api/events?threadId=native&patch=1")
+    expect(input.disabled).toBe(true)
+    await act(async () => emit({ ...running, busy: false, activeTurnId: null }))
+    const nativeStreams = streams.length
+    await typeMessage()
+    await send()
+    expect(input.value).toBe("")
+    expect(streams).toHaveLength(nativeStreams)
+    expect(calls).toEqual(["/api/messages", "/api/messages"])
+    calls.length = 0
+    minimal = false
+    await act(async () =>
+      win.document
+        .querySelector<HTMLButtonElement>("button.new-thread")!
+        .click(),
+    )
+    await act(async () => emit(selected))
     await typeMessage()
     await send()
     // Multiple SSE frames in one render must preserve both the draft and text.

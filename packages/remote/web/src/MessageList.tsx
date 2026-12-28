@@ -1,4 +1,4 @@
-import { useEffect, useRef, type MutableRefObject } from "react"
+import { useCallback, useEffect, useRef, type MutableRefObject } from "react"
 import type { Snapshot } from "../../src/server/codex"
 import {
   turnActivity,
@@ -27,10 +27,11 @@ export function MessageList({
   action: (path: string, data: object) => Promise<boolean>
 }) {
   const conversation = useRef<HTMLDivElement>(null)
-  useEffect(() => {
+  const scrollToBottom = useCallback(() => {
     const node = conversation.current
     if (node && keepBottom.current) node.scrollTop = node.scrollHeight
-  }, [state])
+  }, [keepBottom])
+  useEffect(scrollToBottom, [state, scrollToBottom])
   const activity =
     (
       live
@@ -111,7 +112,14 @@ export function MessageList({
               )}
               <div className="message-content">
                 {message.role === "assistant" ?
-                  <MessageText text={message.text} />
+                  <MessageText
+                    text={message.text}
+                    streaming={
+                      activity === "responding"
+                      && message === state.messages.at(-1)
+                    }
+                    onFlush={scrollToBottom}
+                  />
                 : message.text}
               </div>
             </article>,

@@ -23,6 +23,15 @@ export function uncertainDelivery(reason: unknown) {
   )
 }
 
+const minimalActions = new Set([
+  "messages",
+  "steer",
+  "compact",
+  "answers",
+  "interrupt",
+  "approval",
+])
+
 export async function api<T>(
   path: string,
   payload?: object,
@@ -37,12 +46,16 @@ export async function api<T>(
       method: "POST",
       headers: {
         "Content-Type": "application/json",
+        ...(minimalActions.has(path) && { Prefer: "return=minimal" }),
         ...(csrf && { "X-CSRF-Token": csrf }),
       },
       body: JSON.stringify(payload),
     }),
   })
-  const data = (await response.json().catch(() => null)) as
+  const data = (
+    response.status === 204 ?
+      null
+    : await response.json().catch(() => null)) as
     | T
     | {
         error?: string

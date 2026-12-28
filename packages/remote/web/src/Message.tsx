@@ -2,6 +2,7 @@ import {
   isValidElement,
   memo,
   useEffect,
+  useRef,
   useState,
   type ReactNode,
 } from "react"
@@ -106,11 +107,7 @@ const components: Components = {
     : <>{children}</>,
 }
 
-export const MessageText = memo(function MessageText({
-  text,
-}: {
-  text: string
-}) {
+const MarkdownBody = memo(function MarkdownBody({ text }: { text: string }) {
   return (
     <div className="prose">
       <Markdown remarkPlugins={[remarkGfm]} components={components} skipHtml>
@@ -118,4 +115,40 @@ export const MessageText = memo(function MessageText({
       </Markdown>
     </div>
   )
+})
+
+export const MessageText = memo(function MessageText({
+  text,
+  streaming = false,
+  onFlush,
+}: {
+  text: string
+  streaming?: boolean
+  onFlush?: () => void
+}) {
+  const sample = streaming && text.length >= 4096 ? text : null
+  const [shown, setShown] = useState(sample)
+  const latest = useRef(sample)
+  const pending =
+    sample !== null
+    && shown !== null
+    && sample !== shown
+    && sample.startsWith(shown)
+
+  // Coalesce appends without postponing the timer for every delta. Short
+  // replies, corrections and the final authoritative text render immediately.
+  useEffect(() => {
+    latest.current = sample
+    if (!pending) setShown(sample)
+  }, [sample, pending])
+  useEffect(() => {
+    if (!pending) return
+    const timer = window.setTimeout(() => setShown(latest.current), 180)
+    return () => window.clearTimeout(timer)
+  }, [pending, shown])
+  useEffect(() => {
+    if (shown !== null) onFlush?.()
+  }, [shown, onFlush])
+
+  return <MarkdownBody text={pending ? shown : text} />
 })

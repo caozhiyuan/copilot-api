@@ -163,6 +163,7 @@ async function fixture(configuredOrigin = origin) {
     error: null,
   }
   const controller = {
+    promotedThreadId: (id: string) => (id === "draft" ? "native" : null),
     snapshot: (threadId: string | null = null) => {
       scopes.push(threadId)
       return { ...snapshot, ...(threadId ? views.get(threadId) : undefined) }
@@ -1135,6 +1136,39 @@ describe("Remote HTTP boundaries", () => {
       ["t1", "a1", "accept"],
     ],
   ] as const
+
+  test("minimal action responses skip snapshot creation and preserve draft promotion", async () => {
+    const f = await fixture()
+    const auth = { ...(await f.login()), Prefer: "return=minimal" }
+    for (const [path, body] of mutations) {
+      if (path.startsWith("/api/threads")) continue
+      const response = await f.request(path, body, auth)
+      expect(response.status).toBe(204)
+      expect(await response.text()).toBe("")
+    }
+    const steer = await f.request(
+      "/api/steer",
+      {
+        threadId: "t1",
+        expectedTurnId: "turn1",
+        text: "more",
+        requestId: "r2",
+      },
+      auth,
+    )
+    expect(steer.status).toBe(204)
+    const first = await f.request(
+      "/api/messages",
+      { threadId: "draft", text: "hello", requestId: "r3" },
+      auth,
+    )
+    expect(await first.json()).toEqual({
+      activeThreadId: "native",
+      materializedDraftId: "draft",
+    })
+    expect(f.scopes).toEqual([])
+    f.close()
+  })
 
   test("authorized conversation mutations still return the current snapshot", async () => {
     const f = await fixture()

@@ -508,7 +508,13 @@ export function SubagentDetails({
                 </div>
                 <div className="message-content">
                   {message.role === "assistant" ?
-                    <MessageText text={message.text} />
+                    <MessageText
+                      text={message.text}
+                      streaming={
+                        childActivity === "responding"
+                        && message === messages.at(-1)
+                      }
+                    />
                   : message.text}
                 </div>
               </article>,

@@ -733,6 +733,8 @@ test("lists models, whitelists projects, persists only the created thread, strea
   expect(controller.snapshot().activeThreadId).toBe("remote-thread")
   expect(controller.snapshot().draft).toBeNull()
   expect(controller.snapshot().materializedDraftId).toBe(originalDraft)
+  expect(controller.promotedThreadId(originalDraft)).toBe("remote-thread")
+  expect(controller.promotedThreadId("remote-thread")).toBeNull()
   await controller.send(
     originalDraft,
     "Repeated draft",
