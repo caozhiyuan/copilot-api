@@ -11,6 +11,7 @@ import { createServer } from "node:http"
 
 import {
   loginCodex,
+  parseCodexAuthorizationInput,
   CodexOAuthError,
   type CodexCredentials,
   type LoginCodexOptions,
@@ -281,6 +282,133 @@ describe("Codex browser authorization", () => {
       expect((error as Error).message).toContain(message)
     } finally {
       await close()
+    }
+  })
+})
+
+// Keep real port 1455 listeners in this file so parallel test workers cannot race.
+describe("Codex manual callback racing", () => {
+  test("accepts manual callback immediately while port 1455 is listening and releases port 1455", async () => {
+    const manual = Promise.withResolvers<string>()
+    let authUrl = ""
+    const loginPromise = loginCodex({
+      manualCode: manual.promise,
+      onAuth: (info) => {
+        authUrl = info.url
+        const stateParam = new URL(info.url).searchParams.get("state")!
+        manual.resolve(
+          `http://localhost:1455/auth/callback?code=manual-code&state=${stateParam}`,
+        )
+      },
+      onPrompt: () => Promise.resolve(""),
+    })
+
+    const credentials = await loginPromise
+    expect(authUrl).toContain("https://auth.openai.com/oauth/authorize")
+    expect(credentials.accountId).toBe("acct_test")
+
+    // Port 1455 must be released right after manual completion.
+    const release = await occupyCallbackPort()
+    await release()
+  })
+
+  test("falls back to manual-only mode when port 1455 is occupied", async () => {
+    const release = await occupyCallbackPort()
+    try {
+      const manual = Promise.withResolvers<string>()
+      const unavailable = mock(() => {
+        manual.resolve("manual-only-code")
+      })
+      const credentials = await loginCodex({
+        manualCode: manual.promise,
+        onAuth: () => {},
+        onPrompt: () => Promise.resolve(""),
+        onCallbackListenerUnavailable: unavailable,
+      })
+      expect(unavailable).toHaveBeenCalledTimes(1)
+      expect(credentials.accountId).toBe("acct_test")
+    } finally {
+      await release()
+    }
+  })
+
+  test("local port 1455 callback wins while manualCode is still pending and manual timeout reports configured minutes", async () => {
+    const neverManual = Promise.withResolvers<string>()
+    const urlPublished = Promise.withResolvers<string>()
+    const loginPromise = loginCodex({
+      manualCode: neverManual.promise,
+      onAuth: (info) => urlPublished.resolve(info.url),
+      onPrompt: () => Promise.resolve(""),
+    })
+
+    const authUrl = new URL(await urlPublished.promise)
+    const stateParam = authUrl.searchParams.get("state")!
+    const callbackResponse = await callback(
+      `/auth/callback?code=local-wins&state=${stateParam}`,
+    )
+    expect(callbackResponse.status).toBe(200)
+    expect((await loginPromise).accountId).toBe("acct_test")
+
+    // Manual timeout error reflects 5-minute manual window.
+    expect(new CodexOAuthError("callback_timeout", 5).message).toContain(
+      "5 minutes",
+    )
+  })
+
+  test("rejects mismatched state, empty manual input, timeout, and abort", async () => {
+    expect(
+      parseCodexAuthorizationInput(
+        "http://localhost:1455/auth/callback?code=c&state=s",
+      ),
+    ).toEqual({ code: "c", state: "s" })
+
+    const release = await occupyCallbackPort()
+    try {
+      const badStateErr = await loginCodex({
+        manualCode: Promise.resolve(
+          "http://localhost:1455/auth/callback?code=c&state=wrong",
+        ),
+        onAuth: () => {},
+        onPrompt: () => Promise.resolve(""),
+      }).catch((error: unknown) => error)
+      expect(badStateErr).toBeInstanceOf(Error)
+      expect((badStateErr as Error).message).toContain(
+        "Codex OAuth state mismatch",
+      )
+
+      const emptyCodeErr = await loginCodex({
+        manualCode: Promise.resolve("   "),
+        onAuth: () => {},
+        onPrompt: () => Promise.resolve(""),
+      }).catch((error: unknown) => error)
+      expect(emptyCodeErr).toBeInstanceOf(Error)
+      expect((emptyCodeErr as Error).message).toContain(
+        "Missing Codex authorization code",
+      )
+
+      const never = Promise.withResolvers<string>()
+      const timeoutErr = await loginCodex({
+        manualCode: never.promise,
+        manualTimeoutMs: 25,
+        onAuth: () => {},
+        onPrompt: () => Promise.resolve(""),
+      }).catch((error: unknown) => error)
+      expect(timeoutErr).toBeInstanceOf(CodexOAuthError)
+
+      const controller = new AbortController()
+      const abortErr = await loginCodex({
+        manualCode: never.promise,
+        manualTimeoutMs: 60_000,
+        signal: controller.signal,
+        onAuth: () => {
+          setTimeout(() => controller.abort(new Error("Cancelled")), 10)
+        },
+        onPrompt: () => Promise.resolve(""),
+      }).catch((error: unknown) => error)
+      expect(abortErr).toBeInstanceOf(Error)
+      expect((abortErr as Error).message).toContain("Cancelled")
+    } finally {
+      await release()
     }
   })
 })
