@@ -35,9 +35,11 @@ export function useConversationStream({
   const [streamEpoch, setStreamEpoch] = useState(0)
   const selectedView = useRef<string | null>(null)
   const viewEpoch = useRef(0)
+  const retryDelay = useRef(1000)
   const selectView = useCallback(
     (id: string | null) => {
       if (selectedView.current !== id) {
+        retryDelay.current = 1000
         selectedView.current = id
         viewEpoch.current++
         setViewId(id)
@@ -48,6 +50,7 @@ export function useConversationStream({
   )
 
   const resetSession = useCallback(() => {
+    retryDelay.current = 1000
     clearSession()
     setLive(false)
     selectView(null)
@@ -65,6 +68,20 @@ export function useConversationStream({
         "?" + new URLSearchParams({ threadId: viewId, patch: "1" }).toString()
       : ""
     const connection = new EventSource("/api/events" + query)
+    let retryTimer: number | undefined
+    const restart = () => {
+      if (!scopeIsCurrent()) return
+      closed = true
+      connection.close()
+      setLive(false)
+      setStreamEpoch((value) => value + 1)
+    }
+    const resume = () => {
+      if (!document.hidden && connection.readyState === EventSource.CLOSED)
+        restart()
+    }
+    document.addEventListener("visibilitychange", resume)
+    window.addEventListener("online", resume)
     // Each new EventSource starts with a full snapshot. Keep its baseline
     // synchronous even when React batches several frames into one render.
     let base: Snapshot | null = null
@@ -100,6 +117,7 @@ export function useConversationStream({
           selectView(null)
           return
         }
+        retryDelay.current = 1000
         setLive(true)
       } catch {
         base = null
@@ -121,16 +139,22 @@ export function useConversationStream({
       } catch {
         // A malformed or out-of-sequence update requires a fresh baseline.
       }
-      closed = true
-      connection.close()
-      setLive(false)
-      setStreamEpoch((value) => value + 1)
+      restart()
     })
     connection.onerror = () => {
       if (!scopeIsCurrent()) return
       base = null
       onDisconnect()
       setLive(false)
+      // CONNECTING already has a native retry. Only a terminal close needs
+      // a new EventSource. Keep backing off until a full state arrives.
+      if (
+        connection.readyState === EventSource.CLOSED
+        && retryTimer === undefined
+      ) {
+        retryTimer = window.setTimeout(restart, retryDelay.current)
+        retryDelay.current = Math.min(retryDelay.current * 2, 15_000)
+      }
       void api<Session>("session").then(
         (value) => {
           if (scopeIsCurrent() && !value.authenticated) {
@@ -150,6 +174,9 @@ export function useConversationStream({
       )
     }
     return () => {
+      document.removeEventListener("visibilitychange", resume)
+      window.removeEventListener("online", resume)
+      window.clearTimeout(retryTimer)
       closed = true
       connection.close()
     }
