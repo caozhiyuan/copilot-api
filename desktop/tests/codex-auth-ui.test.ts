@@ -29,6 +29,7 @@ let pending: ReturnType<typeof Promise.withResolvers<AuthResult>>
 let onUrl: ((url: string) => void) | undefined
 let onSaving: (() => void) | undefined
 let onXaiCode: ((info: XaiAuthInfo) => void) | undefined
+let copilotAccounts: Array<CodexAccountSummary>
 let xaiAccounts: Array<CodexAccountSummary>
 const xaiInfo: XaiAuthInfo = {
   url: 'https://auth.x.ai/device?user_code=CODE',
@@ -53,6 +54,7 @@ beforeEach(async () => {
   onUrl = undefined
   onSaving = undefined
   onXaiCode = undefined
+  copilotAccounts = []
   xaiAccounts = []
   for (const fn of [
     unsubscribe,
@@ -69,6 +71,9 @@ beforeEach(async () => {
   })
   Object.defineProperty(win, 'electronAPI', {
     value: {
+      getCopilotAccounts: () => Promise.resolve(copilotAccounts),
+      switchCopilotAccount: () =>
+        Promise.resolve({ success: true, mode: 'copilot' }),
       getCodexAccounts: () => Promise.resolve([]),
       startCodexLogin: () => {
         onUrl?.(authUrl)
@@ -135,7 +140,7 @@ function button(label: string): HTMLButtonElement {
 
 async function openAccounts(
   back?: () => void,
-  provider: 'codex' | 'xai' = 'codex',
+  provider: 'copilot' | 'codex' | 'xai' = 'codex',
 ) {
   await act(async () => {
     root.render(
@@ -144,19 +149,36 @@ async function openAccounts(
       }),
     )
   })
-  await act(async () =>
-    button(
-      provider === 'codex' ?
-        'Sign in with OpenAI Codex'
-      : 'Sign in with xAI (SuperGrok)',
-    ).click(),
-  )
+  const labels = {
+    copilot: 'Sign in with GitHub',
+    codex: 'Sign in with OpenAI Codex',
+    xai: 'Sign in with xAI (SuperGrok)',
+  }
+  await act(async () => button(labels[provider]).click())
 }
 
 async function start(back?: () => void, provider: 'codex' | 'xai' = 'codex') {
   await openAccounts(back, provider)
   await act(async () => button('Add or sign in again').click())
 }
+
+describe('Copilot account switching', () => {
+  test('warns before switching but not when choosing the first active account', async () => {
+    copilotAccounts = [{ accountId: '1', active: false }]
+    await openAccounts(undefined, 'copilot')
+    expect(button('Use').hasAttribute('aria-describedby')).toBe(false)
+
+    await act(async () => button('← Back').click())
+    copilotAccounts = [...copilotAccounts, { accountId: '2', active: true }]
+    await act(async () => button('Sign in with GitHub').click())
+    const description = button('Use').getAttribute('aria-describedby')
+    const warning = win.document.getElementById(description ?? '')
+    expect(warning?.textContent).toContain('new Codex session')
+    expect(onSuccess).not.toHaveBeenCalled()
+    await act(async () => button('Use').click())
+    expect(onSuccess).toHaveBeenCalledWith({ success: true, mode: 'copilot' })
+  })
+})
 
 describe('Codex authorization page', () => {
   test('clears the copied feedback timer when the authorization page unmounts', async () => {
@@ -495,6 +517,7 @@ describe('xAI authorization page', () => {
     )
     expect(onSuccess).not.toHaveBeenCalled()
     expect(container.textContent).toContain('2/3')
+    expect(button('Use').hasAttribute('aria-describedby')).toBe(false)
     await act(async () => button('Use').click())
     expect(container.textContent).toContain('Account selected')
     await act(async () => button('Remove').click())

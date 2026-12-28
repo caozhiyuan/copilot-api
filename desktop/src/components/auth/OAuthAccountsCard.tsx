@@ -1,3 +1,5 @@
+import { useId } from 'react'
+
 import type { CodexAccountSummary } from '../../../shared/types/ipc'
 
 import {
@@ -40,6 +42,12 @@ export function OAuthAccountsCard({
   onBack,
   t,
 }: OAuthAccountsCardProps) {
+  const warningId = useId()
+  const showSwitchWarning =
+    accountProvider === 'copilot'
+    && accounts.some((account) => account.active)
+    && accounts.some((account) => !account.active)
+
   return (
     <div className="w-full max-w-[440px] flex flex-col gap-3 rounded-xl border border-line-soft bg-surface p-4 shadow-[0_12px_32px_rgba(0,0,0,0.08)]">
       <div className="flex items-start justify-between gap-3">
@@ -55,6 +63,15 @@ export function OAuthAccountsCard({
           {accounts.length}/{MAX_OAUTH_ACCOUNTS}
         </span>
       </div>
+
+      {showSwitchWarning && (
+        <p
+          id={warningId}
+          className="rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-[12px] text-amber-700 dark:border-amber-500/30 dark:bg-amber-500/10 dark:text-amber-300"
+        >
+          {t('auth.copilotSwitchWarning')}
+        </p>
+      )}
 
       <div className="flex flex-col gap-2">
         {accounts.length === 0 && (
@@ -96,6 +113,7 @@ export function OAuthAccountsCard({
               <div className="flex shrink-0 items-center gap-1.5">
                 <button
                   onClick={() => onSwitchAccount(account.accountId)}
+                  aria-describedby={showSwitchWarning ? warningId : undefined}
                   disabled={loading}
                   className="rounded-md border border-line bg-surface px-2.5 py-1.5 text-[12px] font-medium text-ink-soft transition-colors hover:bg-sunken disabled:opacity-50"
                 >

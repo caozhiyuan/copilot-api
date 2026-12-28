@@ -559,6 +559,8 @@ const zh: Locale = {
     copilotNoAccounts: '尚未添加 GitHub Copilot 账号',
     copilotLoginInProgress: 'GitHub 登录正在进行中。',
     copilotAccountSaved: '账号已保存，点击「使用」即可切换。',
+    copilotSwitchWarning:
+      'Codex 的部分对话记录与 Copilot 账号绑定。请等当前任务完成后再切换账号，然后新建 Codex 会话。',
     copilotAccountSelected: '账号已选中，网关将在下次启动时使用。',
     codexAuth: '使用 OpenAI Codex 授权',
     xaiAuth: '使用 xAI 授权（SuperGrok）',
