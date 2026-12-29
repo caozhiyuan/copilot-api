@@ -238,15 +238,15 @@ test("keeps images inline for a non-ghe.com enterprise host", async () => {
   expect(imageUrls(chats[0].messages[0])).toEqual([picture.image_url.url])
 })
 
-test("uploads only images from the latest user message and keeps the input intact", async () => {
+test("uploads only images from the latest user turn and keeps the input intact", async () => {
   const first = image(1024, 2)
-  const earlier = image(1024, 3)
+  const earlierInTurn = image(1024, 3)
   const latest = image(3 * MIB)
   const tool = image(1024, 4)
   const request = payload(
     { role: "user", content: [first] },
     { role: "assistant", content: "Earlier answer" },
-    { role: "user", content: [earlier] },
+    { role: "user", content: [earlierInTurn] },
     { role: "user", content: [latest] },
     { role: "tool", content: [tool] },
   )
@@ -255,7 +255,7 @@ test("uploads only images from the latest user message and keeps the input intac
     applyResponsesBodyLimit: true,
   })
 
-  expect(uploads).toHaveLength(1)
+  expect(uploads).toHaveLength(2)
   expect(uploads[0].url.pathname).toBe("/copilot/chat/attachments")
   expect(uploads[0].rawUrl).toEndWith("?name=image.png&content_type=image/png")
   expect(uploads[0].url.searchParams.get("name")).toBe("image.png")
@@ -278,12 +278,11 @@ test("uploads only images from the latest user message and keeps the input intac
   expect(uploads[0].headers.get("x-vscode-user-agent-library-version")).toBe(
     "electron-fetch",
   )
-  expect(uploads[0].byteLength).toBe(3 * MIB)
+  expect(uploads.map(({ byteLength }) => byteLength)).toEqual([1024, 3 * MIB])
   expect(chats[0].messages[0].content).toEqual([first])
-  expect(chats[0].messages[2].content).toEqual([earlier])
-  expect(chats[0].messages[3].content).toEqual([
+  expect(chats[0].messages[2].content).toEqual([
     {
-      ...latest,
+      ...earlierInTurn,
       image_url: {
         url: uploads[0].attachment,
         detail: "high",
@@ -291,8 +290,280 @@ test("uploads only images from the latest user message and keeps the input intac
       },
     },
   ])
+  expect(chats[0].messages[3].content).toEqual([
+    {
+      ...latest,
+      image_url: {
+        url: uploads[1].attachment,
+        detail: "high",
+        media_type: "image/png",
+      },
+    },
+  ])
   expect(chats[0].messages[4].content).toEqual([tool])
+  expect(earlierInTurn.image_url.url).toStartWith("data:image/png;base64,")
   expect(latest.image_url.url).toStartWith("data:image/png;base64,")
+})
+
+test("uploads every parallel tool-result user image in the latest turn even before a trailing text message", async () => {
+  const firstImage = image(1024, 11)
+  const secondImage = image(1024, 12)
+  const request = payload(
+    { role: "user", content: "Compare the screenshots" },
+    { role: "assistant", content: "Reading screenshots" },
+    { role: "tool", tool_call_id: "call_1", content: "Image 1" },
+    { role: "tool", tool_call_id: "call_2", content: "Image 2" },
+    {
+      role: "user",
+      content: [{ type: "text", text: "Tool result for call_1:" }, firstImage],
+    },
+    {
+      role: "user",
+      content: [{ type: "text", text: "Tool result for call_2:" }, secondImage],
+    },
+    { role: "user", content: [{ type: "text", text: "Compare them" }] },
+  )
+
+  await createChatCompletions(request, { requestId: "parallel-tools" })
+
+  expect(uploads).toHaveLength(2)
+  expect(imageUrls(chats[0].messages[4])).toEqual([uploads[0].attachment])
+  expect(imageUrls(chats[0].messages[5])).toEqual([uploads[1].attachment])
+})
+
+test("reuses cached historical attachment URLs across follow-up text and tool-only turns", async () => {
+  const firstImage = image(3 * MIB, 21)
+  const secondImage = image(3 * MIB, 22)
+  const turn1: Array<Message> = [
+    { role: "user", content: "Inspect screenshots" },
+    { role: "assistant", content: "Reading" },
+    { role: "tool", tool_call_id: "call_1", content: "Image 1" },
+    { role: "tool", tool_call_id: "call_2", content: "Image 2" },
+    { role: "user", content: [firstImage] },
+    { role: "user", content: [secondImage] },
+  ]
+  await createChatCompletions(payload(...turn1), {
+    requestId: "turn-1",
+    applyResponsesBodyLimit: true,
+  })
+  expect(uploads).toHaveLength(2)
+
+  // Subsequent tool-only turn still reuses both cached historical URLs.
+  const turn2: Array<Message> = [
+    ...turn1,
+    { role: "assistant", content: "Updating steps" },
+    { role: "tool", tool_call_id: "call_3", content: "OK" },
+  ]
+  await createChatCompletions(payload(...turn2), {
+    requestId: "turn-2",
+    applyResponsesBodyLimit: true,
+  })
+  expect(uploads).toHaveLength(2)
+  expect(imageUrls(chats[1].messages[4])).toEqual([uploads[0].attachment])
+  expect(imageUrls(chats[1].messages[5])).toEqual([uploads[1].attachment])
+
+  // Subsequent plain-text user follow-up still reuses both cached historical URLs.
+  const turn3: Array<Message> = [
+    ...turn2,
+    { role: "assistant", content: "All verified" },
+    { role: "user", content: "Summarize the key differences" },
+  ]
+  await createChatCompletions(payload(...turn3), {
+    requestId: "turn-3",
+    applyResponsesBodyLimit: true,
+  })
+  expect(uploads).toHaveLength(2)
+  expect(imageUrls(chats[2].messages[4])).toEqual([uploads[0].attachment])
+  expect(imageUrls(chats[2].messages[5])).toEqual([uploads[1].attachment])
+})
+
+test("uploads only the latest occurrence when an uncached image appears in both history and the latest turn, then reuses both", async () => {
+  const repeated = image(1024, 31)
+  const request = payload(
+    { role: "user", content: [repeated] },
+    { role: "assistant", content: "Earlier answer" },
+    { role: "user", content: [repeated] },
+  )
+
+  await createChatCompletions(request, { requestId: "first-seen" })
+  expect(uploads).toHaveLength(1)
+  expect(chats[0].messages[0].content).toEqual([repeated])
+  expect(imageUrls(chats[0].messages[2])).toEqual([uploads[0].attachment])
+
+  await createChatCompletions(
+    payload(
+      ...request.messages,
+      { role: "assistant", content: "Second answer" },
+      { role: "user", content: "Follow up" },
+    ),
+    { requestId: "later-replay" },
+  )
+  expect(uploads).toHaveLength(1)
+  expect(imageUrls(chats[1].messages[0])).toEqual([uploads[0].attachment])
+  expect(imageUrls(chats[1].messages[2])).toEqual([uploads[0].attachment])
+})
+
+test("evicts only rejected latest-turn attachments and never purges historical or shared rows", async () => {
+  const oldImg = image(1024, 41)
+  const currentImg = image(1024, 42)
+  await createChatCompletions(payload({ role: "user", content: [oldImg] }), {
+    requestId: "prime-old",
+  })
+  await createChatCompletions(
+    payload({ role: "user", content: [currentImg] }),
+    { requestId: "prime-current" },
+  )
+  const [historicalUrl, latestUrl] = uploads.map(({ attachment }) => attachment)
+
+  // Rejecting the latest-turn URL evicts and refreshes only the latest-turn row.
+  rejectedAttachment = latestUrl
+  await createChatCompletions(
+    payload(
+      { role: "user", content: [oldImg] },
+      { role: "assistant", content: "Earlier answer" },
+      { role: "user", content: [currentImg] },
+    ),
+    { requestId: "retry-latest-only" },
+  )
+  expect(uploads).toHaveLength(3)
+  expect(chats).toHaveLength(4)
+  expect(imageUrls(chats[3].messages[0])).toEqual([historicalUrl])
+  expect(imageUrls(chats[3].messages[2])).toEqual([uploads[2].attachment])
+
+  // Rejecting a historical-only or shared attachment does not evict or retry.
+  rejectedAttachment = historicalUrl
+  const expectRejected = (messages: Array<Message>, requestId: string) =>
+    createChatCompletions(payload(...messages), { requestId }).then(
+      () => {
+        throw new Error("Expected attachment rejection")
+      },
+      (error: unknown) => expect(error).toBeInstanceOf(HTTPError),
+    )
+
+  await expectRejected(
+    [
+      { role: "user", content: [oldImg] },
+      { role: "assistant", content: "Earlier answer" },
+      { role: "user", content: "Text follow up" },
+    ],
+    "historical-only",
+  )
+  expect(chats).toHaveLength(5)
+
+  await expectRejected(
+    [
+      { role: "user", content: [oldImg] },
+      { role: "assistant", content: "Earlier answer" },
+      { role: "user", content: [oldImg] },
+    ],
+    "shared-inline",
+  )
+  expect(chats).toHaveLength(6)
+
+  await expectRejected(
+    [
+      {
+        role: "user",
+        content: [{ type: "image_url", image_url: { url: historicalUrl } }],
+      },
+      { role: "assistant", content: "Earlier answer" },
+      { role: "user", content: [oldImg] },
+    ],
+    "shared-external-url",
+  )
+  expect(chats).toHaveLength(7)
+
+  const equivalentHistoricalUrl = historicalUrl.replace(
+    /^https:\/\/([^/]+)/u,
+    (_, host: string) => `HTTPS://${host.toUpperCase()}:443`,
+  )
+  await expectRejected(
+    [
+      {
+        role: "tool",
+        tool_call_id: "call_hist",
+        content: [
+          { type: "text", text: "Historical tool output" },
+          { type: "image_url", image_url: { url: equivalentHistoricalUrl } },
+        ],
+      },
+      { role: "assistant", content: "Earlier answer" },
+      { role: "user", content: [oldImg] },
+    ],
+    "shared-historical-tool-equivalent-url",
+  )
+  expect(chats).toHaveLength(8)
+
+  // Cached historical row must still be intact.
+  rejectedAttachment = undefined
+  await createChatCompletions(payload({ role: "user", content: [oldImg] }), {
+    requestId: "verify-preserved",
+  })
+  expect(uploads).toHaveLength(3)
+  expect(imageUrls(chats[8].messages[0])).toEqual([historicalUrl])
+})
+
+test("does not retry when re-upload returns the same rejected URL even if history becomes cached", async () => {
+  const historical = image(1024, 51)
+  const current = image(1024, 52)
+  await createChatCompletions(payload({ role: "user", content: [current] }), {
+    requestId: "prime-current-same-url",
+  })
+  const currentUrl = uploads[0].attachment
+
+  let primedHistorical = false
+  let reuploadAttempts = 0
+  const originalFetch = globalThis.fetch
+  globalThis.fetch = (async (input, init) => {
+    const rawUrl =
+      typeof input === "string" ? input
+      : input instanceof URL ? input.toString()
+      : input.url
+    const pathname = new URL(rawUrl).pathname
+    if (pathname === "/copilot/chat/attachments" && primedHistorical) {
+      reuploadAttempts += 1
+      return Response.json({ url: currentUrl })
+    }
+    const response = await originalFetch(input, init)
+    if (
+      pathname === "/chat/completions"
+      && response.status === 400
+      && !primedHistorical
+    ) {
+      // Simulate another request caching the historical image before retry prepares.
+      await createChatCompletions(
+        payload({ role: "user", content: [historical] }),
+        { requestId: "concurrent-cache-history" },
+      )
+      primedHistorical = true
+    }
+    return response
+  }) as typeof fetch
+
+  try {
+    rejectedAttachment = currentUrl
+    await createChatCompletions(
+      payload(
+        { role: "user", content: [historical] },
+        { role: "assistant", content: "Earlier answer" },
+        { role: "user", content: [current] },
+      ),
+      { requestId: "unchanged-current-retry-guard" },
+    ).then(
+      () => {
+        throw new Error("Expected attachment rejection")
+      },
+      (error: unknown) => expect(error).toBeInstanceOf(HTTPError),
+    )
+  } finally {
+    globalThis.fetch = originalFetch
+  }
+
+  expect(primedHistorical).toBe(true)
+  expect(reuploadAttempts).toBe(1)
+  expect(uploads).toHaveLength(2)
+  const rejectedSends = chats.filter((chat) => chat.messages.length === 3)
+  expect(rejectedSends).toHaveLength(1)
 })
 
 test("does not select a previous user image when the latest user message is text", async () => {

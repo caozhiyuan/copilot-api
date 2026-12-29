@@ -1022,7 +1022,7 @@ const zh: Locale = {
       useCopilotChatImageUploads: {
         label: 'Copilot 图片附件上传',
         description:
-          '受支持的 Copilot Chat Completions 请求都会尝试将最后一条用户消息中的 Base64 图片上传到 GitHub，并以附件链接发送。',
+          '受支持的 Copilot Chat Completions 请求都会尝试将最近一轮用户消息中的 Base64 图片上传到 GitHub，并在后续轮次复用附件链接发送。',
       },
       useCopilotResponsesImageUploads: {
         label: 'Copilot Responses 图片附件上传',

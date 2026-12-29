@@ -13,7 +13,11 @@ import {
   registerUsageStoreResetHook,
 } from "~/lib/token-usage/runtime"
 import type { CopilotChatAttachment } from "~/lib/token-usage/worker-client"
-import type { ChatCompletionsPayload } from "~/lib/types/chat-completions"
+import type {
+  ChatCompletionsPayload,
+  ContentPart,
+  Message,
+} from "~/lib/types/chat-completions"
 import type {
   ResponseCustomToolCallOutputItem,
   ResponseFunctionCallOutputItem,
@@ -67,8 +71,14 @@ export interface PreparedCopilotAttachments {
   attachments: Array<CopilotChatAttachment>
 }
 
-interface PreparedChatAttachments extends PreparedCopilotAttachments {
+interface ChatAttachmentScope {
+  latestByHash: Map<string, CopilotChatAttachment>
+  historicalUrls: Set<string>
+}
+
+export interface PreparedChatAttachments extends PreparedCopilotAttachments {
   body: string
+  scope: ChatAttachmentScope
 }
 
 interface ResponsesAttachmentScope {
@@ -94,9 +104,13 @@ export async function prepareCopilotChatAttachments(
   payload: ChatCompletionsPayload,
   options: PrepareAttachmentOptions,
 ): Promise<PreparedChatAttachments | undefined> {
+  const scope: ChatAttachmentScope = {
+    latestByHash: new Map(),
+    historicalUrls: new Set(),
+  }
   const prepared = await prepareCopilotAttachments(
     options,
-    () => copyLatestUserImages(payload),
+    () => copyChatImages(payload, scope),
     "Chat Completions",
   )
   if (!prepared) return undefined
@@ -104,6 +118,7 @@ export async function prepareCopilotChatAttachments(
     body: JSON.stringify(prepared.outgoing),
     accountKey: prepared.accountKey,
     attachments: prepared.attachments,
+    scope,
   }
 }
 
@@ -307,27 +322,96 @@ function addInlineImage(
   })
 }
 
-function copyLatestUserImages(payload: ChatCompletionsPayload) {
+function normalizeHttpsUrl(url: string): string | undefined {
+  const parsed = URL.parse(url)
+  if (!parsed || parsed.protocol !== "https:") return undefined
+  return parsed.href
+}
+
+function recordHistoricalImageUrls(
+  content: Array<ContentPart>,
+  historicalUrls: Set<string>,
+): void {
+  for (const part of content) {
+    if (part?.type !== "image_url" || typeof part.image_url?.url !== "string") {
+      continue
+    }
+    const normalized = normalizeHttpsUrl(part.image_url.url)
+    if (normalized) historicalUrls.add(normalized)
+  }
+}
+
+function getChatImageTurnStart(messages: Array<Message>): number {
+  for (let i = messages.length - 1; i >= 0; i--) {
+    if (messages[i]?.role === "assistant") return i + 1
+  }
+  return 0
+}
+
+function copyChatImages(
+  payload: ChatCompletionsPayload,
+  scope: ChatAttachmentScope,
+): {
+  outgoing: ChatCompletionsPayload
+  images: Array<InlineImage>
+} {
   const images = new Map<string, InlineImage>()
-  const index = payload.messages.findLastIndex(({ role }) => role === "user")
-  const message = payload.messages[index]
-  if (!Array.isArray(message?.content)) return { outgoing: payload, images: [] }
+  const turnStart = getChatImageTurnStart(payload.messages)
+  let changed = false
+  const messages = payload.messages.map((message, index) => {
+    const allowUpload = index >= turnStart
+    if (!Array.isArray(message?.content)) {
+      return message
+    }
+    if (message.role !== "user") {
+      if (!allowUpload) {
+        recordHistoricalImageUrls(message.content, scope.historicalUrls)
+      }
+      return message
+    }
+    let messageChanged = false
+    const content = message.content.map((part) => {
+      if (
+        part?.type !== "image_url"
+        || typeof part.image_url?.url !== "string"
+      ) {
+        return part
+      }
+      const parsed = parseInlineBase64Image(part.image_url.url)
+      if (!parsed) {
+        if (!allowUpload) {
+          const normalized = normalizeHttpsUrl(part.image_url.url)
+          if (normalized) scope.historicalUrls.add(normalized)
+        }
+        return part
+      }
 
-  const content = message.content.map((part) => {
-    if (part?.type !== "image_url" || typeof part.image_url?.url !== "string")
-      return part
-    const parsed = parseInlineBase64Image(part.image_url.url)
-    if (!parsed) return part
-
-    const imageUrl = { ...part.image_url }
-    addInlineImage(images, parsed, (url) => {
-      imageUrl.url = url
-      imageUrl.media_type = parsed.mediaType
+      const imageUrl = { ...part.image_url }
+      addInlineImage(
+        images,
+        parsed,
+        (url) => {
+          imageUrl.url = url
+          imageUrl.media_type = parsed.mediaType
+          if (allowUpload) {
+            scope.latestByHash.set(parsed.hash, { hash: parsed.hash, url })
+          } else {
+            scope.historicalUrls.add(normalizeHttpsUrl(url) ?? url)
+          }
+        },
+        allowUpload,
+      )
+      messageChanged = true
+      return { ...part, image_url: imageUrl }
     })
-    return { ...part, image_url: imageUrl }
+    if (!messageChanged) return message
+    changed = true
+    return { ...message, content }
   })
-  const messages = payload.messages.with(index, { ...message, content })
-  return { outgoing: { ...payload, messages }, images: [...images.values()] }
+  return {
+    outgoing: changed ? { ...payload, messages } : payload,
+    images: [...images.values()],
+  }
 }
 
 function isResponsesToolOutput(
@@ -618,6 +702,25 @@ async function uploadAttachment(
     [image.hash],
   )
   return saved?.url ?? attachmentUrl
+}
+
+export function getEvictableCopilotChatAttachments(
+  prepared: PreparedChatAttachments | undefined,
+): PreparedCopilotAttachments | undefined {
+  if (!prepared) return undefined
+  const { latestByHash, historicalUrls } = prepared.scope
+  if (!latestByHash.size) return undefined
+
+  const attachments: Array<CopilotChatAttachment> = []
+  for (const attachment of latestByHash.values()) {
+    const key = normalizeHttpsUrl(attachment.url) ?? attachment.url
+    if (!historicalUrls.has(key)) attachments.push(attachment)
+  }
+  if (!attachments.length) return undefined
+  return {
+    accountKey: prepared.accountKey,
+    attachments,
+  }
 }
 
 export function isRejectedCopilotAttachmentError(text: string): boolean {
