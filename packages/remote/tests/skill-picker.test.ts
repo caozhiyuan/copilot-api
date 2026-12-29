@@ -1,0 +1,204 @@
+import { expect, test } from "bun:test"
+import { Window, type HTMLElement, type HTMLInputElement } from "happy-dom"
+import { act, createElement } from "react"
+import type { Root } from "react-dom/client"
+import { Composer, useComposer } from "../web/src/Composer"
+import {
+  dollarSkillTrigger,
+  hasSkillMention,
+  insertSkill,
+  slashSkillTrigger,
+} from "../web/src/SkillPicker"
+import type { Snapshot } from "../src/server/codex"
+
+const skill = { id: "review-id", name: "review", description: "Review code" }
+
+test("skill shortcuts preserve surrounding prompt and literal dollar input", () => {
+  expect(slashSkillTrigger("/skills")).toEqual({ start: 0, end: 7, query: "" })
+  expect(slashSkillTrigger("/skills rev")?.query).toBe("rev")
+  expect(slashSkillTrigger("/skills-other")).toBeUndefined()
+  expect(slashSkillTrigger("use /skills")).toBeUndefined()
+  expect(dollarSkillTrigger("Price ", "Price $", 7)?.query).toBe("")
+  expect(dollarSkillTrigger("$", "$HOME", 5)).toBeUndefined()
+  expect(dollarSkillTrigger("a", "a$", 2)).toBeUndefined()
+  expect(
+    insertSkill(
+      "Read $re then report",
+      { start: 5, end: 8, query: "re" },
+      skill,
+    ),
+  ).toEqual({
+    text: "Read $review then report",
+    cursor: 12,
+  })
+  expect(hasSkillMention("$review now", skill)).toBe(true)
+  expect(hasSkillMention("$reviewer now", skill)).toBe(false)
+})
+
+test("composer selects a skill without sending, preserves drafts, and clears stale picker on reconnect", async () => {
+  const win = new Window({ url: "https://remote.example.test" })
+  win.document.body.innerHTML = '<div id="root"></div>'
+  const doc = win.document
+  const previous = Object.getOwnPropertyDescriptors(globalThis)
+  const calls: object[] = []
+  const sent: object[] = []
+  let live = true
+  let state = {
+    activeThreadId: "thread-a",
+    threads: [{ id: "thread-a", projectId: "p", title: "Test" }],
+    busy: false,
+    models: [],
+  } as unknown as Snapshot
+  let setComposerDraft!: (text: string) => void
+  function Harness() {
+    const composer = useComposer(state, live, false, false, () => {})
+    setComposerDraft = composer.setDraft
+    return createElement(Composer, {
+      composer,
+      state,
+      live,
+      working: false,
+      steering: false,
+      error: "",
+      setError: () => {},
+      csrf: "csrf-test",
+      onUnauthorized: () => {},
+      actionPending: { current: false },
+      action: async () => true,
+      send: async (event) => {
+        event.preventDefault()
+        sent.push(composer.messageContent())
+      },
+    })
+  }
+  let root: Root | undefined
+  try {
+    for (const [name, value] of Object.entries({
+      window: win,
+      document: doc,
+      Node: win.Node,
+      navigator: win.navigator,
+      requestAnimationFrame: win.requestAnimationFrame.bind(win),
+      IS_REACT_ACT_ENVIRONMENT: true,
+      fetch: (path: string, init: RequestInit) => {
+        calls.push({
+          path,
+          body:
+            typeof init.body === "string" ?
+              (JSON.parse(init.body) as unknown)
+            : null,
+          headers: init.headers,
+        })
+        return Response.json({
+          skills: [
+            skill,
+            { id: "other-id", name: "other", description: "Another skill" },
+          ],
+        })
+      },
+    }))
+      Object.defineProperty(globalThis, name, {
+        configurable: true,
+        value,
+        writable: true,
+      })
+    const { createRoot } = await import("react-dom/client")
+    root = createRoot(doc.querySelector("#root") as unknown as Element)
+    await act(async () => root!.render(createElement(Harness)))
+    const click = (selector: string) =>
+      act(async () => {
+        const node = doc.querySelector<HTMLElement>(selector)
+        if (!node) throw new Error("Missing control " + selector)
+        node.click()
+      })
+    const submit = () =>
+      act(async () => doc.querySelector("form")!.requestSubmit())
+    await act(async () => setComposerDraft("/skills rev"))
+    await submit()
+    expect(calls[0]).toMatchObject({
+      path: "/api/skills/list",
+      body: { threadId: "thread-a" },
+      headers: { "X-CSRF-Token": "csrf-test" },
+    })
+    expect(doc.querySelectorAll(".skill-results li")).toHaveLength(1)
+    expect(sent).toHaveLength(0)
+    await click(".skill-results li button")
+    expect(doc.querySelector("textarea")!.value).toBe("$review ")
+    expect(doc.querySelector(".selected-skill")?.textContent).toContain(
+      "$review",
+    )
+    expect(sent).toHaveLength(0)
+    await act(async () => setComposerDraft("$review fix bug"))
+    await submit()
+    expect(sent[0]).toMatchObject({
+      text: "$review fix bug",
+      skillId: "review-id",
+    })
+    await click('[aria-label="Remove selected skill"]')
+    await submit()
+    expect(sent[1]).not.toHaveProperty("skillId")
+    await act(async () => setComposerDraft("/skills"))
+    await submit()
+    await click('[aria-label="Close skills"]')
+    expect(doc.querySelector("textarea")!.value).toBe("/skills")
+    expect(sent).toHaveLength(2)
+    await submit()
+    live = false
+    await act(async () => root!.render(createElement(Harness)))
+    expect(doc.querySelector(".skill-dialog")).toBeNull()
+    live = true
+    state = {
+      ...state,
+      activeThreadId: "thread-b",
+      threads: [{ ...state.threads[0], id: "thread-b" }],
+    }
+    await act(async () => root!.render(createElement(Harness)))
+    expect(doc.querySelector(".skill-dialog")).toBeNull()
+    await submit()
+    expect(calls.at(-1)).toMatchObject({ body: { threadId: "thread-b" } })
+    await click('[aria-label="Close skills"]')
+    await act(async () => setComposerDraft("Read "))
+    const input = doc.querySelector("textarea")!
+    const setter = Object.getOwnPropertyDescriptor(
+      win.HTMLTextAreaElement.prototype,
+      "value",
+    )?.set?.bind(input)
+    expect(setter).toBeDefined()
+    await act(async () => {
+      setter!("Read $rev")
+      input.setSelectionRange(9, 9)
+      input.dispatchEvent(new win.Event("input", { bubbles: true }))
+    })
+    expect(doc.querySelector(".skill-dialog")).not.toBeNull()
+    const search = doc.querySelector<HTMLInputElement>(
+      '[aria-label="Search skills"]',
+    )!
+    await act(async () => {
+      search.dispatchEvent(
+        new win.KeyboardEvent("keydown", {
+          key: "Enter",
+          bubbles: true,
+          isComposing: true,
+        }),
+      )
+    })
+    expect(doc.querySelector(".skill-dialog")).not.toBeNull()
+    await click(".skill-results li button")
+    expect(input.value).toBe("Read $review ")
+    expect(sent).toHaveLength(2)
+  } finally {
+    await act(async () => root?.unmount())
+    for (const [name, value] of Object.entries(previous))
+      Object.defineProperty(globalThis, name, value)
+    for (const name of [
+      "window",
+      "document",
+      "Node",
+      "navigator",
+      "requestAnimationFrame",
+      "IS_REACT_ACT_ENVIRONMENT",
+    ])
+      if (!(name in previous)) Reflect.deleteProperty(globalThis, name)
+    await win.happyDOM.close()
+  }
+})

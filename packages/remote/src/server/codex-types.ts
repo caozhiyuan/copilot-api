@@ -155,6 +155,7 @@ export type RemoteActionCode =
   | "dispatch_unknown"
   | "stale_turn"
   | "unsupported_options"
+  | "skill_unavailable"
   | "history_too_large"
   | "codex_rejected"
   | "resume_rejected"

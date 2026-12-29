@@ -617,6 +617,8 @@ function App() {
           error={error}
           setError={setError}
           actionPending={actionPending}
+          csrf={session?.csrf}
+          onUnauthorized={resetSession}
           action={action}
           send={send}
         />

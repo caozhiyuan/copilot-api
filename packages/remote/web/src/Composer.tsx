@@ -16,6 +16,14 @@ import {
 import { ContextUsage } from "./ContextUsage"
 import { CompactSelect } from "./CompactSelect"
 import { Icon } from "./Icon"
+import {
+  SkillPicker,
+  dollarSkillTrigger,
+  slashSkillTrigger,
+  hasSkillMention,
+  insertSkill,
+  type Skill,
+} from "./SkillPicker"
 
 export function useComposer(
   state: Snapshot | null,
@@ -26,7 +34,14 @@ export function useComposer(
 ) {
   const [model, setModel] = useState("")
   const [effort, setEffort] = useState("")
-  const [draft, setDraft] = useState("")
+  const [draft, setDraftText] = useState("")
+  const [skill, setSkill] = useState<Skill>()
+  const setDraft = useCallback((text: string) => {
+    setDraftText(text)
+    setSkill((current) =>
+      current && hasSkillMention(text, current) ? current : undefined,
+    )
+  }, [])
   const [planOverride, setPlan] = useState<boolean>()
   const [fastOverride, setFast] = useState<boolean>()
   const [images, setImages] = useState<string[]>([])
@@ -40,7 +55,8 @@ export function useComposer(
     setImages([])
     setPlan(undefined)
     setFast(undefined)
-    setDraft("")
+    setDraftText("")
+    setSkill(undefined)
     setModel("")
     setEffort("")
     if (tools.current) tools.current.open = false
@@ -94,6 +110,7 @@ export function useComposer(
     && !state.draft
     && !reading
     && !images.length
+    && !skill
     && draft.trim(),
   )
 
@@ -152,6 +169,7 @@ export function useComposer(
     return {
       text: draft.trim() ? draft : "",
       ...(images.length && { images }),
+      ...(skill && { skillId: skill.id }),
       ...(planOverride !== undefined && { plan: planOverride }),
       ...(fastOverride !== undefined && { fast: fastOverride }),
       ...(model && selectedModel && { model: selectedModel.id }),
@@ -165,6 +183,8 @@ export function useComposer(
     setEffort,
     draft,
     setDraft,
+    skill,
+    setSkill,
     setPlan,
     setFast,
     images,
@@ -200,6 +220,8 @@ export function Composer({
   error,
   setError,
   actionPending,
+  csrf,
+  onUnauthorized,
   action,
   send,
 }: {
@@ -211,6 +233,8 @@ export function Composer({
   error: string
   setError: (message: string) => void
   actionPending: MutableRefObject<boolean>
+  csrf?: string
+  onUnauthorized: () => void
   action: (path: string, data: object) => Promise<boolean>
   send: (event: FormEvent<HTMLFormElement>) => Promise<void>
 }) {
@@ -220,6 +244,8 @@ export function Composer({
     setEffort,
     draft,
     setDraft,
+    skill,
+    setSkill,
     setPlan,
     setFast,
     images,
@@ -240,6 +266,57 @@ export function Composer({
     canSwitch,
     canSteer,
   } = composer
+  const textarea = useRef<HTMLTextAreaElement>(null)
+  const [picker, setPicker] = useState<{
+    threadId: string
+    trigger: NonNullable<ReturnType<typeof slashSkillTrigger>>
+    text: string
+  }>()
+  const pickerAllowed = !!active && canSwitch && !!csrf
+  const pickerOpen =
+    pickerAllowed && picker?.threadId === active?.id && draft === picker.text
+  useEffect(() => {
+    if (!pickerOpen) setPicker(undefined)
+  }, [pickerOpen])
+  function closePicker() {
+    setPicker(undefined)
+    requestAnimationFrame(() => textarea.current?.focus())
+  }
+  function openPicker(
+    trigger: NonNullable<ReturnType<typeof slashSkillTrigger>>,
+    text: string,
+  ) {
+    if (!pickerAllowed || !active || actionPending.current) return
+    if (skill && hasSkillMention(text, skill)) {
+      setError("Remove the selected skill before choosing another.")
+      return
+    }
+    setPicker({ threadId: active.id, trigger, text })
+  }
+  function updateDraft(text: string, cursor: number, isComposing: boolean) {
+    const trigger = dollarSkillTrigger(draft, text, cursor)
+    setDraft(text)
+    if (!isComposing && trigger) openPicker(trigger, text)
+  }
+  function submit(event: FormEvent<HTMLFormElement>) {
+    if (composing.current) {
+      event.preventDefault()
+      return
+    }
+    const trigger = slashSkillTrigger(draft)
+    if (trigger || pickerOpen) {
+      event.preventDefault()
+      if (trigger && !pickerOpen) {
+        if (pickerAllowed) openPicker(trigger, draft)
+        else
+          setError(
+            "Choose a skill after the current turn ends and Remote reconnects.",
+          )
+      }
+      return
+    }
+    void send(event)
+  }
   const defaultEffort = inheritedEffort(
     state?.activeEffort ?? null,
     !!model && model !== state?.activeModel,
@@ -258,7 +335,7 @@ export function Composer({
           until reconnect.
         </p>
       )}
-      <form onSubmit={(event) => void send(event)}>
+      <form onSubmit={submit}>
         <input
           ref={imageInput}
           hidden
@@ -297,13 +374,35 @@ export function Composer({
             Select an image-capable model or remove the images.
           </p>
         )}
-        {state?.busy && (images.length > 0 || reading) && (
+        {state?.busy && (images.length > 0 || reading || skill) && (
           <p className="connection-warning">
-            Steering accepts text only. Remove attachments to steer, or keep
-            them for your next message.
+            Steering accepts text only. Remove attachments or selected skills to
+            steer, or keep them for your next message.
           </p>
         )}
+        {skill && (
+          <div className="selected-skill">
+            <span>Skill: ${skill.name}</span>
+            <button
+              type="button"
+              aria-label="Remove selected skill"
+              disabled={working}
+              onClick={() => {
+                setDraft(
+                  draft
+                    .split(/(\s+)/)
+                    .filter((part) => part !== "$" + skill.name)
+                    .join(""),
+                )
+                setSkill(undefined)
+              }}
+            >
+              <Icon name="close" />
+            </button>
+          </div>
+        )}
         <textarea
+          ref={textarea}
           aria-label="Message to Codex"
           placeholder={
             active ?
@@ -335,7 +434,14 @@ export function Composer({
             }
             void attach(files)
           }}
-          onChange={(event) => setDraft(event.target.value)}
+          onChange={(event) =>
+            updateDraft(
+              event.target.value,
+              event.target.selectionStart,
+              composing.current
+                || (event.nativeEvent as InputEvent).isComposing,
+            )
+          }
           onBlur={() => {
             composing.current = false
           }}
@@ -358,7 +464,9 @@ export function Composer({
             if (
               !event.repeat
               && active
-              && ((canSend && canSwitch) || canSteer)
+              && ((canSend && canSwitch)
+                || canSteer
+                || !!slashSkillTrigger(draft))
               && !actionPending.current
             ) {
               event.currentTarget.form?.requestSubmit()
@@ -515,6 +623,32 @@ export function Composer({
           </div>
         </div>
       </form>
+      {pickerOpen && picker && csrf && (
+        <SkillPicker
+          threadId={picker.threadId}
+          csrf={csrf}
+          query={picker.trigger.query}
+          onClose={closePicker}
+          onUnauthorized={onUnauthorized}
+          onSelect={(selected) => {
+            const inserted = insertSkill(draft, picker.trigger, selected)
+            if (inserted.text.length > 20000) {
+              setError("Message is too long to add this skill.")
+              closePicker()
+              return
+            }
+            setDraft(inserted.text)
+            setSkill(selected)
+            closePicker()
+            requestAnimationFrame(() =>
+              textarea.current?.setSelectionRange(
+                inserted.cursor,
+                inserted.cursor,
+              ),
+            )
+          }}
+        />
+      )}
       <div className="composer-footer">
         <div className="mode-badges">
           {plan && (
@@ -541,7 +675,8 @@ export function Composer({
           )}
         </div>
         <span className="composer-hint">
-          Enter to send · Shift+Enter for a new line
+          Enter to send · Shift+Enter for a new line · /skills or $ to choose a
+          skill
         </span>
         {active && state?.contextUsage && (
           <ContextUsage usage={state.contextUsage} />

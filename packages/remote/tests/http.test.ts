@@ -10,6 +10,7 @@ import {
   type SubagentFeed,
   type SubagentLiveUpdate,
 } from "../src/server/codex"
+import type { RemoteSkill } from "../src/composer"
 import { applySnapshotPatch, type SnapshotPatch } from "../src/snapshot-patch"
 import { createApp, hashPassword } from "../src/server/http"
 
@@ -140,6 +141,7 @@ async function fixture(
   ): Promise<SubagentFeed> =>
     Promise.reject(new RemoteActionError("unknown_thread", "Unknown child"))
 
+  let listSkills = async (): Promise<RemoteSkill[]> => []
   let listHistory = async (): Promise<HistoryPage> => historyPage
   let viewHistory = (): Promise<HistoryView> => Promise.resolve(historyView)
   let resumeHistory = (): Promise<void> => Promise.resolve()
@@ -195,6 +197,10 @@ async function fixture(
     watchSubagent(parentId: string, childId: string, notify: () => void) {
       calls.push(["watch-subagent", parentId, childId])
       return watchChild(parentId, childId, notify)
+    },
+    listSkills: async (threadId: string) => {
+      calls.push(["skills-list", threadId])
+      return listSkills()
     },
     listHistory: async (projectId: string, cursor?: string) => {
       calls.push(["history-list", projectId, cursor])
@@ -297,6 +303,9 @@ async function fixture(
       ) => Promise<SubagentFeed>,
     ) {
       watchChild = watch
+    },
+    setListSkills(read: () => Promise<RemoteSkill[]>) {
+      listSkills = read
     },
     setListHistory(read: () => Promise<HistoryPage>) {
       listHistory = read
@@ -690,6 +699,104 @@ describe("Remote HTTP boundaries", () => {
       ["t", "a", ["yes"]],
     ])
     f.close()
+  })
+
+  test("lists skills only through authenticated thread-scoped requests and accepts opaque skill IDs", async () => {
+    const f = await fixture()
+    const path = "/api/skills/list"
+    const body = { threadId: "t" }
+    const skill = {
+      id: "a".repeat(64),
+      name: "review",
+      description: "Review code",
+    }
+    f.setListSkills(async () => [{ ...skill, path: "PRIVATE_SKILL_PATH" }])
+    try {
+      expect((await f.request(path, body)).status).toBe(401)
+      const auth = await f.login()
+      expect(
+        (await f.request(path, body, { cookie: auth.cookie })).status,
+      ).toBe(403)
+      for (const bad of [{}, { threadId: 1 }, { ...body, cwd: "/private" }]) {
+        expect((await f.request(path, bad, auth)).status).toBe(400)
+      }
+      const listed = await f.request(path, body, auth)
+      expect(listed.status).toBe(200)
+      expect(await listed.json()).toEqual({ skills: [skill] })
+      const message = { threadId: "t", text: "$review", requestId: "one" }
+      for (const bad of [
+        null,
+        1,
+        "",
+        "a",
+        "../../SKILL.md",
+        ["a".repeat(64)],
+      ]) {
+        expect(
+          (await f.request("/api/messages", { ...message, skillId: bad }, auth))
+            .status,
+        ).toBe(400)
+      }
+      expect(
+        (
+          await f.request(
+            "/api/messages",
+            { ...message, skillId: skill.id },
+            auth,
+          )
+        ).status,
+      ).toBe(200)
+      expect(
+        (
+          await f.request(
+            "/api/steer",
+            { ...message, expectedTurnId: "turn", skillId: skill.id },
+            auth,
+          )
+        ).status,
+      ).toBe(400)
+      expect(f.calls).toEqual([
+        ["skills-list", "t"],
+        ["t", "$review", undefined, undefined, "one", { skillId: skill.id }],
+      ])
+    } finally {
+      f.close()
+    }
+  })
+
+  test("in-flight skill inventory never outlives logout-all or session expiry", async () => {
+    for (const action of ["logout-all", "expire"] as const) {
+      for (const reject of [false, true]) {
+        const f = await fixture()
+        const auth = await f.login()
+        const started = Promise.withResolvers<void>()
+        const read = Promise.withResolvers<RemoteSkill[]>()
+        f.setListSkills(() => {
+          started.resolve()
+          return read.promise
+        })
+        const pending = f.request("/api/skills/list", { threadId: "t" }, auth)
+        await started.promise
+        if (action === "logout-all")
+          expect((await f.request("/api/logout-all", {}, auth)).status).toBe(
+            200,
+          )
+        else f.expire()
+        if (reject) read.reject(new Error("PRIVATE_SKILL_PATH"))
+        else
+          read.resolve([
+            {
+              id: "a".repeat(64),
+              name: "review",
+              description: "PRIVATE_SKILL_DESCRIPTION",
+            },
+          ])
+        const response = await pending
+        expect(response.status).toBe(401)
+        expect(await response.json()).toEqual({ error: "Sign in required." })
+        f.close()
+      }
+    }
   })
 
   test("steer dispatch requires exact text-only payload, authentication, origin and CSRF", async () => {
