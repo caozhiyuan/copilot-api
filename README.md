@@ -10,7 +10,7 @@ Use **Claude Code, Codex, OpenCode and Antigravity CLI** with the AI subscriptio
   <a href="docs/guides/en/docker.md#using-with-docker">Docker</a> &middot;
   <a href="https://caozhiyuan.github.io/copilot-api/">Website</a> &middot;
   <a href="#desktop-app">Watch the demo</a> &middot;
-  <a href="#copilot-remote">Copilot Remote</a> &middot;
+  <a href="#remote">Remote</a> &middot;
   <a href="docs/guides/en/README.md">Docs</a> &middot;
   <a href="README.zh-CN.md">简体中文</a>
 </p>
@@ -59,7 +59,9 @@ On first launch, follow the provider setup prompt if no provider is configured. 
 
 Follow the [Docker guide](docs/guides/en/docker.md#using-with-docker) to start the gateway with Docker Compose.
 
-### Copilot Remote
+<a id="copilot-remote"></a>
+
+### Remote
 
 Control Codex on your computer from a phone or desktop browser using your existing Codex settings. Run Copilot Remote separately with Bun 1.5.0+ and connect over HTTPS on a trusted private network.
 

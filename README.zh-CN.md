@@ -10,7 +10,7 @@
   <a href="docs/guides/zh-CN/docker.md#using-with-docker">Docker</a> &middot;
   <a href="https://caozhiyuan.github.io/copilot-api/zh/">中文官网</a> &middot;
   <a href="#desktop-app">观看演示</a> &middot;
-  <a href="#copilot-remote">Copilot Remote</a> &middot;
+  <a href="#remote">Remote</a> &middot;
   <a href="docs/guides/zh-CN/README.md">项目文档</a> &middot;
   <a href="README.md">English</a>
 </p>
@@ -63,7 +63,9 @@ bunx --bun @jeffreycao/copilot-api start
 
 按照 [Docker 部署指南](docs/guides/zh-CN/docker.md#using-with-docker) 使用 Docker Compose 启动网关。
 
-### Copilot Remote
+<a id="copilot-remote"></a>
+
+### Remote
 
 在手机或电脑浏览器中远程控制自己电脑上的 Codex，沿用已有配置。Copilot Remote 独立运行，需要 Bun 1.5.0 或更高版本。请在可信私有网络中通过 HTTPS 连接。
 
