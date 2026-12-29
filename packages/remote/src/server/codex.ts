@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto"
 import { promises as fs } from "node:fs"
-import type { MessageOptions } from "../composer"
+import { inheritedEffort, type MessageOptions } from "../composer"
 import type {
   Project,
   SavedThread,
@@ -778,7 +778,9 @@ export class CodexController {
           : undefined)
         if (
           (model && !selected)
-          || (effort && !selected?.efforts.includes(effort))
+          || (effort
+            && (model || !draft)
+            && !selected?.efforts.includes(effort))
         )
           throw new Error("Unsupported model or effort")
         await assertProjectPath(entry.path)
@@ -790,11 +792,7 @@ export class CodexController {
         checkAccess()
         let nativeThreadId = threadId
         const title = clip(text.replace(/\s+/g, " ").trim(), 100) || "Image"
-        const turnSettings = (
-          current: string,
-          currentEffort: string | null,
-        ) => {
-          const id = model || current || selected?.id
+        const checkTarget = (id: string | undefined) => {
           const target = this.models.find((m) => m.id === id)
           if (
             (options.fast && !target?.fast)
@@ -806,8 +804,19 @@ export class CodexController {
               "unsupported_options",
               "Unsupported model settings",
             )
-          const reasoning = effort ?? (id === current ? currentEffort : null)
-          return {
+          return target
+        }
+        const turnSettings = (
+          current: string,
+          currentEffort: string | null,
+        ) => {
+          const id = model || current || selected?.id
+          const target = checkTarget(id)
+          // Sending null in a Plan toggle resets Codex to its model default.
+          const reasoning =
+            effort
+            ?? inheritedEffort(currentEffort, id !== current, target?.efforts)
+          const params = {
             ...(options.plan !== undefined ?
               {
                 collaborationMode: {
@@ -821,18 +830,40 @@ export class CodexController {
               }
             : {
                 ...(model && { model }),
-                ...(effort && { effort }),
+                ...(reasoning
+                  && (effort || id !== current) && { effort: reasoning }),
               }),
             ...(options.fast !== undefined && {
               serviceTier: options.fast ? "priority" : null,
             }),
           }
+          return { reasoning, params }
         }
         let settings
         if (draft) {
           if (this.index.threads.length >= MAX_THREADS)
             throw new Error("Remote thread limit reached")
           const child = this.rpc.process
+          if (model) checkTarget(model)
+          else if (effort || options.fast || images.length) {
+            // The project configuration can override the catalog default.
+            // Only inspect the model, and recheck the actual thread below.
+            const config = object(
+              await this.rpc
+                .call("config/read", {
+                  cwd: draft.path,
+                  includeLayers: false,
+                  excludeOrigins: true,
+                })
+                .catch(() => null),
+            )
+            const configured = string(object(config.config).model)
+            if (configured || selected) checkTarget(configured || selected?.id)
+            await this.refreshProjects()
+            checkAccess()
+            await assertProjectPath(draft.path)
+            checkAccess()
+          }
           const result = object(
             await this.rpc.call("thread/start", {
               cwd: draft.path,
@@ -850,56 +881,71 @@ export class CodexController {
               "thread_mismatch",
               "Codex thread project mismatch",
             )
-          settings = turnSettings(
-            string(result.model) || string(thread.model),
-            string(result.reasoningEffort) || null,
-          )
-          const checkConnection = () => {
-            if (!child || this.rpc.process !== child)
-              throw new RemoteActionError(
-                "disconnected",
-                "Codex is disconnected",
-              )
-          }
-          checkConnection()
-          await this.refreshProjects()
-          checkAccess()
-          await assertProjectPath(draft.path)
-          checkConnection()
-          const materialized = { ...draft, id: nativeThreadId, title }
-          // Publish the actual native ID to disk immediately before dispatch,
-          // but do not publish a fake Recent entry while setup is still pending.
-          await this.index.runExclusive(async () => {
-            if (
-              this.index.threads.length >= MAX_THREADS
-              || this.index.threads.some((t) => t.id === nativeThreadId)
-              || this.states.has(nativeThreadId)
+          try {
+            settings = turnSettings(
+              string(result.model) || string(thread.model),
+              string(result.reasoningEffort) || null,
             )
-              throw new RemoteActionError(
-                "thread_mismatch",
-                "Codex thread project mismatch",
-              )
-            const next = [materialized, ...this.index.threads]
-            await this.index.save(next)
-            try {
-              await this.refreshProjects()
-              checkAccess()
-              await assertProjectPath(draft.path)
-              checkAccess()
-              checkConnection()
-            } catch (error) {
-              // No turn was dispatched. Roll back the known empty index entry.
-              await this.index.save()
-              throw error
+            const checkConnection = () => {
+              if (!child || this.rpc.process !== child)
+                throw new RemoteActionError(
+                  "disconnected",
+                  "Codex is disconnected",
+                )
             }
-            this.index.threads = next
-            state.draft = null
-            state.materializedDraftId = draft.id
-            this.moveState(state, nativeThreadId)
-            state.messages = []
-            this.resetConversationMetadata(state, result)
-            state.patches.clear()
-          })
+            checkConnection()
+            await this.refreshProjects()
+            checkAccess()
+            await assertProjectPath(draft.path)
+            checkConnection()
+            const materialized = { ...draft, id: nativeThreadId, title }
+            // Publish the actual native ID to disk immediately before dispatch,
+            // but do not publish a fake Recent entry while setup is still pending.
+            await this.index.runExclusive(async () => {
+              if (
+                this.index.threads.length >= MAX_THREADS
+                || this.index.threads.some((t) => t.id === nativeThreadId)
+                || this.states.has(nativeThreadId)
+              )
+                throw new RemoteActionError(
+                  "thread_mismatch",
+                  "Codex thread project mismatch",
+                )
+              const next = [materialized, ...this.index.threads]
+              await this.index.save(next)
+              try {
+                await this.refreshProjects()
+                checkAccess()
+                await assertProjectPath(draft.path)
+                checkAccess()
+                checkConnection()
+              } catch (error) {
+                // No turn was dispatched. Roll back the known empty index entry.
+                await this.index.save()
+                throw error
+              }
+              this.index.threads = next
+              state.draft = null
+              state.materializedDraftId = draft.id
+              this.moveState(state, nativeThreadId)
+              state.messages = []
+              this.resetConversationMetadata(state, result)
+              state.patches.clear()
+            })
+          } catch (error) {
+            // Release only an unpublished handle from this app-server. Once
+            // dispatch starts even a lost reply must retain the native thread.
+            if (
+              child
+              && this.rpc.process === child
+              && !this.states.has(nativeThreadId)
+              && !this.index.threads.some((t) => t.id === nativeThreadId)
+            )
+              await this.rpc
+                .call("thread/unsubscribe", { threadId: nativeThreadId })
+                .catch(() => {})
+            throw error
+          }
         } else if (entry.title === "New conversation") {
           await this.index.runExclusive(async () => {
             const originalTitle = entry.title
@@ -932,6 +978,7 @@ export class CodexController {
           this.requests.set(key, status)
           this.requests.set(nativeThreadId + ":" + requestId, status)
         }
+        const settingsRevision = state.settingsRevision
         record("pending")
         state.busy = true
         this.changed()
@@ -945,16 +992,17 @@ export class CodexController {
                 : []),
                 ...images.map((url) => ({ type: "image", url })),
               ],
-              ...settings,
+              ...settings.params,
             }),
           )
           record("sent")
-          if (this.allowedThread(nativeThreadId)) {
-            if (model && model !== state.activeModel) {
-              state.activeModel = model
-              state.activeEffort = null
-            }
-            if (effort) state.activeEffort = effort
+          // Native settings notifications can precede the turn/start reply.
+          if (
+            this.allowedThread(nativeThreadId)
+            && state.settingsRevision === settingsRevision
+          ) {
+            if (model) state.activeModel = model
+            state.activeEffort = settings.reasoning
             if (options.plan !== undefined) state.plan = options.plan
             if (options.fast !== undefined) state.fast = options.fast
           }

@@ -7,6 +7,8 @@ test("lost message responses require confirmation before steering a promoted dra
   win.document.body.innerHTML = '<div id="root"></div>'
   const calls: string[] = []
   let minimal = true
+  const steerIds: string[] = []
+  let retrySteer = false
   let lostResponse = true
   let confirmed = false
   let prompts = 0
@@ -59,6 +61,14 @@ test("lost message responses require confirmation before steering a promoted dra
         return Response.json({ authenticated: true, csrf: "test" })
       if (path === "/api/threads") return Response.json(selected)
       calls.push(path)
+      if (retrySteer && path === "/api/steer") {
+        const body = JSON.parse(init.body as string) as { requestId: string }
+        steerIds.push(body.requestId)
+        if (steerIds.length === 1) throw new TypeError("Response lost")
+        if (steerIds.length === 2)
+          return Response.json({ code: "dispatch_unknown" }, { status: 409 })
+        return new Response(null, { status: 204 })
+      }
       if (
         minimal
         && new Headers(init.headers).get("Prefer") === "return=minimal"
@@ -210,6 +220,24 @@ test("lost message responses require confirmation before steering a promoted dra
     expect(calls).toEqual(["/api/messages", "/api/steer"])
     expect(input.value).toBe("hello")
     expect(win.document.body.textContent).toContain("That turn has ended")
+
+    // Retry a lost response with the original ID. Only explicit consent
+    // after a definitive dispatch_unknown permits a fresh submission.
+    retrySteer = true
+    await act(async () => emit({ ...running, activeTurnId: "next" }))
+    await send()
+    await send()
+    expect(steerIds).toHaveLength(2)
+    expect(steerIds[1]).toBe(steerIds[0])
+    confirmed = false
+    await send()
+    expect(steerIds).toHaveLength(2)
+    expect(input.value).toBe("hello")
+    confirmed = true
+    await send()
+    expect(steerIds).toHaveLength(3)
+    expect(steerIds[2]).not.toBe(steerIds[0])
+    expect(input.value).toBe("")
   } finally {
     await win.happyDOM.close()
     for (const name of Object.keys(globals)) {

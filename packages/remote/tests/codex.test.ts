@@ -11,7 +11,7 @@ test("lists models, whitelists projects, persists only the created thread, strea
     {
       id: "m",
       name: "Model",
-      efforts: ["high"],
+      efforts: ["high", "xhigh", "max"],
       isDefault: true,
       fast: true,
       images: true,
@@ -399,6 +399,7 @@ test("invalid first input and index persistence failure keep only a local draft"
   expect(remote.controller.snapshot().threads).toEqual([])
   const after = await readFile(join(remote.project, "fixture-rpc.log"), "utf8")
   expect(after).not.toContain("turn/start")
+  expect(after).toContain("thread/unsubscribe")
 })
 
 test("Plan and Fast use native thread settings, persist across resume and explicitly switch off", async () => {
@@ -472,6 +473,8 @@ test("rejects unsupported modes before publishing a draft and handles image-only
     ).rejects.toMatchObject({ code: "unsupported_options" })
     expect(remote.controller.snapshot().threads).toEqual([])
   }
+  const trace = await readFile(join(remote.project, "fixture-rpc.log"), "utf8")
+  expect(trace).not.toContain("thread/start")
   await remote.controller.send(id, "", "m", undefined, "one", { images })
   await until(() => !remote.controller.snapshot().busy)
   const last = JSON.parse(
@@ -483,4 +486,122 @@ test("rejects unsupported modes before publishing a draft and handles image-only
   expect(
     await readFile(join(remote.data, "threads.json"), "utf8"),
   ).not.toContain("base64")
+})
+
+test("unsupported configured defaults never open a native thread on draft retries", async () => {
+  await remote.controller.close()
+  await remote.startController({ env: { FIXTURE_MODEL: "basic" } })
+  const id = await remote.controller.createThread("p")
+  for (let i = 0; i < 3; i++) {
+    await expect(
+      remote.controller.send(id, "Hello", undefined, "max", "retry"),
+    ).rejects.toMatchObject({ code: "unsupported_options" })
+  }
+  const trace = await readFile(join(remote.project, "fixture-rpc.log"), "utf8")
+  expect(trace).not.toContain("thread/start")
+  expect(remote.controller.snapshot().draft?.id).toBe(id)
+  await remote.controller.send(id, "Hello", "m", "max", "retry")
+  await until(() => !remote.controller.snapshot().busy)
+  expect(remote.controller.snapshot().threads).toHaveLength(1)
+})
+
+for (const effort of ["max", "xhigh"]) {
+  test(`Plan preserves compatible ${effort} when switching models together or separately`, async () => {
+    await remote.controller.close()
+    await remote.startController({
+      env: { FIXTURE_MODEL: "configured", FIXTURE_EFFORT: effort },
+    })
+    for (const together of [false, true]) {
+      const draft = await remote.controller.createThread("p")
+      await remote.controller.send(
+        draft,
+        "switch",
+        "m",
+        undefined,
+        "switch",
+        together ? { plan: true } : {},
+      )
+      await until(() => !remote.controller.snapshot().busy)
+      const state = remote.controller.snapshot()
+      expect(state.activeEffort).toBe(effort)
+      if (!together) {
+        await remote.controller.send(
+          state.activeThreadId!,
+          "plan",
+          undefined,
+          undefined,
+          "plan",
+          { plan: true },
+        )
+        await until(() => !remote.controller.snapshot().busy)
+      }
+      const last = JSON.parse(
+        await readFile(join(remote.project, "last-turn.json"), "utf8"),
+      ) as unknown
+      expect(last).toMatchObject({
+        collaborationMode: {
+          settings: { model: "m", reasoning_effort: effort },
+        },
+      })
+    }
+  })
+}
+
+test("native settings win before and after turn acknowledgement and incompatible effort is cleared", async () => {
+  const id = await remote.controller.createThread("p")
+  await remote.controller.send(id, "native-settings", "m", "max", "first", {
+    plan: true,
+    fast: true,
+  })
+  await until(() => !remote.controller.snapshot().busy)
+  expect(remote.controller.snapshot()).toMatchObject({
+    activeEffort: "xhigh",
+    plan: false,
+    fast: false,
+  })
+  remote.injectNative("remote-thread", "thread/settings/updated", {
+    threadSettings: {
+      model: "m",
+      effort: "max",
+      serviceTier: "priority",
+      collaborationMode: { mode: "plan" },
+    },
+  })
+  expect(remote.controller.snapshot()).toMatchObject({
+    activeEffort: "max",
+    plan: true,
+    fast: true,
+  })
+  await remote.controller.send(
+    "remote-thread",
+    "switch",
+    "basic",
+    undefined,
+    "second",
+    { plan: false },
+  )
+  await until(() => !remote.controller.snapshot().busy)
+  expect(remote.controller.snapshot().activeEffort).toBeNull()
+  const last = JSON.parse(
+    await readFile(join(remote.project, "last-turn.json"), "utf8"),
+  ) as unknown
+  expect(last).toMatchObject({
+    collaborationMode: { settings: { model: "basic", reasoning_effort: null } },
+  })
+})
+
+test("a changed model after preflight releases the empty handle and keeps the draft", async () => {
+  await remote.controller.close()
+  await remote.startController({
+    env: { FIXTURE_CONFIG_MODEL: "m", FIXTURE_MODEL: "basic" },
+  })
+  const id = await remote.controller.createThread("p")
+  await expect(
+    remote.controller.send(id, "Hello", undefined, "max", "retry"),
+  ).rejects.toMatchObject({ code: "unsupported_options" })
+  const trace = await readFile(join(remote.project, "fixture-rpc.log"), "utf8")
+  expect(trace).toContain("config/read\nthread/start\nthread/unsubscribe")
+  expect(trace).not.toContain("turn/start")
+  expect(remote.controller.snapshot().draft?.id).toBe(id)
+  expect(remote.controller.snapshot().threads).toEqual([])
 })

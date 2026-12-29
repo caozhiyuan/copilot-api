@@ -26,6 +26,7 @@ export class ConversationState {
   loaded: boolean
   invalidated = false
   materializedDraftId: string | null = null
+  settingsRevision = 0
   activeModel: string | null = null
   activeEffort: string | null = null
   plan = false

@@ -1811,6 +1811,8 @@ describe("Remote HTTP boundaries", () => {
     for (const path of [
       "/api/subagents/events",
       childPath + "&method=thread/read",
+      childPath + "&patch=0",
+      childPath + "&patch=1&patch=1",
       "/api/subagents/events?childId=child&childId=parent",
       "/api/subagents/events?parentThreadId=&childId=child",
       "/api/subagents/events?parentThreadId=parent&childId=" + "a".repeat(257),
@@ -1836,6 +1838,46 @@ describe("Remote HTTP boundaries", () => {
     expect(await unavailable.text()).not.toContain("Fixture child reply")
     expect(revoked.closed()).toBe(1)
     f.close()
+  })
+
+  test("opt-in child SSE starts full and sends only the new text across coalesced revisions", async () => {
+    const f = await fixture()
+    const auth = await f.login()
+    let live!: ReturnType<typeof liveFixture>
+    f.setWatchSubagent((parentId, childId, notify) => {
+      live = liveFixture(parentId, childId, notify)
+      return Promise.resolve(live.feed)
+    })
+    const connect = async () => {
+      const response = await f.request(childPath + "&patch=1", undefined, auth)
+      expect(response.status).toBe(200)
+      const reader = response.body!.getReader()
+      expect((await sseEvent(reader)).event).toBe("detail")
+      expect((await sseEvent(reader)).event).toBe("activity")
+      return reader
+    }
+    const reader = await connect()
+    const prefix = "a".repeat(16000)
+    live.change(2, prefix)
+    const first = await sseEvent(reader)
+    expect(first.event).toBe("patch")
+    expect(JSON.stringify(first.data)).toContain(prefix)
+    live.change(3, prefix + "b")
+    live.change(4, prefix + "bc")
+    const next = await sseEvent(reader)
+    expect(next).toMatchObject({
+      event: "patch",
+      data: {
+        baseRevision: 2,
+        revision: 4,
+        items: [{ id: "live-item", offset: 16000, append: "bc" }],
+      },
+    })
+    expect(JSON.stringify(next)).not.toContain("private RPC")
+    expect(JSON.stringify(next).length).toBeLessThan(400)
+    await reader.cancel()
+    const reconnected = await connect()
+    await reconnected.cancel()
   })
 
   test("child SSE sends only its detail and coalesced scoped activity, then closes on invalidation", async () => {

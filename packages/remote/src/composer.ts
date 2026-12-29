@@ -2,6 +2,15 @@ export const maxImages = 4
 export const maxImageBytes = 8 * 1024 * 1024
 export const imageTypes = ["image/png", "image/jpeg", "image/webp"]
 
+export function inheritedEffort(
+  current: string | null,
+  switching: boolean,
+  supported?: string[],
+) {
+  if (switching && current && !supported?.includes(current)) return null
+  return current
+}
+
 export type MessageOptions = {
   images?: string[]
   plan?: boolean

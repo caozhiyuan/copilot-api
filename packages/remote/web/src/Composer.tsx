@@ -7,7 +7,12 @@ import {
   type MutableRefObject,
 } from "react"
 import type { Snapshot } from "../../src/server/codex"
-import { imageTypes, maxImageBytes, maxImages } from "../../src/composer"
+import {
+  imageTypes,
+  inheritedEffort,
+  maxImageBytes,
+  maxImages,
+} from "../../src/composer"
 import { ContextUsage } from "./ContextUsage"
 import { CompactSelect } from "./CompactSelect"
 import { Icon } from "./Icon"
@@ -235,6 +240,11 @@ export function Composer({
     canSwitch,
     canSteer,
   } = composer
+  const defaultEffort = inheritedEffort(
+    state?.activeEffort ?? null,
+    !!model && model !== state?.activeModel,
+    selectedModel?.efforts,
+  )
   return (
     <div className="compose">
       {(error || state?.error) && (
@@ -460,10 +470,10 @@ export function Composer({
                 choices={[
                   {
                     value: "",
-                    label: (!model && state?.activeEffort) || "Default",
+                    label: defaultEffort || "Default",
                   },
                   ...selectedModel.efforts
-                    .filter((value) => model || value !== state?.activeEffort)
+                    .filter((value) => value !== defaultEffort)
                     .map((value) => ({
                       value,
                       label: value,

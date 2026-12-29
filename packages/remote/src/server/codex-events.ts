@@ -293,6 +293,22 @@ export class CodexEvents {
       && method !== "turn/completed"
     )
       return
+    if (method === "thread/settings/updated") {
+      const settings = object(params.threadSettings)
+      const model = string(settings.model)
+      const mode = object(settings.collaborationMode).mode
+      if (!model || (settings.effort !== null && !string(settings.effort)))
+        return
+      state.settingsRevision++
+      state.activeModel = model
+      state.activeEffort = string(settings.effort) || null
+      if (mode === "plan" || mode === "default") state.plan = mode === "plan"
+      if ("serviceTier" in settings)
+        state.fast =
+          settings.serviceTier === "priority" || settings.serviceTier === "fast"
+      this.host.changed(state)
+      return
+    }
     const eventTurn = string(params.turnId)
     if (
       eventTurn

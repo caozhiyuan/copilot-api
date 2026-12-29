@@ -6,6 +6,7 @@ import { isDeepStrictEqual, promisify } from "node:util"
 import { Hono, type Context } from "hono"
 import { validatePublicOrigin } from "./config"
 import type { SnapshotPatch } from "../snapshot-patch"
+import { subagentPatch } from "../subagent-patch"
 import type { MessageOptions } from "../composer"
 import {
   BadRequest,
@@ -656,8 +657,13 @@ export function createApp(options: AppOptions) {
     if (c.req.header("sec-fetch-site") === "same-site")
       return c.json({ error: "Unexpected origin." }, 403)
     const query = new URL(c.req.url).searchParams
+    const patches =
+      query.get("patch") === "1" && query.getAll("patch").length === 1
+    if (patches) query.delete("patch")
     if ([...query].length !== 2)
-      throw new BadRequest("Expected parentThreadId and childId only.")
+      throw new BadRequest(
+        "Expected parentThreadId, childId and optional patch=1.",
+      )
     const fields = Object.fromEntries(query)
     const parentThreadId = stringField(fields, "parentThreadId")
     const childId = stringField(fields, "childId")
@@ -665,6 +671,7 @@ export function createApp(options: AppOptions) {
     if (session.streams.size >= maxStreams)
       return c.json({ error: "Too many connections." }, 429)
 
+    let previous: SubagentLiveUpdate | undefined
     let feed: SubagentFeed | undefined
     let control: ReadableStreamDefaultController<Uint8Array> | undefined
     let heartbeat: ReturnType<typeof setInterval> | undefined
@@ -735,7 +742,11 @@ export function createApp(options: AppOptions) {
         }
         if (!dirty || timer || (control.desiredSize ?? 0) <= 0) return
         dirty = false
-        sendEvent("activity", publicSubagentActivity(update))
+        const next = publicSubagentActivity(update)
+        const patch = previous && subagentPatch(previous, next)
+        if (patch) sendEvent("patch", patch)
+        else sendEvent("activity", next)
+        if (patches) previous = next
       } catch {
         revokeStream()
       }
