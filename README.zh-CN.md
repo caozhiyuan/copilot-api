@@ -71,7 +71,7 @@ bunx --bun @jeffreycao/copilot-api start
 
 Copilot Remote 是独立软件包（`@jeffreycao/copilot-remote`），需要 Bun 1.5.0 或更高版本。请在可信私有网络中使用，例如 Tailscale 或 IT 授权的企业 VPN。
 
-[安装与安全配置指南](packages/remote/README.zh-CN.md) · [观看手机端演示（41 秒）](docs/videos/copilot-remote-mobile-zh-CN.mp4)
+[安装与安全配置指南](packages/remote/README.zh-CN.md) · [观看手机端演示（英文，41 秒）](docs/videos/copilot-remote-mobile-en.mp4)
 
 <a id="highlights"></a>
 
