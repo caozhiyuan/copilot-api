@@ -382,6 +382,69 @@ test("definite missing native handle rolls back pre-dispatch history and preserv
   expect(remote.controller.snapshot().threads[0].title).toBe("actual send")
 })
 
+test("a missing handle on an existing thread keeps its history and permits an explicit retry", async () => {
+  const draft = await remote.controller.createThread("p")
+  await remote.controller.send(
+    draft,
+    "First message",
+    undefined,
+    undefined,
+    "1",
+  )
+  await until(() => !remote.controller.snapshot().busy)
+  const id = "remote-thread"
+  await expect(
+    remote.controller.send(id, "missing-turn", undefined, undefined, "2"),
+  ).rejects.toMatchObject({ code: "thread_missing" })
+  expect(remote.controller.snapshot()).toMatchObject({
+    activeThreadId: id,
+    busy: false,
+    draft: null,
+    threads: [{ id, title: "First message" }],
+  })
+  await remote.controller.send(id, "Retry", undefined, undefined, "2")
+  await until(() => !remote.controller.snapshot().busy)
+  expect(remote.scopedTexts(id)).toContain("Retry")
+  const trace = await readFile(join(remote.project, "fixture-rpc.log"), "utf8")
+  expect(trace.match(/thread\/start/g)).toHaveLength(1)
+})
+
+test("a saved placeholder title is normalized without altering the native text and image input", async () => {
+  const draft = await remote.controller.createThread("p")
+  await remote.controller.send(
+    draft,
+    "New conversation",
+    undefined,
+    undefined,
+    "1",
+  )
+  await until(() => !remote.controller.snapshot().busy)
+  const text = "  Review\n this image  "
+  const url = "data:image/png;base64,iVBORw0KGgo="
+  await remote.controller.send("remote-thread", text, "m", "max", "2", {
+    images: [url],
+  })
+  await until(() => !remote.controller.snapshot().busy)
+  const turn = JSON.parse(
+    await readFile(join(remote.project, "last-turn.json"), "utf8"),
+  ) as unknown
+  expect(turn).toEqual({
+    threadId: "remote-thread",
+    model: "m",
+    effort: "max",
+    input: [
+      { type: "text", text, text_elements: [] },
+      { type: "image", url },
+    ],
+  })
+  const stored = JSON.parse(
+    await readFile(join(remote.data, "threads.json"), "utf8"),
+  ) as unknown
+  expect(stored).toMatchObject([
+    { id: "remote-thread", title: "Review this image" },
+  ])
+})
+
 test("invalid first input and index persistence failure keep only a local draft", async () => {
   await remote.controller.createThread("p")
   const id = remote.draftId()
