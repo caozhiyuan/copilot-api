@@ -63,15 +63,13 @@ bunx --bun @jeffreycao/copilot-api start
 
 按照 [Docker 部署指南](docs/guides/zh-CN/docker.md#using-with-docker) 使用 Docker Compose 启动网关。
 
-## Copilot Remote
+### Copilot Remote
 
-通过手机或电脑浏览器，在私有 HTTPS 网络中控制自己电脑上运行的 Codex，沿用已有的 Codex 配置（包括 API Key 和自定义 Provider）。Copilot Remote 暂时仅支持 Codex，远程访问不需要 ChatGPT 账号。ChatGPT 用户也可以使用官方 Codex 远程控制方案（以功能可用性及所在组织的政策为准）。
+在手机或电脑浏览器中远程控制自己电脑上的 Codex，沿用已有配置。Copilot Remote 独立运行，需要 Bun 1.5.0 或更高版本。请在可信私有网络中通过 HTTPS 连接。
 
-支持新建或恢复会话、切换模型和推理强度、使用技能与 Plan 模式，实时查看工具活动和流式回复。最多同时运行四个独立任务，并提供显式项目授权和审批功能。
+[安装与安全配置指南](packages/remote/README.zh-CN.md) · 手机端演示（英文，41 秒）
 
-Copilot Remote 是独立软件包（`@jeffreycao/copilot-remote`），需要 Bun 1.5.0 或更高版本。请在可信私有网络中使用，例如 Tailscale 或 IT 授权的企业 VPN。
-
-[安装与安全配置指南](packages/remote/README.zh-CN.md) · [观看手机端演示（英文，41 秒）](docs/videos/copilot-remote-mobile-en.mp4)
+https://github.com/user-attachments/assets/8c1a8851-c362-42cf-a008-91a5a9d98f57
 
 <a id="highlights"></a>
 
@@ -80,6 +78,7 @@ Copilot Remote 是独立软件包（`@jeffreycao/copilot-remote`），需要 Bun
 - **一个地址，四种接口**，支持 OpenAI 兼容的 Chat Completions（`/v1/chat/completions`）、OpenAI Responses（`/v1/responses`）、Anthropic 兼容的 Messages（`/v1/messages`）和 Gemini REST（`/v1beta/models` 下的接口）。
 - **支持多家模型服务**：可使用 GitHub Copilot、内置 Codex 和 xAI，也可接入 Kimi、DeepSeek、阿里云百炼（DashScope）、OpenRouter、OpenCode Go、Google Gemini 等服务。先登录账号或填写 API Key，再启动网关。不使用 GitHub Copilot 也可以运行，只需配置并启用至少一个模型服务（provider）。
 - **方便接入编程助手**，提供 Claude Code、OpenCode、Codex、Antigravity CLI 和 DeepSeek Harness 的一键桌面接入与配置指南，支持模型自动发现，并提供可安装的联网搜索、图片与视频 [Agent Skills](docs/guides/zh-CN/integrations.md#install-agent-skills)。
+- **远程控制** 支持在私有 HTTPS 网络中通过受信任的浏览器控制本地 Codex App Server，并提供显式项目授权、历史会话、审批和最多四个并行任务。如果你有 ChatGPT 账号且公司允许，也可以使用官方方案。
 - **模型映射**：给兼容的上游模型设置同一个别名，再选择故障转移或会话均衡，无需在客户端更换模型名。
 - **请求追踪与用量**：在请求追踪中查看实际使用的模型、重试记录和首个 Token 耗时；按客户端密钥统计费用，或将筛选后的用量摘要导出为 PNG 分享。
 - **流式输出与 WebSocket**：四种接口都支持 SSE 流式输出，上游支持 WebSocket 时网关会自动使用。

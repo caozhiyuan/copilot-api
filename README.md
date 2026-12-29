@@ -59,21 +59,20 @@ On first launch, follow the provider setup prompt if no provider is configured. 
 
 Follow the [Docker guide](docs/guides/en/docker.md#using-with-docker) to start the gateway with Docker Compose.
 
-## Copilot Remote
+### Copilot Remote
 
-Control Codex running on your own computer from a phone or desktop browser over private HTTPS, using your existing Codex configuration (including API keys and custom providers). Copilot Remote currently supports Codex only and does not require a ChatGPT account. ChatGPT users can also use the official Codex remote control solution when available and permitted by their organization.
+Control Codex on your computer from a phone or desktop browser using your existing Codex settings. Run Copilot Remote separately with Bun 1.5.0+ and connect over HTTPS on a trusted private network.
 
-Start or resume conversations, switch models and reasoning effort, use skills and Plan mode, and follow live tool activity and streaming responses. Run up to four independent tasks at once, with explicit project registration and approval controls.
+[Setup and security guide](packages/remote/README.md) · Mobile demo (41 seconds)
 
-Copilot Remote is a separate package (`@jeffreycao/copilot-remote`) that runs on Bun 1.5.0+. Keep the host on a trusted private network, such as Tailscale or an IT-authorized corporate VPN.
-
-[Setup and security guide](packages/remote/README.md) · [Watch the mobile demo (41 seconds)](docs/videos/copilot-remote-mobile-en.mp4)
+https://github.com/user-attachments/assets/8c1a8851-c362-42cf-a008-91a5a9d98f57
 
 ## Highlights
 
 - **Unified API Gateway** serving OpenAI-compatible Chat Completions (`/v1/chat/completions`), OpenAI Responses (`/v1/responses`), Anthropic-compatible Messages (`/v1/messages`), and Gemini REST (under `/v1beta/models`) from one local address.
 - **Multi-Provider**: Route GitHub Copilot, the built-in `codex` and `xai` providers, and third-party providers (Kimi, DeepSeek, DashScope, OpenRouter, OpenCode Go, Google Gemini, or a custom provider from models.dev) behind the same gateway. GitHub Copilot is optional — with at least one enabled provider, the server starts in provider-only mode without a GitHub token.
 - **Coding Agent Ready** with one-click desktop setup and guides for Claude Code, OpenCode, Codex, Antigravity CLI, and DeepSeek Harness, including model discovery, merged model catalogs, and installable web-search / image / video [Agent Skills](docs/guides/en/integrations.md#install-agent-skills).
+- **Remote** lets you control a local Codex App Server from a trusted browser over private HTTPS, with explicit project registration, saved history, approvals, and up to four concurrent tasks. If you have a ChatGPT account and company policy permits it, you can use the official option instead.
 - **Model mappings**: Give compatible upstream models one alias and configure failover or session-balanced routing without changing the model name in your client.
 - **Request Trace & usage**: Inspect a traced request’s actual model, retries and time to first token. Track spending per client key or export the filtered token usage summary as a shareable PNG.
 - **Streaming & WebSocket**: SSE streaming for all four client-facing protocols, with WebSocket used upstream automatically where supported.
