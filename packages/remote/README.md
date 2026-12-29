@@ -2,7 +2,9 @@
 
 [简体中文](https://github.com/caozhiyuan/copilot-api/blob/dev/packages/remote/README.zh-CN.md)
 
-A small, independent browser client for a local Codex App Server. It is intended for a single trusted operator on a personal computer or an **IT-authorized** corporate network. This package does not run an AI gateway or a public relay, or require a ChatGPT account for remote access.
+A small, independent browser client for a local Codex App Server. It is intended for a single trusted operator on a personal computer or an **IT-authorized** corporate network. This package currently supports Codex only. It does not run an AI gateway or a public relay, or require a ChatGPT account for remote access. ChatGPT users can also use the official Codex remote control solution when available and permitted by their organization.
+
+[Watch the mobile demo (41 seconds)](https://github.com/caozhiyuan/copilot-api/blob/dev/docs/videos/copilot-remote-mobile-en.mp4) · Recorded with a simulated Codex session.
 
 ## Requirements
 
