@@ -7,7 +7,7 @@ import { Hono, type Context } from "hono"
 import { validatePublicOrigin } from "./config"
 import type { SnapshotPatch } from "../snapshot-patch"
 import { subagentPatch } from "../subagent-patch"
-import type { MessageOptions } from "../composer"
+import type { MessageOptions, RemoteSkill } from "../composer"
 import {
   BadRequest,
   answerList,
@@ -90,6 +90,7 @@ interface Controller {
   createThread(projectId: string): Promise<string>
   selectThread(threadId: string): Promise<unknown>
   archiveThread(threadId: string): Promise<unknown>
+  listSkills(threadId: string): Promise<RemoteSkill[]>
   listHistory(projectId: string, cursor?: string): Promise<HistoryPage>
   viewHistory(projectId: string, threadId: string): Promise<HistoryView>
   resumeHistory(projectId: string, threadId: string): Promise<void>
@@ -183,6 +184,8 @@ const actionMessages: Record<RemoteActionError["code"], string> = {
     "This history listing expired. Refresh the list and try again.",
   unsupported_options:
     "The selected model does not support these settings. Check the model, images and Fast mode.",
+  skill_unavailable:
+    "This Codex skill is unavailable. Open the skill picker and choose an available skill again.",
   dispatch_unknown:
     "Delivery could not be confirmed. Check the conversation before sending again.",
   stale_turn:
@@ -855,6 +858,25 @@ export function createApp(options: AppOptions) {
       : c.body(null, 204)
   }
 
+  app.post("/api/skills/list", async (c) => {
+    const body = await authorizedBody(c)
+    if (Object.keys(body).length !== 1)
+      throw new BadRequest("Expected threadId only.")
+    const threadId = stringField(body, "threadId")
+    let skills: RemoteSkill[]
+    try {
+      skills = await controller.listSkills(threadId)
+    } finally {
+      assertAuthorized(c)
+    }
+    return c.json({
+      skills: skills.map(({ id, name, description }) => ({
+        id,
+        name,
+        description,
+      })),
+    })
+  })
   app.post("/api/messages", async (c) => {
     const body = await authorizedBody(c, maxMessageBytes)
     const options = messageOptions(body)

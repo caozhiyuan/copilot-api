@@ -1,12 +1,14 @@
 import { inheritedEffort, type MessageOptions } from "../composer"
 import { RemoteActionError } from "./codex-errors"
 import { clip, MAX_TEXT } from "./codex-messages"
+import type { NativeSkill } from "./codex-skills"
 import type { Model } from "./codex-types"
 
 type TurnInput = MessageOptions & {
   text: string
   model?: string
   effort?: string
+  skill?: NativeSkill
 }
 
 export type PreparedTurn = ReturnType<typeof prepareTurn>
@@ -18,7 +20,7 @@ export function prepareTurn(
   models: Model[],
   activeModel: string | null,
   isDraft: boolean,
-  { text, model, effort, images: attachments, plan, fast }: TurnInput,
+  { text, model, effort, images: attachments, plan, fast, skill }: TurnInput,
 ) {
   const images = attachments ?? []
   const hasText = !!text.trim()
@@ -58,6 +60,9 @@ export function prepareTurn(
       input: [
         ...(hasText ? [{ type: "text", text, text_elements: [] }] : []),
         ...images.map((url) => ({ type: "image", url })),
+        ...(skill ?
+          [{ type: "skill", name: skill.name, path: skill.path }]
+        : []),
       ],
       ...(plan !== undefined ?
         {

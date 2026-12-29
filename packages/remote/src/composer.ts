@@ -11,7 +11,14 @@ export function inheritedEffort(
   return current
 }
 
+export type RemoteSkill = {
+  id: string
+  name: string
+  description: string
+}
+
 export type MessageOptions = {
+  skillId?: string
   images?: string[]
   plan?: boolean
   fast?: boolean

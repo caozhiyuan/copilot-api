@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto"
 import { promises as fs } from "node:fs"
-import type { MessageOptions } from "../composer"
+import type { MessageOptions, RemoteSkill } from "../composer"
+import { normalizeSkills, unavailableSkill } from "./codex-skills"
 import type {
   Project,
   SavedThread,
@@ -723,6 +724,46 @@ export class CodexController {
     return state === "sent"
   }
 
+  private async skillsForThread(threadId: string) {
+    await this.refreshProjects()
+    const child = this.rpc.process
+    const state = this.states.get(threadId)
+    if (!child)
+      throw new RemoteActionError("disconnected", "Codex is disconnected")
+    if (!state?.loaded || !this.allowedThread(threadId))
+      throw new RemoteActionError("unknown_thread", "Unknown thread")
+    const draft = state.draft
+    const entry = this.checkSendAccess(state, draft)
+    await assertProjectPath(entry.path)
+    let result: unknown
+    try {
+      result = await this.rpc.readOnlyCall("skills/list", {
+        cwds: [entry.path],
+        forceReload: true,
+      })
+    } catch {
+      throw unavailableSkill()
+    }
+    await this.refreshProjects()
+    const current = this.checkSendAccess(state, draft)
+    await assertProjectPath(current.path)
+    if (
+      child !== this.rpc.process
+      || current.projectId !== entry.projectId
+      || !samePath(current.path, entry.path)
+      || this.states.get(threadId) !== state
+      || !this.allowedThread(threadId)
+    )
+      throw new RemoteActionError("unknown_thread", "Unknown thread")
+    return normalizeSkills(result, current.path)
+  }
+
+  async listSkills(threadId: string): Promise<RemoteSkill[]> {
+    return (await this.skillsForThread(threadId)).map(
+      ({ id, name, description }) => ({ id, name, description }),
+    )
+  }
+
   async send(
     threadId: string,
     text: string,
@@ -758,7 +799,15 @@ export class CodexController {
         if (this.alreadySent(key)) return
         const draft = state.draft?.id === threadId ? state.draft : null
         const entry = this.checkSendAccess(state, draft)
+        const skill =
+          options.skillId ?
+            (await this.skillsForThread(threadId)).find(
+              (item) => item.id === options.skillId,
+            )
+          : undefined
+        if (options.skillId && !skill) throw unavailableSkill()
         const prepared = prepareTurn(this.models, state.activeModel, !!draft, {
+          skill,
           ...options,
           text,
           model,

@@ -464,3 +464,17 @@ h1, h2 { margin: 0; }
 .activity-dot { width: 7px; height: 7px; flex: none; border-radius: 50%; background: var(--muted); animation: activity-pulse 1.8s ease-in-out infinite; }
 @keyframes activity-pulse { 0%, 100% { opacity: .5; } 50% { opacity: 1; } }
 @media (prefers-reduced-motion: reduce) { .activity-dot { animation: none; } }
+
+.skill-dialog { width: min(490px, calc(100% - 24px)); padding: 16px; }
+.skill-header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px; }
+.skill-header button { min-width: 36px; min-height: 36px; }
+.skill-dialog input { width: 100%; padding: 10px 12px; font-size: 16px; }
+.skill-results { overflow-y: auto; max-height: min(340px, 45dvh); margin-block: 10px; }
+.skill-results ul { padding: 0; list-style: none; }
+.skill-results button { display: grid; width: 100%; gap: 4px; text-align: left; padding: 10px; min-height: 44px; overflow-wrap: anywhere; }
+.skill-results button span { font-size: 12px; color: var(--muted); }
+.skill-results button.skill-highlight, .skill-results button:hover { background: var(--selected); }
+.skill-dialog .skill-hint { font-size: 12px; }
+.selected-skill { display: inline-flex; gap: 5px; align-items: center; font-size: 12px; border-radius: 8px; padding: 4px 6px; background: var(--surface); }
+.selected-skill button { display: grid; place-items: center; min-height: 26px; min-width: 26px; }
+.selected-skill svg { width: 14px; height: 14px; }

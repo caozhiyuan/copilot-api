@@ -5,7 +5,7 @@ import {
   RemoteActionError,
   MissingThreadError,
 } from "./codex-errors"
-import { object, string } from "./codex-values"
+import { array, object, string } from "./codex-values"
 
 type Pending = {
   method: string
@@ -196,7 +196,11 @@ export class CodexRpc {
 
   readOnlyCall(
     method:
-      "thread/read" | "thread/items/list" | "thread/turns/list" | "thread/list",
+      | "thread/read"
+      | "thread/items/list"
+      | "thread/turns/list"
+      | "thread/list"
+      | "skills/list",
     params: RecordValue,
     resumePage = false,
   ): Promise<unknown> {
@@ -206,8 +210,8 @@ export class CodexRpc {
     const probe =
       method === "thread/turns/list" && params.itemsView === "notLoaded"
     const resource =
-      probe ?
-        "probe:" + string(params.threadId)
+      probe ? "probe:" + string(params.threadId)
+      : method === "skills/list" ? "skills:" + string(array(params.cwds)[0])
       : string(params.threadId) || "list:" + string(params.cwd)
     const count = [...this.readOnlyResources.values()].filter(
       (value) => value === resource,

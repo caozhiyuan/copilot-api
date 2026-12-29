@@ -103,6 +103,23 @@ readline.createInterface({input:process.stdin}).on("line", line => {
     case "thread/unsubscribe":
       live.delete(params.threadId)
       return respond(id,{status:"unsubscribed"})
+    case "skills/list": {
+      // Reject a scan of the default working directory or any unscoped request.
+      if(!params.forceReload||!Array.isArray(params.cwds)||params.cwds.length!==1)
+        return errorResponse(id,"Unscoped skills query")
+      const cwd=params.cwds[0]
+      if(process.env.FIXTURE_SKILLS_ERROR==="1") return errorResponse(id,"PRIVATE_SKILL_LIST_ERROR")
+      const skills=[
+        {name:"review",description:"Review code",path:path.join(cwd,".agents","skills","review","SKILL.md"),enabled:true,interface:{PRIVATE:"PRIVATE_SKILL_INTERFACE"}},
+        {name:"disabled",description:"Disabled",path:path.join(cwd,"disabled","SKILL.md"),enabled:false},
+        {name:"invalid",description:"Relative",path:"relative/SKILL.md",enabled:true},
+        {name:"hidden",description:"Missing enabled",path:path.join(cwd,"hidden","SKILL.md")},
+      ]
+      if(fs.existsSync(path.join(cwd,"fixture-disable-skill"))) skills[0].enabled=false
+      const result={data:[{cwd,skills,errors:[]},{cwd:path.dirname(cwd),skills:[{name:"foreign",description:"Foreign",path:path.join(path.dirname(cwd),"foreign","SKILL.md"),enabled:true}],errors:[]}]}
+      if(process.env.FIXTURE_DELAY_SKILLS==="1") return setTimeout(()=>respond(id,result),200)
+      return respond(id,result)
+    }
     case "thread/start": {
       if(process.env.FIXTURE_FAIL_START==="1") return errorResponse(id,"failed to create native thread",-32603)
       let threadId
@@ -424,7 +441,7 @@ readline.createInterface({input:process.stdin}).on("line", line => {
         send({method:"item/agentMessage/delta",params:{threadId:"unowned-parent",turnId,itemId:"same-reply",delta:"PRIVATE_FOREIGN_PARALLEL"}})
         return
       }
-      if (params.collaborationMode || "serviceTier" in params || params.input.some(v=>v.type==="image"))
+      if (params.collaborationMode || "serviceTier" in params || params.input.some(v=>v.type==="image"||v.type==="skill"))
         fs.writeFileSync(path.join(process.env.FIXTURE_PROJECT,"last-turn.json"),JSON.stringify(params))
       if (params.collaborationMode) {
         current.mode=params.collaborationMode

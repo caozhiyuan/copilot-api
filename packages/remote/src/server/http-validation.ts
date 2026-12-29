@@ -74,13 +74,18 @@ export function stringField(
 }
 
 export function messageOptions(body: Record<string, unknown>): MessageOptions {
-  const { plan, fast, images } = body
+  const { plan, fast, images, skillId } = body
   if (
     (plan !== undefined && typeof plan !== "boolean")
     || (fast !== undefined && typeof fast !== "boolean")
   )
     throw new BadRequest("Invalid mode.")
-  const options: MessageOptions = { plan, fast }
+  if (
+    skillId !== undefined
+    && (typeof skillId !== "string" || !/^[a-f0-9]{64}$/.test(skillId))
+  )
+    throw new BadRequest("Invalid skillId.")
+  const options: MessageOptions = { plan, fast, ...(skillId && { skillId }) }
   if (images === undefined) return options
   if (!Array.isArray(images) || !images.length || images.length > maxImages)
     throw new BadRequest("Attach up to four images.")
