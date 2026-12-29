@@ -85,6 +85,7 @@ createInterface({ input: process.stdin }).on("line", (line) => {
   const thread = threads.get(params?.threadId)
   if (method === "initialize") respond({})
   if (method === "model/list") respond({ data: [{ id: "fixture-model", model: "fixture-model", inputModalities: ["text","image"], serviceTiers: [{id:"priority"}] }] })
+  if (method === "config/read") respond({config:{model:"fixture-model"}})
   if (method === "thread/start") {
     const fresh = {
       id: "fixture-thread-" + (++sequence), cwd: params.cwd, source: "vscode",

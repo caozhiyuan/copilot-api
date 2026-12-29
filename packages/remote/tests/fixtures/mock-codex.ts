@@ -98,14 +98,18 @@ readline.createInterface({input:process.stdin}).on("line", line => {
   if (method) fs.appendFileSync(tracePath, method+"\n")
   switch(method) {
     case "initialize": return params.capabilities?.experimentalApi ? respond(id, {}) : errorResponse(id,"missing plan capability")
-    case "model/list": return respond(id, { data: [{id:"m",model:"m",displayName:"Model",isDefault:true,serviceTiers:[{id:"priority"}],inputModalities:["image","text"],supportedReasoningEfforts:[{reasoningEffort:"high"}]},{id:"basic",inputModalities:["text"]}] })
+    case "model/list": return respond(id, { data: [{id:"m",model:"m",displayName:"Model",isDefault:true,serviceTiers:[{id:"priority"}],inputModalities:["image","text"],supportedReasoningEfforts:["high","xhigh","max"].map(reasoningEffort=>({reasoningEffort}))},{id:"basic",inputModalities:["text"]}] })
+    case "config/read": return respond(id,{config:{model:process.env.FIXTURE_CONFIG_MODEL||process.env.FIXTURE_MODEL||"m"}})
+    case "thread/unsubscribe":
+      live.delete(params.threadId)
+      return respond(id,{status:"unsubscribed"})
     case "thread/start": {
       if(process.env.FIXTURE_FAIL_START==="1") return errorResponse(id,"failed to create native thread",-32603)
       let threadId
       do { next++; threadId=next===1?"remote-thread":"remote-thread-"+next } while (persisted[threadId])
       current={id:threadId,cwd:params.cwd,active:false}
       live.set(threadId,current)
-      return respond(id,{thread:metadata(current),model:"m",reasoningEffort:"high"})
+      return respond(id,{thread:metadata(current),model:process.env.FIXTURE_MODEL||"m",reasoningEffort:process.env.FIXTURE_EFFORT||"high"})
     }
     case "thread/list": {
       if(params.cwd!==process.env.FIXTURE_PROJECT||params.useStateDbOnly!==true||params.archived!==false||
@@ -437,6 +441,7 @@ readline.createInterface({input:process.stdin}).on("line", line => {
       persist(current)
       if(prompt==="turn-uncertain") return errorResponse(id,"turn dispatch failed",-32603)
       event("turn/started",{turn:{id:activeTurnId}});
+      if(prompt==="native-settings") event("thread/settings/updated",{threadSettings:{model:"m",effort:"xhigh",serviceTier:null,collaborationMode:{mode:"default"}}})
       respond(id,{turn:{id:activeTurnId}});
       event("item/started",{item:{type:"userMessage",id:"u"+(++n),content:params.input}});
       event("item/agentMessage/delta",{itemId:"a"+n,delta:"Hello "});

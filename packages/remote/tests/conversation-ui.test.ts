@@ -78,6 +78,8 @@ test("history, child activity and archive stay scoped to the selected conversati
     ...initial,
     threads: [entry],
     activeThreadId: entry.id,
+    activeModel: "configured",
+    activeEffort: "high",
     messages,
     contextUsage: { usedTokens: 1234, windowTokens: 10000 },
     subagents: [
@@ -87,6 +89,10 @@ test("history, child activity and archive stay scoped to the selected conversati
   }
   const calls: string[] = []
   let wrongPreview = false
+  let acknowledge!: (response: Response) => void
+  const archiveReply = new Promise<Response>((resolve) => {
+    acknowledge = resolve
+  })
   const globals = {
     window: win,
     document: doc,
@@ -117,7 +123,7 @@ test("history, child activity and archive stay scoped to the selected conversati
         case "/api/history/resume":
           return Response.json(selected)
         case "/api/threads/archive":
-          return Response.json(initial)
+          return archiveReply
         default:
           return Response.json({}, { status: 404 })
       }
@@ -170,6 +176,9 @@ test("history, child activity and archive stay scoped to the selected conversati
     expect(doc.querySelector(".context-usage")?.textContent).toContain("1,234")
     await click(".model .select-trigger")
     await click(".model [role=option]:last-child")
+    expect(
+      doc.querySelector(".reasoning .select-trigger")?.textContent,
+    ).toContain("high")
     await click(".reasoning .select-trigger")
     await click(".reasoning [role=option]:last-child")
     await click(".composer-tools button:nth-child(2)")
@@ -206,7 +215,7 @@ test("history, child activity and archive stay scoped to the selected conversati
 
     await click(".subagent-row-button")
     const child = streams.at(-1)!
-    expect(child.url).toContain("parentThreadId=saved&childId=child")
+    expect(child.url).toContain("parentThreadId=saved&childId=child&patch=1")
     await child.emit(
       { parentThreadId: entry.id, agent, available: true, messages },
       "detail",
@@ -236,6 +245,28 @@ test("history, child activity and archive stay scoped to the selected conversati
       "Child response",
     )
     await child.emit(
+      {
+        ...activity,
+        baseRevision: 1,
+        revision: 3,
+        items: [
+          {
+            id: "5",
+            role: "assistant",
+            partial: true,
+            complete: false,
+            revision: 3,
+            offset: 14,
+            append: " streamed",
+          },
+        ],
+      },
+      "patch",
+    )
+    expect(doc.querySelector(".subagent-detail-dialog")?.textContent).toContain(
+      "Child response streamed",
+    )
+    await child.emit(
       { ...activity, parentThreadId: "wrong", revision: 2 },
       "activity",
     )
@@ -246,6 +277,11 @@ test("history, child activity and archive stay scoped to the selected conversati
     expect(calls).not.toContain("/api/threads/archive")
     await click(".archive-thread")
     await click(".archive-dialog .primary")
+    // SSE can remove the archived thread before the HTTP response arrives.
+    await parent.emit(initial)
+    await streams.at(-1)!.emit(initial)
+    await act(async () => acknowledge(Response.json(initial)))
+    expect(doc.querySelector(".archive-dialog")).toBeNull()
     expect(parent.closed).toBe(true)
     await parent.emit(selected)
     await child.emit(activity, "activity")

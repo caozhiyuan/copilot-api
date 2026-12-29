@@ -15,12 +15,12 @@ export class HttpError extends Error {
   }
 }
 
-export function uncertainDelivery(reason: unknown) {
-  return (
-    !(reason instanceof HttpError)
-    || reason.status >= 500
-    || reason.code === "dispatch_unknown"
-  )
+export function uncertainDelivery(
+  reason: unknown,
+): "transport" | "dispatch_unknown" | undefined {
+  if (reason instanceof HttpError && reason.code === "dispatch_unknown")
+    return "dispatch_unknown"
+  if (!(reason instanceof HttpError) || reason.status >= 500) return "transport"
 }
 
 const minimalActions = new Set([

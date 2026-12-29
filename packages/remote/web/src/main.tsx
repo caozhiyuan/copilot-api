@@ -72,7 +72,7 @@ function App() {
     expectedTurnId: string
     text: string
     requestId: string
-    uncertain: boolean
+    uncertain?: "transport" | "dispatch_unknown"
   } | null>(null)
   const currentThread = useRef<string | null>(null)
   const keepBottom = useRef(true)
@@ -168,6 +168,12 @@ function App() {
           && received.activeThreadId === selected.parentThreadId
         ) ?
           selected
+        : null,
+      )
+      // The stream may remove the target before the archive request resolves.
+      setArchiveTarget((target) =>
+        target && received.threads.some((thread) => thread.id === target.id) ?
+          target
         : null,
       )
       setHistoryProjectId((id) =>
@@ -276,11 +282,9 @@ function App() {
     } catch (reason: unknown) {
       if (viewEpoch.current !== epoch) return false
       if (reason instanceof HttpError && reason.status === 401) resetSession()
-      if (path === "messages" && uncertainDelivery(reason) && retry.current)
-        retry.current.uncertain =
-          reason instanceof HttpError && reason.code === "dispatch_unknown" ?
-            "dispatch_unknown"
-          : "transport"
+      const uncertain = uncertainDelivery(reason)
+      if (path === "messages" && uncertain && retry.current)
+        retry.current.uncertain = uncertain
       onError(reason instanceof Error ? reason.message : "Request failed")
       return false
     } finally {
@@ -394,23 +398,23 @@ function App() {
       previous?.threadId === threadId
       && previous.expectedTurnId === expectedTurnId
       && previous.text === draft
+    const reuse = sameRequest && previous.uncertain !== "dispatch_unknown"
     if (
       previous?.uncertain
       && !window.confirm(
-        sameRequest ?
+        reuse ?
           "The steering message may already have been delivered. Retry the same request?"
-        : "An earlier steering message may already have been delivered. Send this new instruction anyway?",
+        : "The earlier steering message may already have been delivered. Send a new instruction anyway?",
       )
     )
       return
-    const pending =
-      sameRequest ? previous : (
+    const pending: NonNullable<typeof steerRetry.current> =
+      reuse ? previous : (
         {
           threadId,
           expectedTurnId,
           text: draft,
           requestId: crypto.randomUUID(),
-          uncertain: false,
         }
       )
     steerRetry.current = pending
@@ -438,8 +442,9 @@ function App() {
       if (reason instanceof HttpError && reason.status === 401) {
         resetSession()
       } else {
-        if (uncertainDelivery(reason)) {
-          pending.uncertain = true
+        const uncertain = uncertainDelivery(reason)
+        if (uncertain) {
+          pending.uncertain = uncertain
           setError(
             "Steering may already have been delivered. Check the conversation before retrying.",
           )

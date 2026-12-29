@@ -6,6 +6,10 @@ import type {
   SubagentLiveItem,
   SubagentStatus,
 } from "../../src/server/codex"
+import {
+  applySubagentPatch,
+  type SubagentPatch,
+} from "../../src/subagent-patch"
 import { mergeToolMetrics, replayedItems } from "../../src/subagent-history"
 import { HttpError, api } from "./api"
 import {
@@ -243,7 +247,12 @@ export function SubagentDetails({
       resetOverlay()
       const address =
         "/api/subagents/events?"
-        + new URLSearchParams({ parentThreadId, childId }).toString()
+        + new URLSearchParams({
+          parentThreadId,
+          childId,
+          patch: "1",
+        }).toString()
+      let base: SubagentLiveUpdate | undefined
       const stream = new EventSource(address)
       source = stream
       awaitingInitial = true
@@ -270,6 +279,7 @@ export function SubagentDetails({
           initialTimer = undefined
           awaitingInitial = false
           initialReceived = true
+          base = undefined
           resetOverlay()
           setDetail(result)
           setError("")
@@ -284,18 +294,25 @@ export function SubagentDetails({
           fallback()
         }
       })
-      stream.addEventListener("activity", (event: MessageEvent<string>) => {
+      const receiveActivity = (event: MessageEvent<string>) => {
         if (!current()) return
         try {
-          const update = JSON.parse(event.data) as SubagentLiveUpdate
+          const frame = JSON.parse(event.data) as
+            SubagentLiveUpdate | SubagentPatch
           if (
-            update.parentThreadId !== parentThreadId
-            || update.childId !== childId
+            frame.parentThreadId !== parentThreadId
+            || frame.childId !== childId
           ) {
             invalidate()
             return
           }
+          const update =
+            event.type === "patch" ?
+              applySubagentPatch(base, frame as SubagentPatch)
+            : (frame as SubagentLiveUpdate)
+          if (!update) return fallback()
           if (update.revision <= seenRevision) return
+          base = update
           seenRevision = update.revision
           liveItems = update.items
           // Only the verified live child feed may report a transient phase.
@@ -316,7 +333,9 @@ export function SubagentDetails({
         } catch {
           fallback()
         }
-      })
+      }
+      stream.addEventListener("activity", receiveActivity)
+      stream.addEventListener("patch", receiveActivity)
       stream.addEventListener("closed", () => {
         if (current()) invalidate()
       })
