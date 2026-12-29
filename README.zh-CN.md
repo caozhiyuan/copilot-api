@@ -69,9 +69,7 @@ bunx --bun @jeffreycao/copilot-api start
 
 在手机或电脑浏览器中远程控制自己电脑上的 Codex，沿用已有配置。Copilot Remote 独立运行，需要 Bun 1.5.0 或更高版本。请在可信私有网络中通过 HTTPS 连接。
 
-[安装与安全配置指南](packages/remote/README.zh-CN.md) · 手机端演示（英文，41 秒）
-
-https://github.com/user-attachments/assets/8c1a8851-c362-42cf-a008-91a5a9d98f57
+[安装与安全配置指南](packages/remote/README.zh-CN.md#环境要求) · [观看手机端演示（英文，41 秒）](packages/remote/README.zh-CN.md#mobile-demo)
 
 <a id="highlights"></a>
 

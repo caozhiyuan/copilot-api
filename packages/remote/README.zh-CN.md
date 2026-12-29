@@ -4,6 +4,8 @@
 
 一个轻量、独立的本地 Codex App Server 浏览器客户端。适用于个人电脑，或经过 **IT 明确授权** 的企业网络，由一名受信任的操作者使用。Remote 暂时仅支持 Codex，不运行 AI 网关或公共中继服务，远程访问也不需要 ChatGPT 账号。ChatGPT 用户也可以使用官方 Codex 远程控制方案（以功能可用性及所在组织的政策为准）。
 
+<a id="mobile-demo"></a>
+
 手机端演示（英文，41 秒） · 使用模拟 Codex 会话录制。
 
 https://github.com/user-attachments/assets/8c1a8851-c362-42cf-a008-91a5a9d98f57

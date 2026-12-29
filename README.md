@@ -65,9 +65,7 @@ Follow the [Docker guide](docs/guides/en/docker.md#using-with-docker) to start t
 
 Control Codex on your computer from a phone or desktop browser using your existing Codex settings. Run Copilot Remote separately with Bun 1.5.0+ and connect over HTTPS on a trusted private network.
 
-[Setup and security guide](packages/remote/README.md) · Mobile demo (41 seconds)
-
-https://github.com/user-attachments/assets/8c1a8851-c362-42cf-a008-91a5a9d98f57
+[Setup and security guide](packages/remote/README.md#requirements) · [Watch the mobile demo (41 seconds)](packages/remote/README.md#mobile-demo)
 
 ## Highlights
 

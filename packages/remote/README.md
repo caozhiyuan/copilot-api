@@ -4,6 +4,8 @@
 
 A small, independent browser client for a local Codex App Server. It is intended for a single trusted operator on a personal computer or an **IT-authorized** corporate network. This package currently supports Codex only. It does not run an AI gateway or a public relay, or require a ChatGPT account for remote access. ChatGPT users can also use the official Codex remote control solution when available and permitted by their organization.
 
+<a id="mobile-demo"></a>
+
 Mobile demo (41 seconds) · Recorded with a simulated Codex session.
 
 https://github.com/user-attachments/assets/8c1a8851-c362-42cf-a008-91a5a9d98f57
