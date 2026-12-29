@@ -13,10 +13,13 @@ test("runs two native parents concurrently, isolates interleaved items and setti
   const b = await remote.parallelTask("parallel-B", "p", "basic")
   expect(a.id).not.toBe(b.id)
   expect(a.turn).not.toBe(b.turn)
+  // The final text delta and token usage can arrive in separate RPC reads.
   await until(
     () =>
       remote.scopedTexts(a.id).includes("parallel-A first tail")
-      && remote.scopedTexts(b.id).includes("parallel-B first tail"),
+      && remote.scopedTexts(b.id).includes("parallel-B first tail")
+      && remote.controller.snapshot(a.id).contextUsage !== null
+      && remote.controller.snapshot(b.id).contextUsage !== null,
   )
   expect(remote.controller.snapshot(a.draft).activeThreadId).toBe(a.id)
   expect(remote.controller.snapshot(a.draft).materializedDraftId).toBe(a.draft)
