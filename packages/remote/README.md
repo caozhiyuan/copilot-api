@@ -4,6 +4,8 @@
 
 A small, independent browser client for a local Codex App Server. It is intended for a single trusted operator on a personal computer or an **IT-authorized** corporate network. This package does not run an AI gateway or a public relay, or require a ChatGPT account for remote access.
 
+[Watch the mobile demo (41 seconds)](https://github.com/caozhiyuan/copilot-api/blob/dev/docs/videos/copilot-remote-mobile-en.mp4) · Recorded with a simulated Codex session.
+
 ## Requirements
 
 - [Bun](https://bun.sh/) 1.5.0 or later (see the package's `engines`). Remote runs on Bun, not Node.js.

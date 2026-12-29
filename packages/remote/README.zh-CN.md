@@ -4,6 +4,8 @@
 
 一个轻量、独立的本地 Codex App Server 浏览器客户端。适用于个人电脑，或经过 **IT 明确授权** 的企业网络，由一名受信任的操作者使用。Remote 不运行 AI 网关或公共中继服务，远程访问也不需要 ChatGPT 账号。
 
+[观看手机端演示（41 秒）](https://github.com/caozhiyuan/copilot-api/blob/dev/docs/videos/copilot-remote-mobile-zh-CN.mp4) · 使用模拟 Codex 会话录制。
+
 ## 环境要求
 
 - [Bun](https://bun.sh/) 1.5.0 或更高版本（见软件包的 `engines`）。Remote 运行于 Bun，而非 Node.js。
