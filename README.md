@@ -61,7 +61,7 @@ Follow the [Docker guide](docs/guides/en/docker.md#using-with-docker) to start t
 
 ## Copilot Remote
 
-Control Codex running on your own computer from a phone or desktop browser over private HTTPS, using your existing Codex configuration (including API keys and custom providers). No ChatGPT account is required for Remote access. If official Codex remote control is available to you and permitted by your organization, you can use it instead.
+Control Codex running on your own computer from a phone or desktop browser over private HTTPS, using your existing Codex configuration (including API keys and custom providers). Copilot Remote currently supports Codex only and does not require a ChatGPT account. ChatGPT users can also use the official Codex remote control solution when available and permitted by their organization.
 
 Start or resume conversations, switch models and reasoning effort, use skills and Plan mode, and follow live tool activity and streaming responses. Run up to four independent tasks at once, with explicit project registration and approval controls.
 

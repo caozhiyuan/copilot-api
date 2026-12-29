@@ -65,7 +65,7 @@ bunx --bun @jeffreycao/copilot-api start
 
 ## Copilot Remote
 
-通过手机或电脑浏览器，在私有 HTTPS 网络中控制自己电脑上运行的 Codex，沿用已有的 Codex 配置（包括 API Key 和自定义 Provider）。远程访问不需要 ChatGPT 账号。如果你可以使用官方 Codex 远程控制，且符合所在组织的政策，也可以选择官方方案。
+通过手机或电脑浏览器，在私有 HTTPS 网络中控制自己电脑上运行的 Codex，沿用已有的 Codex 配置（包括 API Key 和自定义 Provider）。Copilot Remote 暂时仅支持 Codex，远程访问不需要 ChatGPT 账号。ChatGPT 用户也可以使用官方 Codex 远程控制方案（以功能可用性及所在组织的政策为准）。
 
 支持新建或恢复会话、切换模型和推理强度、使用技能与 Plan 模式，实时查看工具活动和流式回复。最多同时运行四个独立任务，并提供显式项目授权和审批功能。
 
