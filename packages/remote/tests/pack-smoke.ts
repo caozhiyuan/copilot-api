@@ -1,4 +1,9 @@
-import { spawn, spawnSync, type ChildProcess } from "node:child_process"
+import {
+  spawn,
+  spawnSync,
+  type ChildProcess,
+  type SpawnSyncReturns,
+} from "node:child_process"
 import {
   mkdtemp,
   mkdir,
@@ -491,11 +496,145 @@ process.stdin.resume()
   assert.equal(config.importCodexProjects, importProjects)
   assert.ok(config.tls.cert)
   assert.ok(config.tls.key)
-  const ca = await readFile(join(dirname(config.tls.cert), "ca.pem"), "utf8")
+  const ca = await readFile(join(dirname(config.tls.cert), "ca.crt"), "utf8")
   const request = (path: string, init?: RequestInit) => {
     const headers = new Headers(init?.headers)
     if (!headers.has("Host")) headers.set("Host", new URL(origin).host)
     return fetch(origin + path, { ...init, headers, tls: { ca } })
+  }
+  // Exercise generated mTLS using the independently installed artifact. The
+  // OpenSSL test tool parses PKCS#12; it is not used by the production CLI.
+  if (!importProjects && !process.argv.includes("--provided-cert")) {
+    const mtlsHome = join(root, "mtls")
+    const importPassword = "phone-import-fixture-secret"
+    const mtlsEnv = { ...env, COPILOT_REMOTE_HOME: mtlsHome }
+    const generated = spawnSync(
+      process.execPath,
+      [
+        cli,
+        "init",
+        ...projectArgs,
+        "--codex",
+        mock,
+        "--port",
+        String(port),
+        "--host",
+        "127.0.0.1",
+        "--mtls",
+        "--password-stdin",
+      ],
+      {
+        // Deliberately exclude openssl from the CLI's PATH during generation.
+        env: { ...mtlsEnv, PATH: helperDir },
+        input: password + "\n" + importPassword + "\n",
+        encoding: "utf8",
+        timeout: 30_000,
+      },
+    )
+    assert.equal(generated.status, 0, generated.stderr)
+    assert.match(generated.stdout, /phone\.p12/)
+    assert.ok(!generated.stdout.includes(importPassword))
+    assert.ok(!generated.stderr.includes(importPassword))
+    assert.ok(!generated.stdout.includes(password))
+    const mtlsConfig = JSON.parse(
+      await readFile(join(mtlsHome, "config.json"), "utf8"),
+    ) as { tls: { cert: string; key: string; clientCa: string } }
+    const credentialsDir = dirname(mtlsConfig.tls.cert)
+    const mtlsCa = await readFile(join(credentialsDir, "ca.crt"), "utf8")
+    const bundle = join(credentialsDir, "phone.p12")
+    function extractIdentity(passphrase: string) {
+      return spawnSync(
+        "openssl",
+        ["pkcs12", "-in", bundle, "-nodes", "-clcerts", "-passin", "stdin"],
+        { input: passphrase + "\n", encoding: "utf8", timeout: 15_000 },
+      )
+    }
+    assert.notEqual(extractIdentity(password).status, 0)
+    const extracted = extractIdentity(importPassword)
+    assert.equal(extracted.status, 0, extracted.stderr)
+    const cert = extracted.stdout.match(
+      /-----BEGIN CERTIFICATE-----[\s\S]*?-----END CERTIFICATE-----/,
+    )?.[0]
+    const key = extracted.stdout.match(
+      /-----BEGIN (?:RSA )?PRIVATE KEY-----[\s\S]*?-----END (?:RSA )?PRIVATE KEY-----/,
+    )?.[0]
+    assert.ok(cert && key, "Generated PKCS#12 must contain a client identity")
+    for (const purpose of ["sslclient", "sslserver"]) {
+      const verified: SpawnSyncReturns<string> = spawnSync(
+        "openssl",
+        ["verify", "-CAfile", mtlsConfig.tls.clientCa, "-purpose", purpose],
+        { input: cert, encoding: "utf8", timeout: 10_000 },
+      )
+      if (purpose === "sslclient") assert.equal(verified.status, 0)
+      else assert.notEqual(verified.status, 0)
+    }
+    const child = spawn(process.execPath, [cli, "start"], {
+      env: mtlsEnv,
+      stdio: ["ignore", "pipe", "pipe"],
+    })
+    processHandle = child
+    let ready = false
+    try {
+      const authenticatedClient = (path: string, init?: RequestInit) =>
+        fetch(origin + path, {
+          ...init,
+          keepalive: false,
+          tls: { ca: mtlsCa, cert, key },
+        })
+      for (let i = 0; i < 160; i++) {
+        if (child.exitCode !== null)
+          throw new Error("mTLS CLI exited before listening")
+        try {
+          ready = (await authenticatedClient("/")).status === 200
+          if (ready) break
+        } catch {
+          await Bun.sleep(50)
+        }
+      }
+      assert.ok(ready, "Generated mTLS identity must authenticate")
+      // Neither the absence of a client certificate nor a server identity
+      // from the separate server CA can satisfy client authentication.
+      await assert.rejects(
+        fetch(origin + "/", {
+          keepalive: false,
+          tls: { ca: mtlsCa },
+          signal: AbortSignal.timeout(3000),
+        }),
+      )
+      await assert.rejects(
+        fetch(origin + "/", {
+          keepalive: false,
+          tls: {
+            ca: mtlsCa,
+            cert: await readFile(mtlsConfig.tls.cert, "utf8"),
+            key: await readFile(mtlsConfig.tls.key, "utf8"),
+          },
+          signal: AbortSignal.timeout(3000),
+        }),
+      )
+      assert.equal((await authenticatedClient("/api/state")).status, 401)
+      const login = await authenticatedClient("/api/login", {
+        method: "POST",
+        headers: { Origin: origin, "Content-Type": "application/json" },
+        body: JSON.stringify({ password }),
+      })
+      assert.equal(login.status, 200)
+      const cookie = login.headers.get("set-cookie")?.split(";")[0]
+      assert.ok(cookie)
+      assert.equal(
+        (
+          await authenticatedClient("/api/state", {
+            headers: { Cookie: cookie },
+          })
+        ).status,
+        200,
+      )
+      console.log(
+        "Generated mTLS package, encrypted PKCS#12, TLS and password authentication: OK",
+      )
+    } finally {
+      await stopRemote()
+    }
   }
   // The second mode imports an explicit certificate and its key. The first
   // initialization above provisions temporary test fixtures; no system trust

@@ -35,7 +35,7 @@ test("creates a short-lived server leaf signed by a dedicated CA; retains no CA 
   expect(leaf.checkIP("127.0.0.1")).toBe("127.0.0.1")
   expect(files.fingerprint).toBe(ca.fingerprint256)
   expect((await readdir(files.directory)).sort()).toEqual([
-    "ca.pem",
+    "ca.crt",
     "server-key.pem",
     "server.pem",
   ])

@@ -292,6 +292,7 @@ export async function createConfig(
     cert?: string
     key?: string
     clientCa?: string
+    mtlsPassword?: string
     codexPath?: string
     passwordHash: string
   },
@@ -300,6 +301,22 @@ export async function createConfig(
   const host = options.host
   const loopbackHttp = options.loopbackHttp === true
   const publicOrigin = validatePublicOrigin(options.publicOrigin, loopbackHttp)
+  if (options.mtlsPassword !== undefined) {
+    if (
+      loopbackHttp
+      || options.clientCa !== undefined
+      || options.cert !== undefined
+      || options.key !== undefined
+    )
+      throw new Error(
+        "--mtls generates native HTTPS credentials; do not combine it with --loopback-http or custom TLS files.",
+      )
+    // Printable ASCII avoids device-specific PKCS#12 password encodings.
+    if (!/^[!-~]{12,128}$/.test(options.mtlsPassword))
+      throw new Error(
+        "Choose a phone import password of 12–128 printable ASCII characters without spaces.",
+      )
+  }
   if (loopbackHttp && options.clientCa !== undefined)
     throw new Error("--client-ca requires HTTPS.")
   if (options.clientCa !== undefined && !options.clientCa.trim())
@@ -311,7 +328,7 @@ export async function createConfig(
     port,
     options.origin ?? `${loopbackHttp ? "http" : "https"}://${host}:${port}`,
     loopbackHttp,
-    clientCa !== undefined,
+    clientCa !== undefined || options.mtlsPassword !== undefined,
   )
   const file = join(home, "config.json")
   // Avoid issuing another certificate for an already configured installation.
@@ -343,7 +360,7 @@ export async function createConfig(
   await mkdir(home, { recursive: true, mode: 0o700 })
   const generated =
     !loopbackHttp && options.cert === undefined && options.key === undefined ?
-      await generateTls(home, endpoint.origin)
+      await generateTls(home, endpoint.origin, host, options.mtlsPassword)
     : undefined
   try {
     const serverTls =
@@ -351,9 +368,10 @@ export async function createConfig(
       : options.cert && options.key ?
         { cert: resolve(options.cert), key: resolve(options.key) }
       : undefined
+    const trustedClientCa = generated?.clientCa ?? clientCa
     const tls = serverTls && {
       ...serverTls,
-      ...(clientCa === undefined ? {} : { clientCa }),
+      ...(trustedClientCa === undefined ? {} : { clientCa: trustedClientCa }),
     }
     const config = await validateConfig({
       ...endpoint,

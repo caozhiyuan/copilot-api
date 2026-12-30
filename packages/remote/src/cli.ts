@@ -21,7 +21,7 @@ import { loadTls } from "./server/tls"
 const usage = `Usage:
   copilot-remote init --host <IPv4> [--project <directory>]... [--import-codex-projects]
       [--port 4151] [--origin https://127.0.0.1:4151]
-      [--cert <certificate.pem> --key <private-key.pem>] [--client-ca <ca.pem>]
+      [--cert <certificate.pem> --key <private-key.pem>] [--client-ca <ca.pem> | --mtls]
       [--loopback-http [--public-origin <https-origin>]]
       [--codex <absolute-path-to-codex>] [--password-stdin]
   copilot-remote start [--keep-awake]
@@ -32,26 +32,34 @@ with --host 127.0.0.1 for local HTTP without a certificate. An authorized local
 HTTPS reverse proxy may use --public-origin during init. Explicitly choose
 --host 127.0.0.1 for local-only access, or an authorized private IPv4.
 Supply --project directories or explicitly opt in to trusted Codex project
-import with --import-codex-projects. Supply TLS PEM files or generate a
-local private CA at initialization
-(requires OpenSSL). Optional --client-ca requires a trusted TLS client
-certificate on every HTTPS connection, in addition to the Remote password.
+import with --import-codex-projects. HTTPS credentials are generated locally
+without OpenSSL unless you supply your own. Optional --mtls also creates a
+password-protected phone.p12. It requires a separate import password;
+--password-stdin reads the Remote password, then the import password on
+the next line. Use --client-ca instead to trust an existing client CA.
+Client certificates do not replace your Remote login password.
 Optional --keep-awake requests an idle-sleep inhibitor
 while Remote runs (without keeping the screen on).
 `
 
-async function readPassword(fromStdin: boolean): Promise<string> {
+async function readPasswords(
+  fromStdin: boolean,
+  mtls: boolean,
+): Promise<string[]> {
+  const labels =
+    mtls ? ["Remote password", "Phone import password"] : ["Remote password"]
   if (fromStdin) {
     const input = createInterface({
       input: process.stdin,
       crlfDelay: Infinity,
       terminal: false,
     })
+    const result: string[] = []
     for await (const line of input) {
-      input.close()
-      return line
+      result.push(line)
+      if (result.length === labels.length) return result
     }
-    throw new Error("No password supplied on stdin.")
+    throw new Error(`Missing ${labels[result.length]} on stdin.`)
   }
   if (!process.stdin.isTTY)
     throw new Error("A terminal or --password-stdin is required.")
@@ -69,13 +77,17 @@ async function readPassword(fromStdin: boolean): Promise<string> {
   const abort = new AbortController()
   input.once("SIGINT", () => abort.abort())
   try {
-    process.stderr.write("Remote password: ")
-    const password = await input.question("", { signal: abort.signal })
-    process.stderr.write("\nConfirm password: ")
-    const confirm = await input.question("", { signal: abort.signal })
-    process.stderr.write("\n")
-    if (password !== confirm) throw new Error("Passwords do not match.")
-    return password
+    const result: string[] = []
+    for (const label of labels) {
+      process.stderr.write(label + ": ")
+      const password = await input.question("", { signal: abort.signal })
+      process.stderr.write("\nConfirm password: ")
+      const confirm = await input.question("", { signal: abort.signal })
+      process.stderr.write("\n")
+      if (password !== confirm) throw new Error("Passwords do not match.")
+      result.push(password)
+    }
+    return result
   } finally {
     input.close()
   }
@@ -212,6 +224,7 @@ async function main() {
             cert: { type: "string" },
             key: { type: "string" },
             "client-ca": { type: "string" },
+            mtls: { type: "boolean" },
             origin: { type: "string" },
             codex: { type: "string" },
             "password-stdin": { type: "boolean" },
@@ -226,9 +239,15 @@ async function main() {
       )
     const release = await acquireLock(home)
     try {
-      const passwordHash = await hashPassword(
-        await readPassword(values["password-stdin"] === true),
+      const [password, mtlsPassword] = await readPasswords(
+        values["password-stdin"] === true,
+        values.mtls === true,
       )
+      if (mtlsPassword !== undefined && mtlsPassword === password)
+        throw new Error(
+          "Use a phone import password different from your Remote password.",
+        )
+      const passwordHash = await hashPassword(password)
       if (command === "init") {
         const paths =
           Array.isArray(values.project) ?
@@ -244,6 +263,7 @@ async function main() {
         }
         const { config, generated } = await createConfig(home, {
           paths,
+          mtlsPassword,
           importCodexProjects,
           host: host!,
           loopbackHttp: values["loopback-http"] === true,
@@ -270,12 +290,14 @@ async function main() {
         if (config.publicOrigin)
           console.log(`Proxy URL: ${config.publicOrigin}`)
         if (generated) {
-          console.log(
-            `Server CA certificate (transfer only this file): ${generated.ca}`,
-          )
+          console.log(`Public server CA certificate: ${generated.ca}`)
           console.log(`CA SHA-256 fingerprint: ${generated.fingerprint}`)
+          if (generated.phoneBundle)
+            console.log(
+              `Client identity: ${generated.phoneBundle}. Transfer securely and import on your phone with its separate import password.`,
+            )
           console.log(
-            "Trust this CA on your authorized device after verifying its fingerprint. Never share the private key.",
+            "Verify the fingerprint and install the public CA on your authorized device. Never share the server private key.",
           )
         }
       } else {

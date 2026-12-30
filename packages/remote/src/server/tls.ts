@@ -1,5 +1,11 @@
 import { execFile } from "node:child_process"
-import { createPrivateKey, randomBytes, X509Certificate } from "node:crypto"
+import {
+  createPrivateKey,
+  generateKeyPairSync,
+  randomBytes,
+  X509Certificate,
+} from "node:crypto"
+import forge from "node-forge"
 import {
   chmod,
   mkdir,
@@ -113,112 +119,165 @@ export async function loadTls(files: TlsFiles, origin: string) {
   }
 }
 
-async function openssl(args: string[]) {
-  try {
-    await run("openssl", args, {
-      timeout: 30_000,
-      windowsHide: true,
-      maxBuffer: 1024 * 1024,
-    })
-  } catch {
-    // Avoid printing private paths or arbitrary subprocess output to remote clients.
-    throw new Error(
-      "OpenSSL certificate generation failed. OpenSSL 1.1.1 or newer must be available on PATH.",
-    )
-  }
+// Generate keys with Bun's native crypto. Forge only encodes/signs standard
+// X.509 and PKCS#12 objects; no external OpenSSL executable is involved.
+function issue(
+  name: string,
+  issuer?: ReturnType<typeof authority>,
+  hosts?: string[],
+) {
+  const keys = generateKeyPairSync("rsa", {
+    modulusLength: 2048,
+    publicKeyEncoding: { type: "spki", format: "pem" },
+    privateKeyEncoding: { type: "pkcs8", format: "pem" },
+  })
+  const key = forge.pki.privateKeyFromPem(keys.privateKey)
+  const cert = forge.pki.createCertificate()
+  cert.publicKey = forge.pki.publicKeyFromPem(keys.publicKey)
+  cert.serialNumber = "01" + randomBytes(16).toString("hex")
+  cert.validity.notBefore = new Date(Date.now() - 5 * 60_000)
+  cert.validity.notAfter = new Date(
+    Date.now() + (issuer ? 365 : 3650) * 86_400_000,
+  )
+  cert.setSubject([{ name: "commonName", value: name }])
+  cert.setIssuer((issuer?.cert ?? cert).subject.attributes)
+  const usages =
+    !issuer ?
+      [
+        {
+          name: "basicConstraints",
+          critical: true,
+          cA: true,
+          pathLenConstraint: 0,
+        },
+        { name: "keyUsage", critical: true, keyCertSign: true, cRLSign: true },
+      ]
+    : [
+        { name: "basicConstraints", critical: true, cA: false },
+        {
+          name: "keyUsage",
+          critical: true,
+          digitalSignature: true,
+          keyEncipherment: !!hosts,
+        },
+        {
+          name: "extKeyUsage",
+          ...(hosts ? { serverAuth: true } : { clientAuth: true }),
+        },
+        {
+          name: "authorityKeyIdentifier",
+          keyIdentifier: issuer.cert.generateSubjectKeyIdentifier().getBytes(),
+        },
+        ...(hosts ?
+          [
+            {
+              name: "subjectAltName",
+              altNames: [...new Set(hosts)].map((host) =>
+                isIP(host) ? { type: 7, ip: host } : { type: 2, value: host },
+              ),
+            },
+          ]
+        : []),
+      ]
+  cert.setExtensions([...usages, { name: "subjectKeyIdentifier" }])
+  cert.sign(issuer?.key ?? key, forge.md.sha256.create())
+  return { cert, key }
 }
 
-export async function generateTls(home: string, origin: string) {
+function authority(name: string): {
+  cert: forge.pki.Certificate
+  key: forge.pki.rsa.PrivateKey
+} {
+  return issue("Copilot Remote " + name + " CA")
+}
+
+// chmod alone does not establish a private Windows DACL. Remove inherited
+// grants on the *new* directory before writing key material into it.
+async function restrictDirectory(directory: string) {
+  if (process.platform !== "win32") return chmod(directory, 0o700)
+  const system = join(process.env.SystemRoot ?? "C:\\Windows", "System32")
+  const options = { windowsHide: true, timeout: 10_000 }
+  const { stdout } = await run(
+    join(system, "whoami.exe"),
+    ["/user", "/fo", "csv", "/nh"],
+    options,
+  )
+  const sid = /"(S-1-\d+(?:-\d+)+)"\s*$/i.exec(stdout)?.[1]
+  if (!sid)
+    throw new Error(
+      "Cannot determine your Windows SID to protect generated keys.",
+    )
+  await run(
+    join(system, "icacls.exe"),
+    [directory, "/inheritance:r", "/grant:r", `*${sid}:(OI)(CI)F`],
+    options,
+  )
+}
+
+export async function generateTls(
+  home: string,
+  origin: string,
+  bindHost?: string,
+  mtlsPassword?: string,
+) {
   const host = hostname(origin)
   if (!isAbsolute(home)) throw new Error("TLS home path must be absolute.")
   await mkdir(home, { recursive: true, mode: 0o700 })
   const directory = await mkdtemp(join(home, "tls-"))
-  const ca = join(directory, "ca.pem")
-  const rootKey = join(directory, "ca-key.pem")
+  const ca = join(directory, "ca.crt")
   const cert = join(directory, "server.pem")
   const key = join(directory, "server-key.pem")
-  const csr = join(directory, "server.csr")
-  const config = join(directory, "extensions.cnf")
+  const exclusive = { flag: "wx", mode: 0o600 }
   try {
-    await chmod(directory, 0o700)
-    // Pre-create private key files with restricted permissions before OpenSSL writes.
-    await writeFile(rootKey, "", { flag: "wx", mode: 0o600 })
-    await writeFile(key, "", { flag: "wx", mode: 0o600 })
-    await openssl([
-      "req",
-      "-x509",
-      "-newkey",
-      "rsa:2048",
-      "-sha256",
-      "-nodes",
-      "-days",
-      "3650",
-      "-subj",
-      "/CN=Copilot Remote Local CA",
-      "-addext",
-      "basicConstraints=critical,CA:TRUE,pathlen:0",
-      "-addext",
-      "keyUsage=critical,keyCertSign,cRLSign",
-      "-keyout",
-      rootKey,
-      "-out",
-      ca,
-    ])
-    await openssl([
-      "req",
-      "-new",
-      "-newkey",
-      "rsa:2048",
-      "-sha256",
-      "-nodes",
-      "-subj",
-      "/CN=Copilot Remote",
-      "-keyout",
-      key,
-      "-out",
-      csr,
-    ])
-    await writeFile(
-      config,
-      [
-        "basicConstraints=critical,CA:FALSE",
-        "keyUsage=critical,digitalSignature,keyEncipherment",
-        "extendedKeyUsage=serverAuth",
-        "subjectKeyIdentifier=hash",
-        "authorityKeyIdentifier=keyid,issuer",
-        "subjectAltName=" + (isIP(host) ? "IP:" : "DNS:") + host,
-        "",
-      ].join("\n"),
-      { flag: "wx", mode: 0o600 },
+    await restrictDirectory(directory)
+    const root = authority("Server")
+    const server = issue(
+      "Copilot Remote",
+      root,
+      bindHost ? [host, bindHost] : [host],
     )
-    await openssl([
-      "x509",
-      "-req",
-      "-sha256",
-      "-days",
-      "365",
-      "-in",
-      csr,
-      "-CA",
-      ca,
-      "-CAkey",
-      rootKey,
-      "-set_serial",
-      "0x" + randomBytes(16).toString("hex"),
-      "-extfile",
-      config,
-      "-out",
-      cert,
-    ])
-    await chmod(key, 0o600)
-    const credentials = await loadTls({ cert, key }, origin)
-    const root = new X509Certificate(await readFile(ca))
-    if (!new X509Certificate(credentials.cert).verify(root.publicKey)) {
-      throw new Error("Generated server certificate does not match the CA.")
+    const pem = forge.pki.certificateToPem(root.cert)
+    await writeFile(ca, pem, exclusive)
+    await writeFile(cert, forge.pki.certificateToPem(server.cert), exclusive)
+    await writeFile(key, forge.pki.privateKeyToPem(server.key), exclusive)
+    let phoneBundle: string | undefined
+    let clientCa: string | undefined
+    if (mtlsPassword !== undefined) {
+      const root = authority("Client")
+      const client = issue("Copilot Remote Phone", root)
+      const bundle = forge.pkcs12.toPkcs12Asn1(
+        client.key,
+        [client.cert, root.cert],
+        mtlsPassword,
+        {
+          algorithm: "aes256",
+          count: 100_000,
+          saltSize: 16,
+          friendlyName: "Copilot Remote",
+        },
+      )
+      clientCa = join(directory, "client-ca.pem")
+      phoneBundle = join(directory, "phone.p12")
+      await writeFile(
+        clientCa,
+        forge.pki.certificateToPem(root.cert),
+        exclusive,
+      )
+      await writeFile(
+        phoneBundle,
+        Buffer.from(forge.asn1.toDer(bundle).getBytes(), "latin1"),
+        exclusive,
+      )
     }
-    // The one-purpose CA cannot sign further certificates after generation.
-    await Promise.all([rm(rootKey), rm(csr), rm(config)])
-    return { cert, key, ca, directory, fingerprint: root.fingerprint256 }
+    return {
+      cert,
+      key,
+      ca,
+      directory,
+      fingerprint: new X509Certificate(pem).fingerprint256,
+      clientCa,
+      phoneBundle,
+    }
   } catch (error) {
     await rm(directory, { recursive: true, force: true })
     throw error
