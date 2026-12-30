@@ -43,7 +43,7 @@ curl http://localhost:4141/admin/config/model-mappings \
 | --------------------------- | ---- | -------------------------------------------------------------------------------------------------------- |
 | `POST /v1/responses`        | `POST` | 使用 OpenAI Responses API 格式生成模型响应。支持 `Content-Encoding: zstd` 请求体和 `openai-responses` provider 的 `provider/model` 别名。zstd 请求解压仅作用于 Responses 路由，包括 provider-scoped 别名路由。对于通过 GitHub Copilot Responses API 调用的模型，输入图片（包括消息和工具输出中的图片）达到 `responsesImageSoftLimit` 阈值（默认 45 张）的请求不会发往上游，而是返回 `context_length_exceeded`（流式请求为 `response.failed`，非流式请求为 HTTP `400`），以 `compaction_trigger` 结尾的请求除外。部分 Copilot 模型会拒绝图片总数（包括之前各轮）超过 50 张的请求，这样 Codex 等客户端会先进行压缩。 |
 | `POST /v1/chat/completions` | `POST` | 为给定聊天对话创建模型响应。支持 `openai-compatible` provider 的 `provider/model` 别名；目标 provider 已配置时可在没有 Copilot 的情况下使用。 |
-| `GET /v1/models`            | `GET` | 列出 Copilot 模型以及已启用 provider 的 `provider/model-id` 模型。来自 Codex 客户端（`User-Agent` 以 `codex` 开头）的请求返回合并后的 Codex 格式目录，并排除仅输出图片的模型和决策模型。 |
+| `GET /v1/models`            | `GET` | 列出 Copilot 模型以及已启用 provider 的 `provider/model-id` 模型。发送 `x-codex-client: codex` 可获取合并后的 Codex 格式目录，其中不含仅输出图片的模型和决策模型。该请求头优先于 `User-Agent`，网关不会将其转发给上游。未指定此标识时，网关仍识别以 `codex`（包括 `codex-copilot-remote/`）或 `copilot-remote/`（旧版）开头的 `User-Agent`。 |
 | `POST /v1/embeddings`       | `POST` | 创建表示输入文本的向量嵌入。                                                                             |
 | `POST /v1/decisions`        | `POST` | 统一 OpenAI Decisions 风格的决策模型接口（兼容 `/decisions`），支持 `predicate`、`choice`、`score` 结构化概率评估（仅非流式）。声明 `/v1/decisions` 的模型（如 `gpt-6-luna-decisions`）直接透传，声明 `/v1/systemone` 的模型（如 `microsoft-decision-1-1`）由网关自动双向适配；System One 路径不支持图片输入。用量记入 `endpoint: "decisions"`。 |
 
