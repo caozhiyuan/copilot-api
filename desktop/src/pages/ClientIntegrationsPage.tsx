@@ -578,6 +578,9 @@ function ClientCard({
   const [preventIdleSleep, setPreventIdleSleep] = useState(
     status.codex?.preventIdleSleep ?? CODEX_CLIENT_DEFAULTS.preventIdleSleep,
   )
+  const [showTurnDetails, setShowTurnDetails] = useState(
+    status.codex?.showTurnDetails ?? CODEX_CLIENT_DEFAULTS.showTurnDetails,
+  )
   const permittedModel = (value: string) =>
     !restrictModels || models.some((item) => item.id === value) ? value : ''
   const selectedModel =
@@ -653,6 +656,9 @@ function ClientCard({
     setPreventIdleSleep(
       status.codex?.preventIdleSleep ?? CODEX_CLIENT_DEFAULTS.preventIdleSleep,
     )
+    setShowTurnDetails(
+      status.codex?.showTurnDetails ?? CODEX_CLIENT_DEFAULTS.showTurnDetails,
+    )
     setNativeToolSearch(status.nativeToolSearch)
     setAgentContext(status.state === 'unconfigured' || status.agentContext)
     setPlugins(status.plugins)
@@ -727,6 +733,7 @@ function ClientCard({
                   daemonAutoStart,
                   defaultModeRequestUserInput,
                   preventIdleSleep,
+                  showTurnDetails,
                 },
               }
             : {}),
@@ -1000,6 +1007,14 @@ function ClientCard({
                   }
                 />
                 {t('clients.preventIdleSleep')}
+              </label>
+              <label className="flex items-center gap-2 text-xs text-ink-soft">
+                <input
+                  type="checkbox"
+                  checked={showTurnDetails}
+                  onChange={(event) => setShowTurnDetails(event.target.checked)}
+                />
+                {t('clients.showTurnDetails')}
               </label>
             </fieldset>
           </>

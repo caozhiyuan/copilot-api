@@ -12,6 +12,8 @@ Desktop **Client integrations → Codex** groups settings into **Models**, **San
 
 Both Desktop and Web Console let you set the Codex context window in tokens (integration default: `400000`). Set it to a size the selected model and gateway support. It does not increase upstream capacity.
 
+**Show turn details** is enabled by default (`[tui] collapse_turn_details = false`). Clear the checkbox to collapse turn details; Desktop loads your existing preference from `config.toml`.
+
 Sandbox and approval policy are independent in this integration. Codex Desktop’s **Full access** preset selects both `danger-full-access` and `never`; with `never`, there are no requests for `auto_review` to review.
 
 ### Codex `config.toml` Reference
