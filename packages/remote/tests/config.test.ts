@@ -1,5 +1,14 @@
 import { afterEach, beforeEach, expect, test } from "bun:test"
-import { mkdtemp, mkdir, realpath, stat, rm } from "node:fs/promises"
+import { X509Certificate } from "node:crypto"
+import {
+  mkdtemp,
+  mkdir,
+  readFile,
+  readdir,
+  realpath,
+  stat,
+  rm,
+} from "node:fs/promises"
 import { join } from "node:path"
 import { tmpdir } from "node:os"
 
@@ -365,4 +374,64 @@ test("invalid client CA aborts initialization without writing a configuration", 
     }),
   ).rejects.toThrow("Cannot read")
   await expect(loadConfig(home)).rejects.toThrow()
+})
+
+test("generates isolated mTLS credentials and SANs for a loopback TLS pass-through", async () => {
+  const options = {
+    paths: [project],
+    host: "127.0.0.1",
+    origin: "https://203.0.113.10:8443",
+    passwordHash,
+    mtlsPassword: "private-import-password",
+  }
+  const { config, generated } = await createConfig(home, options)
+  if (!generated?.phoneBundle || !generated.clientCa)
+    throw new Error("Expected generated client identity")
+  expect(config.tls?.clientCa).toBe(generated.clientCa)
+  expect(await loadConfig(home)).toEqual(config)
+  const leaf = new X509Certificate(await readFile(generated.cert))
+  const serverCa = new X509Certificate(await readFile(generated.ca))
+  const clientCa = new X509Certificate(await readFile(generated.clientCa))
+  expect(leaf.checkIP("127.0.0.1")).toBe("127.0.0.1")
+  expect(leaf.checkIP("203.0.113.10")).toBe("203.0.113.10")
+  expect(leaf.verify(serverCa.publicKey)).toBe(true)
+  expect(leaf.verify(clientCa.publicKey)).toBe(false)
+  expect(clientCa.ca).toBe(true)
+  expect(clientCa.fingerprint256).not.toBe(serverCa.fingerprint256)
+  expect(await readFile(join(home, "config.json"), "utf8")).not.toContain(
+    options.mtlsPassword,
+  )
+  const filenames = await readdir(generated.directory)
+  expect(filenames.filter((name) => /key/i.test(name))).toEqual([
+    "server-key.pem",
+  ])
+  if (process.platform !== "win32") {
+    expect((await stat(generated.phoneBundle)).mode & 0o777).toBe(0o600)
+  }
+  const previous = await readFile(generated.key)
+  const p12 = await readFile(generated.phoneBundle)
+  await expect(createConfig(home, options)).rejects.toThrow(
+    "already configured",
+  )
+  expect(await readFile(generated.key)).toEqual(previous)
+  expect(await readFile(generated.phoneBundle)).toEqual(p12)
+}, 30_000)
+
+test("cannot combine automatically generated client authentication with HTTP or an explicit client CA", async () => {
+  const options = {
+    paths: [project],
+    host: "127.0.0.1",
+    passwordHash,
+    mtlsPassword: "private-import-password",
+  }
+  for (const override of [
+    { loopbackHttp: true },
+    { clientCa: join(root, "custom-client-ca.pem") },
+    { mtlsPassword: "" },
+  ]) {
+    await expect(
+      createConfig(home, { ...options, ...override }),
+    ).rejects.toThrow()
+    await expect(loadConfig(home)).rejects.toThrow()
+  }
 })

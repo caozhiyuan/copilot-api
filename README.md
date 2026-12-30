@@ -63,16 +63,16 @@ Follow the [Docker guide](docs/guides/en/docker.md#using-with-docker) to start t
 
 ### Remote
 
-Control Codex on your computer from a phone or desktop browser using your existing Codex settings. Run Copilot Remote separately with Bun 1.5.0+ and connect over HTTPS on a trusted private network.
+Continue local Codex tasks from your phone or browser, with live progress, approvals and saved conversations. Copilot Remote is a standalone Bun package (Codex only); use private Tailscale Serve for easy personal setup without manual certificates.
 
-[Setup and security guide](packages/remote/README.md#requirements) · [Watch the mobile demo (41 seconds)](packages/remote/README.md#mobile-demo)
+[Quick start with Tailscale](packages/remote/README.md#tailscale-quick-start) · [Watch the mobile demo (41 seconds)](packages/remote/README.md#mobile-demo)
 
 ## Highlights
 
 - **Unified API Gateway** serving OpenAI-compatible Chat Completions (`/v1/chat/completions`), OpenAI Responses (`/v1/responses`), Anthropic-compatible Messages (`/v1/messages`), and Gemini REST (under `/v1beta/models`) from one local address.
 - **Multi-Provider**: Route GitHub Copilot, the built-in `codex` and `xai` providers, and third-party providers (Kimi, DeepSeek, DashScope, OpenRouter, OpenCode Go, Google Gemini, or a custom provider from models.dev) behind the same gateway. GitHub Copilot is optional — with at least one enabled provider, the server starts in provider-only mode without a GitHub token.
 - **Coding Agent Ready** with one-click desktop setup and guides for Claude Code, OpenCode, Codex, Antigravity CLI, and DeepSeek Harness, including model discovery, merged model catalogs, and installable web-search / image / video [Agent Skills](docs/guides/en/integrations.md#install-agent-skills).
-- **Remote** lets you control a local Codex App Server from a trusted browser over private HTTPS, with explicit project registration, saved history, approvals, and up to four concurrent tasks. If you have a ChatGPT account and company policy permits it, you can use the official option instead.
+- **Remote**: Control Codex with up to four concurrent tasks from an authorized browser. ChatGPT users can also use the [official Codex remote solution](https://developers.openai.com/blog/mastering-codex-remote-for-engineering) where available and permitted.
 - **Model mappings**: Give compatible upstream models one alias and configure failover or session-balanced routing without changing the model name in your client.
 - **Request Trace & usage**: Inspect a traced request’s actual model, retries and time to first token. Track spending per client key or export the filtered token usage summary as a shareable PNG.
 - **Streaming & WebSocket**: SSE streaming for all four client-facing protocols, with WebSocket used upstream automatically where supported.
@@ -140,7 +140,7 @@ Every client talks to the same local endpoint. The gateway routes each request t
 | [Docker](docs/guides/en/docker.md) | Docker Compose quick start, the `/data` persistent mount and its ownership repair, supported environment variables, and host interface binding |
 | [Multi-instance deployment](docs/guides/en/cluster.md) | Run multiple gateways with the `-native-cluster` Docker image, shared PostgreSQL and Redis, and NGINX affinity |
 | [Desktop App](docs/guides/en/desktop.md) | Copilot sign-in, Codex OAuth account switching, API-key providers, one-click start / stop, shared model mappings, advanced settings, and per-platform installers |
-| [Remote](packages/remote/README.md) | Install the standalone `@jeffreycao/copilot-remote` npm package with Bun, configure HTTPS/TLS and local Codex access, register projects, and control Codex from a trusted browser |
+| [Remote](packages/remote/README.md) | Standalone Remote installation, private Tailscale quick start, HTTPS and client certificates |
 | [Plugins and Tool Search](docs/guides/en/integrations.md) | The Responses `tool_search` MCP bridge (not needed on opencode v2, which already defers tools through Code Mode), Claude Code `agent-inject` and `tool-search` marketplace plugins, and the OpenCode session context plugin |
 | [Agent Skills](docs/guides/en/integrations.md#install-agent-skills) | Install web search, image, and video skills in your user directory |
 | [Gateway event plugins](docs/guides/en/gateway-plugins.md) | Observe request state, timing, and usage with server-side plugins |
