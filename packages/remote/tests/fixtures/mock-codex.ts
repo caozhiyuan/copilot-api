@@ -97,7 +97,9 @@ readline.createInterface({input:process.stdin}).on("line", line => {
   const { id, method, params, result, error } = JSON.parse(line)
   if (method) fs.appendFileSync(tracePath, method+"\n")
   switch(method) {
-    case "initialize": return params.capabilities?.experimentalApi ? respond(id, {}) : errorResponse(id,"missing plan capability")
+    case "initialize":
+      fs.writeFileSync(path.join(process.env.FIXTURE_PROJECT,"fixture-client-info.json"),JSON.stringify(params.clientInfo))
+      return params.capabilities?.experimentalApi ? respond(id, {}) : errorResponse(id,"missing plan capability")
     case "model/list": return respond(id, { data: [{id:"m",model:"m",displayName:"Model",isDefault:true,serviceTiers:[{id:"priority"}],inputModalities:["image","text"],supportedReasoningEfforts:["high","xhigh","max"].map(reasoningEffort=>({reasoningEffort}))},{id:"basic",inputModalities:["text"]}] })
     case "config/read": return respond(id,{config:{model:process.env.FIXTURE_CONFIG_MODEL||process.env.FIXTURE_MODEL||"m"}})
     case "thread/unsubscribe":

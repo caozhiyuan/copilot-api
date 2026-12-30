@@ -14,7 +14,7 @@ import type {
 } from "~/lib/types/responses"
 import type { RenderChatMessagesStream } from "~/services/execution/messages"
 import { executeMessagesTarget } from "~/routes/messages/http-execution"
-import { isCodexUserAgent } from "~/lib/cli/user-agent"
+import { isCodexClient } from "~/lib/cli/user-agent"
 import { CopilotChatCompletionsContextLengthError } from "~/services/copilot/create-chat-completions"
 
 import {
@@ -49,7 +49,7 @@ export async function handleResponsesViaMessages(
 ): Promise<Response> {
   try {
     if (
-      isCodexUserAgent(c.req.header("user-agent"))
+      isCodexClient(c.req.raw.headers)
       && options.targetModel.toLowerCase().includes("mimo-v2.6")
     ) {
       throw new ResponsesMessagesTranslationError(
@@ -62,7 +62,7 @@ export async function handleResponsesViaMessages(
       {
         model: options.targetModel,
         publicModel: options.publicModel,
-        toolCallTips: isCodexUserAgent(c.req.header("user-agent")),
+        toolCallTips: isCodexClient(c.req.raw.headers),
       },
     )
     const context: MessagesResponseTranslationContext = translation

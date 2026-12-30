@@ -342,6 +342,8 @@ test("forwardCodexResponses falls back to HTTP for non-streaming responses", asy
     new Headers({
       "content-type": "application/json",
       "x-codex-routing-hint": "model=stale-model",
+      "x-codex-client": "codex",
+      "user-agent": "T3Code/0.180.0",
     }),
     undefined,
     {
@@ -369,6 +371,10 @@ test("forwardCodexResponses falls back to HTTP for non-streaming responses", asy
 
   expect(request).toBe("https://chatgpt.com/backend-api/codex/responses")
   expect(requestInit?.method).toBe("POST")
+  expect(new Headers(requestInit.headers).has("x-codex-client")).toBe(false)
+  expect(new Headers(requestInit.headers).get("user-agent")).toBe(
+    "T3Code/0.180.0",
+  )
   expect(new Headers(requestInit.headers).get("x-codex-routing-hint")).toBe(
     "model=gpt-5.4",
   )
@@ -587,76 +593,98 @@ test("forwardCodexResponses preserves response lifecycle events", async () => {
   ])
 })
 
-test("Codex reuses a thread across client metadata changes and refreshes send metadata", async () => {
-  const now = spyOn(Date, "now").mockReturnValue(1_000)
-  const clientMetadata = {
-    existing: "preserved",
-    "x-codex-ws-stream-request-start-ms": "stale",
-  }
-  const headers = new Headers({
-    "user-agent": "CoDeX-tui/0.155.1 (Linux)",
-    "thread-id": "thread-1",
-    "x-openai-internal-codex-responses-lite": "false",
-    "x-codex-turn-state": "turn-state-websocket-123",
-    "x-codex-routing-hint": "model=stale-model",
-  })
-
-  try {
-    for (const sendTime of [2_000, 4_000]) {
-      headers.set("x-client-request-id", `request-${sendTime}`)
-      headers.set("session-id", `session-${sendTime}`)
-      headers.set("x-codex-window-id", `window-${sendTime}`)
-      if (sendTime === 4_000) {
-        headers.set("user-agent", "codex-desktop/1.0")
-        headers.set("version", "1.0")
-      }
-      const response = await forwardCodexResponses(
-        {
-          client_metadata: clientMetadata,
-          input: "hello",
-          model: "gpt-5.4",
-          service_tier: "priority",
-          stream: true,
-        },
-        headers,
-        undefined,
-        { transport: "websocket" },
-      )
-      now.mockReturnValue(sendTime)
-      await collectStreamChunks(response as AsyncIterable<unknown>)
+test.each([
+  {
+    userAgent: "CoDeX-tui/0.155.1 (Linux)",
+    secondAgent: "codex-desktop/1.0",
+    version: "0.155.1",
+    marker: false,
+  },
+  {
+    userAgent: "T3Code/0.180.0",
+    secondAgent: "another-client/1.0",
+    version: "0.180.0",
+    marker: true,
+  },
+])(
+  "Codex reuses a thread across client metadata changes and refreshes send metadata ($userAgent)",
+  async ({ userAgent, secondAgent, version, marker }) => {
+    const now = spyOn(Date, "now").mockReturnValue(1_000)
+    const clientMetadata = {
+      existing: "preserved",
+      "x-codex-ws-stream-request-start-ms": "stale",
     }
+    const headers = new Headers({
+      "user-agent": userAgent,
+      "thread-id": "thread-1",
+      "x-openai-internal-codex-responses-lite": "false",
+      "x-codex-turn-state": "turn-state-websocket-123",
+      "x-codex-routing-hint": "model=stale-model",
+    })
 
-    expect(MockWebSocket.instances).toHaveLength(1)
-    const websocket = MockWebSocket.instances[0]
-    expect(websocket?.init.headers?.version).toBe("0.155.1")
-    expect(websocket?.init.headers?.["x-codex-routing-hint"]).toBe(
-      "model=gpt-5.4;tier=priority",
-    )
-    expect(websocket?.init.headers).not.toHaveProperty(
-      "x-openai-internal-codex-responses-lite",
-    )
-    expect(websocket?.init.headers).not.toHaveProperty("x-codex-turn-state")
-    expect(websocket?.sent).toHaveLength(2)
-    const sent = websocket?.sent.map(
-      (data) => JSON.parse(data) as ResponsesPayload,
-    )
-    expect(sent?.map((payload) => payload.client_metadata)).toEqual([
-      {
-        existing: "preserved",
-        "x-codex-ws-stream-request-start-ms": "2000",
-        ws_request_header_x_openai_internal_codex_responses_lite: "false",
-      },
-      {
-        existing: "preserved",
-        "x-codex-ws-stream-request-start-ms": "4000",
-        ws_request_header_x_openai_internal_codex_responses_lite: "false",
-      },
-    ])
-    expect(clientMetadata["x-codex-ws-stream-request-start-ms"]).toBe("stale")
-  } finally {
-    now.mockRestore()
-  }
-})
+    if (marker) {
+      headers.set("x-codex-client", "codex")
+      headers.set("version", version)
+    }
+    try {
+      for (const sendTime of [2_000, 4_000]) {
+        headers.set("x-client-request-id", `request-${sendTime}`)
+        headers.set("session-id", `session-${sendTime}`)
+        headers.set("x-codex-window-id", `window-${sendTime}`)
+        if (sendTime === 4_000) {
+          headers.set("user-agent", secondAgent)
+          headers.set("version", "1.0")
+        }
+        const response = await forwardCodexResponses(
+          {
+            client_metadata: clientMetadata,
+            input: "hello",
+            model: "gpt-5.4",
+            service_tier: "priority",
+            stream: true,
+          },
+          headers,
+          undefined,
+          { transport: "websocket" },
+        )
+        now.mockReturnValue(sendTime)
+        await collectStreamChunks(response as AsyncIterable<unknown>)
+      }
+
+      expect(MockWebSocket.instances).toHaveLength(1)
+      const websocket = MockWebSocket.instances[0]
+      expect(websocket?.init.headers?.version).toBe(version)
+      expect(websocket?.init.headers?.["user-agent"]).toBe(userAgent)
+      expect(websocket?.init.headers).not.toHaveProperty("x-codex-client")
+      expect(websocket?.init.headers?.["x-codex-routing-hint"]).toBe(
+        "model=gpt-5.4;tier=priority",
+      )
+      expect(websocket?.init.headers).not.toHaveProperty(
+        "x-openai-internal-codex-responses-lite",
+      )
+      expect(websocket?.init.headers).not.toHaveProperty("x-codex-turn-state")
+      expect(websocket?.sent).toHaveLength(2)
+      const sent = websocket?.sent.map(
+        (data) => JSON.parse(data) as ResponsesPayload,
+      )
+      expect(sent?.map((payload) => payload.client_metadata)).toEqual([
+        {
+          existing: "preserved",
+          "x-codex-ws-stream-request-start-ms": "2000",
+          ws_request_header_x_openai_internal_codex_responses_lite: "false",
+        },
+        {
+          existing: "preserved",
+          "x-codex-ws-stream-request-start-ms": "4000",
+          ws_request_header_x_openai_internal_codex_responses_lite: "false",
+        },
+      ])
+      expect(clientMetadata["x-codex-ws-stream-request-start-ms"]).toBe("stale")
+    } finally {
+      now.mockRestore()
+    }
+  },
+)
 
 test("Antigravity Gemini turns reuse Codex websockets by cascade ID", async () => {
   const model = "gpt-5.4"

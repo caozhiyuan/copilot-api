@@ -239,6 +239,7 @@ function buildCodexConfig(
     'supports_websockets = false',
     `supports_standalone_web_search = ${String(CODEX_STATIC_DEFAULTS.providerSupportsStandaloneWebSearch)}`,
     'wire_api = "responses"',
+    'http_headers = { "x-codex-client" = "codex" }',
     `request_max_retries = ${CODEX_STATIC_DEFAULTS.providerRequestMaxRetries}`,
     `stream_max_retries = ${CODEX_STATIC_DEFAULTS.providerStreamMaxRetries}`,
     `stream_idle_timeout_ms = ${CODEX_STATIC_DEFAULTS.providerStreamIdleTimeoutMs}`,

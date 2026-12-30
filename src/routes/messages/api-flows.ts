@@ -59,7 +59,7 @@ import type {
   ResponsesResult,
   ResponseStreamEvent,
 } from "~/lib/types/responses"
-import { isCodexUserAgent } from "~/lib/cli/user-agent"
+import { isCodexClient } from "~/lib/cli/user-agent"
 import { createChatCompletions as createCopilotChatCompletions } from "~/services/copilot/create-chat-completions"
 import {
   createMessages as createCopilotMessages,
@@ -189,7 +189,7 @@ export const handleWithChatCompletions = async (
       compactType,
       applyResponsesBodyLimit:
         options.usageEndpoint === "responses"
-        && isCodexUserAgent(c.req.header("user-agent")),
+        && isCodexClient(c.req.raw.headers),
     },
   )
 

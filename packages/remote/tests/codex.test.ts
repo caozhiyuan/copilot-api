@@ -7,6 +7,13 @@ import { setupCodex, until } from "./fixtures/codex"
 const remote = setupCodex()
 
 test("lists models, whitelists projects, persists only the created thread, streams text", async () => {
+  expect(
+    await Bun.file(join(remote.project, "fixture-client-info.json")).json(),
+  ).toEqual({
+    name: "codex-copilot-remote",
+    title: "Copilot Remote",
+    version: "0.1.0",
+  })
   expect(remote.controller.snapshot().models).toEqual([
     {
       id: "m",

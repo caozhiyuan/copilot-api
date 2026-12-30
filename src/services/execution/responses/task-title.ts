@@ -3,7 +3,7 @@ import type {
   ResponseInputMessage,
   ResponsesPayload,
 } from "~/lib/types/responses"
-import { isCodexUserAgent } from "~/lib/cli/user-agent"
+import { isCodexClient } from "~/lib/cli/user-agent"
 import consola from "consola"
 
 const TASK_TITLE_PROMPT_PREFIX =
@@ -12,11 +12,11 @@ const TASK_TITLE_PROMPT_PREFIX =
 export const taskTitleDependencies = { getSmallModelForProvider }
 
 export const getCodexTaskTitleModel = (
-  userAgent: string | undefined,
+  headers: Headers,
   input: ResponsesPayload["input"],
   provider: string,
 ): string | undefined => {
-  if (!isCodexUserAgent(userAgent) || !Array.isArray(input)) return undefined
+  if (!isCodexClient(headers) || !Array.isArray(input)) return undefined
 
   const isTaskTitleRequest = input.slice(-2).some((item) => {
     const message = item as ResponseInputMessage

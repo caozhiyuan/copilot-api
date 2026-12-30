@@ -116,7 +116,7 @@ export function requestEventsMiddleware(
     }
     const signal = c.req.raw.signal
     store.requestTiming = timing
-    const traceMode = startTrace(store, info.path, started)
+    const traceMode = startTrace(store, info.path, started, c.req.raw.headers)
     let status = 0
     const finish = (outcome: GatewayPluginEvents["request.end"]["outcome"]) => {
       const finished = finishTiming(outcome)

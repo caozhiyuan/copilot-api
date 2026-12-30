@@ -7,6 +7,7 @@ import {
   serializeCodexModelCatalog,
 } from "~/lib/catalog/codex-model-catalog"
 import {
+  CODEX_CLIENT_HEADER,
   FULL_MODEL_CATALOG_HEADER,
   stripInternalRequestHeaders,
 } from "~/lib/http/internal-headers"
@@ -253,12 +254,15 @@ describe("Codex model catalog", () => {
     (value) => {
       const headers = new Headers({
         "X-FULL-MODEL-CATALOG": value,
+        "X-Codex-Client": value,
         "x-request-id": "test",
       })
       const forwarded = stripInternalRequestHeaders(headers)
       expect(forwarded.has(FULL_MODEL_CATALOG_HEADER)).toBe(false)
+      expect(forwarded.has(CODEX_CLIENT_HEADER)).toBe(false)
       expect(forwarded.get("x-request-id")).toBe("test")
       expect(headers.get(FULL_MODEL_CATALOG_HEADER)).toBe(value)
+      expect(headers.get(CODEX_CLIENT_HEADER)).toBe(value)
     },
   )
 })

@@ -5,7 +5,11 @@ import type { ResolvedProviderConfig } from "@copilot-api/runtime/config"
 import { installModelsDevCatalog } from "@copilot-api/runtime/catalog/models-dev-cache"
 import { state } from "@copilot-api/runtime/state"
 import { traceIdMiddleware } from "~/lib/http/trace"
-import type { ResponsesPayload, ResponsesResult } from "~/lib/types/responses"
+import type {
+  ResponsesPayload,
+  ResponsesResult,
+  ResponseStreamEvent,
+} from "~/lib/types/responses"
 import { encodeMessagesCompaction } from "~/protocols/messages-responses/messages-adapter"
 import { COMPACTION_REPLAY_PROMPT } from "~/protocols/messages-responses/messages-adapter/constants"
 import { codexResponsesDependencies } from "~/services/codex/create-responses"
@@ -339,6 +343,205 @@ describe("OpenCode provider Responses forwarding", () => {
     },
   )
 
+  test.each([
+    { path: "/v1/responses", model: "xai/grok-4.7" },
+    { path: "/xai/v1/responses", model: "grok-4.7" },
+  ])(
+    "round-trips Codex additional_tools with a custom UA on $path",
+    async ({ path, model }) => {
+      providerConfig = {
+        apiKey: "provider-key",
+        authType: "authorization",
+        baseUrl: "https://xai.example",
+        models: { "grok-4.7": {} },
+        name: "xai",
+        type: "openai-responses",
+      }
+      const toolCall = {
+        id: "fc-upstream",
+        type: "function_call",
+        name: "workspace__read_file",
+        call_id: "call-read",
+        arguments: JSON.stringify({ path: "README.md" }),
+        status: "completed",
+      } as const
+      const toolResult = {
+        ...createResponsesResult("grok-4.7"),
+        output: [toolCall],
+      }
+      const nextResult = createResponsesResult("grok-4.7")
+      const streamResponse = (events: Array<Record<string, unknown>>) =>
+        new Response(
+          events.map((event) => `data: ${JSON.stringify(event)}\n\n`).join(""),
+          { headers: { "content-type": "text/event-stream" } },
+        )
+      fetchMock.mockImplementation((_url, init) => {
+        const body = parseJsonRequestBody(init?.body) as ResponsesPayload
+        if (!body.tools?.length) {
+          return Promise.resolve(
+            Response.json(
+              { error: "additional_tools unsupported" },
+              { status: 422 },
+            ),
+          )
+        }
+        if (
+          Array.isArray(body.input)
+          && body.input.some((item) => item.type === "function_call_output")
+        ) {
+          return Promise.resolve(
+            streamResponse([
+              {
+                type: "response.created",
+                response: { ...nextResult, status: "in_progress" },
+              },
+              { type: "response.completed", response: nextResult },
+            ]),
+          )
+        }
+        return Promise.resolve(
+          streamResponse([
+            {
+              type: "response.created",
+              response: { ...toolResult, output: [], status: "in_progress" },
+            },
+            {
+              type: "response.output_item.added",
+              output_index: 0,
+              item: { ...toolCall, arguments: "", status: "in_progress" },
+            },
+            {
+              type: "response.function_call_arguments.delta",
+              item_id: toolCall.id,
+              output_index: 0,
+              delta: toolCall.arguments,
+            },
+            {
+              type: "response.output_item.done",
+              output_index: 0,
+              item: toolCall,
+            },
+            { type: "response.completed", response: toolResult },
+          ]),
+        )
+      })
+      const send = (input: ResponsesPayload["input"], marker?: string) =>
+        createApp().request(path, {
+          body: JSON.stringify({ model, input, stream: true }),
+          headers: {
+            "content-type": "application/json",
+            "user-agent": "t3-code/1.0",
+            ...(marker ? { "x-codex-client": marker } : {}),
+          },
+          method: "POST",
+        })
+      const input: ResponsesPayload["input"] = [
+        {
+          role: "developer",
+          type: "additional_tools",
+          tools: [
+            {
+              type: "namespace",
+              name: "workspace",
+              tools: [
+                {
+                  type: "function",
+                  name: "read_file",
+                  parameters: {
+                    type: "object",
+                    properties: { path: { type: "string" } },
+                  },
+                },
+              ],
+            },
+          ],
+        },
+        { type: "message", role: "user", content: "Read the documentation" },
+      ]
+      const control = await send(input)
+      expect(control.status).toBe(422)
+      await control.text()
+      const response = await send(input, "codex")
+      expect(response.status).toBe(200)
+      const result = (await response.text())
+        .split("\n")
+        .filter((line) => line.startsWith("data: "))
+        .map((line) => JSON.parse(line.slice(6)) as ResponseStreamEvent)
+      expect(result.some((event) => event.type === "response.completed")).toBe(
+        true,
+      )
+      const generatedCall = result.find(
+        (event) => event.type === "response.output_item.done",
+      )?.item
+      expect(generatedCall).toMatchObject({
+        type: "function_call",
+        name: "read_file",
+        namespace: "workspace",
+        call_id: toolCall.call_id,
+        arguments: toolCall.arguments,
+      })
+      if (generatedCall?.type !== "function_call") {
+        throw new Error("Expected completed tool call")
+      }
+      const replay = await send(
+        [
+          ...input,
+          generatedCall,
+          {
+            type: "function_call_output",
+            call_id: toolCall.call_id,
+            output: "Documentation contents",
+          },
+        ],
+        "codex",
+      )
+      expect(replay.status).toBe(200)
+      expect(await replay.text()).toContain("event: response.completed")
+      expect(fetchMock).toHaveBeenCalledTimes(3)
+      const [, init] = fetchMock.mock.calls[1]
+      const body = parseJsonRequestBody(init?.body) as ResponsesPayload
+      expect(body.tools).toMatchObject([
+        { type: "function", name: toolCall.name },
+      ])
+      expect(
+        Array.isArray(body.input)
+          && body.input.some((item) => item.type === "additional_tools"),
+      ).toBe(false)
+      const system =
+        Array.isArray(body.input) ?
+          body.input.find((item) => "role" in item && item.role === "system")
+        : undefined
+      expect(
+        system && "content" in system ? system.content : undefined,
+      ).toContain("# Tool Call Tips")
+      const [, replayInit] = fetchMock.mock.calls[2]
+      const replayBody = parseJsonRequestBody(
+        replayInit?.body,
+      ) as ResponsesPayload
+      const replayInput =
+        Array.isArray(replayBody.input) ? replayBody.input : []
+      expect(
+        replayInput.find((item) => item.type === "function_call"),
+      ).toMatchObject({
+        name: toolCall.name,
+        call_id: toolCall.call_id,
+        arguments: toolCall.arguments,
+      })
+      expect(
+        replayInput.find((item) => item.type === "function_call_output"),
+      ).toMatchObject({
+        call_id: toolCall.call_id,
+        output: "Documentation contents",
+      })
+      for (const [url, request] of fetchMock.mock.calls) {
+        expect(url).toBe("https://xai.example/v1/responses")
+        const headers = new Headers(request?.headers)
+        expect(headers.get("x-codex-client")).toBeNull()
+        expect(headers.get("user-agent")).toBe("t3-code/1.0")
+      }
+    },
+  )
+
   test("keeps codex-prefixed provider models on the native Responses route for OpenCode clients", async () => {
     providerConfig = {
       apiKey: "provider-key",
@@ -503,7 +706,15 @@ describe("Codex task title model routing on provider Responses", () => {
       : undefined
   })
 
-  for (const [name, path, requestedModel, input, userAgent, expectedModel] of [
+  for (const [
+    name,
+    path,
+    requestedModel,
+    input,
+    userAgent,
+    expectedModel,
+    marker,
+  ] of [
     [
       "Codex provider",
       "/codex/v1/responses",
@@ -537,6 +748,24 @@ describe("Codex task title model routing on provider Responses", () => {
       "gpt-openai-small",
     ],
     [
+      "explicit Codex marker",
+      "/openai/v1/responses",
+      "gpt-test",
+      titleInput,
+      "other-client/1.0",
+      "gpt-openai-small",
+      "codex",
+    ],
+    [
+      "unknown client marker",
+      "/openai/v1/responses",
+      "gpt-test",
+      titleInput,
+      "other-client/1.0",
+      "gpt-test",
+      "other",
+    ],
+    [
       "non-Codex request",
       "/openai/v1/responses",
       "gpt-test",
@@ -563,6 +792,7 @@ describe("Codex task title model routing on provider Responses", () => {
         headers: {
           "content-type": "application/json",
           "user-agent": userAgent,
+          ...(marker ? { "x-codex-client": marker } : {}),
         },
         method: "POST",
       })

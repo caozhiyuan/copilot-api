@@ -117,7 +117,7 @@ const handleResponsesForTarget = async (
   }
 
   const taskTitleModel = getCodexTaskTitleModel(
-    execution.headers.get("user-agent") ?? undefined,
+    execution.headers,
     payload.input,
     "copilot",
   )
@@ -163,7 +163,7 @@ const handleResponsesForTarget = async (
   const plan = planCopilotResponses(
     endpoints,
     payload.model,
-    execution.headers.get("user-agent") ?? undefined,
+    execution.headers,
     responsesUtilsDependencies.isResponsesApiWebSocketEnabled(),
   )
   if (plan.kind === "via-messages") {

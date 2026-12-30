@@ -549,6 +549,7 @@ describe('client setup and restore', () => {
           env_key: 'GITHUB_COPILOT_API_KEY',
           requires_openai_auth: true,
           wire_api: 'responses',
+          http_headers: { 'x-codex-client': 'codex' },
           supports_websockets: false,
           supports_standalone_web_search: true,
           request_max_retries: 3,
@@ -591,6 +592,56 @@ describe('client setup and restore', () => {
     expect(read('.bashrc')).toBe('# shell settings\n')
     expect(fs.existsSync(path.join(directory, '.profile'))).toBe(false)
   })
+  test.each([
+    {
+      source:
+        '[model_providers.copilot_api]\nhttp_headers = { "User-Agent" = "custom/1", "X-Codex-Client" = "old" } # keep\n',
+      marker: 'X-Codex-Client',
+    },
+    {
+      source:
+        '[model_providers.copilot_api.http_headers]\n"User-Agent" = "custom/1" # keep\n',
+      marker: 'x-codex-client',
+    },
+    {
+      source:
+        'model_providers = { copilot_api = { http_headers = { "User-Agent" = "custom/1", "X-CODEX-CLIENT" = "old" } } } # keep\n',
+      marker: 'X-CODEX-CLIENT',
+    },
+    {
+      source:
+        'model_providers.copilot_api.http_headers."User-Agent" = "custom/1" # keep\n',
+      marker: 'x-codex-client',
+    },
+  ])(
+    'merges the Codex client marker without replacing existing headers: $marker',
+    async ({ source, marker }) => {
+      persist('.codex/config.toml', source)
+      const manager = fixture()
+      await manager.setup(await input(manager, 'codex'))
+      const rendered = read('.codex/config.toml')
+      expect(rendered).toContain('# keep')
+      expect(readTomlConfig(rendered)).toMatchObject({
+        model_providers: {
+          copilot_api: {
+            http_headers: { 'User-Agent': 'custom/1', [marker]: 'codex' },
+          },
+        },
+      })
+      const parsed = readTomlConfig(rendered) as {
+        model_providers: {
+          copilot_api: { http_headers: Record<string, string> }
+        }
+      }
+      expect(
+        Object.keys(parsed.model_providers.copilot_api.http_headers),
+      ).toHaveLength(2)
+      await manager.setup(await input(manager, 'codex'))
+      expect(read('.codex/config.toml')).toBe(rendered)
+      await manager.restore('codex', (await manager.status('codex')).revision)
+      expect(read('.codex/config.toml')).toBe(source)
+    },
+  )
   test('updates independent Codex and Claude windows and preserves untouched client values', async () => {
     const manager = fixture()
     persist('.codex/config.toml', 'model_context_window = 620000\n')

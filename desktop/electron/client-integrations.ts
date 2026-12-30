@@ -574,6 +574,9 @@ export function createClientIntegrations(options: ClientIntegrationOptions) {
         || existing.experimental_bearer_token !== undefined
       )
         throw new Error('invalidConfig')
+      const headerKeys = Object.keys(record(existing.http_headers)).filter(
+        (key) => key.toLowerCase() === 'x-codex-client',
+      )
       const codexChanges: Array<[string[], CodexDefault | undefined]> = [
         [['sandbox_mode'], input.codex?.sandboxMode],
         [['approval_policy'], input.codex?.approvalPolicy],
@@ -601,6 +604,12 @@ export function createClientIntegrations(options: ClientIntegrationOptions) {
             [[...provider, 'requires_openai_auth'], true],
             [[...provider, 'wire_api'], 'responses'],
             [[...provider, 'supports_websockets'], false],
+            ...(headerKeys.length ? headerKeys : ['x-codex-client']).map(
+              (key): [string[], CodexDefault] => [
+                [...provider, 'http_headers', key],
+                'codex',
+              ],
+            ),
             ...CODEX_DEFAULTS.filter(([keys]) => {
               const value = keys.reduce<unknown>(
                 (current, key) => record(current)[key],
