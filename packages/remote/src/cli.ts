@@ -54,12 +54,16 @@ async function readPasswords(
       crlfDelay: Infinity,
       terminal: false,
     })
-    const result: string[] = []
-    for await (const line of input) {
-      result.push(line)
-      if (result.length === labels.length) return result
+    try {
+      const result: string[] = []
+      for await (const line of input) {
+        result.push(line)
+        if (result.length === labels.length) return result
+      }
+      throw new Error(`Missing ${labels[result.length]} on stdin.`)
+    } finally {
+      input.close()
     }
-    throw new Error(`Missing ${labels[result.length]} on stdin.`)
   }
   if (!process.stdin.isTTY)
     throw new Error("A terminal or --password-stdin is required.")
