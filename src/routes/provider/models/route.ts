@@ -5,7 +5,7 @@ import { createHandlerLogger } from "~/lib/logger"
 import { withModelDisplayName } from "~/lib/catalog/model-display-name"
 import { getLocalProviderModelRecords } from "@copilot-api/runtime/catalog/provider-model-catalog"
 import { resolveProviderConfig } from "~/lib/providers/provider-resolver"
-import { isCodexUserAgent } from "~/lib/cli/user-agent"
+import { isCodexClient } from "~/lib/cli/user-agent"
 import { handleCodexModelsProxy } from "~/routes/models/codex-models"
 import { getModels as getCodexModels } from "~/services/codex/get-models"
 import {
@@ -38,7 +38,7 @@ providerModelRoutes.get("/", async (c) => {
     }
 
     if (providerConfig.name === "codex") {
-      if (isCodexUserAgent(c.req.header("user-agent"))) {
+      if (isCodexClient(c.req.raw.headers)) {
         return await handleCodexModelsProxy(c, providerConfig)
       }
 

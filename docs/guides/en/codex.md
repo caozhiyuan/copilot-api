@@ -52,6 +52,7 @@ requires_openai_auth = true
 supports_websockets = false
 supports_standalone_web_search = true
 wire_api = "responses"
+http_headers = { "x-codex-client" = "codex" }
 request_max_retries = 3
 stream_max_retries = 3
 stream_idle_timeout_ms = 300000
@@ -81,6 +82,8 @@ See the [official configuration reference](https://learn.chatgpt.com/docs/config
 
 > [!NOTE]
 > `name` must be set to `"OpenAI"`.
+>
+> This gateway-only header enables the Codex model catalog and Responses compatibility for clients such as Copilot Remote and T3 Code, even when they use their own User-Agent. Desktop and Web Console integration add it automatically. If you already have `http_headers`, add the entry to that table without removing your other headers.
 >
 > **GitHub Copilot users must set `instant_interrupt = false` under `[features]`**, or select **Queue** under **Settings → General → Follow-up behavior** in ChatGPT Desktop. This keeps new messages on Codex's regular steering path, allowing the current model response to finish and preserving the opportunity for WebSocket reuse and incremental continuation.
 >

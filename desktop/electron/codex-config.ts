@@ -31,6 +31,7 @@ const order: Record<string, string[]> = {
     'supports_websockets',
     'supports_standalone_web_search',
     'wire_api',
+    'http_headers',
     'request_max_retries',
     'stream_max_retries',
     'stream_idle_timeout_ms',
@@ -153,7 +154,14 @@ export function formatCodexConfig(content: string): string {
   for (const [name, group] of groups) {
     if (!group.rows.length && !group.header) continue
     const rank = (key: string) => {
-      const index = order[name].indexOf(key)
+      const index = order[name].indexOf(
+        (
+          name === 'model_providers.copilot_api'
+            && key.startsWith('http_headers.')
+        ) ?
+          'http_headers'
+        : key,
+      )
       return index < 0 ? Infinity : index
     }
     group.rows.sort((a, b) => rank(a.key) - rank(b.key))

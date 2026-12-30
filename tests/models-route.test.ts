@@ -352,6 +352,51 @@ afterEach(() => {
 })
 
 describe("model routes", () => {
+  test.each(["/models", "/v1/models", "/codex/v1/models"])(
+    "serves the native Codex directory for a branded client at %s without forwarding the marker",
+    async (endpoint) => {
+      enableCodexCatalog()
+      const userAgent = "T3Code/0.180.0"
+      const response = await createApp(false).request(
+        endpoint + "?client_version=0.180.0",
+        {
+          headers: {
+            "user-agent": userAgent,
+            "X-Codex-Client": "codex",
+            originator: "T3Code",
+          },
+        },
+      )
+      expect(response.status).toBe(200)
+      const body = (await response.json()) as CodexModelsResponse
+      expect(body.models.map((model) => model.slug)).toContain("gpt-native")
+      expect(body).not.toHaveProperty("data")
+      expect(body.models[0]).not.toHaveProperty("base_instructions")
+      expect(fetchMock).toHaveBeenCalledTimes(1)
+      const forwarded = new Headers(fetchMock.mock.calls[0]?.[1]?.headers)
+      expect(forwarded.get("user-agent")).toBe(userAgent)
+      expect(forwarded.get("originator")).toBe("T3Code")
+      expect(forwarded.has("x-codex-client")).toBe(false)
+    },
+  )
+
+  test.each([
+    [{ "user-agent": "copilot-remote/0.180.0" }, true],
+    [{ "user-agent": "opencode/1.0", "x-codex-client": "codex" }, true],
+    [{ "user-agent": "T3Code/1.0", "x-codex-client": "other" }, false],
+    [{ "user-agent": "T3Code/1.0" }, false],
+  ] satisfies Array<[Record<string, string>, boolean]>)(
+    "selects Codex catalog only from the marker or known legacy UA (%j)",
+    async (headers, codex) => {
+      enableCodexCatalog()
+      const response = await createApp(false).request("/v1/models", { headers })
+      expect(response.status).toBe(200)
+      const body: unknown = await response.json()
+      expect(body).toHaveProperty(codex ? "models" : "data")
+      expect(body).not.toHaveProperty(codex ? "data" : "models")
+    },
+  )
+
   test("filters Gemini discovery using Copilot's upstream and client model IDs", async () => {
     state.models = createCopilotModels([
       "claude-haiku-8.5",

@@ -121,6 +121,7 @@ describe("codex api helpers", () => {
         "user-agent": "test-agent",
         "x-api-key": "gateway-api-key",
         "x-goog-api-key": "gateway-goog-api-key",
+        "x-codex-client": "codex",
         "x-trace-id": "trace-123",
       }),
     )
@@ -134,6 +135,7 @@ describe("codex api helpers", () => {
     expect(headers.get("user-agent")).toBe("test-agent")
     expect(headers.get("x-api-key")).toBeNull()
     expect(headers.get("x-goog-api-key")).toBeNull()
+    expect(headers.get("x-codex-client")).toBeNull()
   })
 
   test("strips x-goog-api-key from codex websocket headers as well", () => {
@@ -199,6 +201,43 @@ describe("codex api helpers", () => {
     expect(headers.get("originator")).toBe("opencode")
     expect(headers.get("session-id")).toBe("opencode-session")
   })
+
+  test.each([
+    { "user-agent": "T3Code/0.180.0", "x-codex-client": "codex" },
+    { "user-agent": "copilot-remote/0.180.0" },
+    { "user-agent": "opencode/1.0", "x-codex-client": "codex" },
+  ] as Array<Record<string, string>>)(
+    "keeps marker-free upstream headers and thread affinity for %j",
+    (clientHeaders) => {
+      const prepare = (
+        thread: string,
+        session: string,
+        accountId = "account-a",
+      ) =>
+        prepareCodexResponsesWebSocketRequest(
+          { input: "hello", model: "gpt-5.4", stream: true },
+          new Headers({
+            ...clientHeaders,
+            "thread-id": thread,
+            "session-id": session,
+            originator: "custom-origin",
+            version: "0.180.0",
+          }),
+          undefined,
+          { accessToken: "mock-token", accountId },
+        )
+      const request = prepare("thread-a", "session-a")
+      expect(request.headers["x-codex-client"]).toBeUndefined()
+      expect(request.headers["user-agent"]).toBe(clientHeaders["user-agent"])
+      expect(request.headers.originator).toBe("custom-origin")
+      expect(request.headers.version).toBe("0.180.0")
+      expect(prepare("thread-a", "session-b").poolKey).toBe(request.poolKey)
+      expect(prepare("thread-b", "session-a").poolKey).not.toBe(request.poolKey)
+      expect(prepare("thread-a", "session-a", "account-b").poolKey).not.toBe(
+        request.poolKey,
+      )
+    },
+  )
 
   test("prepares websocket requests without HTTP-only headers", () => {
     state.codexAccessToken = "codex-token"

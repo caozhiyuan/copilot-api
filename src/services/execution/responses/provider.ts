@@ -65,7 +65,7 @@ export async function executeProviderResponses(
 ): Promise<Response> {
   const { payload, provider } = options
   const taskTitleModel = getCodexTaskTitleModel(
-    execution.headers.get("user-agent") ?? undefined,
+    execution.headers,
     payload.input,
     provider,
   )
@@ -109,7 +109,7 @@ export async function executeProviderResponses(
     "responses",
     providerConfig.type,
     payload.model,
-    execution.headers.get("user-agent") ?? undefined,
+    execution.headers,
     providerConfig.name === "codex" ? resolveCodexResponsesTransport() : "http",
   )
   if (plan.kind === "via-messages") {

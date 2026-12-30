@@ -1,6 +1,6 @@
 import type { ProviderType } from "@copilot-api/core/types/config"
 import type { ResponsesTransport } from "~/lib/types/responses"
-import { isCodexUserAgent, isOpencodeUserAgent } from "~/lib/cli/user-agent"
+import { isCodexClient, isOpencodeUserAgent } from "~/lib/cli/user-agent"
 import {
   providerEndpoints,
   type NativeEndpoint,
@@ -14,9 +14,10 @@ export type AttemptPlan =
   | { readonly kind: "via-messages" }
   | { readonly kind: "unsupported" }
 
-function prefersMessages(model: string, userAgent?: string): boolean {
+function prefersMessages(model: string, headers?: Headers): boolean {
   return (
-    (isCodexUserAgent(userAgent) || isOpencodeUserAgent(userAgent))
+    (isCodexClient(headers)
+      || isOpencodeUserAgent(headers?.get("user-agent") ?? undefined))
     && !model.startsWith("gpt")
     && !model.startsWith("codex")
   )
@@ -26,7 +27,7 @@ export function planProviderAttempt(
   client: Exclude<Protocol, "messages">,
   type: ProviderType,
   model: string,
-  userAgent?: string,
+  headers?: Headers,
   responsesTransport: ResponsesTransport = "http",
 ): AttemptPlan {
   const endpoint = providerEndpoints[type]
@@ -36,8 +37,7 @@ export function planProviderAttempt(
   if (
     (client === "gemini" && endpoint.protocol !== "gemini")
     || (client === "responses"
-      && (endpoint.protocol !== "responses"
-        || prefersMessages(model, userAgent)))
+      && (endpoint.protocol !== "responses" || prefersMessages(model, headers)))
   )
     return { kind: "via-messages" }
   return {
@@ -67,17 +67,17 @@ export function selectResponsesTransport(
 export function planCopilotResponses(
   endpoints: readonly NativeEndpoint[],
   model: string,
-  userAgent: string | undefined,
+  headers: Headers | undefined,
   allowWebSocket: boolean,
 ): AttemptPlan {
-  if (prefersMessages(model, userAgent)) return { kind: "via-messages" }
+  if (prefersMessages(model, headers)) return { kind: "via-messages" }
   const transport = selectResponsesTransport(endpoints, allowWebSocket)
   if (transport)
     return { kind: "native", endpoint: { protocol: "responses", transport } }
   // Codex expects native Responses for gpt/codex models even when only
   // chat or Messages is advertised. OpenCode can use those fallbacks.
   if (
-    !isCodexUserAgent(userAgent)
+    !isCodexClient(headers)
     && endpoints.some((e) => e.protocol === "messages" || e.protocol === "chat")
   )
     return { kind: "via-messages" }

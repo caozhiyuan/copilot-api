@@ -20,12 +20,22 @@ const endpoints = (...paths: Array<string>) =>
 
 test("Responses requires an advertised transport and honors client fallback rules", () => {
   const chat = endpoints("/chat/completions")
-  expect(planCopilotResponses(chat, "gpt-x", "codex_cli_rs", true).kind).toBe(
-    "unsupported",
-  )
-  expect(planCopilotResponses(chat, "gpt-x", "openCode", true).kind).toBe(
-    "via-messages",
-  )
+  expect(
+    planCopilotResponses(
+      chat,
+      "gpt-x",
+      new Headers({ "user-agent": "codex_cli_rs" }),
+      true,
+    ).kind,
+  ).toBe("unsupported")
+  expect(
+    planCopilotResponses(
+      chat,
+      "gpt-x",
+      new Headers({ "user-agent": "openCode" }),
+      true,
+    ).kind,
+  ).toBe("via-messages")
   expect(planCopilotResponses(chat, "gpt-x", undefined, true).kind).toBe(
     "via-messages",
   )
@@ -34,17 +44,55 @@ test("Responses requires an advertised transport and honors client fallback rule
   expect(planCopilotResponses(ws, "gpt-x", undefined, false).kind).toBe(
     "unsupported",
   )
-  expect(planCopilotResponses(ws, "codex-x", "Codex", true)).toEqual({
+  expect(
+    planCopilotResponses(
+      ws,
+      "codex-x",
+      new Headers({ "user-agent": "Codex" }),
+      true,
+    ),
+  ).toEqual({
     kind: "native",
     endpoint: { protocol: "responses", transport: "websocket" },
   })
-  expect(planCopilotResponses(ws, "other", "Codex", true).kind).toBe(
-    "via-messages",
-  )
+  expect(
+    planCopilotResponses(
+      ws,
+      "other",
+      new Headers({ "user-agent": "Codex" }),
+      true,
+    ).kind,
+  ).toBe("via-messages")
   expect(
     planCopilotResponses(getCopilotEndpoints(), "gpt-x", undefined, true).kind,
   ).toBe("unsupported")
 })
+
+test.each([
+  [{ "x-codex-client": "codex", "user-agent": "T3Code/1.0" }, true],
+  [{ "X-Codex-Client": " CoDeX ", "user-agent": "opencode/1.0" }, true],
+  [{ "user-agent": "copilot-remote/0.180.0 (Linux)" }, true],
+  [{ "x-codex-client": "other", "user-agent": "codex_cli_rs/0.180.0" }, true],
+  [{ "x-codex-client": "other", "user-agent": "T3Code/1.0" }, false],
+  [{ "user-agent": "T3Code/1.0" }, false],
+] satisfies Array<[Record<string, string>, boolean]>)(
+  "uses the same Codex compatibility hint for native and translated responses (%j)",
+  (requestHeaders, codex) => {
+    const headers = new Headers(requestHeaders)
+    expect(
+      planProviderAttempt("responses", "openai-responses", "grok-4.7", headers)
+        .kind,
+    ).toBe(codex ? "via-messages" : "native")
+    expect(
+      planCopilotResponses(
+        endpoints("/chat/completions"),
+        "gpt-x",
+        headers,
+        true,
+      ).kind,
+    ).toBe(codex ? "unsupported" : "via-messages")
+  },
+)
 
 test("Messages prefers native, then an eligible Responses transport, then Chat", () => {
   const all = endpoints("/responses", "ws:/responses", "/v1/messages")
@@ -85,7 +133,7 @@ test("a Codex transport choice never changes another provider's default", () => 
       "responses",
       "openai-responses",
       "gpt-x",
-      "Codex",
+      new Headers({ "user-agent": "Codex" }),
       "websocket",
     ),
   ).toEqual({
@@ -93,8 +141,12 @@ test("a Codex transport choice never changes another provider's default", () => 
     endpoint: { protocol: "responses", transport: "websocket" },
   })
   expect(
-    planProviderAttempt("responses", "openai-responses", "other", "OpenCode")
-      .kind,
+    planProviderAttempt(
+      "responses",
+      "openai-responses",
+      "other",
+      new Headers({ "user-agent": "OpenCode" }),
+    ).kind,
   ).toBe("via-messages")
   expect(providerEndpoints["openai-responses"].transport).toBe("http")
 })

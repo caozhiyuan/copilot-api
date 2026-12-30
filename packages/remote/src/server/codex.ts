@@ -381,7 +381,7 @@ export class CodexController {
         // Required by turn/start.collaborationMode.
         capabilities: { experimentalApi: true },
         clientInfo: {
-          name: "copilot-remote",
+          name: "codex-copilot-remote",
           title: "Copilot Remote",
           version: "0.1.0",
         },

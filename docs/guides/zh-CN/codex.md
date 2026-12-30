@@ -54,6 +54,7 @@ requires_openai_auth = true
 supports_websockets = false
 supports_standalone_web_search = true
 wire_api = "responses"
+http_headers = { "x-codex-client" = "codex" }
 request_max_retries = 3
 stream_max_retries = 3
 stream_idle_timeout_ms = 300000
@@ -83,6 +84,8 @@ enabled = false
 
 > [!NOTE]
 > `name` 一定要配置为 `"OpenAI"`。
+>
+> 此请求头仅供网关识别 Codex 协议；即使 Copilot Remote、T3 Code 等客户端使用自己的 User-Agent，也能使用 Codex 模型目录和 Responses 兼容适配。桌面端和 Web Console 的接入配置会自动添加它。已有 `http_headers` 时，直接合并此条目，保留其他请求头。
 >
 > **GitHub Copilot 用户需在 `[features]` 中设置 `instant_interrupt = false`**，或在 ChatGPT Desktop 的 **Settings → General → Follow-up behavior** 中选择 **Queue**。这样插话会走常规 steer 路径，等待当前模型响应完成，保留 WebSocket 复用和增量续接的机会。
 >

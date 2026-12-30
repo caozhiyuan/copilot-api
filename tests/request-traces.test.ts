@@ -86,6 +86,29 @@ const list = async (server: Hono, filter = "") =>
 const detail = async (server: Hono, id: string) =>
   (await server.request(path + "/" + id)).json() as Promise<RequestTrace>
 
+test.each([
+  { "user-agent": "T3Code/0.180.0", "x-codex-client": "codex" },
+  { "user-agent": "copilot-remote/0.180.0" },
+] as Array<Record<string, string>>)(
+  "labels Codex-compatible requests without replacing their UA (%j)",
+  async (headers) => {
+    const server = app()
+    server.post("/responses", (c) =>
+      c.text(requestContext.getStore()?.userAgent ?? ""),
+    )
+    const response = await server.request("/responses", {
+      method: "POST",
+      headers: new Headers(headers),
+    })
+    expect(await response.text()).toBe(headers["user-agent"])
+    const page = await list(server)
+    expect(page.total).toBe(1)
+    expect((await detail(server, page.items[0].request_id)).detail.client).toBe(
+      "Codex",
+    )
+  },
+)
+
 test("nested account and model retries are single attempts, with usage and a redacted export", async () => {
   config.requestTrace = { mode: "errors" }
   const server = app()

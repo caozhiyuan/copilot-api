@@ -1,4 +1,5 @@
 import consola from "consola"
+import { hasCodexClientHeader, isCodexUserAgent } from "~/lib/cli/user-agent"
 import { getConfig } from "@copilot-api/runtime/config/config-store"
 import {
   requestContext,
@@ -26,11 +27,13 @@ function protocol(path: string): TokenUsageEndpoint {
   return "generate_content"
 }
 
-function client(store: RequestContext) {
+function client(store: RequestContext, headers?: Headers) {
   if (store.safeguardsReview) return "Safeguard"
+  if (hasCodexClientHeader(headers)) return "Codex"
   if (store.isClaudeCode || /claude[- ](?:cli|code)/iu.test(store.userAgent))
     return "Claude Code"
-  if (/codex/iu.test(store.userAgent)) return "Codex"
+  if (isCodexUserAgent(store.userAgent) || /codex/iu.test(store.userAgent))
+    return "Codex"
   if (/opencode/iu.test(store.userAgent)) return "OpenCode"
   return "API"
 }
@@ -45,6 +48,7 @@ export function startTrace(
   store: RequestContext,
   path: string,
   started: number,
+  headers?: Headers,
 ) {
   if (!isTokenUsageStorageEnabled()) return
   const mode = getConfig().requestTrace?.mode ?? "all"
@@ -52,7 +56,7 @@ export function startTrace(
   store.traceStarted = started
   store.trace = {
     version: 1,
-    client: client(store),
+    client: client(store, headers),
     protocol: protocol(path),
     stream: false,
     attempts: [],

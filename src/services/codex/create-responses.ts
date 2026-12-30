@@ -15,6 +15,7 @@ import type {
 } from "~/lib/types/responses"
 
 import { isAntigravityUserAgent } from "~/lib/cli/antigravity"
+import { hasCodexClientHeader, isCodexClient } from "~/lib/cli/user-agent"
 import { rememberUpstreamCredential } from "@copilot-api/runtime/providers/upstream-credential"
 import {
   getUpstreamTransportConfig,
@@ -27,7 +28,10 @@ import {
   readResponsesStreamEvent,
   type ResponsesStreamChunk,
 } from "~/lib/http/responses-stream-event"
-import { FULL_MODEL_CATALOG_HEADER } from "~/lib/http/internal-headers"
+import {
+  CODEX_CLIENT_HEADER,
+  FULL_MODEL_CATALOG_HEADER,
+} from "~/lib/http/internal-headers"
 import { getCodexSessionCredentials } from "~/lib/auth/codex-session-auth"
 import {
   managedOAuthQuotaCredential,
@@ -93,6 +97,7 @@ interface CodexResponsesHeaderOptions {
 }
 
 const STRIPPED_CODEX_REQUEST_HEADERS = new Set([
+  CODEX_CLIENT_HEADER,
   FULL_MODEL_CATALOG_HEADER,
   "accept-encoding",
   "authorization",
@@ -249,7 +254,7 @@ export function buildCodexRequestHeaders(
       headers.set("version", version)
     }
   }
-  applyOpencodeCodexHeaders(headers)
+  if (!hasCodexClientHeader(requestHeaders)) applyOpencodeCodexHeaders(headers)
   return headers
 }
 
@@ -336,6 +341,7 @@ export function prepareCodexResponsesWebSocketRequest(
       headers,
       baseUrl,
       auth,
+      requestHeaders,
     ),
     url: buildCodexResponsesWebSocketUrl(baseUrl),
   }
@@ -596,14 +602,14 @@ const getTextBlock = (
 }
 
 const resolveCodexResponsesWebSocketAffinity = (
-  headers: Record<string, string>,
+  headers: Headers,
 ): string | undefined => {
-  const userAgent = headers["user-agent"] ?? ""
-  if (isAntigravityUserAgent(userAgent)) {
+  const userAgent = headers.get("user-agent") ?? ""
+  if (!hasCodexClientHeader(headers) && isAntigravityUserAgent(userAgent)) {
     const sessionId = getResponsesContinuationSession()
     if (sessionId) return `antigravity:${sessionId}`
-  } else if (/codex/iu.test(userAgent)) {
-    const threadId = headers["thread-id"]?.trim()
+  } else if (isCodexClient(headers) || /codex/iu.test(userAgent)) {
+    const threadId = headers.get("thread-id")?.trim()
     if (threadId) return `thread:${threadId}`
   }
   return undefined
@@ -614,6 +620,7 @@ const buildCodexResponsesWebSocketPoolKey = (
   headers: Record<string, string>,
   baseUrl: string,
   auth: CodexAuthContext,
+  requestHeaders: Headers,
 ): string => {
   const { accessToken, accountId } = auth
   const authFingerprint = createHash("sha256")
@@ -621,7 +628,7 @@ const buildCodexResponsesWebSocketPoolKey = (
     .digest("hex")
     .slice(0, 16)
   const affinityKey =
-    resolveCodexResponsesWebSocketAffinity(headers)
+    resolveCodexResponsesWebSocketAffinity(requestHeaders)
     ?? createHash("sha256")
       .update(
         JSON.stringify(
