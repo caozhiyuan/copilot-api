@@ -47,6 +47,7 @@ const order: Record<string, string[]> = {
     'unified_image_budget',
   ],
   desktop: ['enabled-reasoning-efforts'],
+  tui: ['collapse_turn_details'],
   analytics: ['enabled'],
 }
 interface Row {

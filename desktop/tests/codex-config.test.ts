@@ -40,10 +40,13 @@ test('converts the previous dotted output to sections in codex.md field order', 
     'model_providers.copilot_api',
     'features',
     'desktop',
+    'tui',
     'analytics',
   ])
     expect(result).toContain(`[${section}]\n`)
-  expect(result).not.toMatch(/^(model_providers|features|desktop|analytics)\./m)
+  expect(result).not.toMatch(
+    /^(model_providers|features|desktop|tui|analytics)\./m,
+  )
   expect(formatCodexConfig(result)).toBe(result)
 })
 

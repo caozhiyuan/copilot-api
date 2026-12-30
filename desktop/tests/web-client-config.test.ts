@@ -94,6 +94,7 @@ describe('web-client-config helpers and escaping', () => {
     expect(toml.content).toContain('daemon_auto_start = true')
     expect(toml.content).toContain('default_mode_request_user_input = false')
     expect(toml.content).toContain('prevent_idle_sleep = false')
+    expect(toml.content).toContain('[tui]\ncollapse_turn_details = false\n')
 
     expect(result.commands).toHaveLength(2)
     expect(result.commands[0].unix).toContain(

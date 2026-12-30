@@ -37,5 +37,6 @@ export const CODEX_STATIC_DEFAULTS = {
   featureDeferMailboxPreemption: true,
   featureInstantInterrupt: false,
   featureUnifiedImageBudget: false,
+  tuiCollapseTurnDetails: false,
   analyticsEnabled: false,
 } as const

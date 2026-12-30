@@ -70,6 +70,9 @@ unified_image_budget = false
 [desktop]
 enabled-reasoning-efforts = ["low", "medium", "high", "xhigh", "ultra", "max"]
 
+[tui]
+collapse_turn_details = false
+
 [analytics]
 enabled = false
 ```

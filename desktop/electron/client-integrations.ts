@@ -210,6 +210,10 @@ const CODEX_DEFAULTS: Array<[string[], CodexDefault]> = [
     ['desktop', 'enabled-reasoning-efforts'],
     [...CODEX_ENABLED_REASONING_EFFORTS],
   ],
+  [
+    ['tui', 'collapse_turn_details'],
+    CODEX_STATIC_DEFAULTS.tuiCollapseTurnDetails,
+  ],
   [['analytics', 'enabled'], CODEX_STATIC_DEFAULTS.analyticsEnabled],
 ]
 const PROVIDER_WRAPPER = `import provider from '../copilot-api/provider.js'

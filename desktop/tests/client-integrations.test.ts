@@ -518,11 +518,12 @@ describe('client setup and restore', () => {
       'model_providers.copilot_api',
       'features',
       'desktop',
+      'tui',
       'analytics',
     ])
       expect(rendered).toContain(`[${section}]\n`)
     expect(rendered).not.toMatch(
-      /^(model_providers|features|desktop|analytics)\./m,
+      /^(model_providers|features|desktop|tui|analytics)\./m,
     )
     expect(rendered).toContain(
       'enabled-reasoning-efforts = ["low", "medium", "high", "xhigh", "ultra", "max"]',
@@ -568,6 +569,7 @@ describe('client setup and restore', () => {
         defer_mailbox_preemption: true,
       },
       analytics: { enabled: false },
+      tui: { collapse_turn_details: false },
       desktop: {
         'enabled-reasoning-efforts': [
           'low',
@@ -642,7 +644,10 @@ describe('client setup and restore', () => {
   test('fills empty Codex defaults and retains nonempty custom values, false and zero', async () => {
     const source =
       'model_reasoning_effort = "high"\nmodel_reasoning_summary = ""\nmodel_context_window = ""\nservice_tier = " "\nsandbox_mode = "read-only"\nsuppress_unstable_features_warning = false\n[features]\nremote_compaction_v2 = false\napi_key_model_discovery = false\ninstant_interrupt = true\nunified_image_budget = true\ndaemon_auto_start = false\n[desktop]\nenabled-reasoning-efforts = []\n[analytics]\nenabled = true\n[model_providers.copilot_api]\nrequest_max_retries = 0\nstream_max_retries = 8\nstream_idle_timeout_ms = 12345\nsupports_standalone_web_search = false\n'
-    persist('.codex/config.toml', source)
+    persist(
+      '.codex/config.toml',
+      source + '[tui]\ncollapse_turn_details = true\n',
+    )
     const manager = fixture()
     await manager.setup(await input(manager, 'codex'))
     const updated = read('.codex/config.toml')
@@ -661,6 +666,7 @@ describe('client setup and restore', () => {
         daemon_auto_start: false,
       },
       analytics: { enabled: true },
+      tui: { collapse_turn_details: true },
       desktop: {
         'enabled-reasoning-efforts': [
           'low',
