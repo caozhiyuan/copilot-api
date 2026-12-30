@@ -106,6 +106,7 @@ const setupSchema = z
         daemonAutoStart: z.boolean().optional(),
         defaultModeRequestUserInput: z.boolean().optional(),
         preventIdleSleep: z.boolean().optional(),
+        showTurnDetails: z.boolean().optional(),
       })
       .strict()
       .optional(),
@@ -407,6 +408,7 @@ export function createClientIntegrations(options: ClientIntegrationOptions) {
           const value = record(config.features)[key]
           return typeof value === 'boolean' ? value : fallback
         }
+        const collapseTurnDetails = record(config.tui).collapse_turn_details
         result.codex = {
           sandboxMode: option(
             config.sandbox_mode,
@@ -443,6 +445,10 @@ export function createClientIntegrations(options: ClientIntegrationOptions) {
             'prevent_idle_sleep',
             CODEX_CLIENT_DEFAULTS.preventIdleSleep,
           ),
+          showTurnDetails:
+            typeof collapseTurnDetails === 'boolean' ? !collapseTurnDetails : (
+              CODEX_CLIENT_DEFAULTS.showTurnDetails
+            ),
         }
         const provider = record(record(config.model_providers).copilot_api)
         configured =
@@ -590,6 +596,12 @@ export function createClientIntegrations(options: ClientIntegrationOptions) {
           input.codex?.defaultModeRequestUserInput,
         ],
         [['features', 'prevent_idle_sleep'], input.codex?.preventIdleSleep],
+        [
+          ['tui', 'collapse_turn_details'],
+          input.codex?.showTurnDetails === undefined ?
+            undefined
+          : !input.codex.showTurnDetails,
+        ],
       ]
       changes.set(
         configPaths.codex,

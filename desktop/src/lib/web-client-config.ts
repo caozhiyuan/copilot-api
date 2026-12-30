@@ -259,7 +259,7 @@ function buildCodexConfig(
     `enabled-reasoning-efforts = [${enabledReasoningEfforts}]`,
     '',
     '[tui]',
-    `collapse_turn_details = ${String(CODEX_STATIC_DEFAULTS.tuiCollapseTurnDetails)}`,
+    `collapse_turn_details = ${String(!input.codex.showTurnDetails)}`,
     '',
     '[analytics]',
     `enabled = ${String(CODEX_STATIC_DEFAULTS.analyticsEnabled)}`,

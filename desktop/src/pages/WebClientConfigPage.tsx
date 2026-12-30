@@ -765,6 +765,19 @@ export default function WebClientConfigPage({
                     }
                   />
                 </label>
+                <label className="flex cursor-pointer items-center justify-between gap-3 text-xs text-ink">
+                  <span>{t('clients.showTurnDetails')}</span>
+                  <CheckboxSwitch
+                    ariaLabel={t('clients.showTurnDetails')}
+                    checked={input.codex.showTurnDetails}
+                    onChange={(checked) =>
+                      setInput((current) => ({
+                        ...current,
+                        codex: { ...current.codex, showTurnDetails: checked },
+                      }))
+                    }
+                  />
+                </label>
               </fieldset>
             </div>
           )}

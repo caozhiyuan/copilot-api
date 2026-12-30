@@ -349,7 +349,9 @@ describe('client integration page', () => {
       true,
       true,
       true,
+      true,
     ])
+    expect(featuresGroup().textContent).toContain('Show turn details')
     await selectCodex('Default model', 'codex/gpt')
     expect(codexField('Reasoning effort').value).toBe('max')
     await click(card('codex'), 'Configure client')
@@ -357,6 +359,14 @@ describe('client integration page', () => {
       ...CODEX_CLIENT_DEFAULTS,
       modelContextWindow: undefined,
     })
+    const details = [...featuresGroup().querySelectorAll('label')]
+      .find((label) => label.textContent?.includes('Show turn details'))!
+      .querySelector<HTMLInputElement>('input')!
+    expect(details.checked).toBe(true)
+    await act(async () => details.click())
+    expect(details.checked).toBe(false)
+    await click(card('codex'), 'Update configuration')
+    expect(setup.mock.calls[1][0].codex?.showTurnDetails).toBe(false)
   })
   test('loads existing Codex choices, saves changed switches, and refreshes or restores their values', async () => {
     const original: CodexClientSettings = {
@@ -369,6 +379,7 @@ describe('client integration page', () => {
       daemonAutoStart: true,
       defaultModeRequestUserInput: false,
       preventIdleSleep: false,
+      showTurnDetails: false,
     }
     Object.assign(state.clients[2], {
       model: 'codex/gpt',
@@ -386,7 +397,7 @@ describe('client integration page', () => {
       [...featuresGroup().querySelectorAll<HTMLInputElement>('input')].map(
         (element) => element.checked,
       ),
-    ).toEqual([true, false, false])
+    ).toEqual([true, false, false, false])
     await selectCodex('Sandbox mode', 'workspace-write')
     expect(codexField('Approval policy').value).toBe('never')
     await selectCodex('Approval policy', 'on-request')
@@ -415,7 +426,7 @@ describe('client integration page', () => {
       [...featuresGroup().querySelectorAll<HTMLInputElement>('input')].map(
         (element) => element.checked,
       ),
-    ).toEqual([true, false, false])
+    ).toEqual([true, false, false, false])
     restore.mockResolvedValueOnce({
       data: {
         ...state.clients[2],
@@ -431,7 +442,7 @@ describe('client integration page', () => {
       [...featuresGroup().querySelectorAll<HTMLInputElement>('input')].map(
         (element) => element.checked,
       ),
-    ).toEqual([true, true, true])
+    ).toEqual([true, true, true, true])
   })
   test('opens saved context settings, rejects invalid edits and sends only the selected client window', async () => {
     state.clients[2].codex = {

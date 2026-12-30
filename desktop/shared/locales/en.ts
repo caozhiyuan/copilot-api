@@ -163,6 +163,7 @@ const en = {
     daemonAutoStart: 'Automatically start the Codex daemon',
     defaultModeRequestUserInput: 'Allow questions in default mode',
     preventIdleSleep: 'Prevent sleep while a turn is running',
+    showTurnDetails: 'Show turn details',
     modelSettings: 'Models',
     permissionsSettings: 'Sandbox and approvals',
     searchSettings: 'Search',

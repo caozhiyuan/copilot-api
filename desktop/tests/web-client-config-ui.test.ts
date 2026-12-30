@@ -281,6 +281,17 @@ describe('WebClientConfigPage UI', () => {
       expect(container.textContent).toContain('model_reasoning_effort = "high"')
 
       expect(container.textContent).toContain('daemon_auto_start = true')
+      const showTurnDetails = container.querySelector<HTMLInputElement>(
+        'input[aria-label="Show turn details"]',
+      )!
+      expect(showTurnDetails.checked).toBe(true)
+      expect(container.textContent).toContain('collapse_turn_details = false')
+      await act(async () => showTurnDetails.click())
+      expect(showTurnDetails.checked).toBe(false)
+      expect(container.textContent).toContain('collapse_turn_details = true')
+      await act(async () => showTurnDetails.click())
+      expect(showTurnDetails.checked).toBe(true)
+      expect(container.textContent).toContain('collapse_turn_details = false')
       const codexWindow = container.querySelector<HTMLInputElement>(
         'input[aria-label="Context window (tokens)"]',
       )!
@@ -335,6 +346,7 @@ describe('WebClientConfigPage UI', () => {
             'input[aria-label="Prevent sleep while a turn is running"]',
           )!
           .click()
+        showTurnDetails.click()
       })
       expect(container.textContent).toContain(
         'sandbox_mode = "workspace-write"',
@@ -380,6 +392,7 @@ describe('WebClientConfigPage UI', () => {
       expect(copiedTexts[0]).toContain('approval_policy = "never"')
       expect(copiedTexts[0]).toContain('approvals_reviewer = "user"')
       expect(copiedTexts[0]).toContain('model = "gpt-5.4-mini"')
+      expect(copiedTexts[0]).toContain('collapse_turn_details = true')
 
       await act(async () => {
         findButton(/^Download$/i)!.click()

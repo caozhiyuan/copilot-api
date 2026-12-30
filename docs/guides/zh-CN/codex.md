@@ -14,6 +14,8 @@
 
 桌面端和 Web Console 都可以填写 Codex 上下文窗口，单位为 token，接入模板默认 `400000`。请按所选模型和网关实际支持的大小填写；改大不会提高上游模型的容量。
 
+**展开回合详情** 默认勾选（`[tui] collapse_turn_details = false`），取消勾选可折叠回合详情。桌面端会从 `config.toml` 回显已有设置。
+
 本项目的一键接入独立设置沙箱与审批策略。Codex Desktop 的 **Full access** 预设会同时选中 `danger-full-access` 和 `never`；使用 `never` 时，不会发起审批请求，`auto_review` 也就不会被调用。
 
 ### Codex `config.toml` 参考配置

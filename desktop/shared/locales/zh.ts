@@ -157,6 +157,7 @@ const zh: Locale = {
     daemonAutoStart: '自动启动 Codex 守护进程',
     defaultModeRequestUserInput: '允许默认模式向用户提问',
     preventIdleSleep: '执行任务时阻止系统休眠',
+    showTurnDetails: '展开回合详情',
     modelSettings: '模型',
     permissionsSettings: '沙箱与审批',
     searchSettings: '搜索',

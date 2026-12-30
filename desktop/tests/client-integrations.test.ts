@@ -740,6 +740,38 @@ describe('client setup and restore', () => {
     await manager.setup(await input(manager, 'codex'))
     expect(read('.codex/config.toml')).toBe(updated)
   })
+  test.each([true, false])(
+    'loads and explicitly changes existing turn detail visibility (collapse=%s)',
+    async (collapse) => {
+      const source = `[tui]\ncollapse_turn_details = ${collapse} # keep comment\nkeep = true\n`
+      persist('.codex/config.toml', source)
+      const manager = fixture()
+      expect((await manager.status('codex')).codex?.showTurnDetails).toBe(
+        !collapse,
+      )
+      await manager.setup(await input(manager, 'codex'))
+      expect(readTomlConfig(read('.codex/config.toml')).tui).toEqual({
+        collapse_turn_details: collapse,
+        keep: true,
+      })
+      const configured = await manager.setup(
+        await input(manager, 'codex', { codex: { showTurnDetails: collapse } }),
+      )
+      expect(configured.status.codex?.showTurnDetails).toBe(collapse)
+      const updated = read('.codex/config.toml')
+      expect(updated).toContain('# keep comment')
+      expect(readTomlConfig(updated).tui).toEqual({
+        collapse_turn_details: !collapse,
+        keep: true,
+      })
+      const restored = await manager.restore(
+        'codex',
+        configured.status.revision,
+      )
+      expect(restored.codex?.showTurnDetails).toBe(!collapse)
+      expect(read('.codex/config.toml')).toBe(source)
+    },
+  )
   test('reports Codex option defaults without creating configuration files', async () => {
     const manager = fixture()
     expect((await manager.status('codex')).codex).toEqual({
@@ -760,6 +792,7 @@ describe('client setup and restore', () => {
       daemonAutoStart: true,
       defaultModeRequestUserInput: false,
       preventIdleSleep: false,
+      showTurnDetails: false,
     },
     {
       ...CODEX_CLIENT_DEFAULTS,
@@ -788,6 +821,7 @@ describe('client setup and restore', () => {
         daemonAutoStart: true,
         defaultModeRequestUserInput: false,
         preventIdleSleep: false,
+        showTurnDetails: true,
       })
       const configured = await manager.setup(
         await input(manager, 'codex', { codex }),
@@ -807,6 +841,7 @@ describe('client setup and restore', () => {
           prevent_idle_sleep: codex.preventIdleSleep,
           keep: true,
         },
+        tui: { collapse_turn_details: !codex.showTurnDetails },
       })
       await manager.setup(await input(manager, 'codex', { codex }))
       expect(read('.codex/config.toml')).toBe(rendered)
@@ -839,6 +874,7 @@ describe('client setup and restore', () => {
       daemonAutoStart: true,
       defaultModeRequestUserInput: false,
       preventIdleSleep: true,
+      showTurnDetails: true,
     })
   })
   test.each([
@@ -870,6 +906,7 @@ describe('client setup and restore', () => {
     { daemonAutoStart: 'false' },
     { defaultModeRequestUserInput: 1 },
     { preventIdleSleep: null },
+    { showTurnDetails: 'false' },
     { reasoningEffort: '' },
     { reasoningEffort: ' ' },
     { reasoningEffort: 'high\nweb_search = "live"' },

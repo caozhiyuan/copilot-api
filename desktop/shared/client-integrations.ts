@@ -41,6 +41,7 @@ export interface CodexClientSettings {
   daemonAutoStart: boolean
   defaultModeRequestUserInput: boolean
   preventIdleSleep: boolean
+  showTurnDetails: boolean
 }
 export interface CodexClientOptions extends CodexClientSettings {
   sandboxMode: (typeof CODEX_SANDBOX_MODES)[number]
@@ -59,6 +60,7 @@ export const CODEX_CLIENT_DEFAULTS = {
   daemonAutoStart: true,
   defaultModeRequestUserInput: true,
   preventIdleSleep: true,
+  showTurnDetails: !CODEX_STATIC_DEFAULTS.tuiCollapseTurnDetails,
 } satisfies CodexClientOptions
 
 export const CLAUDE_AUTO_COMPACT_WINDOW_DEFAULT = Number(

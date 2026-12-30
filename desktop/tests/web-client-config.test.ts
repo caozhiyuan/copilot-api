@@ -71,6 +71,7 @@ describe('web-client-config helpers and escaping', () => {
         daemonAutoStart: true,
         defaultModeRequestUserInput: false,
         preventIdleSleep: false,
+        showTurnDetails: false,
       },
     }
 
@@ -97,7 +98,12 @@ describe('web-client-config helpers and escaping', () => {
     expect(toml.content).toContain('daemon_auto_start = true')
     expect(toml.content).toContain('default_mode_request_user_input = false')
     expect(toml.content).toContain('prevent_idle_sleep = false')
-    expect(toml.content).toContain('[tui]\ncollapse_turn_details = false\n')
+    expect(toml.content).toContain('[tui]\ncollapse_turn_details = true\n')
+    const defaults = createDefaultWebClientInput('http://nas.local:4141/')
+    expect(defaults.codex.showTurnDetails).toBe(true)
+    expect(generateWebClientConfig(defaults).files[0].content).toContain(
+      '[tui]\ncollapse_turn_details = false\n',
+    )
 
     expect(result.commands).toHaveLength(2)
     expect(result.commands[0].unix).toContain(
