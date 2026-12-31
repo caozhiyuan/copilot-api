@@ -27,7 +27,7 @@ import {
   assertProjectPath,
   MAX_THREADS,
 } from "./codex-values"
-import { MAX_TEXT, MAX_MESSAGES } from "./codex-messages"
+import { clip, MAX_TEXT, MAX_MESSAGES, MAX_TRANSCRIPT } from "./codex-messages"
 import { prepareTurn, type PreparedTurn, type ResolvedTurn } from "./codex-turn"
 import { type PendingContextResume, ConversationState } from "./codex-state"
 import { CodexHistory } from "./codex-history"
@@ -576,19 +576,31 @@ export class CodexController {
           const item = object(params.item)
           const turnId = string(params.turnId)
           const itemId = string(item.id)
-          if (
-            item.type === "contextCompaction"
-            && turnId
-            && turnId.length <= 128
-            && itemId
-            && itemId.length <= 128
-          ) {
+          const validIds =
+            turnId && turnId.length <= 128 && itemId && itemId.length <= 128
+          if (validIds && item.type === "contextCompaction") {
             const { compactions } = restoring
             if (compactions.length >= MAX_MESSAGES) compactions.shift()
             compactions.push({
               turnId,
               id: itemId,
               started: method === "item/started",
+            })
+          } else if (
+            validIds
+            && method === "item/completed"
+            && (item.type === "agentMessage" || item.type === "plan")
+            && typeof item.text === "string"
+          ) {
+            // Keep only bounded, authoritative text. A turn can finish before
+            // the snapshot is published, clearing liveTurnId in the meantime.
+            const { replies } = restoring
+            if (replies.length >= MAX_TRANSCRIPT / MAX_TEXT) replies.shift()
+            replies.push({
+              turnId,
+              live: restoring.liveTurnId === turnId,
+              id: itemId,
+              text: clip(item.text),
             })
           }
         }
@@ -756,7 +768,14 @@ export class CodexController {
     projectId: string,
     path: string,
   ): PendingContextResume {
-    const pending = { threadId, projectId, path, usage: null, compactions: [] }
+    const pending = {
+      threadId,
+      projectId,
+      path,
+      usage: null,
+      compactions: [],
+      replies: [],
+    }
     this.pendingContextResumes.set(threadId, pending)
     return pending
   }
@@ -764,6 +783,7 @@ export class CodexController {
   private applyContextResume(
     state: ConversationState,
     pending: PendingContextResume,
+    latestTurnId: string,
   ) {
     if (
       this.pendingContextResumes.get(pending.threadId) !== pending
@@ -775,6 +795,10 @@ export class CodexController {
       if (turnId !== state.turnId) continue
       const item = { type: "contextCompaction", id }
       this.events.item(state, item, started, turnId)
+    }
+    for (const { turnId, live, id, text } of pending.replies) {
+      if (live || turnId === latestTurnId)
+        this.events.upsert(state, { id, role: "assistant", text })
     }
   }
 
@@ -1027,7 +1051,7 @@ export class CodexController {
         this.events.item(state, item, live || undefined, string(turn.id))
       }
     }
-    this.applyContextResume(state, context)
+    this.applyContextResume(state, context, string(turns.at(-1)?.id))
     this.refreshViewedGoal(state)
   }
 

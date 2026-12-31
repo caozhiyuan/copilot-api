@@ -286,6 +286,52 @@ test("active history opens read-only, takeover replays only unresolved approvals
   })
 })
 
+test("shared resume merges final replies arriving after the history snapshot", async () => {
+  const client = sharedClient()
+  const c = remote.controller
+  const id = "history-turn-active"
+  const turnId = "historical-turn"
+  const read = client.rpc.readOnlyCall.bind(client.rpc)
+  const rpc = spyOn(client.rpc, "readOnlyCall").mockImplementation(
+    async (method, params, resume) => {
+      const value = await read(method, params, resume)
+      if (method !== "thread/turns/list") return value
+      const reply = (itemId: string, text: string, turn = turnId) =>
+        remote.injectNative(id, "item/completed", {
+          turnId: turn,
+          item: { type: "agentMessage", id: itemId, text },
+        })
+      reply("historical-assistant", "Updated reply")
+      reply("foreign", "Wrong turn", "unrelated")
+      reply("final", "Final answer")
+      reply("final", "Final answer")
+      remote.injectNative(id, "turn/completed", {
+        turn: { id: turnId, status: "completed" },
+      })
+      // A follow-up turn can also start and finish before resume is published.
+      remote.injectNative(id, "turn/started", { turn: { id: "next" } })
+      reply("next-answer", "Follow-up", "next")
+      remote.injectNative(id, "turn/completed", {
+        turn: { id: "next", status: "completed" },
+      })
+      return value
+    },
+  )
+  try {
+    await c.listHistory("p")
+    await c.resumeHistory("p", id)
+    expect(c.snapshot(id).busy).toBe(false)
+    expect(remote.scopedTexts(id)).toEqual([
+      "Prior user request",
+      "Updated reply",
+      "Final answer",
+      "Follow-up",
+    ])
+  } finally {
+    rpc.mockRestore()
+  }
+})
+
 test("resuming an external compact blocks takeover until completion", async () => {
   const client = sharedClient()
   const c = remote.controller

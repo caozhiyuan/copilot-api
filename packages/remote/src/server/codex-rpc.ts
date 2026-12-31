@@ -17,6 +17,9 @@ type Pending = {
   timer: ReturnType<typeof setTimeout>
 }
 const MAX_LINE = 16 * 1024 * 1024
+// Allow oversized history pages to reach the per-request limit and retry
+// with fewer turns before the WebSocket itself has to close.
+const MAX_DAEMON_PAYLOAD = 64 * 1024 * 1024
 const MAX_SUBAGENT_READ_LINE = 2 * 1024 * 1024
 const MAX_READ_ONLY_CALLS = 8
 const SUBAGENT_READ_TIMEOUT = 6000
@@ -113,7 +116,7 @@ export class CodexRpc {
     if (options.sharedDaemon) {
       const { socket, ready } = connectDaemonProxy(
         child,
-        MAX_LINE,
+        MAX_DAEMON_PAYLOAD,
         closed,
         failed,
       )
@@ -123,7 +126,9 @@ export class CodexRpc {
         if (typeof data !== "string")
           return failed("Invalid Codex protocol response")
         const id = this.readOnlyResultId(data)
-        if (id !== null && Buffer.byteLength(data) > this.frameLimit(id)) {
+        if (Buffer.byteLength(data) > this.frameLimit(id)) {
+          if (id === null)
+            return failed("Codex protocol response exceeds size limit")
           this.rejectOversizedRead(id)
           this.readOnlyIds.delete(id)
           this.readOnlyResources.delete(id)

@@ -1,5 +1,6 @@
 import { tmpdir } from "node:os"
 import { expect, spyOn, test } from "bun:test"
+import { CodexHistory } from "../src/server/codex-history"
 import { CodexRpc } from "../src/server/codex-rpc"
 
 test("lost read replies release both global and per-resource slots without settling a retry", async () => {
@@ -51,18 +52,37 @@ socket.on("error", () => process.exit(9));
 process.stdin.pipe(socket).pipe(process.stdout);
 `
 test("shared daemon uses framed messages, preserves read limits and only closes the client", async () => {
+  const limits: number[] = []
   const server = Bun.serve({
     hostname: "127.0.0.1",
     port: 0,
     fetch: (request, server) =>
       server.upgrade(request) ? undefined : new Response(null, { status: 400 }),
     websocket: {
-      backpressureLimit: 8 * 1024 * 1024,
+      backpressureLimit: 32 * 1024 * 1024,
       message(socket, data) {
-        const { id, method } = JSON.parse(String(data)) as {
+        const { id, method, params } = JSON.parse(String(data)) as {
           id: number
           method: string
+          params: { limit: number }
         }
+        if (method === "thread/turns/list") {
+          limits.push(params.limit)
+          const turn =
+            params.limit === 20 ?
+              { items: [{ text: "x".repeat(17 * 1024 * 1024) }] }
+            : { id: "latest" }
+          return void socket.send(
+            JSON.stringify({ id, result: { data: [turn] } }),
+          )
+        }
+        if (method === "oversized-notification")
+          return void socket.send(
+            JSON.stringify({
+              method: "notice",
+              params: "x".repeat(17 * 1024 * 1024),
+            }),
+          )
         if (method === "broken") return void socket.send("not json")
         const result =
           method === "thread/list" ? "x".repeat(2 * 1024 * 1024 + 1) : method
@@ -91,7 +111,24 @@ test("shared daemon uses framed messages, preserves read limits and only closes 
     await expect(
       rpc.readOnlyCall("thread/list", { cwd: "/" }),
     ).rejects.toMatchObject({ reason: "history_too_large" })
+    const history = new CodexHistory({
+      child: () => rpc.process,
+      threads: () => [],
+      refreshProjects: async () => {},
+      readOnlyCall: (method, params, resume) =>
+        rpc.readOnlyCall(method, params, resume),
+      projects: () => [],
+      project: () => {
+        throw new Error("Unexpected project lookup")
+      },
+    })
+    expect(await history.readRecentTurns("t")).toEqual([{ id: "latest" }])
+    expect(limits).toEqual([20, 10])
     expect(await rpc.call("ready", {})).toBe("ready")
+    await expect(rpc.call("oversized-notification", {})).rejects.toMatchObject({
+      code: "disconnected",
+      message: "Codex protocol response exceeds size limit",
+    })
     await rpc.close()
     await rpc.start(options)
     expect(await rpc.call("initialize", {})).toBe("initialize")
@@ -102,4 +139,4 @@ test("shared daemon uses framed messages, preserves read limits and only closes 
     await rpc.close()
     await server.stop(true)
   }
-})
+}, 15000)
