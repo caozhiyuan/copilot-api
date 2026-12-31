@@ -131,7 +131,7 @@ h1, h2 { margin: 0; }
   .thread-row .thread-more:disabled { opacity: .35; }
   .thread.holdable { -webkit-touch-callout: none; user-select: none; }
 }
-.recent-actions { position: fixed; inset: var(--recent-top, 8px) auto auto var(--recent-left, 8px); margin: 0; width: min(268px, calc(100vw - 16px)); max-height: calc(100dvh - 16px); overflow: auto; padding: 0; border: 1px solid var(--border); border-radius: 12px; background: var(--panel); color: var(--text); box-shadow: 0 10px 28px #18232d26; }
+.recent-actions { position: fixed; inset: var(--recent-top, 8px) auto auto var(--recent-left, 8px); margin: 0; width: min(220px, calc(100vw - 16px)); max-height: calc(100dvh - 16px); overflow: auto; padding: 0; border: 1px solid var(--border); border-radius: 12px; background: var(--panel); color: var(--text); box-shadow: 0 10px 28px #18232d26; }
 .recent-actions::backdrop { background: transparent; }
 .recent-actions-content { padding: 5px; }
 .recent-actions-content h2, .recent-actions-content .recent-cancel { display: none; }
@@ -141,9 +141,9 @@ h1, h2 { margin: 0; }
 .recent-actions-content button strong { font-size: 13px; line-height: 1.25; font-weight: 620; }
 .recent-actions-content button small { font-size: 11px; line-height: 1.25; font-weight: 400; }
 .recent-actions-divider { height: 1px; background: var(--border); margin: 2px 7px; }
-.recent-actions.sheet { inset: auto 0 0; margin: 0 auto; width: min(100%, 460px); max-height: calc(100dvh - 16px); border-radius: 19px 19px 0 0; }
+.recent-actions.sheet { inset: auto 0 max(12px, env(safe-area-inset-bottom)); margin: 0 auto; width: 300px; max-width: calc(100% - 24px); max-height: calc(100dvh - max(12px, env(safe-area-inset-bottom)) - 12px); border-radius: 19px; }
 .recent-actions.sheet::backdrop { background: #151e2b66; }
-.recent-actions.sheet .recent-actions-content { padding: 16px 14px max(12px, env(safe-area-inset-bottom)); }
+.recent-actions.sheet .recent-actions-content { padding: 14px 12px 12px; }
 .recent-actions.sheet h2 { display: block; font-size: 15px; font-weight: 650; margin: 0 10px 10px; overflow-wrap: anywhere; text-transform: none; letter-spacing: normal; color: var(--text); }
 .recent-actions.sheet button { min-height: 62px; }
 .recent-actions.sheet button strong { font-size: 14px; }
