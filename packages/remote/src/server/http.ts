@@ -196,6 +196,7 @@ const actionMessages: Record<RemoteActionError["code"], string> = {
   unsupported_options:
     "The selected model does not support these settings. Check the model, images and Fast mode.",
   goal_plan_mode: goalPlanHint,
+  goal_shared_daemon: "Start or resume goals in the CLI when sharing a daemon.",
   goal_unavailable:
     "This Codex installation does not support goals or has them disabled.",
   goal_changed:

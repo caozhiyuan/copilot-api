@@ -90,6 +90,11 @@ jobs:
           bun run build:remote
           bun run test:remote
 
+      - name: Test CLI to Remote handoff on a private Codex daemon
+        run: |
+          npm install --prefix "$RUNNER_TEMP/remote-native-codex" --no-audit --no-fund @openai/codex@0.180.0
+          CODEX_BIN="$RUNNER_TEMP/remote-native-codex/node_modules/.bin/codex" bun packages/remote/tests/native-daemon-smoke.ts
+
       - name: Verify published package boundaries
         run: |
           cd packages/remote

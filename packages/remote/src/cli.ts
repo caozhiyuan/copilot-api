@@ -24,7 +24,7 @@ const usage = `Usage:
       [--cert <certificate.pem> --key <private-key.pem>] [--client-ca <ca.pem> | --mtls]
       [--loopback-http [--public-origin <https-origin>]]
       [--codex <absolute-path-to-codex>] [--password-stdin]
-  copilot-remote start [--keep-awake]
+  copilot-remote start [--keep-awake] [--shared-daemon]
   copilot-remote passwd [--password-stdin]
 
 Local URL: https://127.0.0.1:4151 by default. Use --loopback-http only
@@ -40,6 +40,8 @@ the next line. Use --client-ca instead to trust an existing client CA.
 Client certificates do not replace your Remote login password.
 Optional --keep-awake requests an idle-sleep inhibitor
 while Remote runs (without keeping the screen on).
+--shared-daemon attaches to the already running local Codex daemon;
+omit it to use a separate app-server.
 `
 
 async function readPasswords(
@@ -97,7 +99,11 @@ async function readPasswords(
   }
 }
 
-async function start(home: string, preventSleep: boolean) {
+async function start(
+  home: string,
+  preventSleep: boolean,
+  sharedDaemon: boolean,
+) {
   const release = await acquireLock(home)
   const config = await loadConfig(home).catch(async (error: unknown) => {
     await release()
@@ -115,6 +121,7 @@ async function start(home: string, preventSleep: boolean) {
       config.importCodexProjects ? () => readCodexProjects() : undefined,
     dataDir: home,
     codexPath: config.codexPath,
+    sharedDaemon,
     onChange: (threadId, draftId) => {
       if (!threadId) broadcast = true
       else {
@@ -207,10 +214,17 @@ async function main() {
   if (command === "start") {
     const { values } = parseArgs({
       args,
-      options: { "keep-awake": { type: "boolean" } },
+      options: {
+        "keep-awake": { type: "boolean" },
+        "shared-daemon": { type: "boolean" },
+      },
       strict: true,
     })
-    await start(home, values["keep-awake"] === true)
+    await start(
+      home,
+      values["keep-awake"] === true,
+      values["shared-daemon"] === true,
+    )
     return
   }
   if (command === "init" || command === "passwd") {
