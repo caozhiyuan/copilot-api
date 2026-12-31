@@ -181,6 +181,8 @@ Codex's model picker includes models from the gateway's configured providers:
 
 <img src="../../screenshots/codex-models.png" alt="Codex model picker showing models provided by the gateway" width="900" />
 
+To compare Ultra and Persistent on GPT-6.3 Astra, download the [interactive flow diagram](codex-astra.html) and open it in a browser.
+
 ### Codex Provider Price Estimates
 
 Costs shown for the built-in `codex` provider are **USD estimates** using the standard model rates in the [ChatGPT Enterprise token-based rate card](https://help.openai.com/en/articles/20001415-chatgpt-rate-card-enterprise-token-based-pricing), not actual subscription charges, credit deductions, or allowance consumption. For **Codex signed in with ChatGPT**, the same input, cached-input, and output rates apply even above 272K input tokens: **there is no long-context surcharge** and Codex does not charge for cache writes. The [credit-based Enterprise rate card](https://help.openai.com/en/articles/11481834-chatgpt-rate-card-business-enterpriseedu-credit-based-pricing) confirms the same long-context exception. Codex using an API key instead follows [OpenAI API pricing](https://developers.openai.com/api/docs/pricing), including any applicable long-context charges.

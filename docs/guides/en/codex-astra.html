@@ -1,0 +1,658 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <title>Ultra vs Persistent · Codex on GPT-6.3 Astra</title>
+  <style>
+    :root {
+      --ink: #f4f5fb;
+      --body: #c3cad7;
+      --muted: #9da7ba;
+      --edge: #303643;
+      --purple: #b59aff;
+      --mint: #61e2c1;
+      --mono: "IBM Plex Mono", "Cascadia Mono", Consolas, monospace;
+      font-family: "Geist Variable", Geist, Inter, "Segoe UI Variable Text", "Segoe UI", sans-serif;
+      color: var(--ink);
+      background: #0b0e14;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    * { box-sizing: border-box; }
+    body, h1, h2, h3, p, figure { margin: 0; }
+    main { width: min(1140px, 93%); margin: clamp(25px, 5vh, 64px) auto 40px; }
+    header, .controls, .context, .mode, .task, .endpoint, .note, button, summary {
+      display: flex;
+      align-items: center;
+    }
+    header { justify-content: space-between; align-items: flex-end; gap: 20px; margin-bottom: 26px; }
+    .context { color: var(--muted); gap: 12px; font-size: 15px; font-weight: 500; }
+    .context strong { color: var(--body); font-weight: 620; }
+    .slash { color: #586171; }
+    h1 {
+      font-size: clamp(38px, 4.2vw, 56px);
+      line-height: 1.1;
+      letter-spacing: -.05em;
+      font-weight: 650;
+      margin-top: 10px;
+    }
+    h1 span { font-size: .7em; font-weight: 420; color: #8e96a8; letter-spacing: -.04em; }
+    .controls { gap: 14px; padding-bottom: 3px; }
+    button, summary, label { cursor: pointer; }
+    button, .catalog { font-family: inherit; line-height: 1.3; }
+    button {
+      color: #111620;
+      background: #f0f2fa;
+      border-radius: 10px;
+      border: 0;
+      padding: 0 17px;
+      height: 44px;
+      min-width: 124px;
+      justify-content: center;
+      gap: 9px;
+      font-weight: 620;
+      font-size: 14px;
+    }
+    button::before {
+      content: "";
+      border: 6px solid transparent;
+      border-left: 10px solid;
+      border-right: 0;
+    }
+    button.playing::before { border: 0; width: 10px; height: 10px; background: currentColor; }
+    button:hover { background: white; }
+    .mode button, .mobile { display: none; }
+    .catalog {
+      position: relative;
+      display: flex;
+      padding: 3px;
+      background: #11151e;
+      border: 1px solid var(--edge);
+      border-radius: 11px;
+      font-size: 14px;
+      font-weight: 520;
+    }
+    .catalog input, .sr-only {
+      position: absolute;
+      width: 1px;
+      height: 1px;
+      overflow: hidden;
+      clip-path: inset(50%);
+    }
+    .catalog label { display: grid; place-items: center; color: var(--muted); padding: 0 14px; min-height: 36px; border-radius: 7px; }
+    .catalog label:hover { color: white; }
+    .catalog input:checked + label {
+      color: var(--ink);
+      background: #2a3040;
+      box-shadow: 0 1px 4px #03040b66, inset 0 0 0 1px #ffffff12;
+    }
+    .catalog input:focus-visible + label, :focus-visible { outline: 3px solid #94c9ff; outline-offset: 3px; }
+    code { font-family: var(--mono); }
+
+    .graph {
+      --gap: 46px;
+      position: relative;
+      isolation: isolate;
+      display: grid;
+      gap: var(--gap);
+      padding: 30px clamp(26px, 5vw, 75px);
+      border: 1px solid #323846;
+      border-radius: 22px;
+      background:
+        radial-gradient(ellipse 46% 68% at 23% 47%, #8154ea14, transparent),
+        radial-gradient(ellipse 46% 68% at 77% 47%, #29cfaf10, transparent),
+        radial-gradient(circle, #ccd9ff1a 0.8px, transparent 1px) center / 18px 18px,
+        #10131c;
+    }
+    #paths { position: absolute; inset: 0; height: 100%; width: 100%; z-index: -1; pointer-events: none; }
+    .endpoint, .task, .mode {
+      border: 1px solid var(--border, #39414f);
+      box-shadow: 0 5px 14px #03051038, inset 0 1px #ffffff06;
+      background: #1c212c;
+      text-wrap: balance;
+      transition: box-shadow .25s, border-color .25s;
+    }
+    .endpoint {
+      justify-self: center;
+      gap: 12px;
+      padding: 13px 21px;
+      border-radius: 13px;
+      font-weight: 560;
+      font-size: 16px;
+      letter-spacing: -.012em;
+      background: linear-gradient(#242a37, #202532);
+      --border: #454d60;
+      --tone: #e3e9ff;
+    }
+    .icon { width: 23px; height: 23px; color: var(--tone); flex: none; }
+    .context .icon { width: 21px; height: 21px; margin-right: -6px; color: var(--ink); }
+    .lanes {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      row-gap: var(--gap);
+      column-gap: clamp(58px, 8vw, 120px);
+    }
+    .ultra { --tone: var(--purple); --base: #231e37; }
+    .persistent { --tone: var(--mint); --base: #102c2b; }
+    .lane {
+      grid-row: span 3;
+      display: grid;
+      grid-template-rows: subgrid;
+      min-width: 0;
+    }
+    .mode {
+      border-radius: 16px;
+      gap: 17px;
+      padding: 18px 22px;
+      background: linear-gradient(115deg, var(--base), color-mix(in srgb, var(--base), #141823 48%));
+      --border: color-mix(in srgb, var(--tone) 48%, var(--base));
+    }
+    .emblem {
+      display: grid;
+      place-items: center;
+      flex: none;
+      width: 55px;
+      height: 55px;
+      background: color-mix(in srgb, var(--tone) 11%, transparent);
+      border: 1px solid color-mix(in srgb, var(--tone) 24%, transparent);
+      border-radius: 16px;
+    }
+    .emblem .icon { width: 32px; height: 32px; }
+    h2 { color: var(--tone); font-size: 26px; font-weight: 650; line-height: 1.15; letter-spacing: -.032em; }
+    .mode p { margin-block: 5px 9px; font-size: 15px; line-height: 1.4; color: #e1e4ef; }
+    .mode code { color: #b3bbce; font-size: 14px; }
+    .mode b { color: var(--tone); font-weight: 600; }
+    .agents { display: grid; grid-template-columns: 1fr 1fr; gap: clamp(12px, 2vw, 26px); }
+    .task {
+      gap: 13px;
+      padding: 12px 17px;
+      min-height: 69px;
+      border-radius: 13px;
+      font-size: 15px;
+      letter-spacing: -.01em;
+      font-weight: 580;
+      background: #1a1f2a;
+    }
+    .task small {
+      display: block;
+      color: var(--muted);
+      margin-bottom: 3px;
+      letter-spacing: .015em;
+      font-weight: 490;
+      font-size: 12px;
+    }
+    #lead { justify-self: center; padding-inline: 23px; }
+    .cycle {
+      position: relative;
+      display: grid;
+      grid-row: span 2;
+      grid-template-rows: subgrid;
+      justify-items: center;
+    }
+    .cycle .task { width: 53%; justify-content: center; }
+    .label {
+      position: absolute;
+      top: 50%;
+      translate: -50% -50%;
+      color: var(--mint);
+      font: 13px var(--mono);
+      background: #101c21;
+      border-radius: 6px;
+      padding: 4px 7px;
+    }
+    #retry { left: 10%; }
+    #wait { left: 90%; }
+    .active {
+      border-color: var(--tone);
+      box-shadow: 0 0 0 3px color-mix(in srgb, var(--tone) 16%, transparent),
+                  0 0 33px color-mix(in srgb, var(--tone) 22%, transparent);
+    }
+    .reading { display: grid; grid-template-columns: 1fr 1fr; gap: 6%; padding: 23px 4px; }
+    .note { color: var(--body); align-items: flex-start; line-height: 1.55; gap: 12px; font-size: 15px; text-wrap: pretty; }
+    .note .icon { width: 20px; height: 20px; margin-top: 2px; }
+    .note code { font-size: .94em; color: var(--tone); }
+    details { border-top: 1px solid var(--edge); color: var(--body); font-size: 14px; }
+    summary { width: fit-content; gap: 10px; font-weight: 550; padding: 16px 4px; list-style: none; }
+    summary::-webkit-details-marker { display: none; }
+    summary::after { content: ""; width: 6px; height: 6px; border: solid; border-width: 0 1.5px 1.5px 0; rotate: 45deg; margin: 0 3px 4px; }
+    details[open] summary::after { rotate: 225deg; margin-block: 4px 0; }
+    summary:hover { color: white; }
+    .sources { display: grid; grid-template-columns: 1fr 1fr; gap: 22px 6%; padding: 4px; line-height: 1.6; }
+    h3 { font-size: 16px; color: var(--ink); margin-bottom: 5px; }
+    a { color: #aec9ff; text-underline-offset: 3px; }
+    a:hover { color: white; }
+    @media (max-height: 810px) and (min-width: 861px) {
+      main { margin-top: 22px; }
+      header { margin-bottom: 19px; }
+      h1 { font-size: 45px; margin-top: 6px; }
+      .graph { --gap: 37px; padding-block: 22px; }
+      .mode { padding-block: 15px; }
+      .reading { padding-block: 17px; }
+    }
+    @media (max-width: 1050px) {
+      main { width: 95%; }
+      .graph { padding-inline: 28px; }
+      .lanes { column-gap: 44px; }
+      .task { padding-inline: 12px; gap: 9px; }
+      .mode { padding: 16px; gap: 12px; }
+      .emblem { width: 45px; height: 45px; border-radius: 13px; }
+      .mode p { font-size: 14px; }
+      .catalog label { padding-inline: 10px; }
+    }
+    @media (max-width: 860px) {
+      main { width: min(94%, 580px); margin-top: 24px; }
+      header { align-items: stretch; flex-direction: column; margin-bottom: 16px; }
+      .controls { display: block; }
+      .catalog label { flex: 1; padding-inline: 4px; }
+      .controls button, #passed, .reading { display: none; }
+      .mobile { display: block; color: var(--muted); font-size: 12px; font-weight: 500; margin-bottom: 3px; }
+      .graph { padding: 20px 18px; --gap: 37px; border-radius: 18px; }
+      .lanes, .sources { grid-template-columns: minmax(0, 1fr); }
+      .lane { grid-row: auto; grid-template-rows: auto; gap: var(--gap); }
+      .lane + .lane { position: relative; border-top: 1px dashed #475266; padding-top: var(--gap); }
+      .lane + .lane::before {
+        content: "or";
+        position: absolute;
+        top: 0;
+        left: 50%;
+        translate: -50% -55%;
+        background: #131823;
+        color: var(--body);
+        padding: 2px 14px;
+      }
+      .endpoint { font-size: 15px; padding: 12px 15px; }
+      .mode { position: relative; display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: start; }
+      .mode h2 { padding-right: 35px; }
+      .mode button {
+        position: absolute;
+        top: 5px;
+        right: 6px;
+        display: flex;
+        min-width: 44px;
+        padding: 0;
+        background: transparent;
+        color: var(--tone);
+      }
+      .mode button:hover { background: #ffffff0d; }
+      .mode .note { grid-column: 1 / -1; border-top: 1px solid #ffffff24; padding-top: 10px; }
+      .note .icon { display: none; }
+      .mode .note p { margin: 0; color: var(--body); font-size: 14px; }
+      .cycle .task { width: 55%; }
+      details { border: 0; margin-top: 5px; }
+      .sources { overflow-wrap: anywhere; }
+    }
+    @media (max-width: 490px) {
+      .catalog { font-size: 13px; }
+      .mode { padding: 15px 12px; gap: 9px; }
+      .mode code, .label { font-size: 12px; }
+      .label { padding-inline: 4px; }
+      h1 { font-size: clamp(32px, 8.7vw, 40px); }
+      h2 { font-size: 22px; }
+      .emblem { width: 34px; height: 34px; border-radius: 10px; }
+      .emblem .icon { width: 24px; height: 24px; }
+      .graph { padding-inline: 12px; }
+      .task { font-size: 14px; padding-inline: 10px; }
+      .agents .icon { display: none; }
+      .cycle .task { width: 57%; }
+      .cycle .icon { width: 18px; height: 18px; }
+    }
+    @media (prefers-reduced-motion: reduce) {
+      .endpoint, .task, .mode { transition: none; }
+    }
+  </style>
+</head>
+<body>
+  <main>
+    <header>
+      <div>
+        <p class="context">
+          <canvas class="icon" data-icon="terminal" aria-hidden="true"></canvas>
+          <strong>Codex</strong><span class="slash">/</span>GPT-6.3 Astra
+        </p>
+        <h1>Ultra <span>vs</span> Persistent</h1>
+      </div>
+      <div class="controls">
+        <div class="catalog" role="radiogroup" aria-label="Astra model entry">
+          <input type="radio" name="catalog" id="bundled" checked>
+          <label for="bundled">Codex catalog</label>
+          <input type="radio" name="catalog" id="fallback">
+          <label for="fallback">Copilot fallback</label>
+        </div>
+        <button type="button" data-trace="both">Play flow</button>
+      </div>
+    </header>
+
+    <figure class="graph">
+      <figcaption class="sr-only">Two alternative flows for the same request. Ultra uses two agents in this example. Persistent retries one failed build. Both paths end with a verified result.</figcaption>
+      <canvas id="paths" aria-hidden="true"></canvas>
+      <div id="prompt" class="endpoint">
+        <canvas class="icon" data-icon="message" aria-hidden="true"></canvas>
+        <div><small class="mobile">Example request</small>Fix the failing build and confirm CI passes.</div>
+      </div>
+      <div class="lanes">
+        <section class="lane ultra" aria-labelledby="ultra-title">
+          <div class="mode" id="ultra">
+            <div class="emblem"><canvas class="icon" data-icon="fork" aria-hidden="true"></canvas></div>
+            <div>
+              <h2 id="ultra-title">Ultra</h2>
+              <p>Codex can delegate work to agents in parallel.</p>
+              <code>reasoning.effort = <b id="effort">"xhigh"</b></code>
+            </div>
+            <button type="button" data-trace="ultra" aria-label="Play Ultra flow" aria-pressed="false"></button>
+          </div>
+          <div class="agents">
+            <div class="task" id="logs">
+              <canvas class="icon" data-icon="logs" aria-hidden="true"></canvas>
+              <div><small>Agent A</small>Read build logs</div>
+            </div>
+            <div class="task" id="diff">
+              <canvas class="icon" data-icon="diff" aria-hidden="true"></canvas>
+              <div><small>Agent B</small>Review the diff</div>
+            </div>
+          </div>
+          <div class="task" id="lead">
+            <canvas class="icon" data-icon="merge" aria-hidden="true"></canvas>
+            <div><small>Lead agent</small>Combine findings and test the fix</div>
+          </div>
+        </section>
+        <section class="lane persistent" aria-labelledby="persistent-title">
+          <div class="mode" id="persistent">
+            <div class="emblem"><canvas class="icon" data-icon="infinity" aria-hidden="true"></canvas></div>
+            <div>
+              <h2 id="persistent-title">Persistent</h2>
+              <p>Codex monitors progress and retries as needed.</p>
+              <code>reasoning.effort = <b>"disabled"</b></code>
+            </div>
+            <button type="button" data-trace="persistent" aria-label="Play Persistent flow" aria-pressed="false"></button>
+          </div>
+          <div class="cycle">
+            <div class="task" id="run">
+              <canvas class="icon" data-icon="terminal" aria-hidden="true"></canvas>
+              <div><small>Codex</small>Patch and run CI</div>
+            </div>
+            <span class="label" id="wait">Wait</span>
+            <div class="task" id="check">
+              <canvas class="icon" data-icon="pulse" aria-hidden="true"></canvas>
+              <div><small>CI result</small>Did it pass?</div>
+            </div>
+            <span class="label" id="retry">Failed</span>
+          </div>
+        </section>
+      </div>
+      <span class="label" id="passed">Passed</span>
+      <div id="result" class="endpoint">
+        <canvas class="icon" data-icon="check" aria-hidden="true"></canvas>
+        <div><small class="mobile">Both modes</small>Report the fix and passing checks</div>
+      </div>
+    </figure>
+
+    <div class="reading">
+      <div class="note ultra" data-for="ultra">
+        <canvas class="icon" data-icon="fork" aria-hidden="true"></canvas>
+        <p aria-live="polite">
+          <span id="catalog-note">Astra’s catalog sets the multi-agent effort to <code>xhigh</code>. The lead agent decides when delegation would help.</span>
+          <span id="fallback-note" hidden>In this Copilot entry, the gateway leaves the multi-agent effort blank. Codex picks <code>max</code> when the model supports it.</span>
+        </p>
+      </div>
+      <div class="note persistent" data-for="persistent">
+        <canvas class="icon" data-icon="infinity" aria-hidden="true"></canvas>
+        <p>The API calls this effort <code>disabled</code>. Codex adds instructions to keep working and a renewable 24-hour deadline.</p>
+      </div>
+    </div>
+
+    <details>
+      <summary>Request details and sources</summary>
+      <div class="sources">
+        <section>
+          <h3>What Codex sends</h3>
+          <p>The effort values shown apply to a fresh Responses request. In both modes, tool results feed into later requests. In supported sessions, Codex can send a later effort change in a <code>configuration_update</code> item.
+            <a href="https://github.com/openai/codex/blob/cfbdbdcc4a6308425c91e70d30fca332f1bdd530/codex-rs/protocol/src/openai_models/reasoning_effort.rs#L9-L38">Effort mapping</a> ·
+            <a href="https://github.com/openai/codex/blob/cfbdbdcc4a6308425c91e70d30fca332f1bdd530/codex-rs/core/src/session/turn.rs#L804-L928">Tool loop</a> ·
+            <a href="https://github.com/openai/codex/blob/cfbdbdcc4a6308425c91e70d30fca332f1bdd530/codex-rs/core/src/session/reasoning_effort.rs#L91-L178">Effort changes</a>
+          </p>
+        </section>
+        <section>
+          <h3>When agents join</h3>
+          <p>With the default multi-agent V2 settings, Ultra lets Codex delegate on its own. In Persistent, Codex can delegate when you or the project instructions explicitly ask for agents. Either mode can retry a failed check.
+            <a href="https://github.com/openai/codex/blob/cfbdbdcc4a6308425c91e70d30fca332f1bdd530/codex-rs/core/src/session/multi_agents.rs#L142-L184">Delegation policy</a>
+          </p>
+        </section>
+        <section>
+          <h3>How the deadline works</h3>
+          <p>The bundled Astra entry gives the lead agent a 24-hour deadline. Once 12 hours have elapsed since the start or last renewal, the next model request sets a fresh 24-hour deadline. Runtime limits use the actual start time.
+            <a href="https://github.com/openai/codex/blob/cfbdbdcc4a6308425c91e70d30fca332f1bdd530/codex-rs/models-manager/models.json#L124-L129">Astra settings</a> ·
+            <a href="https://github.com/openai/codex/blob/cfbdbdcc4a6308425c91e70d30fca332f1bdd530/codex-rs/core/src/session/world_state.rs#L462-L469">Persistent instructions</a> ·
+            <a href="https://github.com/openai/codex/blob/cfbdbdcc4a6308425c91e70d30fca332f1bdd530/codex-rs/core/src/session/time_reminder.rs#L404-L435">Renewal</a>
+          </p>
+        </section>
+        <section>
+          <h3>Why the catalog matters</h3>
+          <p>The full entry sets <code>multi_agent_reasoning_effort</code> to <code>xhigh</code>. A synthesized Copilot entry can inherit Astra’s Persistent instructions and budget while leaving that field empty. The gateway also maps a literal <code>ultra</code> from other clients to <code>max</code>, subject to provider support.
+            <a href="https://github.com/openai/codex/blob/cfbdbdcc4a6308425c91e70d30fca332f1bdd530/codex-rs/models-manager/models.json#L4-L76">Model entry</a> ·
+            <a href="https://github.com/caozhiyuan/copilot-api/blob/f8e5839cf9ebc5c435499711653d8883b5fffec7/src/routes/models/codex-models.ts#L426-L516">Copilot fallback</a> ·
+            <a href="https://github.com/caozhiyuan/copilot-api/blob/f8e5839cf9ebc5c435499711653d8883b5fffec7/src/lib/catalog/reasoning-effort.ts#L23-L79">Gateway mapping</a>
+          </p>
+        </section>
+      </div>
+    </details>
+  </main>
+  <script type="module">
+    const byId = id => document.getElementById(id)
+    const graph = document.querySelector(".graph")
+    const paths = byId("paths")
+    const pen = paths.getContext("2d")
+    const stacked = matchMedia("(max-width: 860px)")
+    const reducedMotion = matchMedia("(prefers-reduced-motion: reduce)")
+
+    function updateCatalog() {
+      const fallback = byId("fallback").checked
+      byId("effort").textContent = fallback ? '"max"' : '"xhigh"'
+      byId("catalog-note").hidden = fallback
+      byId("fallback-note").hidden = !fallback
+    }
+    document.querySelector(".catalog").addEventListener("change", updateCatalog)
+    window.addEventListener("pageshow", updateCatalog)
+
+    const symbols = {
+      terminal: "M4 5l7 7-7 7M13 19h8",
+      message: "M5 3h14a3 3 0 0 1 3 3v9a3 3 0 0 1-3 3H9l-6 4V6a3 3 0 0 1 2-3Z M8 9h9M8 13h6",
+      fork: "M12 2a2.5 2.5 0 1 1-.01 0M12 7v2q0 3-3 3H8q-3 0-3 3v1M12 9q0 3 3 3h1q3 0 3 3v1M5 16a2.5 2.5 0 1 1-.01 0M19 16a2.5 2.5 0 1 1-.01 0",
+      infinity: "M12 12c-2.4-3.4-3.8-5-6-5-5.5 0-5.5 10 0 10 4.5 0 7.5-10 12-10 5.5 0 5.5 10 0 10-2.2 0-3.6-1.6-6-5Z",
+      logs: "M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8l-6-6v6h6M8 12h8M8 16h6",
+      diff: "M7 7l-5 5 5 5M17 7l5 5-5 5M14 4l-4 16",
+      merge: "M6 2a2.5 2.5 0 1 1-.01 0M6 17a2.5 2.5 0 1 1-.01 0M6 7v10M18 2a2.5 2.5 0 1 1-.01 0M18 7c0 7-12 2-12 10",
+      pulse: "M2 12h5l3-9 4 18 3-9h5",
+      check: "M12 2a10 10 0 1 1-.01 0 M7.5 12l3 3 6-6"
+    }
+    for (const icon of document.querySelectorAll("[data-icon]")) {
+      icon.width = icon.height = 96
+      const context = icon.getContext("2d")
+      context.scale(4, 4)
+      context.strokeStyle = getComputedStyle(icon).color
+      context.lineWidth = 1.8
+      context.lineCap = context.lineJoin = "round"
+      context.stroke(new Path2D(symbols[icon.dataset.icon]))
+    }
+
+    // Anchor each line to the rendered HTML so wrapped labels and zoom keep their alignment.
+    const edges = []
+    function layout() {
+      const bounds = paths.getBoundingClientRect()
+      paths.width = Math.round(bounds.width * devicePixelRatio)
+      paths.height = Math.round(bounds.height * devicePixelRatio)
+      pen.scale(devicePixelRatio, devicePixelRatio)
+      pen.lineCap = pen.lineJoin = "round"
+      edges.length = 0
+
+      function anchor(id, x, y) {
+        const box = byId(id).getBoundingClientRect()
+        return [box.left - bounds.left + x * box.width, box.top - bounds.top + y * box.height]
+      }
+
+      function route(from, to, points, color) {
+        const line = new Path2D()
+        line.moveTo(...points[0])
+        let length = 0
+        for (let i = 1; i < points.length; i++) {
+          const [x, y] = points[i]
+          const [px, py] = points[i - 1]
+          const distance = Math.hypot(x - px, y - py)
+          length += distance
+          if (i === points.length - 1) {
+            line.lineTo(x, y)
+          } else {
+            const [nx, ny] = points[i + 1]
+            const radius = Math.min(13, distance / 2, Math.hypot(nx - x, ny - y) / 2)
+            line.arcTo(x, y, nx, ny, radius)
+            length -= (2 - Math.PI / 2) * radius
+          }
+        }
+        edges.push({ from, to, color, points, line, length })
+      }
+
+      function down(from, to, color, port = .5) {
+        const start = anchor(from, from === "prompt" ? port : .5, 1)
+        const end = anchor(to, to === "result" ? port : .5, 0)
+        const middle = (start[1] + end[1]) / 2
+        const bends = Math.abs(start[0] - end[0]) < 1 ? [] : [[start[0], middle], [end[0], middle]]
+        route(from, to, [start, ...bends, end], color)
+        if (from === "check") {
+          byId("passed").style.left = (start[0] + end[0]) / 2 + "px"
+          byId("passed").style.top = middle + "px"
+        }
+      }
+
+      const purple = getComputedStyle(byId("ultra")).getPropertyValue("--tone").trim()
+      const mint = getComputedStyle(byId("persistent")).getPropertyValue("--tone").trim()
+      function loop(from, to, side, label) {
+        const start = anchor(from, side, .5)
+        const end = anchor(to, side, .5)
+        const [bend] = anchor(label, .5, .5)
+        route(from, to, [start, [bend, start[1]], [bend, end[1]], end], mint)
+      }
+
+      if (!stacked.matches) {
+        down("prompt", "ultra", purple, .25)
+        down("prompt", "persistent", mint, .75)
+        down("lead", "result", purple, .25)
+        down("check", "result", mint, .75)
+      }
+      for (const agent of ["logs", "diff"]) {
+        down("ultra", agent, purple)
+        down(agent, "lead", purple)
+      }
+      down("persistent", "run", mint)
+      loop("run", "check", 1, "wait")
+      loop("check", "run", 0, "retry")
+      draw()
+    }
+
+    const arrow = new Path2D("M0 0L-8 -4.5V4.5Z")
+    function draw(current = [], next = [], progress = 0) {
+      pen.clearRect(0, 0, paths.width, paths.height)
+      for (const { from, to, color, points, line, length } of edges) {
+        const active = current.includes(from) && next.includes(to)
+        pen.save()
+        pen.globalAlpha = active ? 1 : .82
+        pen.lineWidth = active ? 2.2 : 1.6
+        pen.strokeStyle = pen.fillStyle = color
+        if (from === "check" && to === "run") pen.setLineDash([5, 5])
+        pen.stroke(line)
+        if (active && !reducedMotion.matches) {
+          pen.save()
+          pen.setLineDash([8, length + 10])
+          pen.lineDashOffset = -progress * (length - 8)
+          pen.shadowColor = color
+          pen.shadowBlur = 12
+          pen.lineWidth = 4
+          pen.strokeStyle = "#ffffff"
+          pen.stroke(line)
+          pen.restore()
+        }
+        pen.beginPath()
+        pen.arc(...points[0], 3, 0, Math.PI * 2)
+        pen.fill()
+        const [x, y] = points.at(-1)
+        const [px, py] = points.at(-2)
+        pen.translate(x, y)
+        pen.rotate(Math.atan2(y - py, x - px))
+        pen.fill(arrow)
+        pen.restore()
+      }
+    }
+
+    const traces = {
+      ultra: [["ultra"], ["logs", "diff"], ["lead"]],
+      persistent: [["persistent"], ["run"], ["check"], ["run"], ["check"]]
+    }
+    // Keep the lead agent on its verification step while the example build retries.
+    traces.both = [
+      ["prompt"],
+      ...traces.persistent.map((step, i) => step.concat(traces.ultra[i] ?? traces.ultra.at(-1))),
+      ["result"]
+    ]
+
+    let frame
+    let playing
+    function highlight(ids) {
+      for (const node of graph.querySelectorAll(".mode, .task, .endpoint")) {
+        node.classList.toggle("active", ids.includes(node.id))
+      }
+    }
+
+    function setPlayback(button, running) {
+      button.classList.toggle("playing", running)
+      if (button.dataset.trace === "both") button.textContent = running ? "Stop" : "Replay"
+      else button.setAttribute("aria-pressed", String(running))
+    }
+
+    function stop() {
+      if (!playing) return
+      cancelAnimationFrame(frame)
+      setPlayback(playing, false)
+      playing = null
+      highlight([])
+      draw()
+    }
+
+    function play(event) {
+      const button = event.currentTarget
+      if (playing === button) return stop()
+      stop()
+      playing = button
+      setPlayback(button, true)
+      const stages = traces[button.dataset.trace]
+      const start = performance.now()
+      let previous = -1
+      function tick(now) {
+        const elapsed = Math.max(0, now - start) / 1100
+        const stage = Math.floor(elapsed)
+        if (stage >= stages.length) return stop()
+        if (stage !== previous) highlight(stages[stage])
+        draw(stages[stage], stages[stage + 1], elapsed - stage)
+        previous = stage
+        frame = requestAnimationFrame(tick)
+      }
+      frame = requestAnimationFrame(tick)
+    }
+    for (const button of document.querySelectorAll("[data-trace]")) {
+      button.addEventListener("click", play)
+    }
+
+    const notes = document.querySelectorAll(".note")
+    const reading = document.querySelector(".reading")
+    function placeNotes() {
+      stop()
+      for (const note of notes) {
+        const parent = stacked.matches ? byId(note.dataset.for) : reading
+        parent.append(note)
+      }
+    }
+    placeNotes()
+    stacked.addEventListener("change", placeNotes)
+    new ResizeObserver(layout).observe(graph)
+  </script>
+</body>
+</html>
