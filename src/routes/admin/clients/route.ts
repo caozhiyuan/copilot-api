@@ -71,13 +71,26 @@ export function createSanitizedClientModelsRequest(
   })
 }
 
-const internalClientModelsApp = new Hono()
+interface InternalClientModelsEnv {
+  selectedApiKey?: GatewayApiKeyConfig | null
+}
+
+const internalClientModelsApp = new Hono<{
+  Bindings: InternalClientModelsEnv
+}>()
 internalClientModelsApp.onError((error, c) => forwardError(c, error))
 internalClientModelsApp.get("/v1/models", async (c) => {
   const userAgent = c.req.header("user-agent") ?? ""
-  return userAgent.startsWith("claude-code/") ?
-      await handleClaudeModels(c)
-    : await handleCodexModels(c)
+  if (!userAgent.startsWith("claude-code/")) {
+    return await handleCodexModels(c)
+  }
+  const selectedApiKey = c.env.selectedApiKey
+  return selectedApiKey?.allowedModels !== undefined ?
+      await handleClaudeModels(c, {
+        filterModel: (modelId) =>
+          isClientModelAllowedForApiKey("claude", modelId, selectedApiKey),
+      })
+    : await handleClaudeModels(c)
 })
 
 /**
@@ -203,6 +216,7 @@ async function handleClientModels(c: Context, scope: "admin" | "usage") {
     // parameters (client=...) are never forwarded upstream.
     const response = await internalClientModelsApp.fetch(
       createSanitizedClientModelsRequest(client, c.req.query("client_version")),
+      { selectedApiKey },
     )
     if (!response.ok) {
       return response

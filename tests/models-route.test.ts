@@ -5702,6 +5702,115 @@ describe("model routes", () => {
     ])
   })
 
+  test("counts /v1beta/models providers after provider-owned preset replacement and visibility filtering", async () => {
+    state.models = {
+      object: "list",
+      data: [
+        {
+          capabilities: {
+            family: "claude",
+            limits: {
+              max_context_window_tokens: 200_000,
+              max_output_tokens: 32_000,
+              max_prompt_tokens: 180_000,
+            },
+            object: "model_capabilities",
+            supports: {
+              reasoning_effort: ["low", "high"],
+            },
+            tokenizer: "o200k_base",
+            type: "chat",
+          },
+          id: "claude-sonnet-4.6",
+          model_picker_enabled: true,
+          name: "Claude Sonnet 4.6",
+          object: "model",
+          preview: false,
+          vendor: "anthropic",
+          version: "test",
+        },
+      ],
+    }
+    enabledProviders = ["custom"]
+    providerConfigs = {
+      "github-copilot": {
+        ...createProviderConfig("github-copilot", "https://unused.test"),
+        agentsModels: ["claude-sonnet-4.6"],
+      },
+      custom: {
+        ...createProviderConfig("custom", "https://custom.example"),
+        agentsModels: ["preset"],
+        models: { preset: { reasoningEfforts: ["low", "high"] } },
+      },
+    }
+    fetchMock.mockImplementation(() =>
+      Promise.resolve(
+        Response.json({
+          data: [
+            { id: "preset", name: "Preset Base" },
+            { id: "preset-low", name: "Preset Low" },
+            { id: "preset-high", name: "Preset High" },
+          ],
+        }),
+      ),
+    )
+
+    const app = new Hono().route("/v1beta/models", googleRoutes)
+
+    // Selecting only "preset" replaces it with hidden provider-owned presets, leaving only Copilot visible.
+    const copilotOnlyResponse = await app.request("/v1beta/models")
+    expect(copilotOnlyResponse.status).toBe(200)
+    const copilotOnlyBody = (await copilotOnlyResponse.json()) as {
+      models: Array<{ name: string; displayName: string }>
+    }
+    expect(
+      copilotOnlyBody.models.map(({ name, displayName }) => ({
+        name,
+        displayName,
+      })),
+    ).toEqual([
+      {
+        name: "models/claude-sonnet-4-6-low",
+        displayName: "Claude Sonnet 4.6 (Low)",
+      },
+      {
+        name: "models/claude-sonnet-4-6-high",
+        displayName: "Claude Sonnet 4.6 (High)",
+      },
+    ])
+
+    // Once a provider-owned preset is also visible, both providers receive suffixes.
+    providerConfigs.custom = {
+      ...createProviderConfig("custom", "https://custom.example"),
+      agentsModels: ["preset", "preset-high"],
+      models: { preset: { reasoningEfforts: ["low", "high"] } },
+    }
+    const bothVisibleResponse = await app.request("/v1beta/models")
+    expect(bothVisibleResponse.status).toBe(200)
+    const bothVisibleBody = (await bothVisibleResponse.json()) as {
+      models: Array<{ name: string; displayName: string }>
+    }
+    expect(
+      bothVisibleBody.models.map(({ name, displayName }) => ({
+        name,
+        displayName,
+      })),
+    ).toEqual([
+      {
+        name: "models/claude-sonnet-4-6-low",
+        displayName: "Claude Sonnet 4.6 (github-copilot) (Low)",
+      },
+      {
+        name: "models/claude-sonnet-4-6-high",
+        displayName: "Claude Sonnet 4.6 (github-copilot) (High)",
+      },
+      {
+        name: "models/custom/preset-high",
+        displayName: "Preset High (custom)",
+      },
+    ])
+  })
+
   test("withAdaptiveProviderDisplayNames appends provider suffixes only when multiple providers are active", async () => {
     const {
       getModelProvider,

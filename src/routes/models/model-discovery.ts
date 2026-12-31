@@ -614,11 +614,13 @@ function selectAgentProviderModels(
 export async function getAgentModels(
   requestHeaders: Headers,
   options: {
+    deferProviderDisplayNames?: boolean
     includeDecisionModels?: boolean
     includeImageModels?: boolean
   } = {},
 ): Promise<Array<ClientModel>> {
   return getAggregatedModels(requestHeaders, {
+    deferProviderDisplayNames: options.deferProviderDisplayNames,
     includeDecisionModels: options.includeDecisionModels,
     includeImageModels: options.includeImageModels,
     selectCopilotModels: selectAgentCopilotModels,

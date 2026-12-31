@@ -507,4 +507,134 @@ describe("GET /admin/clients/models", () => {
       state.models = originalModels
     }
   })
+
+  test("counts active providers after API-key allowedModels filtering on /admin/clients/models and /clients/models", async () => {
+    state.models = {
+      object: "list",
+      data: [
+        {
+          id: "claude-sonnet-4.6",
+          name: "Claude Sonnet 4.6",
+          object: "model",
+          vendor: "anthropic",
+          version: "test",
+          preview: false,
+          model_picker_enabled: true,
+          supported_endpoints: ["/v1/messages"],
+          capabilities: {
+            family: "claude",
+            object: "model_capabilities",
+            tokenizer: "o200k_base",
+            type: "chat",
+            limits: {
+              max_context_window_tokens: 200_000,
+              max_prompt_tokens: 200_000,
+              max_output_tokens: 32_000,
+            },
+            supports: {},
+          },
+        },
+      ],
+    }
+    writeConfig({
+      auth: {
+        adminApiKey: "admin-secret",
+        apiKeyConfigs: [
+          {
+            id: "copilot-only",
+            name: "Copilot Only",
+            key: "sk-copilot-only",
+            enabled: true,
+            allowedModels: ["github-copilot/claude-sonnet-4.6"],
+          },
+          {
+            id: "both-providers",
+            name: "Both Providers",
+            key: "sk-both-providers",
+            enabled: true,
+            allowedModels: [
+              "github-copilot/claude-sonnet-4.6",
+              "custom/custom-model",
+            ],
+          },
+        ],
+      },
+      providers: {
+        custom: {
+          baseUrl: "https://custom.example",
+          apiKey: "custom-key",
+        },
+      },
+      modelMappings: {
+        "team-sonnet": "claude-sonnet-4.6",
+      },
+      listedModelMappings: ["team-sonnet"],
+    })
+    const fetchSpy = spyOn(globalThis, "fetch").mockImplementation(
+      Object.assign(
+        () =>
+          Promise.resolve(
+            Response.json({
+              data: [{ id: "custom-model", name: "Custom Model" }],
+            }),
+          ),
+        { preconnect: globalThis.fetch.preconnect },
+      ),
+    )
+
+    try {
+      const app = createServer()
+      const expectedSingleProvider = [
+        { id: "claude-sonnet-4-6[1m]", name: "Claude Sonnet 4.6" },
+        { id: "my-claude-team-sonnet[1m]", name: "team-sonnet" },
+      ]
+      const expectedMultiProvider = [
+        {
+          id: "claude-sonnet-4-6[1m]",
+          name: "Claude Sonnet 4.6 (github-copilot)",
+        },
+        {
+          id: "custom/my-claude-custom-model[1m]",
+          name: "Custom Model (custom)",
+        },
+        { id: "my-claude-team-sonnet[1m]", name: "team-sonnet" },
+      ]
+
+      const adminCopilotOnlyRes = await app.request(
+        "/admin/clients/models?client=claude&apiKeyId=copilot-only",
+        { headers: { "x-api-key": "admin-secret" } },
+      )
+      expect(adminCopilotOnlyRes.status).toBe(200)
+      expect(await adminCopilotOnlyRes.json()).toEqual(expectedSingleProvider)
+
+      const usageCopilotOnlyRes = await app.request(
+        "/clients/models?client=claude",
+        { headers: { "x-api-key": "sk-copilot-only" } },
+      )
+      expect(usageCopilotOnlyRes.status).toBe(200)
+      expect(await usageCopilotOnlyRes.json()).toEqual(expectedSingleProvider)
+
+      const adminBothRes = await app.request(
+        "/admin/clients/models?client=claude&apiKeyId=both-providers",
+        { headers: { "x-api-key": "admin-secret" } },
+      )
+      expect(adminBothRes.status).toBe(200)
+      expect(await adminBothRes.json()).toEqual(expectedMultiProvider)
+
+      const usageBothRes = await app.request("/clients/models?client=claude", {
+        headers: { "x-api-key": "sk-both-providers" },
+      })
+      expect(usageBothRes.status).toBe(200)
+      expect(await usageBothRes.json()).toEqual(expectedMultiProvider)
+
+      const adminUnrestrictedRes = await app.request(
+        "/admin/clients/models?client=claude",
+        { headers: { "x-api-key": "admin-secret" } },
+      )
+      expect(adminUnrestrictedRes.status).toBe(200)
+      expect(await adminUnrestrictedRes.json()).toEqual(expectedMultiProvider)
+    } finally {
+      fetchSpy.mockRestore()
+    }
+  })
 })

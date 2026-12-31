@@ -10,7 +10,6 @@ import { GITHUB_COPILOT_PROVIDER } from "@copilot-api/runtime/providers/github-c
 import type { GoogleGenerateContentRequest } from "~/lib/types/google"
 import {
   getListedModelMappingIds,
-  getModelProvider,
   getModelSourceId,
   getStringField,
   withAdaptiveProviderDisplayNames,
@@ -124,14 +123,14 @@ export function createAntigravityModelCatalog(
   models: Array<ClientModel>,
   getProviderConfig: (name: string) => ResolvedProviderConfig | null,
 ) {
+  const modelsById = new Map(models.map((model) => [model.id, model]))
   const listedMappings = getListedModelMappingIds()
   const listedVariantIds = new Set<string>()
   const visibleModelIds = new Set<string>()
-  const visibleProviders = new Set<string>()
   const attachmentModels = new Set<string>()
   const pdfSupport = new Map<string, boolean>()
   const variants = new Map<string, AntigravityModelVariant>()
-  const resolved = models.map((model) => {
+  const entriesByModel = models.map((model) => {
     const sourceId = getModelSourceId(model) ?? model.id
     const alias = parseProviderModelAlias(sourceId)
     const provider = alias ? getProviderConfig(alias.provider) : null
@@ -151,21 +150,7 @@ export function createAntigravityModelCatalog(
           && agentModels.includes(sourceId)))
     ) {
       visibleModelIds.add(model.id)
-      const taggedProvider = getModelProvider(model)
-      if (taggedProvider) visibleProviders.add(taggedProvider)
     }
-
-    return { provider, copilotModel, providerName, modelId, config }
-  })
-
-  const labeledModels = withAdaptiveProviderDisplayNames(
-    models,
-    visibleProviders,
-  )
-  const modelsById = new Map(labeledModels.map((model) => [model.id, model]))
-  const entriesByModel = resolved.map((item, index) => {
-    const model = labeledModels[index]
-    const { provider, copilotModel, providerName, modelId, config } = item
     const metadata = getModelMetadata(providerName, modelId, model, config)
     pdfSupport.set(model.id, metadata.supportPdf)
     if (copilotModel) pdfSupport.set(copilotModel.id, metadata.supportPdf)
@@ -206,7 +191,7 @@ export function createAntigravityModelCatalog(
       return {
         ...model,
         id,
-        display_name: `${displayName} (${EFFORT_LABELS[effort]})`,
+        display_name: displayName,
       }
     })
   })
@@ -225,8 +210,20 @@ export function createAntigravityModelCatalog(
     const originalId = catalog.mediaAliases.get(id) ?? id
     return visibleModelIds.has(variants.get(originalId)?.model ?? originalId)
   })
+  const labeledEntries = withAdaptiveProviderDisplayNames(visibleEntries).map(
+    (entry) => {
+      const originalId = catalog.mediaAliases.get(entry.id) ?? entry.id
+      const variant = variants.get(originalId)
+      if (!variant) return entry
+      const displayName = getStringField(entry, "display_name") ?? entry.id
+      return {
+        ...entry,
+        display_name: `${displayName} (${EFFORT_LABELS[variant.effort]})`,
+      }
+    },
+  )
   return {
-    entries: visibleEntries,
+    entries: labeledEntries,
     mediaAliases: catalog.mediaAliases,
     pdfSupport,
     variants,
