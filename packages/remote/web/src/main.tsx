@@ -627,6 +627,7 @@ function App() {
         <HistoryDialog
           key={historyProject.id}
           project={historyProject}
+          sharedDaemon={state?.sharedDaemon}
           csrf={session.csrf}
           disabled={!canNavigate}
           discardsDraft={hasDraft}

@@ -5,6 +5,7 @@ import type {
   Subagent,
   ContextUsage,
   RpcId,
+  RecordValue,
 } from "./codex-types"
 import { TurnActivityTracker } from "./codex-activity"
 
@@ -13,6 +14,7 @@ export type PendingContextResume = {
   projectId: string
   path: string
   usage: ContextUsage | null
+  liveTurnId?: string | null
 }
 export type PendingApproval = Approval & {
   rpcId: RpcId
@@ -36,6 +38,19 @@ export class ConversationState {
   fast = false
   turnId: string | null = null
   timedOutStartId: number | null = null
+  startExpiry?: ReturnType<typeof setTimeout>
+  clearStart() {
+    clearTimeout(this.startExpiry)
+    this.timedOutStartId = null
+  }
+  // Only a correlated turn/start reply grants automatic approval handling.
+  control: "remote" | "manual" | null = null
+  pendingRequests: RecordValue[] = []
+  managedGoalId: string | null = null
+  manualCompact = false
+  get compacting() {
+    return this.manualCompact || this.pendingCompactions.size > 0
+  }
   settledTurns = new Set<string>()
   activity = new TurnActivityTracker()
   messages: Message[] = []

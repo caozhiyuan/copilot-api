@@ -1,3 +1,5 @@
+import { writeFile } from "node:fs/promises"
+import { join } from "node:path"
 import { expect, spyOn, test } from "bun:test"
 import type { Options, RecordValue } from "../src/server/codex-types"
 import type { CodexRpc } from "../src/server/codex-rpc"
@@ -200,21 +202,105 @@ for (const field of ["cwd", "modelProvider"]) {
   })
 }
 
-test("shared goals cannot launch automatic turns from Remote", async () => {
+test("a phone goal keeps manual control only across its own active lifetime", async () => {
   sharedClient()
   const c = remote.controller
   const draft = await c.createThread("p")
-  expect(c.snapshot(draft).sharedDaemon).toBe(true)
-  await expect(
-    c.changeGoal(draft, "create", "create", { objective: "Finish docs" }),
-  ).rejects.toMatchObject({ code: "goal_shared_daemon" })
-  expect(c.promotedThreadId(draft)).toBeNull()
-  expect(c.snapshot(draft).runningCount).toBe(0)
+  await c.changeGoal(draft, "create", "create", { objective: "Finish docs" })
+  const id = c.promotedThreadId(draft)!
+  const expectedGoalId = c.snapshot(id).goal!.identity
+  for (const turn of ["first", "next"]) {
+    remote.injectNative(id, "turn/started", { turn: { id: turn } })
+    expect(c.snapshot(id).activeTurnId).toBe(turn)
+    remote.injectNative(id, "turn/completed", {
+      turn: { id: turn, status: "completed" },
+    })
+  }
+  await c.changeGoal(id, "pause", "pause", { expectedGoalId })
+  remote.injectNative(id, "turn/started", { turn: { id: "cli" } })
+  expect(c.snapshot(id).activeTurnId).toBeNull()
+  remote.injectNative(id, "turn/completed", {
+    turn: { id: "cli", status: "completed" },
+  })
+  await c.changeGoal(id, "resume", "resume", { expectedGoalId })
+  remote.injectNative(id, "turn/started", { turn: { id: "turn" } })
+  expect(c.snapshot(id).activeTurnId).toBe("turn")
+  await c.interrupt(id, "turn")
+  await until(() => !c.snapshot(id).busy)
+  expect(c.snapshot(id).goal?.status).toBe("paused")
+})
+
+test("active history opens read-only, takeover replays only unresolved approvals", async () => {
+  const client = sharedClient()
+  const c = remote.controller
+  const id = "history-turn-active"
   await c.listHistory("p")
-  await c.resumeHistory("p", "history-cli")
-  await expect(
-    c.changeGoal("history-cli", "resume", "resume", { expectedGoalId: "g" }),
-  ).rejects.toMatchObject({ code: "goal_shared_daemon" })
+  await c.resumeHistory("p", id)
+  const turn = "historical-turn"
+  expect(c.snapshot(id).takeoverTurnId).toBe(turn)
+  const ask = (rpcId: number, method = "item/commandExecution/requestApproval") =>
+    client.receive({
+      id: rpcId,
+      method,
+      params: {
+        threadId: id,
+        turnId: turn,
+        itemId: "item" + rpcId,
+        cwd: remote.project,
+        command: "echo hello",
+      },
+    })
+  ask(41)
+  ask(42)
+  remote.injectNative(id, "serverRequest/resolved", { requestId: 41 })
+  expect(c.snapshot(id).approvals).toEqual([])
+  await expect(c.takeControl(id, "old")).rejects.toMatchObject({
+    code: "stale_turn",
+  })
+  await c.takeControl(id, turn)
+  const controlled = c.snapshot(id)
+  expect(controlled.activeTurnId).toBe(turn)
+  expect(controlled.approvals).toHaveLength(1)
+  const write = spyOn(client.rpc, "write")
+  try {
+    ask(43, "item/permissions/requestApproval")
+    expect(write).not.toHaveBeenCalled()
+    await c.approve(id, controlled.approvals[0].id, "accept")
+    expect(write).toHaveBeenCalledWith({ id: 42, result: { decision: "accept" } })
+  } finally {
+    write.mockRestore()
+  }
+  remote.injectNative(id, "turn/completed", {
+    turn: { id: turn, status: "completed" },
+  })
+  remote.injectNative(id, "turn/started", { turn: { id: "next" } })
+  expect(c.snapshot(id).activeTurnId).toBeNull()
+  await expect(c.takeControl(id, turn)).rejects.toMatchObject({
+    code: "stale_turn",
+  })
+})
+
+test("shared compact only shows progress and never grants control", async () => {
+  sharedClient()
+  const c = remote.controller
+  const draft = await c.createThread("p")
+  await c.send(draft, "hello", undefined, undefined, "start")
+  const id = c.promotedThreadId(draft)!
+  await until(() => !c.snapshot(id).busy)
+  await c.compact(id)
+  expect(c.snapshot(id).compacting).toBe(true)
+  await writeFile(join(remote.project, id + "-compact-start"), "")
+  const item = () => c.snapshot(id).messages.find((m) => m.text === "Compacting context…")
+  await until(() => !!item())
+  const turn = item()!.id.slice(0, -"-item".length)
+  expect(c.snapshot(id).takeoverTurnId).toBeNull()
+  expect(c.snapshot(id).activeTurnId).toBeNull()
+  await expect(c.takeControl(id, turn)).rejects.toMatchObject({ code: "stale_turn" })
+  await expect(c.interrupt(id, turn)).rejects.toMatchObject({ code: "stale_turn" })
+  await writeFile(join(remote.project, id + "-compact-finish"), "")
+  await until(() => !c.snapshot(id).busy)
+  expect(c.snapshot(id).compacting).toBe(false)
+  expect(remote.scopedTexts(id)).toContain("Context compaction completed")
 })
 
 test("shared Remote approval timeout declines its own request", async () => {

@@ -87,13 +87,7 @@ export class CodexController {
     }
   >()
   private error: string | null = null
-  // Never infer ownership from turn/started: another native client can start it.
-  private readonly remoteTurns = new WeakMap<ConversationState, string>()
   private readonly sharedProviders = new WeakMap<ConversationState, string>()
-  private readonly pendingTurnRequests = new WeakMap<
-    ConversationState,
-    { requests: RecordValue[]; expiry?: ReturnType<typeof setTimeout> }
-  >()
 
   private readonly rpc = new CodexRpc({
     failed: (message) => this.failed(message),
@@ -101,16 +95,13 @@ export class CodexController {
     startTimedOut: (threadId, requestId) => {
       const state = this.states.get(threadId)
       if (!state?.busy) return
-      const pending = this.pendingTurnRequests.get(state)
-      if (!state.turnId || pending) state.timedOutStartId = requestId
-      if (pending) {
-        // A shared turn/started can precede the ACK. Keep the exact RPC
-        // correlation briefly, not the ownership of the observed turn.
-        pending.expiry = setTimeout(() => {
-          if (this.pendingTurnRequests.get(state) === pending)
-            this.clearPendingTurnRequests(state)
+      if (!state.turnId || this.options.sharedDaemon)
+        state.timedOutStartId = requestId
+      if (this.options.sharedDaemon && !state.manualCompact) {
+        state.startExpiry = setTimeout(() => {
+          if (state.timedOutStartId === requestId) state.clearStart()
         }, LATE_TURN_START_TIMEOUT)
-        pending.expiry.unref()
+        state.startExpiry.unref()
       }
     },
     lateResponse: (message) => this.lateResponse(message),
@@ -150,7 +141,6 @@ export class CodexController {
     subagents: this.subagents,
     sharedDaemon: () => !!this.options.sharedDaemon,
     canControlTurn: (state) => this.canControlTurn(state),
-    awaitingTurnAck: (state) => this.pendingTurnRequests.has(state),
   })
 
   constructor(options: Options) {
@@ -180,10 +170,22 @@ export class CodexController {
   }
 
   private canControlTurn(state: ConversationState) {
-    return (
-      !this.options.sharedDaemon
-      || (!!state.turnId && this.remoteTurns.get(state) === state.turnId)
+    return !this.options.sharedDaemon || state.control !== null
+  }
+
+  private takeoverId(state?: ConversationState) {
+    if (
+      !state?.loaded
+      || !state.busy
+      || state.changing
+      || state.compacting
+      || state.draft
+      || state.invalidated
+      || this.canControlTurn(state)
+      || !this.rpc.process
     )
+      return null
+    return state.turnId
   }
 
   snapshot(threadId?: string | null): Snapshot {
@@ -191,6 +193,16 @@ export class CodexController {
     const state = scope ? this.viewState(scope) : undefined
     const allowed = !!state && this.allowedThread(state.id) && state.loaded
     const stopping = !!state?.busy && !allowed
+    const controlledId =
+      (
+        state?.busy
+        && this.rpc.process
+        && !state.draft
+        && !state.compacting
+        && this.canControlTurn(state)
+      ) ?
+        state.turnId
+      : null
     const metadata = structuredClone({
       projects: this.projects.map(({ id, name }) => ({ id, name })),
       threads: this.index.threads
@@ -222,31 +234,19 @@ export class CodexController {
           state.materializedDraftId
         : null,
       activeThreadId: allowed || stopping ? state.id : null,
-      activeTurnId:
-        (
-          allowed
-          && this.rpc.process
-          && state.busy
-          && !state.draft
-          && this.canControlTurn(state)
-        ) ?
-          state.turnId || null
-        : null,
-      ...((
-        stopping
-        && this.rpc.process
-        && state.turnId
-        && this.canControlTurn(state)
-      ) ?
-        { stopTurnId: state.turnId }
-      : {}),
+      activeTurnId: allowed ? controlledId : null,
+      ...(stopping && controlledId ? { stopTurnId: controlledId } : {}),
       models: this.models,
       plan: !!allowed && state.plan,
       fast: !!allowed && state.fast,
       activeModel: allowed ? state.activeModel : null,
       activeEffort: allowed ? state.activeEffort : null,
       goal: allowed ? state.goal : null,
-      ...(this.options.sharedDaemon && { sharedDaemon: true }),
+      compacting: !!state?.compacting,
+      ...(this.options.sharedDaemon && {
+        sharedDaemon: true,
+        takeoverTurnId: allowed ? this.takeoverId(state) : null,
+      }),
       contextUsage: allowed ? state.contextUsage : null,
       subagents:
         allowed ?
@@ -349,8 +349,7 @@ export class CodexController {
 
   private dropState(state: ConversationState) {
     if (this.states.get(state.id) !== state) return
-    this.clearPendingTurnRequests(state)
-    this.remoteTurns.delete(state)
+    state.clearStart()
     this.events.clearApprovals(state)
     this.subagents.clearSubagentFeeds(state.id)
     this.states.delete(state.id)
@@ -360,7 +359,9 @@ export class CodexController {
   private invalidateState(state: ConversationState) {
     if (state.invalidated) return
     state.invalidated = true
-    this.clearPendingTurnRequests(state)
+    state.clearStart()
+    state.managedGoalId = null
+    state.pendingRequests.length = 0
     state.goal = null
     state.goalRevision++
     state.messages = []
@@ -533,14 +534,16 @@ export class CodexController {
     this.history.clear()
     this.pendingContextResumes.clear()
     for (const state of this.states.values()) {
-      this.clearPendingTurnRequests(state)
-      this.remoteTurns.delete(state)
       this.events.finishCompactions(state, "")
       this.events.clearApprovals(state)
       state.busy = false
       state.reserved = false
       state.turnId = null
-      state.timedOutStartId = null
+      state.clearStart()
+      state.control = null
+      state.managedGoalId = null
+      state.manualCompact = false
+      state.pendingRequests.length = 0
       state.activity.reset()
     }
     this.error = message
@@ -558,13 +561,31 @@ export class CodexController {
     if (this.options.sharedDaemon && method) {
       const params = object(message.params)
       const state = this.states.get(string(params.threadId))
-      const pending = state && this.pendingTurnRequests.get(state)?.requests
-      if (state && pending) {
-        // Approvals can arrive before turn/start's response. Delay until
-        // the native ID is known; a different client may resolve them first.
+      const restoring = state && this.pendingContextResumes.get(state.id)
+      // A resume can replay approvals and turn boundaries before history loads.
+      if (restoring && !state?.loaded) {
+        const id = string(object(params.turn).id)
+        if (id && method === "turn/started") restoring.liveTurnId = id
+        if (
+          id
+          && method === "turn/completed"
+          && (!restoring.liveTurnId || restoring.liveTurnId === id)
+        )
+          restoring.liveTurnId = null
+      }
+      if (
+        state && !state.draft && !state.invalidated && (state.busy || restoring)
+      ) {
+        const pending = state.pendingRequests
+        // Keep unresolved requests private until a matching ACK or takeover.
         if (message.id !== undefined && !this.canControlTurn(state)) {
-          if (pending.length < 16 && JSON.stringify(message).length <= MAX_TEXT)
+          if (
+            pending.length < 16
+            && !pending.some((p) => p.id === message.id)
+            && JSON.stringify(message).length <= MAX_TEXT
+          ) {
             pending.push(message)
+          }
           return
         }
         if (method === "serverRequest/resolved")
@@ -584,11 +605,10 @@ export class CodexController {
       if (method === "thread/settings/updated" && state && !state.draft) {
         // A first import is subscribed before it has an index entry. Keep
         // checking its pending scope until the transcript is published.
-        const resume = this.pendingContextResumes.get(state.id)
-        if (!state.loaded && !resume) return
+        if (!state.loaded && !restoring) return
         const settings = object(params.threadSettings)
         const path =
-          resume?.path
+          restoring?.path
           ?? this.index.threads.find((t) => t.id === state.id)?.path
         const provider = this.sharedProviders.get(state)
         if (
@@ -603,7 +623,7 @@ export class CodexController {
           this.changed()
           return
         }
-        if (resume && !provider && string(settings.modelProvider))
+        if (restoring && !provider && string(settings.modelProvider))
           this.sharedProviders.set(state, string(settings.modelProvider))
       }
     }
@@ -616,84 +636,59 @@ export class CodexController {
           nativeGoal(params.goal, state.id, state.goalIncarnation)
         )
       if (goal !== undefined) {
-        state.goalRevision++
         if (!goal) state.goalIncarnation++
-        state.goal = goal
+        this.setGoal(state, goal)
         this.changed(state)
       }
     } else if (method) this.events.receive(method, message)
     else this.rpc.respond(message)
   }
 
-  private clearPendingTurnRequests(state: ConversationState) {
-    const pending = this.pendingTurnRequests.get(state)
-    if (!pending) return
-    clearTimeout(pending.expiry)
-    this.pendingTurnRequests.delete(state)
-    state.timedOutStartId = null
-  }
-
-  private acknowledgeSharedTurn(state: ConversationState, turnId: string) {
-    const pending = this.pendingTurnRequests.get(state)
-    this.clearPendingTurnRequests(state)
-    // The same native ACK is required as for an ordinary shared start
-    // (under the documented single-writer contract; Codex may steer on a
-    // simultaneous start). Never interpret an unsolicited event as ownership
-    // or overwrite a different turn observed while the response was delayed.
-    if (
-      !pending
-      || !turnId
-      || !state.busy
-      || !this.allowedThread(state.id)
-      || this.states.get(state.id) !== state
-      || state.settledTurns.has(turnId)
-      || (state.turnId && state.turnId !== turnId)
-    )
-      return
-    state.turnId = turnId
-    this.remoteTurns.set(state, turnId)
-    for (const message of pending.requests)
-      if (object(message.params).turnId === turnId)
-        this.events.receive(string(message.method), message)
+  private grantControl(state: ConversationState, control: "manual" | "remote") {
+    state.control = control
+    for (const message of state.pendingRequests.splice(0))
+      this.events.receive(string(message.method), message)
     this.changed(state)
   }
 
+  private setGoal(state: ConversationState, goal: Goal | null) {
+    if (goal?.status !== "active" || goal.identity !== state.managedGoalId)
+      state.managedGoalId = null
+    state.goal = goal
+    state.goalRevision++
+  }
+
+  private confirmTurn(state: ConversationState, id: string) {
+    if (
+      !id
+      || !state.busy
+      || state.settledTurns.has(id)
+      || (state.turnId && state.turnId !== id)
+      || (this.options.sharedDaemon &&
+        (!this.allowedThread(state.id) || this.states.get(state.id) !== state))
+    )
+      return
+    state.turnId = id
+    if (this.options.sharedDaemon) this.grantControl(state, "remote")
+    else this.changed(state)
+  }
+
   private lateResponse(message: RecordValue) {
-    // Shared starts keep the exact RPC correlation through turn/started,
-    // but not through native completion, scope revocation or expiry.
+    // In shared mode a notification alone cannot establish who sent the turn.
     const state = [...this.states.values()].find(
       (entry) => entry.timedOutStartId === message.id,
     )
     if (!state) return
+    state.clearStart()
     const code = object(message.error).code
-    if (this.pendingTurnRequests.has(state)) {
-      if (message.error) {
-        this.clearPendingTurnRequests(state)
-        if (
-          !state.turnId
-          && (code === -32600 || code === -32601 || code === -32602)
-        ) {
-          this.clearTurn(state, "rejected")
-          this.changed()
-        }
-      } else {
-        this.acknowledgeSharedTurn(
-          state,
-          string(object(object(message.result).turn).id),
-        )
-      }
-      return
-    }
-    state.timedOutStartId = null
     if (code === -32600 || code === -32601 || code === -32602) {
-      this.clearTurn(state, "rejected")
-      this.changed()
+      if (!state.turnId) {
+        this.clearTurn(state, "rejected")
+        this.changed()
+      }
     } else if (!message.error) {
       const turnId = string(object(object(message.result).turn).id)
-      if (turnId && !state.settledTurns.has(turnId)) {
-        state.turnId = turnId
-        this.changed(state)
-      }
+      this.confirmTurn(state, turnId)
     }
   }
 
@@ -758,14 +753,15 @@ export class CodexController {
       this.pendingContextResumes.delete(pending.threadId)
   }
   private clearTurn(state: ConversationState, status: string, turnId?: string) {
-    this.remoteTurns.delete(state)
-    this.clearPendingTurnRequests(state)
+    state.pendingRequests.length = 0
+    state.control = null
+    state.manualCompact = false
     this.events.finishCompactions(state, status, turnId)
     this.events.clearApprovals(state)
     state.patches.clear()
     state.busy = false
     state.turnId = null
-    state.timedOutStartId = null
+    state.clearStart()
     state.activity.reset()
     if (state.id && !this.allowedThread(state.id)) {
       state.materializedDraftId = null
@@ -780,14 +776,14 @@ export class CodexController {
       })
     }
   }
-  private async checkSharedIdle(state: ConversationState) {
+  private async checkSharedScope(state: ConversationState, allowActive = false) {
     if (!this.options.sharedDaemon || state.draft) return
     const entry = this.saved(state.id)
     // Reapply the native current-provider/non-archived and project filters.
     // The daemon can be mutated by another client between browser requests.
-    await this.history.prepareResume(entry.projectId, state.id, false)
+    await this.history.prepareResume(entry.projectId, state.id, false, allowActive)
     this.checkSendAccess(state, null)
-    if (state.busy)
+    if (state.busy && !allowActive)
       throw new RemoteActionError(
         "thread_not_idle",
         "Conversation is active elsewhere",
@@ -872,7 +868,7 @@ export class CodexController {
       throw new RemoteActionError("unknown_thread", "Unknown thread")
     const existing = this.states.get(threadId)
     if (existing?.loaded) {
-      if (!existing.busy) await this.checkSharedIdle(existing)
+      if (!existing.busy) await this.checkSharedScope(existing)
       this.refreshViewedGoal(existing)
       this.selected(existing)
       this.changed()
@@ -882,7 +878,7 @@ export class CodexController {
     const state = this.newState(threadId)
     try {
       await this.exclusive(state, async () => {
-        await this.checkSharedIdle(state)
+        await this.checkSharedScope(state, true)
         const contextRestore = this.beginContextResume(
           threadId,
           entry.projectId,
@@ -920,8 +916,9 @@ export class CodexController {
               "Codex thread project mismatch",
             )
           if (
-            object(thread.status).type === "active"
-            || turns.some((turn) => turn.status === "inProgress")
+            !this.options.sharedDaemon
+            && (object(thread.status).type === "active"
+              || turns.some((turn) => turn.status === "inProgress"))
           )
             throw new RemoteActionError(
               "thread_not_idle",
@@ -972,6 +969,15 @@ export class CodexController {
     for (const turn of turns)
       for (const item of array(turn.items).slice(-MAX_MESSAGES))
         this.events.item(state, item)
+    if (this.options.sharedDaemon) {
+      // Native replay may include a turn that completed during the history read.
+      const latest = turns.at(-1)
+      const running = latest?.status === "inProgress" && string(latest.id)
+      state.turnId =
+        context.liveTurnId === undefined ? running || null : context.liveTurnId
+      state.busy = !!state.turnId
+      if (!state.busy) state.pendingRequests.length = 0
+    }
     this.applyContextResume(state, context)
     this.refreshViewedGoal(state)
   }
@@ -1014,8 +1020,7 @@ export class CodexController {
     if (goal === undefined)
       throw new RemoteActionError("goal_unavailable", "Goal unavailable")
     if (!goal && state.goal) state.goalIncarnation++
-    state.goal = goal
-    state.goalRevision++
+    this.setGoal(state, goal)
     this.changed(state)
     return goal
   }
@@ -1050,9 +1055,8 @@ export class CodexController {
     )
       throw new Error("Invalid goal")
     const activating = change === "create" || change === "resume"
-    // Automatic goal turns have no turn/start reply proving client ownership.
-    if (activating && this.options.sharedDaemon)
-      throw new RemoteActionError("goal_shared_daemon", "Use CLI goals")
+    const checkScope = () =>
+      this.checkSharedScope(state, !activating && this.canControlTurn(state))
     const checkPlan = (plan: boolean) => {
       if (activating && plan)
         throw new RemoteActionError("goal_plan_mode", goalPlanHint)
@@ -1064,7 +1068,7 @@ export class CodexController {
         const draft = state.draft
         const entry = this.checkSendAccess(state, draft)
         await assertProjectPath(entry.path)
-        await this.checkSharedIdle(state)
+        await checkScope()
         await this.refreshProjects()
         this.checkSendAccess(state, draft)
         if (this.requests.size + (draft ? 2 : 1) > 10_000)
@@ -1139,6 +1143,7 @@ export class CodexController {
             // creating a paid turn. Native goals may start work immediately.
             const { input: _input, ...overrides } = turn.params
             if (Object.keys(overrides).length) {
+              if (!draft) await checkScope()
               const settingsRevision = state.settingsRevision
               await this.rpc.call("thread/settings/update", {
                 threadId: nativeId,
@@ -1160,10 +1165,13 @@ export class CodexController {
           // The native protocol accepts threadId only, not a compare-and-set
           // token. Recheck as late as possible; independent App Servers may
           // still replace the goal between this check and the native write.
-          if (!draft) await this.checkSharedIdle(state)
+          if (!draft) await checkScope()
+          if (state.busy && (activating || !this.canControlTurn(state)))
+            throw new RemoteActionError("busy", "Conversation is active")
           verifyGoal(state.goal)
           checkPlan(state.plan)
           const revision = state.goalRevision
+          const incarnation = state.goalIncarnation
           const record = (status: "sent" | "pending" | "unknown") => {
             this.requests.set(key(threadId), status)
             this.requests.set(key(nativeId), status)
@@ -1187,19 +1195,31 @@ export class CodexController {
           await this.refreshProjects()
           this.checkSendAccess(state, null)
           // Notifications can precede the acknowledgement, including a newer state.
+          const goal =
+            change === "clear" ? null : (
+              nativeGoal(result.goal, nativeId, incarnation)
+            )
           if (state.goalRevision === revision) {
-            const goal =
-              change === "clear" ? null : (
-                nativeGoal(result.goal, nativeId, state.goalIncarnation)
-              )
             if (goal === undefined)
               throw new RemoteActionError(
                 "dispatch_unknown",
                 "Goal response invalid",
               )
             if (!goal && state.goal) state.goalIncarnation++
-            state.goal = goal
-            state.goalRevision++
+            this.setGoal(state, goal)
+          }
+          // Bind only the exact acknowledged goal, including a notification
+          // that beat the response. A replacement cannot inherit this grant.
+          if (
+            activating && this.options.sharedDaemon
+            && goal?.status === "active"
+            && state.goal?.status === "active"
+            && state.goal.identity === goal.identity
+            && state.goalIncarnation === incarnation
+          ) {
+            state.managedGoalId = goal.identity
+            if (state.turnId && !state.control)
+              this.grantControl(state, "manual")
           }
         } catch (err) {
           const rejected =
@@ -1342,7 +1362,7 @@ export class CodexController {
           await this.refreshProjects()
           this.checkSendAccess(state, draft)
         }
-        await this.checkSharedIdle(state)
+        await this.checkSharedScope(state)
         const started =
           draft ? await this.materializeDraft(state, draft, prepared) : null
         const nativeThreadId = started?.nativeThreadId ?? threadId
@@ -1519,8 +1539,6 @@ export class CodexController {
     const settingsRevision = state.settingsRevision
     record("pending")
     state.busy = true
-    if (this.options.sharedDaemon)
-      this.pendingTurnRequests.set(state, { requests: [] })
     this.changed()
     try {
       const result = object(
@@ -1542,11 +1560,7 @@ export class CodexController {
       }
       const nativeTurn = object(result.turn)
       // turn/completed may arrive before the RPC response.
-      if (state.busy) {
-        const id = string(nativeTurn.id)
-        if (this.options.sharedDaemon) this.acknowledgeSharedTurn(state, id)
-        else state.turnId = id || state.turnId
-      }
+      this.confirmTurn(state, string(nativeTurn.id))
     } catch (err) {
       record("unknown")
       if (
@@ -1577,10 +1591,6 @@ export class CodexController {
         "dispatch_unknown",
         "Message delivery is uncertain",
       )
-    } finally {
-      // A response can still arrive after our RPC timeout. Terminal events
-      // and the bounded late-ACK timer own cleanup in that case.
-      if (state.timedOutStartId === null) this.clearPendingTurnRequests(state)
     }
   }
 
@@ -1646,7 +1656,12 @@ export class CodexController {
         let contextRestore: PendingContextResume | null = null
         try {
           const { project, existing, check, eligible } =
-            await this.history.prepareResume(projectId, threadId)
+            await this.history.prepareResume(
+              projectId,
+              threadId,
+              true,
+              !!this.options.sharedDaemon,
+            )
           // Recheck eligibility even on an already-active conversation. A
           // duplicate browser retry needs neither another resume nor an index write.
           if (existing && state.loaded) {
@@ -1669,7 +1684,10 @@ export class CodexController {
           const history = eligible(thread)
           const turns = await this.history.readRecentTurns(threadId)
           await check(project.path)
-          if (turns.some((turn) => turn.status === "inProgress"))
+          if (
+            !this.options.sharedDaemon
+            && turns.some((turn) => turn.status === "inProgress")
+          )
             throw new RemoteActionError(
               "thread_not_idle",
               "Codex conversation is active",
@@ -1778,7 +1796,7 @@ export class CodexController {
               "thread_not_idle",
               "Conversation is not idle",
             )
-          await this.checkSharedIdle(state)
+          await this.checkSharedScope(state)
           await this.rpc.call("thread/archive", { threadId })
           archived = true
         }
@@ -1817,10 +1835,12 @@ export class CodexController {
             "unknown_thread",
             "Select an idle conversation",
           )
-        await this.checkSharedIdle(state)
+        await this.checkSharedScope(state)
         // The empty RPC response only acknowledges dispatch. Use the normal
         // turn and contextCompaction notifications to report the outcome.
         state.busy = true
+        state.manualCompact = true
+        this.changed(state)
         try {
           await this.rpc.call("thread/compact/start", { threadId })
         } catch (error) {
@@ -1830,8 +1850,10 @@ export class CodexController {
               error instanceof RemoteActionError
               && error.code === "dispatch_unknown"
             )
-          )
+          ) {
             state.busy = false
+            state.manualCompact = false
+          }
           throw error
         }
       },
@@ -1900,6 +1922,7 @@ export class CodexController {
     if (
       !state?.busy
       || state.turnId !== expectedTurnId
+      || state.compacting
       || !this.canControlTurn(state)
     )
       throw stale()
@@ -1946,13 +1969,38 @@ export class CodexController {
     }
   }
 
+  async takeControl(threadId: string, expectedTurnId: string) {
+    const state = this.states.get(threadId)
+    if (!state || !expectedTurnId || this.takeoverId(state) !== expectedTurnId)
+      throw new RemoteActionError("stale_turn", "The active turn has changed")
+    await this.checkSharedScope(state, true)
+    if (this.takeoverId(state) !== expectedTurnId)
+      throw new RemoteActionError("stale_turn", "The active turn has changed")
+    this.grantControl(state, "manual")
+  }
+
   async interrupt(threadId: string, expectedTurnId?: string): Promise<void> {
     const state = this.states.get(threadId)
     const turnId =
-      state?.busy && this.canControlTurn(state) ? state.turnId : null
+      state?.busy && !state.compacting && this.canControlTurn(state) ?
+        state.turnId
+      : null
     if (expectedTurnId !== undefined && (!turnId || expectedTurnId !== turnId))
       throw new RemoteActionError("stale_turn", "The active turn has changed")
     if (!turnId) throw new Error("No active turn")
+    // Stop automatic continuation before interrupting a Remote-managed goal.
+    if (state?.managedGoalId && !state.invalidated) {
+      await this.changeGoal(threadId, "pause", randomUUID(), {
+        expectedGoalId: state.managedGoalId,
+      })
+      if (!state.busy) return
+      if (
+        state.turnId !== turnId
+        || state.compacting
+        || !this.canControlTurn(state)
+      )
+        throw new RemoteActionError("stale_turn", "The active turn has changed")
+    }
     // Forward the exact native turn, never whatever another browser started.
     await this.rpc.call("turn/interrupt", { threadId, turnId })
   }

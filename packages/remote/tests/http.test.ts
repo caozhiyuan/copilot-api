@@ -243,6 +243,10 @@ async function fixture(
       calls.push(["compact", id])
       await dispatchMutation()
     },
+    takeControl: async (id: string, expectedTurnId: string) => {
+      calls.push(["takeover", id, expectedTurnId])
+      await dispatchMutation()
+    },
     interrupt: async (id: string, expectedTurnId: string) => {
       calls.push(["interrupt", id, expectedTurnId])
       await dispatchMutation()
@@ -889,6 +893,22 @@ describe("Remote HTTP boundaries", () => {
       expect(failed.status).toBe(409)
       expect(await failed.json()).toEqual({ error: message, code })
     }
+    f.close()
+  })
+
+  test("takeover requires authentication, CSRF and the observed turn", async () => {
+    const f = await fixture()
+    const path = "/api/takeover"
+    const body = { threadId: "t1", expectedTurnId: "turn1" }
+    expect((await f.request(path, body)).status).toBe(401)
+    const auth = await f.login()
+    expect((await f.request(path, body, { cookie: auth.cookie })).status).toBe(
+      403,
+    )
+    expect((await f.request(path, { threadId: "t1" }, auth)).status).toBe(400)
+    expect(f.calls).toEqual([])
+    expect((await f.request(path, body, auth)).status).toBe(200)
+    expect(f.calls).toEqual([["takeover", "t1", "turn1"]])
     f.close()
   })
 

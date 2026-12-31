@@ -121,6 +121,12 @@ test("history, child activity and archive stay scoped to the selected conversati
             entry: wrongPreview ? { ...entry, projectId: "wrong" } : entry,
             messages,
           })
+        case "/api/takeover":
+          expect(JSON.parse(String(init.body))).toEqual({
+            threadId: entry.id,
+            expectedTurnId: "external",
+          })
+          return new Response(null, { status: 204 })
         case "/api/answers":
           return Response.json(selected)
         case "/api/history/resume":
@@ -181,6 +187,22 @@ test("history, child activity and archive stay scoped to the selected conversati
     const parent = streams.at(-1)!
     expect(parent.url).toBe("/api/events?threadId=saved&patch=1")
     expect(lobby.closed).toBe(true)
+    const observing = {
+      ...selected,
+      busy: true,
+      sharedDaemon: true,
+      takeoverTurnId: "external",
+    }
+    await parent.emit(observing)
+    expect(doc.querySelector(".stop-action")).toBeNull()
+    await click(".takeover")
+    expect(calls.at(-1)).toBe("/api/takeover")
+    await parent.emit({ ...selected, busy: true, activeTurnId: "external" })
+    expect(doc.querySelector(".takeover")).toBeNull()
+    expect(doc.querySelector(".stop-action")).not.toBeNull()
+    await parent.emit({ ...observing, compacting: true })
+    expect(doc.querySelector(".takeover")).toBeNull()
+    expect(doc.querySelector(".stop-action")).toBeNull()
     await parent.emit(selected)
     await lobby.emit(initial)
     expect(doc.querySelector(".conversation pre code")?.textContent).toBe(

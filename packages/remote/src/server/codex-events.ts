@@ -54,7 +54,6 @@ type EventHost = {
   subagents: CodexSubagents
   sharedDaemon: () => boolean
   canControlTurn: (state: ConversationState) => boolean
-  awaitingTurnAck: (state: ConversationState) => boolean
 }
 
 export class CodexEvents {
@@ -359,7 +358,9 @@ export class CodexEvents {
         state.settledTurns.delete(id)
         if (state.turnId !== id) state.activity.reset()
         state.turnId = id
-        if (!this.host.awaitingTurnAck(state)) state.timedOutStartId = null
+        if (state.managedGoalId && !state.control && !state.manualCompact)
+          state.control = "manual"
+        if (!this.host.sharedDaemon()) state.timedOutStartId = null
         state.busy = true
         break
       }
@@ -438,12 +439,14 @@ export class CodexEvents {
         || !this.host.canControlTurn(state))
     )
       return
+    const manual = state?.control === "manual"
     const input = method === "item/tool/requestUserInput"
     const questions = input ? parseQuestions(params.questions) : null
     const command = method === "item/commandExecution/requestApproval"
     const file = method === "item/fileChange/requestApproval"
     if (!command && !file && !questions) {
       // Never grant permissions, credentials, dynamic tools or legacy approvals.
+      if (manual) return
       this.host.write({
         id,
         error: {
@@ -453,12 +456,13 @@ export class CodexEvents {
       })
       return
     }
-    // Only Remote-owned requests make it past the shared-client guard.
-    const decline = () =>
+    const decline = () => {
+      if (manual) return
       this.host.write({
         id,
         result: questions ? { answers: {} } : { decision: "decline" },
       })
+    }
     if (!state || state.draft || !state.loaded) {
       decline()
       return

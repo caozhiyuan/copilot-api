@@ -385,6 +385,22 @@ export function Composer({
           until reconnect.
         </p>
       )}
+      {active && state?.takeoverTurnId && !state.compacting && (
+        <button
+          type="button"
+          className="goal-chip takeover"
+          disabled={!canWrite}
+          onClick={() =>
+            void action("takeover", {
+              threadId: active.id,
+              expectedTurnId: state.takeoverTurnId,
+            })
+          }
+        >
+          <span>Read-only · Running elsewhere</span>
+          <strong>Take control</strong>
+        </button>
+      )}
       {state?.goal && active && (
         <button
           type="button"
@@ -402,7 +418,7 @@ export function Composer({
         <GoalControls
           key={active.id + ":" + (state?.goal?.identity ?? "")}
           goal={state?.goal}
-          sharedDaemon={state?.sharedDaemon}
+          readOnly={!!state?.sharedDaemon && !!state.busy && !state.activeTurnId}
           plan={plan}
           initial={goalDialog.initial}
           error={error}
@@ -533,8 +549,9 @@ export function Composer({
           aria-label="Message to Codex"
           placeholder={
             active ?
-              state?.busy ?
-                "Send to current turn…"
+              state?.compacting ? "Compacting context…"
+              : state?.takeoverTurnId ? "Take control to send a message"
+              : state?.busy ? "Send to current turn…"
               : "Message Codex…"
             : "Choose a conversation first"
           }
@@ -744,7 +761,7 @@ export function Composer({
             )}
           </div>
           <div className="turn-actions">
-            {state?.busy && state.activeThreadId && (
+            {state?.busy && state.activeThreadId && !state.compacting && !state.takeoverTurnId && (
               <button
                 type="button"
                 className="send-action stop-action"
