@@ -32,7 +32,6 @@ type RpcHandlers = {
 export class CodexRpc {
   private child: ChildProcessWithoutNullStreams | null = null
   private pending = new Map<number, Pending>()
-  // Retain per-request limits until late responses have drained, even after timeout.
   private readOnlyIds = new Map<number, number>()
   private nextId = 0
   private readOnlyResources = new Map<number, string>()
@@ -89,10 +88,12 @@ export class CodexRpc {
         const newline = partial.indexOf("\n")
         const length = newline < 0 ? partial.length : newline
         const readId = this.readOnlyResultId(partial)
+        // Expired IDs are never reused. Bound late responses without keeping
+        // a per-request entry forever if Codex never replies.
         const limit =
-          readId === null ? MAX_LINE : (
-            (this.readOnlyIds.get(readId) ?? MAX_LINE)
-          )
+          readId === null ? MAX_LINE
+          : !this.pending.has(readId) ? MAX_SUBAGENT_READ_LINE
+          : (this.readOnlyIds.get(readId) ?? MAX_LINE)
         if (length > limit) {
           if (readId === null) {
             this.handlers.failed("Codex protocol response exceeds size limit")
@@ -206,7 +207,7 @@ export class CodexRpc {
   ): Promise<unknown> {
     // A previous conversation's child read may still be draining after a switch.
     // A slow optional probe must not occupy the child's mandatory metadata
-    // slot. Keep its ID and size bound until the late reply is drained.
+    // slot.
     const probe =
       method === "thread/turns/list" && params.itemsView === "notLoaded"
     const resource =
@@ -226,9 +227,9 @@ export class CodexRpc {
       this.readOnlyIds.set(id, resumePage ? MAX_LINE : MAX_SUBAGENT_READ_LINE)
       this.readOnlyResources.set(id, resource)
       const timer = setTimeout(() => {
-        // Keep the ID until the late response arrives, but never interrupt a
-        // parent turn just because a read-only detail request timed out.
         this.pending.delete(id)
+        this.readOnlyIds.delete(id)
+        this.readOnlyResources.delete(id)
         reject(new SubagentReadError("read_timeout"))
       }, timeout)
       this.pending.set(id, {

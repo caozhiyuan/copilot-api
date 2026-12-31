@@ -85,6 +85,7 @@ function snapshotPatch(
 }
 
 interface Controller {
+  retainView(threadId: string): () => void
   snapshot(threadId?: string | null): Snapshot
   promotedThreadId(draftId: string): string | null
   createThread(projectId: string): Promise<string>
@@ -458,6 +459,7 @@ export function createApp(options: AppOptions) {
     if (session.streams.size >= maxStreams)
       return c.json({ error: "Too many connections." }, 429)
 
+    const releaseView = threadId ? controller.retainView(threadId) : undefined
     let control: ReadableStreamDefaultController<Uint8Array>
     let heartbeat: ReturnType<typeof setInterval> | undefined
     let closed = false
@@ -466,6 +468,7 @@ export function createApp(options: AppOptions) {
       if (closed) return
       closed = true
       previous = undefined
+      releaseView?.()
       subscribers.delete(send)
       session.streams.delete(revokeStream)
       c.req.raw.signal.removeEventListener("abort", revokeStream)
@@ -674,6 +677,7 @@ export function createApp(options: AppOptions) {
     if (session.streams.size >= maxStreams)
       return c.json({ error: "Too many connections." }, 429)
 
+    const releaseView = controller.retainView(parentThreadId)
     let previous: SubagentLiveUpdate | undefined
     let feed: SubagentFeed | undefined
     let control: ReadableStreamDefaultController<Uint8Array> | undefined
@@ -693,6 +697,7 @@ export function createApp(options: AppOptions) {
     const end = (discard = false) => {
       if (ended) return
       ended = true
+      releaseView()
       session.streams.delete(revokeStream)
       c.req.raw.signal.removeEventListener("abort", revokeStream)
       clearInterval(heartbeat)

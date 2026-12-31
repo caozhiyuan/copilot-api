@@ -333,3 +333,53 @@ test("reply deltas and usage notify the native and original draft views, complet
   await until(() => !remote.controller.snapshot(task.id).busy)
   expect(remote.changes.at(-1)).toEqual([undefined, undefined])
 })
+
+test("draft capacity protects each live viewer and refuses eviction when all drafts are viewed", async () => {
+  const c = remote.controller
+  const ids = await Promise.all(
+    Array.from({ length: 32 }, () => c.createThread("p")),
+  )
+  const release = ids.map((id) => c.retainView(id))
+  const second = c.retainView(ids[0])
+  release[0]()
+  await expect(c.createThread("p")).rejects.toMatchObject({ code: "busy" })
+  release[1]()
+  const next = await c.createThread("p")
+  expect(c.snapshot(ids[0]).draft?.id).toBe(ids[0])
+  expect(c.snapshot(ids[1]).activeThreadId).toBeNull()
+  expect(c.snapshot(next).draft?.id).toBe(next)
+  second()
+  for (const close of release.slice(2)) close()
+})
+
+test("evicts the least recently selected idle thread without archiving or disrupting active views", async () => {
+  const c = remote.controller
+  const running = await remote.parallelTask("parallel-A")
+  const draft = await c.createThread("p")
+  const releaseDraft = c.retainView(draft)
+  const ids: string[] = []
+  let releasePromoted = () => {}
+  for (let i = 0; i < 62; i++) {
+    const id = await c.createThread("p")
+    if (!i) releasePromoted = c.retainView(id)
+    await c.send(id, "Message " + i, undefined, undefined, "request-" + i)
+    await until(() => !c.snapshot(id).busy)
+    ids.push(c.snapshot(id).activeThreadId!)
+  }
+  await c.selectThread(ids[1])
+  const next = await c.createThread("p")
+  expect(c.snapshot(next).draft?.id).toBe(next)
+  expect(c.snapshot(ids[2]).activeThreadId).toBeNull()
+  expect(c.snapshot().threads.some((t) => t.id === ids[2])).toBe(true)
+  await c.selectThread(ids[2])
+  expect(remote.scopedTexts(ids[2])).toContain("Saved reply")
+  expect(c.snapshot(ids[0]).activeThreadId).toBe(ids[0])
+  expect(c.snapshot(ids[1]).activeThreadId).toBe(ids[1])
+  expect(c.snapshot(draft).draft?.id).toBe(draft)
+  expect(c.snapshot(running.id).activeTurnId).toBe(running.turn)
+  const calls = await readFile(join(remote.project, "fixture-rpc.log"), "utf8")
+  expect(calls).toContain("thread/unsubscribe")
+  expect(calls).not.toContain("thread/archive")
+  releaseDraft()
+  releasePromoted()
+}, 15000)
