@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState } from "react"
+import { useEffect, useId, useRef, useState, type ReactNode } from "react"
 import { Icon } from "./Icon"
 
 export function CompactSelect({
@@ -6,12 +6,16 @@ export function CompactSelect({
   value,
   choices,
   disabled,
+  emptyLabel,
+  leadingIcon,
   onChange,
 }: {
-  label: "Model" | "Reasoning"
+  label: "Model" | "Reasoning" | "Project"
   value: string
   choices: { value: string; label: string }[]
   disabled: boolean
+  emptyLabel?: string
+  leadingIcon?: ReactNode
   onChange: (value: string) => void
 }) {
   const id = useId()
@@ -24,12 +28,13 @@ export function CompactSelect({
     0,
     choices.findIndex((choice) => choice.value === value),
   )
-  const expanded = open && !disabled
+  const unavailable = disabled || choices.length === 0
+  const expanded = open && !unavailable
   const activeIndex = Math.min(highlight, choices.length - 1)
 
   useEffect(() => {
-    if (disabled) setOpen(false)
-  }, [disabled])
+    if (unavailable) setOpen(false)
+  }, [unavailable])
 
   useEffect(() => {
     if (!expanded) return
@@ -56,7 +61,7 @@ export function CompactSelect({
   }, [expanded, activeIndex])
 
   function choose(index: number) {
-    if (disabled || !choices[index]) return
+    if (unavailable || !choices[index]) return
     onChange(choices[index].value)
     setOpen(false)
     trigger.current?.focus()
@@ -75,7 +80,7 @@ export function CompactSelect({
         aria-controls={expanded ? id : undefined}
         aria-activedescendant={expanded ? id + "-" + activeIndex : undefined}
         title={choices[selected]?.label}
-        disabled={disabled}
+        disabled={unavailable}
         onClick={() => {
           setHighlight(selected)
           setOpen(!expanded)
@@ -115,7 +120,8 @@ export function CompactSelect({
           }
         }}
       >
-        <span>{choices[selected]?.label}</span>
+        {leadingIcon}
+        <span>{choices[selected]?.label ?? emptyLabel}</span>
         <Icon name="chevron" />
       </button>
       {expanded && (
