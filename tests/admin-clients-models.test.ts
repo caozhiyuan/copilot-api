@@ -481,7 +481,7 @@ describe("GET /admin/clients/models", () => {
       expect(claudeModels).toEqual([
         {
           id: "claude-sonnet-4-6[1m]",
-          name: "Claude Sonnet 4.6 (github-copilot)",
+          name: "Claude Sonnet 4.6",
         },
         { id: "my-claude-team-sonnet[1m]", name: "team-sonnet" },
       ])

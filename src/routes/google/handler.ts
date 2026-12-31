@@ -208,7 +208,11 @@ function refreshModelAliasCatalog(c: Context): Promise<ModelAliasCatalog> {
   const pending = (async () => {
     const models = await googleHandlerDependencies.getAggregatedModels(
       stripInternalRequestHeaders(c.req.raw.headers),
-      { includeImageModels: false, includeUnlistedModelMappings: true },
+      {
+        deferProviderDisplayNames: true,
+        includeImageModels: false,
+        includeUnlistedModelMappings: true,
+      },
     )
     const catalog = createAntigravityModelCatalog(
       models,

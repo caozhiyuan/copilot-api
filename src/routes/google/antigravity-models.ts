@@ -10,8 +10,10 @@ import { GITHUB_COPILOT_PROVIDER } from "@copilot-api/runtime/providers/github-c
 import type { GoogleGenerateContentRequest } from "~/lib/types/google"
 import {
   getListedModelMappingIds,
+  getModelProvider,
   getModelSourceId,
   getStringField,
+  withAdaptiveProviderDisplayNames,
   type ClientModel,
 } from "~/routes/models/model-discovery"
 import { getModelMetadata } from "~/routes/models/model-metadata"
@@ -122,14 +124,14 @@ export function createAntigravityModelCatalog(
   models: Array<ClientModel>,
   getProviderConfig: (name: string) => ResolvedProviderConfig | null,
 ) {
-  const modelsById = new Map(models.map((model) => [model.id, model]))
   const listedMappings = getListedModelMappingIds()
   const listedVariantIds = new Set<string>()
   const visibleModelIds = new Set<string>()
+  const visibleProviders = new Set<string>()
   const attachmentModels = new Set<string>()
   const pdfSupport = new Map<string, boolean>()
   const variants = new Map<string, AntigravityModelVariant>()
-  const entriesByModel = models.map((model) => {
+  const resolved = models.map((model) => {
     const sourceId = getModelSourceId(model) ?? model.id
     const alias = parseProviderModelAlias(sourceId)
     const provider = alias ? getProviderConfig(alias.provider) : null
@@ -149,8 +151,21 @@ export function createAntigravityModelCatalog(
           && agentModels.includes(sourceId)))
     ) {
       visibleModelIds.add(model.id)
+      const taggedProvider = getModelProvider(model)
+      if (taggedProvider) visibleProviders.add(taggedProvider)
     }
 
+    return { provider, copilotModel, providerName, modelId, config }
+  })
+
+  const labeledModels = withAdaptiveProviderDisplayNames(
+    models,
+    visibleProviders,
+  )
+  const modelsById = new Map(labeledModels.map((model) => [model.id, model]))
+  const entriesByModel = resolved.map((item, index) => {
+    const model = labeledModels[index]
+    const { provider, copilotModel, providerName, modelId, config } = item
     const metadata = getModelMetadata(providerName, modelId, model, config)
     pdfSupport.set(model.id, metadata.supportPdf)
     if (copilotModel) pdfSupport.set(copilotModel.id, metadata.supportPdf)

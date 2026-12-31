@@ -40,11 +40,13 @@ import { forwardProviderModels } from "~/services/providers/provider-proxy"
 const logger = createHandlerLogger("models-handler")
 const EPOCH_ISO = new Date(0).toISOString()
 const mappedModelSourceId = Symbol("mappedModelSourceId")
+const modelProvider = Symbol("modelProvider")
 
 export type ClientModel = Record<string, unknown> & {
   id: string
   object: string
   readonly [mappedModelSourceId]?: string
+  readonly [modelProvider]?: string
 }
 
 export function getModelSourceId(
@@ -57,6 +59,31 @@ export function getModelSourceId(
     return sourceId
   }
   return getStringField(model, "id")
+}
+
+export function getModelProvider(
+  model: Record<string, unknown>,
+): string | undefined {
+  const provider = (model as { [modelProvider]?: unknown })[modelProvider]
+  return typeof provider === "string" && provider.trim() ? provider : undefined
+}
+
+export function withAdaptiveProviderDisplayNames<T extends ClientModel>(
+  models: Array<T>,
+  activeProviders?: ReadonlySet<string>,
+): Array<T> {
+  const providers =
+    activeProviders
+    ?? new Set(
+      models
+        .map((model) => getModelProvider(model))
+        .filter((provider): provider is string => provider !== undefined),
+    )
+  if (providers.size <= 1) return models
+  return models.map((model) => {
+    const provider = getModelProvider(model)
+    return provider ? withModelDisplayName(model, provider) : model
+  })
 }
 
 export function firstPositiveInteger(
@@ -96,16 +123,14 @@ export function normalizeCopilotModel(model: Model): ClientModel {
   const clientId = toClientModelId(model.id)
   return {
     claude_model_id: `${clientId}[1m]`,
-    ...withModelDisplayName(
-      normalizeModelCapabilities(model),
-      GITHUB_COPILOT_PROVIDER,
-    ),
+    ...withModelDisplayName(normalizeModelCapabilities(model)),
     id: clientId,
     object: "model",
     type: "model",
     created: 0,
     created_at: EPOCH_ISO,
     owned_by: model.vendor,
+    [modelProvider]: GITHUB_COPILOT_PROVIDER,
   }
 }
 
@@ -207,13 +232,14 @@ function normalizeProviderModel(
     ?? provider
 
   return {
-    ...withModelDisplayName(model, provider),
+    ...withModelDisplayName(model),
     id,
     object: getStringField(model, "object") ?? "model",
     type: getStringField(model, "type") ?? "model",
     created: typeof model.created === "number" ? model.created : 0,
     created_at: getStringField(model, "created_at") ?? EPOCH_ISO,
     owned_by: ownedBy,
+    [modelProvider]: provider,
   }
 }
 
@@ -277,6 +303,7 @@ type ProviderModelSelector = (
 ) => Array<unknown>
 
 interface ModelSelectors {
+  deferProviderDisplayNames?: boolean
   includeDecisionModels?: boolean
   includeImageModels?: boolean
   includeUnlistedModelMappings?: boolean
@@ -471,8 +498,9 @@ function cloneMappedClientModel(
   alias: string,
 ): ClientModel {
   const sourceId = getModelSourceId(target) ?? target.id
+  const { [modelProvider]: _provider, ...base } = target
   return {
-    ...target,
+    ...base,
     id: alias,
     display_name: alias,
     is_model_mapping: true,
@@ -550,7 +578,11 @@ export async function getAggregatedModels(
     [...copilotModels, ...copilotImages, ...providerModelsByProvider.flat()],
     (model) => model.id,
   )
-  return appendMappedModels(deduplicated, {
+  const labeled =
+    selectors.deferProviderDisplayNames ? deduplicated : (
+      withAdaptiveProviderDisplayNames(deduplicated)
+    )
+  return appendMappedModels(labeled, {
     getId: (model) => model.id,
     cloneModel: cloneMappedClientModel,
     includeUnlistedModelMappings: selectors.includeUnlistedModelMappings,
