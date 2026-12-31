@@ -27,6 +27,19 @@ export type GoalDetails = GoalSettings & {
   expectedGoalId?: string
 }
 
+export function canChangeGoal(
+  change: GoalChange,
+  current: Goal | null,
+  expectedGoalId?: string,
+) {
+  if (change === "create") return current === null
+  if (!current || current.identity !== expectedGoalId) return false
+  if (change === "pause") return current.status === "active"
+  if (change === "resume")
+    return current.status !== "active" && current.status !== "complete"
+  return change === "clear"
+}
+
 export function nativeGoal(
   value: unknown,
   threadId: string,

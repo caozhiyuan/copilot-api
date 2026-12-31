@@ -22,6 +22,37 @@ const SUBAGENT_READ_TIMEOUT = 6000
 const TURN_PROBE_TIMEOUT = 1000
 const REQUEST_TIMEOUT = 60_000
 
+function readResource(method: string, params: RecordValue, probe: boolean) {
+  const threadId = string(params.threadId)
+  if (probe) return "probe:" + threadId
+  if (method === "experimentalFeature/list") return "features:" + threadId
+  if (method === "thread/goal/get") return "goal:" + threadId
+  if (method === "skills/list") return "skills:" + string(array(params.cwds)[0])
+  return threadId || "list:" + string(params.cwd)
+}
+
+function requestErrorCode(
+  method: string,
+  fallback: "dispatch_unknown" | "codex_rejected",
+) {
+  if (method === "thread/resume") return "resume_rejected"
+  if (method === "thread/read" || method === "thread/list")
+    return "read_rejected"
+  return fallback
+}
+
+function goalErrorCode(method: string, error: RecordValue) {
+  if (error.code === -32601 || error.message === "goals feature is disabled")
+    return "goal_unavailable"
+  if (
+    method === "thread/goal/get"
+    || error.code === -32600
+    || error.code === -32602
+  )
+    return "codex_rejected"
+  return "dispatch_unknown"
+}
+
 type RpcHandlers = {
   failed: (message: string) => void
   receive: (message: RecordValue) => void
@@ -90,10 +121,13 @@ export class CodexRpc {
         const readId = this.readOnlyResultId(partial)
         // Expired IDs are never reused. Bound late responses without keeping
         // a per-request entry forever if Codex never replies.
-        const limit =
-          readId === null ? MAX_LINE
-          : !this.pending.has(readId) ? MAX_SUBAGENT_READ_LINE
-          : (this.readOnlyIds.get(readId) ?? MAX_LINE)
+        let limit = MAX_LINE
+        if (readId !== null) {
+          limit =
+            this.pending.has(readId) ?
+              (this.readOnlyIds.get(readId) ?? MAX_LINE)
+            : MAX_SUBAGENT_READ_LINE
+        }
         if (length > limit) {
           if (readId === null) {
             this.handlers.failed("Codex protocol response exceeds size limit")
@@ -187,12 +221,17 @@ export class CodexRpc {
     if (!pending) return
     this.pending.delete(id)
     clearTimeout(pending.timer)
-    pending.reject(
-      pending.method === "thread/resume" ?
-        new RemoteActionError("history_too_large", "Resume response too large")
-      : this.readOnlyIds.has(id) ? new SubagentReadError("history_too_large")
-      : new RemoteActionError("dispatch_unknown", "Codex response too large"),
-    )
+    if (pending.method === "thread/resume") {
+      pending.reject(
+        new RemoteActionError("history_too_large", "Resume response too large"),
+      )
+    } else if (this.readOnlyIds.has(id)) {
+      pending.reject(new SubagentReadError("history_too_large"))
+    } else {
+      pending.reject(
+        new RemoteActionError("dispatch_unknown", "Codex response too large"),
+      )
+    }
   }
 
   readOnlyCall(
@@ -212,13 +251,7 @@ export class CodexRpc {
     // slot.
     const probe =
       method === "thread/turns/list" && params.itemsView === "notLoaded"
-    const resource =
-      probe ? "probe:" + string(params.threadId)
-      : method === "experimentalFeature/list" ?
-        "features:" + string(params.threadId)
-      : method === "thread/goal/get" ? "goal:" + string(params.threadId)
-      : method === "skills/list" ? "skills:" + string(array(params.cwds)[0])
-      : string(params.threadId) || "list:" + string(params.cwd)
+    const resource = readResource(method, params, probe)
     const count = [...this.readOnlyResources.values()].filter(
       (value) => value === resource,
     ).length
@@ -266,10 +299,7 @@ export class CodexRpc {
         if (method === "turn/start" || method === "thread/compact/start") {
           this.handlers.startTimedOut(string(params.threadId), id)
         }
-        const code =
-          method === "thread/read" || method === "thread/list" ? "read_rejected"
-          : method === "thread/resume" ? "resume_rejected"
-          : "dispatch_unknown"
+        const code = requestErrorCode(method, "dispatch_unknown")
         reject(new RemoteActionError(code, "Codex request timed out"))
       }, REQUEST_TIMEOUT)
       this.pending.set(id, {
@@ -344,17 +374,7 @@ export class CodexRpc {
     if (message.error) {
       const error = object(message.error)
       if (pending.method.startsWith("thread/goal/")) {
-        const unavailable =
-          error.code === -32601 || error.message === "goals feature is disabled"
-        const code =
-          unavailable ? "goal_unavailable"
-          : (
-            pending.method === "thread/goal/get"
-            || error.code === -32600
-            || error.code === -32602
-          ) ?
-            "codex_rejected"
-          : "dispatch_unknown"
+        const code = goalErrorCode(pending.method, error)
         pending.reject(
           new RemoteActionError(code, "Goal operation was not confirmed"),
         )
@@ -376,11 +396,7 @@ export class CodexRpc {
           // any input; only this exact missing-thread error proves no dispatch.
           || (pending.method === "turn/start"
             && error.message === "thread not found: " + pending.threadId))
-      const code =
-        pending.method === "thread/resume" ? "resume_rejected"
-        : pending.method === "thread/read" || pending.method === "thread/list" ?
-          "read_rejected"
-        : "codex_rejected"
+      const code = requestErrorCode(pending.method, "codex_rejected")
       pending.reject(
         missing ?
           new MissingThreadError()

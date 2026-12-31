@@ -35,6 +35,7 @@ import { CodexSubagents } from "./codex-subagents"
 import { CodexRpc } from "./codex-rpc"
 import { CodexThreadIndex } from "./codex-thread-index"
 import {
+  canChangeGoal,
   nativeGoal,
   maxGoalChars,
   type GoalChange,
@@ -919,16 +920,7 @@ export class CodexController {
           this.checkSendAccess(state, null)
           const verifyGoal = (current: Goal | null) => {
             this.checkSendAccess(state, null)
-            if (
-              change === "create" ? !!current : (
-                !current
-                || current.identity !== expectedGoalId
-                || (change === "pause" && current.status !== "active")
-                || (change === "resume"
-                  && (current.status === "active"
-                    || current.status === "complete"))
-              )
-            )
+            if (!canChangeGoal(change, current, expectedGoalId))
               throw new RemoteActionError("goal_changed", "Goal changed")
             return current
           }

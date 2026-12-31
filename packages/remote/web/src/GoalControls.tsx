@@ -90,7 +90,7 @@ export function GoalControls({
         </p>
       )}
       {plan && showActivation && <p role="status">{goalPlanHint}</p>}
-      {goal ?
+      {goal && (
         <>
           <p className="goal-status">{goalSummary(goal)}</p>
           <p className="goal-objective">{goal.objective}</p>
@@ -119,15 +119,18 @@ export function GoalControls({
             <button
               type="button"
               disabled={working}
-              onClick={() =>
-                confirmClear ? void change("clear") : setConfirmClear(true)
-              }
+              onClick={() => {
+                if (confirmClear) void change("clear")
+                else setConfirmClear(true)
+              }}
             >
               {confirmClear ? "Confirm clear" : "Clear goal"}
             </button>
           </div>
         </>
-      : <form
+      )}
+      {!goal && (
+        <form
           onSubmit={(event) => {
             event.preventDefault()
             if (!busy && !plan && objective.trim()) void change("create")
@@ -151,7 +154,7 @@ export function GoalControls({
             Start goal
           </button>
         </form>
-      }
+      )}
       <button type="button" disabled={working} onClick={onClose}>
         Close
       </button>
