@@ -1,6 +1,7 @@
 import type { RefObject } from "react"
 import type { Snapshot } from "../../src/server/codex"
 import { Icon, Brand } from "./Icon"
+import { CompactSelect } from "./CompactSelect"
 
 export function Sidebar({
   state,
@@ -54,25 +55,20 @@ export function Sidebar({
         </div>
         <section className="project-picker">
           <h2>Workspace</h2>
-          <label className="sr-only" htmlFor="project">
-            Project
-          </label>
-          <div className="project-select">
-            <Icon name="folder" />
-            <select
-              id="project"
-              value={selectedProject}
-              onChange={(event) => onProject(event.target.value)}
-              disabled={!canNavigate}
-            >
-              {!state?.projects.length && <option value="">No projects</option>}
-              {state?.projects.map((item) => (
-                <option key={item.id} value={item.id}>
-                  {item.name}
-                </option>
-              ))}
-            </select>
-          </div>
+          <CompactSelect
+            label="Project"
+            value={selectedProject}
+            choices={(state?.projects ?? []).map(({ id, name }) => ({
+              value: id,
+              label: name,
+            }))}
+            emptyLabel="No projects"
+            leadingIcon={<Icon name="folder" />}
+            disabled={!canNavigate}
+            onChange={(value) => {
+              if (value !== selectedProject) onProject(value)
+            }}
+          />
           <button
             className="new-thread"
             ref={newThreadButton}

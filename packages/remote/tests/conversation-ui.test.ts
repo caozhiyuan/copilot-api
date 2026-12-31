@@ -57,7 +57,10 @@ test("history, child activity and archive stay scoped to the selected conversati
     },
   ]
   const initial = {
-    projects: [{ id: "p", name: "Project" }],
+    projects: [
+      { id: "p", name: "Project" },
+      { id: "second", name: "Second workspace" },
+    ],
     threads: [],
     activeThreadId: null,
     models: [
@@ -148,6 +151,16 @@ test("history, child activity and archive stay scoped to the selected conversati
     })
     const lobby = streams.at(-1)!
     await lobby.emit(initial)
+    await click(".project .select-trigger")
+    await click(".project [role=option]:last-child")
+    expect(
+      doc.querySelector(".project .select-trigger")?.textContent,
+    ).toContain("Second workspace")
+    await click(".project .select-trigger")
+    await click(".project [role=option]:first-child")
+    expect(doc.querySelector(".project .select-trigger")?.textContent).toBe(
+      "Project",
+    )
     await click(".history-entry-button")
     await click(".history-more")
     expect(doc.querySelectorAll(".history-row")).toHaveLength(1)

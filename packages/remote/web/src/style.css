@@ -106,9 +106,6 @@ h1, h2 { margin: 0; }
 .sidebar-brand { display: flex; padding: 3px 8px; min-height: 40px; align-items: center; }
 .sidebar section { display: grid; gap: 6px; }
 .sidebar h2 { color: var(--muted); margin: 0 8px 3px; font-size: 11px; font-weight: 650; text-transform: uppercase; letter-spacing: .055em; }
-.project-select { display: flex; align-items: center; gap: 8px; padding-left: 10px; border: 1px solid var(--border); background: var(--panel); border-radius: 9px; }
-.project-select svg { width: 17px; height: 17px; color: var(--muted); }
-.project-select select { background: transparent; border: none; font-size: 14px; font-weight: 550; padding-left: 0; }
 .new-thread { display: flex; align-items: center; justify-content: center; gap: 6px; border: 1px solid var(--border); background: var(--panel); font-size: 14px; min-height: 41px; box-shadow: var(--shadow); }
 .new-thread svg { height: 17px; width: 17px; }
 .sidebar .thread-list { flex: 1; align-content: start; gap: 2px; }
@@ -194,13 +191,20 @@ h1, h2 { margin: 0; }
 .options { display: flex; gap: 4px; align-items: center; flex: 1; }
 .compact-select { position: relative; max-width: min(260px, 64%); min-width: 0; }
 .compact-select.reasoning { max-width: 32%; }
+.compact-select.project { max-width: none; }
 .select-trigger { display: flex; align-items: center; gap: 7px; color: var(--text); background: var(--surface); border: 1px solid transparent; border-radius: 9px; min-height: 35px; padding: 7px 9px 7px 11px; max-width: 100%; font-size: 13px; font-weight: 550; text-align: left; }
 .select-trigger span, .select-option span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .select-trigger svg { width: 15px; height: 15px; color: var(--muted); }
 .select-trigger[aria-expanded="true"] { background: var(--selected); border-color: var(--border); }
-.select-trigger[aria-expanded="true"] svg { transform: rotate(180deg); }
+.select-trigger[aria-expanded="true"] svg:last-child { transform: rotate(180deg); }
 .select-menu { position: absolute; z-index: 5; bottom: calc(100% + 7px); left: 0; padding: 5px; width: min(265px, calc(100vw - 42px)); max-height: min(288px, calc(100dvh - 145px)); overflow-y: auto; overscroll-behavior: contain; background: var(--panel); border: 1px solid var(--border); border-radius: 12px; box-shadow: 0 8px 28px #18232d23; }
 .reasoning .select-menu { width: 130px; left: auto; right: 0; }
+.project .select-trigger { width: 100%; min-height: 41px; border-color: var(--border); background: var(--panel); font-size: 14px; }
+.project .select-trigger[aria-expanded="true"] { background: var(--selected); }
+.project .select-trigger span { flex: 1; }
+.project .select-trigger svg:first-child { width: 17px; height: 17px; }
+.project .select-menu { top: calc(100% + 7px); bottom: auto; width: 100%; max-height: min(288px, 45dvh); }
+.project .select-option span { white-space: normal; overflow-wrap: anywhere; }
 .select-option { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 9px 9px; min-height: 39px; border-radius: 7px; font-size: 13px; cursor: pointer; }
 .select-option.active { background: var(--surface); }
 .select-option[aria-selected="true"] { font-weight: 650; }
@@ -269,7 +273,8 @@ h1, h2 { margin: 0; }
   .composer-footer { display: flex; justify-content: flex-end; min-height: 18px; padding: 3px 5px 0; }
   .composer-hint { display: none; }
   .context-usage { font-size: 11px; }
-  .project-select select, .login-card input { font-size: 16px; }
+  .login-card input { font-size: 16px; }
+  .project .select-trigger { min-height: 44px; font-size: 14px; }
   .login-screen { padding: 25px; }
 }
 @media (max-width: 380px) {

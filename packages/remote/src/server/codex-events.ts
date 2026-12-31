@@ -54,6 +54,7 @@ type EventHost = {
   subagents: CodexSubagents
   sharedDaemon: () => boolean
   canControlTurn: (state: ConversationState) => boolean
+  awaitingTurnAck: (state: ConversationState) => boolean
 }
 
 export class CodexEvents {
@@ -358,7 +359,7 @@ export class CodexEvents {
         state.settledTurns.delete(id)
         if (state.turnId !== id) state.activity.reset()
         state.turnId = id
-        state.timedOutStartId = null
+        if (!this.host.awaitingTurnAck(state)) state.timedOutStartId = null
         state.busy = true
         break
       }

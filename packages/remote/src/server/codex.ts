@@ -65,6 +65,7 @@ export { RemoteActionError } from "./codex-errors"
 const MAX_ACTIVE_THREADS = 4
 const MAX_LOADED_THREADS = 64
 const MAX_DRAFTS = 32
+const LATE_TURN_START_TIMEOUT = 5 * 60_000
 
 export class CodexController {
   private readonly options: Options
@@ -91,7 +92,7 @@ export class CodexController {
   private readonly sharedProviders = new WeakMap<ConversationState, string>()
   private readonly pendingTurnRequests = new WeakMap<
     ConversationState,
-    RecordValue[]
+    { requests: RecordValue[]; expiry?: ReturnType<typeof setTimeout> }
   >()
 
   private readonly rpc = new CodexRpc({
@@ -99,7 +100,18 @@ export class CodexController {
     receive: (message) => this.receive(message),
     startTimedOut: (threadId, requestId) => {
       const state = this.states.get(threadId)
-      if (state?.busy && !state.turnId) state.timedOutStartId = requestId
+      if (!state?.busy) return
+      const pending = this.pendingTurnRequests.get(state)
+      if (!state.turnId || pending) state.timedOutStartId = requestId
+      if (pending) {
+        // A shared turn/started can precede the ACK. Keep the exact RPC
+        // correlation briefly, not the ownership of the observed turn.
+        pending.expiry = setTimeout(() => {
+          if (this.pendingTurnRequests.get(state) === pending)
+            this.clearPendingTurnRequests(state)
+        }, LATE_TURN_START_TIMEOUT)
+        pending.expiry.unref()
+      }
     },
     lateResponse: (message) => this.lateResponse(message),
   })
@@ -138,6 +150,7 @@ export class CodexController {
     subagents: this.subagents,
     sharedDaemon: () => !!this.options.sharedDaemon,
     canControlTurn: (state) => this.canControlTurn(state),
+    awaitingTurnAck: (state) => this.pendingTurnRequests.has(state),
   })
 
   constructor(options: Options) {
@@ -336,6 +349,8 @@ export class CodexController {
 
   private dropState(state: ConversationState) {
     if (this.states.get(state.id) !== state) return
+    this.clearPendingTurnRequests(state)
+    this.remoteTurns.delete(state)
     this.events.clearApprovals(state)
     this.subagents.clearSubagentFeeds(state.id)
     this.states.delete(state.id)
@@ -345,6 +360,7 @@ export class CodexController {
   private invalidateState(state: ConversationState) {
     if (state.invalidated) return
     state.invalidated = true
+    this.clearPendingTurnRequests(state)
     state.goal = null
     state.goalRevision++
     state.messages = []
@@ -517,6 +533,8 @@ export class CodexController {
     this.history.clear()
     this.pendingContextResumes.clear()
     for (const state of this.states.values()) {
+      this.clearPendingTurnRequests(state)
+      this.remoteTurns.delete(state)
       this.events.finishCompactions(state, "")
       this.events.clearApprovals(state)
       state.busy = false
@@ -540,7 +558,7 @@ export class CodexController {
     if (this.options.sharedDaemon && method) {
       const params = object(message.params)
       const state = this.states.get(string(params.threadId))
-      const pending = state && this.pendingTurnRequests.get(state)
+      const pending = state && this.pendingTurnRequests.get(state)?.requests
       if (state && pending) {
         // Approvals can arrive before turn/start's response. Delay until
         // the native ID is known; a different client may resolve them first.
@@ -607,15 +625,66 @@ export class CodexController {
     else this.rpc.respond(message)
   }
 
+  private clearPendingTurnRequests(state: ConversationState) {
+    const pending = this.pendingTurnRequests.get(state)
+    if (!pending) return
+    clearTimeout(pending.expiry)
+    this.pendingTurnRequests.delete(state)
+    state.timedOutStartId = null
+  }
+
+  private acknowledgeSharedTurn(state: ConversationState, turnId: string) {
+    const pending = this.pendingTurnRequests.get(state)
+    this.clearPendingTurnRequests(state)
+    // The same native ACK is required as for an ordinary shared start
+    // (under the documented single-writer contract; Codex may steer on a
+    // simultaneous start). Never interpret an unsolicited event as ownership
+    // or overwrite a different turn observed while the response was delayed.
+    if (
+      !pending
+      || !turnId
+      || !state.busy
+      || !this.allowedThread(state.id)
+      || this.states.get(state.id) !== state
+      || state.settledTurns.has(turnId)
+      || (state.turnId && state.turnId !== turnId)
+    )
+      return
+    state.turnId = turnId
+    this.remoteTurns.set(state, turnId)
+    for (const message of pending.requests)
+      if (object(message.params).turnId === turnId)
+        this.events.receive(string(message.method), message)
+    this.changed(state)
+  }
+
   private lateResponse(message: RecordValue) {
-    // A start notification or completion already clears this correlation,
-    // so an old response cannot affect a later turn on the same thread.
+    // Shared starts keep the exact RPC correlation through turn/started,
+    // but not through native completion, scope revocation or expiry.
     const state = [...this.states.values()].find(
       (entry) => entry.timedOutStartId === message.id,
     )
     if (!state) return
-    state.timedOutStartId = null
     const code = object(message.error).code
+    if (this.pendingTurnRequests.has(state)) {
+      if (message.error) {
+        this.clearPendingTurnRequests(state)
+        if (
+          !state.turnId
+          && (code === -32600 || code === -32601 || code === -32602)
+        ) {
+          this.clearTurn(state, "rejected")
+          this.changed()
+        }
+      } else {
+        this.acknowledgeSharedTurn(
+          state,
+          string(object(object(message.result).turn).id),
+        )
+      }
+      return
+    }
+    state.timedOutStartId = null
     if (code === -32600 || code === -32601 || code === -32602) {
       this.clearTurn(state, "rejected")
       this.changed()
@@ -690,7 +759,7 @@ export class CodexController {
   }
   private clearTurn(state: ConversationState, status: string, turnId?: string) {
     this.remoteTurns.delete(state)
-    this.pendingTurnRequests.delete(state)
+    this.clearPendingTurnRequests(state)
     this.events.finishCompactions(state, status, turnId)
     this.events.clearApprovals(state)
     state.patches.clear()
@@ -1450,8 +1519,8 @@ export class CodexController {
     const settingsRevision = state.settingsRevision
     record("pending")
     state.busy = true
-    const pending: RecordValue[] = []
-    if (this.options.sharedDaemon) this.pendingTurnRequests.set(state, pending)
+    if (this.options.sharedDaemon)
+      this.pendingTurnRequests.set(state, { requests: [] })
     this.changed()
     try {
       const result = object(
@@ -1475,13 +1544,8 @@ export class CodexController {
       // turn/completed may arrive before the RPC response.
       if (state.busy) {
         const id = string(nativeTurn.id)
-        state.turnId = id || state.turnId
-        if (this.options.sharedDaemon && id && !state.settledTurns.has(id)) {
-          this.remoteTurns.set(state, id)
-          this.pendingTurnRequests.delete(state)
-          for (const message of pending)
-            this.events.receive(string(message.method), message)
-        }
+        if (this.options.sharedDaemon) this.acknowledgeSharedTurn(state, id)
+        else state.turnId = id || state.turnId
       }
     } catch (err) {
       record("unknown")
@@ -1514,7 +1578,9 @@ export class CodexController {
         "Message delivery is uncertain",
       )
     } finally {
-      this.pendingTurnRequests.delete(state)
+      // A response can still arrive after our RPC timeout. Terminal events
+      // and the bounded late-ACK timer own cleanup in that case.
+      if (state.timedOutStartId === null) this.clearPendingTurnRequests(state)
     }
   }
 
