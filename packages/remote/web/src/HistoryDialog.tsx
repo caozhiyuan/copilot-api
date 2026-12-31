@@ -228,7 +228,8 @@ export function HistoryDialog({
               <p>
                 {sharedDaemon ?
                   "Running tasks open read-only. Choose Take control to manage the current turn from here."
-                : "Stop any work on this conversation in Codex CLI or Desktop before continuing in Remote. Remote cannot detect every external active client."}
+                : "Stop any work on this conversation in Codex CLI or Desktop before continuing in Remote. Remote cannot detect every external active client."
+                }
               </p>
               {discardsDraft && (
                 <p className="history-warning">
@@ -264,8 +265,8 @@ export function HistoryDialog({
               <p className="history-intro">
                 View saved progress or resume a native Codex conversation in
                 this project. Only resumed conversations appear in Recents.
-                {!sharedDaemon &&
-                  " Reported activity may lag. Stop external work before resuming."}
+                {!sharedDaemon
+                  && " Reported activity may lag. Stop external work before resuming."}
               </p>
               {error && (
                 <div className="history-notice" role="alert">
@@ -331,7 +332,9 @@ export function HistoryDialog({
                         data-history-id={entry.id}
                         data-history-action="resume"
                         disabled={
-                          disabled || loading || (!sharedDaemon && entry.status === "active")
+                          disabled
+                          || loading
+                          || (!sharedDaemon && entry.status === "active")
                         }
                         onClick={() => {
                           returnFocus.current = {

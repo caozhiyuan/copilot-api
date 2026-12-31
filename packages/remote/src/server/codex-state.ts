@@ -20,7 +20,7 @@ export type PendingApproval = Approval & {
   rpcId: RpcId
   turnId: string
   itemId: string
-  timer: ReturnType<typeof setTimeout>
+  timer: ReturnType<typeof setTimeout> | undefined
 }
 export class ConversationState {
   id: string

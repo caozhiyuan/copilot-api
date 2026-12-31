@@ -515,7 +515,7 @@ export class CodexEvents {
     }
     if ([...state.approvals.values()].some((p) => p.rpcId === id)) return
     const approvalId = randomUUID()
-    const timer = setTimeout(() => {
+    const expire = () => {
       if (state.approvals.delete(approvalId)) {
         try {
           decline()
@@ -524,7 +524,7 @@ export class CodexEvents {
         }
         this.host.changed()
       }
-    }, APPROVAL_TIMEOUT)
+    }
     state.approvals.set(approvalId, {
       id: approvalId,
       threadId,
@@ -537,7 +537,7 @@ export class CodexEvents {
         : "fileChange",
       ...(questions && { questions }),
       description,
-      timer,
+      timer: manual ? undefined : setTimeout(expire, APPROVAL_TIMEOUT),
     })
     this.host.changed()
   }

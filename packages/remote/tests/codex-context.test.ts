@@ -236,14 +236,18 @@ test("manual compact is idle-only and uses the native item lifecycle", async () 
         ),
     )
     const snapshot = remote.controller.snapshot(id)
-    const item = snapshot.messages.find((m) => m.text === "Compacting context…")!
+    const item = snapshot.messages.find(
+      (m) => m.text === "Compacting context…",
+    )!
     const turnId = item.id.slice(0, -"-item".length)
     expect(snapshot.activeTurnId).toBeNull()
     expect(snapshot.busy).toBe(true)
     expect(snapshot.compacting).toBe(true)
-    await expect(remote.controller.interrupt(id, turnId)).rejects.toMatchObject({
-      code: "stale_turn",
-    })
+    await expect(remote.controller.interrupt(id, turnId)).rejects.toMatchObject(
+      {
+        code: "stale_turn",
+      },
+    )
     await writeFile(join(remote.project, id + "-compact-finish"), "")
     await until(() => !remote.controller.snapshot(id).busy)
     expect(

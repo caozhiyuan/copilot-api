@@ -238,7 +238,10 @@ test("active history opens read-only, takeover replays only unresolved approvals
   await c.resumeHistory("p", id)
   const turn = "historical-turn"
   expect(c.snapshot(id).takeoverTurnId).toBe(turn)
-  const ask = (rpcId: number, method = "item/commandExecution/requestApproval") =>
+  const ask = (
+    rpcId: number,
+    method = "item/commandExecution/requestApproval",
+  ) =>
     client.receive({
       id: rpcId,
       method,
@@ -266,7 +269,10 @@ test("active history opens read-only, takeover replays only unresolved approvals
     ask(43, "item/permissions/requestApproval")
     expect(write).not.toHaveBeenCalled()
     await c.approve(id, controlled.approvals[0].id, "accept")
-    expect(write).toHaveBeenCalledWith({ id: 42, result: { decision: "accept" } })
+    expect(write).toHaveBeenCalledWith({
+      id: 42,
+      result: { decision: "accept" },
+    })
   } finally {
     write.mockRestore()
   }
@@ -290,13 +296,18 @@ test("shared compact only shows progress and never grants control", async () => 
   await c.compact(id)
   expect(c.snapshot(id).compacting).toBe(true)
   await writeFile(join(remote.project, id + "-compact-start"), "")
-  const item = () => c.snapshot(id).messages.find((m) => m.text === "Compacting context…")
+  const item = () =>
+    c.snapshot(id).messages.find((m) => m.text === "Compacting context…")
   await until(() => !!item())
   const turn = item()!.id.slice(0, -"-item".length)
   expect(c.snapshot(id).takeoverTurnId).toBeNull()
   expect(c.snapshot(id).activeTurnId).toBeNull()
-  await expect(c.takeControl(id, turn)).rejects.toMatchObject({ code: "stale_turn" })
-  await expect(c.interrupt(id, turn)).rejects.toMatchObject({ code: "stale_turn" })
+  await expect(c.takeControl(id, turn)).rejects.toMatchObject({
+    code: "stale_turn",
+  })
+  await expect(c.interrupt(id, turn)).rejects.toMatchObject({
+    code: "stale_turn",
+  })
   await writeFile(join(remote.project, id + "-compact-finish"), "")
   await until(() => !c.snapshot(id).busy)
   expect(c.snapshot(id).compacting).toBe(false)

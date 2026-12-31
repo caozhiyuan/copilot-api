@@ -367,6 +367,12 @@ export function Composer({
     }
     void send(event)
   }
+  const showStop = state?.busy && !state.compacting && !state.takeoverTurnId
+  let placeholder = "Message Codex…"
+  if (!active) placeholder = "Choose a conversation first"
+  else if (state?.compacting) placeholder = "Compacting context…"
+  else if (state?.takeoverTurnId) placeholder = "Take control to send a message"
+  else if (state?.busy) placeholder = "Send to current turn…"
   const defaultEffort = inheritedEffort(
     state?.activeEffort ?? null,
     !!model && model !== state?.activeModel,
@@ -418,7 +424,9 @@ export function Composer({
         <GoalControls
           key={active.id + ":" + (state?.goal?.identity ?? "")}
           goal={state?.goal}
-          readOnly={!!state?.sharedDaemon && !!state.busy && !state.activeTurnId}
+          readOnly={
+            !!state?.sharedDaemon && !!state.busy && !state.activeTurnId
+          }
           plan={plan}
           initial={goalDialog.initial}
           error={error}
@@ -547,14 +555,7 @@ export function Composer({
             choices.length ? "command-" + option : undefined
           }
           aria-label="Message to Codex"
-          placeholder={
-            active ?
-              state?.compacting ? "Compacting context…"
-              : state?.takeoverTurnId ? "Take control to send a message"
-              : state?.busy ? "Send to current turn…"
-              : "Message Codex…"
-            : "Choose a conversation first"
-          }
+          placeholder={placeholder}
           disabled={
             !active
             || working
@@ -761,7 +762,7 @@ export function Composer({
             )}
           </div>
           <div className="turn-actions">
-            {state?.busy && state.activeThreadId && !state.compacting && !state.takeoverTurnId && (
+            {showStop && state.activeThreadId && (
               <button
                 type="button"
                 className="send-action stop-action"

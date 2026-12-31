@@ -314,17 +314,28 @@ try {
   )
   // Hold a real CLI turn open across the first Remote subscription.
   const running = run(codex, [
-    "exec", "--remote", address, "--json", "resume", thread, "CLI active",
+    "exec",
+    "--remote",
+    address,
+    "--json",
+    "resume",
+    thread,
+    "CLI active",
   ])
   try {
-    await eventually(async () => suppliedTurns === 2 ? true : undefined)
+    await eventually(() =>
+      Promise.resolve(suppliedTurns === 2 ? true : undefined),
+    )
     const resumed = await api("history/resume", { projectId, threadId: thread })
     assert.equal(resumed.activeThreadId, thread)
     assert.match(JSON.stringify(resumed.messages), /MOCK_REPLY_1/)
     assert.equal(resumed.activeTurnId, null)
     const expectedTurnId = resumed.takeoverTurnId
     assert.ok(typeof expectedTurnId === "string", JSON.stringify(resumed))
-    const controlled = await api("takeover", { threadId: thread, expectedTurnId })
+    const controlled = await api("takeover", {
+      threadId: thread,
+      expectedTurnId,
+    })
     assert.equal(controlled.activeTurnId, expectedTurnId)
   } finally {
     gate.resolve()
@@ -335,7 +346,9 @@ try {
     const snapshot = await read()
     return !snapshot.busy && !snapshot.activeTurnId ? true : undefined
   })
-  console.log("PASS: observed live CLI turn, took control, released on completion")
+  console.log(
+    "PASS: observed live CLI turn, took control, released on completion",
+  )
   await api("messages", {
     threadId: thread,
     text: "Remote third",

@@ -574,7 +574,10 @@ export class CodexController {
           restoring.liveTurnId = null
       }
       if (
-        state && !state.draft && !state.invalidated && (state.busy || restoring)
+        state
+        && !state.draft
+        && !state.invalidated
+        && (state.busy || restoring)
       ) {
         const pending = state.pendingRequests
         // Keep unresolved requests private until a matching ACK or takeover.
@@ -664,8 +667,9 @@ export class CodexController {
       || !state.busy
       || state.settledTurns.has(id)
       || (state.turnId && state.turnId !== id)
-      || (this.options.sharedDaemon &&
-        (!this.allowedThread(state.id) || this.states.get(state.id) !== state))
+      || (this.options.sharedDaemon
+        && (!this.allowedThread(state.id)
+          || this.states.get(state.id) !== state))
     )
       return
     state.turnId = id
@@ -776,12 +780,20 @@ export class CodexController {
       })
     }
   }
-  private async checkSharedScope(state: ConversationState, allowActive = false) {
+  private async checkSharedScope(
+    state: ConversationState,
+    allowActive = false,
+  ) {
     if (!this.options.sharedDaemon || state.draft) return
     const entry = this.saved(state.id)
     // Reapply the native current-provider/non-archived and project filters.
     // The daemon can be mutated by another client between browser requests.
-    await this.history.prepareResume(entry.projectId, state.id, false, allowActive)
+    await this.history.prepareResume(
+      entry.projectId,
+      state.id,
+      false,
+      allowActive,
+    )
     this.checkSendAccess(state, null)
     if (state.busy && !allowActive)
       throw new RemoteActionError(
@@ -966,9 +978,6 @@ export class CodexController {
     state.messages = []
     this.resetConversationMetadata(state, result)
     state.patches.clear()
-    for (const turn of turns)
-      for (const item of array(turn.items).slice(-MAX_MESSAGES))
-        this.events.item(state, item)
     if (this.options.sharedDaemon) {
       // Native replay may include a turn that completed during the history read.
       const latest = turns.at(-1)
@@ -978,6 +987,14 @@ export class CodexController {
       state.busy = !!state.turnId
       if (!state.busy) state.pendingRequests.length = 0
     }
+    for (const turn of turns)
+      for (const item of array(turn.items).slice(-MAX_MESSAGES)) {
+        const live =
+          state.busy
+          && state.turnId === turn.id
+          && object(item).status === "inProgress"
+        this.events.item(state, item, live, string(turn.id))
+      }
     this.applyContextResume(state, context)
     this.refreshViewedGoal(state)
   }
@@ -1211,7 +1228,8 @@ export class CodexController {
           // Bind only the exact acknowledged goal, including a notification
           // that beat the response. A replacement cannot inherit this grant.
           if (
-            activating && this.options.sharedDaemon
+            activating
+            && this.options.sharedDaemon
             && goal?.status === "active"
             && state.goal?.status === "active"
             && state.goal.identity === goal.identity

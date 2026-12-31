@@ -122,7 +122,8 @@ test("history, child activity and archive stay scoped to the selected conversati
             messages,
           })
         case "/api/takeover":
-          expect(JSON.parse(String(init.body))).toEqual({
+          if (typeof init.body !== "string") throw new Error("Missing body")
+          expect(JSON.parse(init.body)).toEqual({
             threadId: entry.id,
             expectedTurnId: "external",
           })
