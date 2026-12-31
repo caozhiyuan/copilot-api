@@ -53,6 +53,7 @@
     "lint:desktop": "bun run --cwd desktop lint",
     "prepack": "bun run build",
     "prepare": "simple-git-hooks",
+    "remote": "bun run build:remote && bun ./packages/remote/dist/cli.js",
     "release": "bumpp && bun publish --access public",
     "start": "NODE_USE_SYSTEM_CA=1 NODE_ENV=production bun run ./src/main.ts",
     "start:web": "bun run build:web && bun run start start",

@@ -108,8 +108,7 @@ mTLS 要求 HTTPS 在 Remote 本身终止，不能使用 Tailscale Serve 或其�
 
 ```sh
 bun install --frozen-lockfile
-bun run --cwd packages/remote build
-bun packages/remote/dist/cli.js --help
+bun run remote --help
 ```
 
 Remote 是独立 npm 包，不包含在网关及其 Docker、native 和 Desktop 发行版本内。维护者使用 [Remote 发布工作流](https://github.com/caozhiyuan/copilot-api/blob/dev/.github/workflows/release-remote.yml) 和匹配的 `remote-v<version>` 标签发布，正式版使用 `latest`，预发布版使用 `beta`。发布前需为 `release-remote.yml` 配置 npm Trusted Publishing，无需长期保存 npm Token。原生能力详见 [Codex App Server 协议](https://developers.openai.com/codex/app-server)。

@@ -108,8 +108,7 @@ For local-only browser development, use `--host 127.0.0.1 --loopback-http` witho
 
 ```sh
 bun install --frozen-lockfile
-bun run --cwd packages/remote build
-bun packages/remote/dist/cli.js --help
+bun run remote --help
 ```
 
 Remote is an independent npm package; the gateway, Docker, native and Desktop distributions do not include it. Maintainers publish it with the [Remote release workflow](https://github.com/caozhiyuan/copilot-api/blob/dev/.github/workflows/release-remote.yml) and a matching `remote-v<version>` tag. Stable tags publish to `latest`, prereleases to `beta`. Configure npm Trusted Publishing for `release-remote.yml` before publishing; no long-lived npm token is required. See the [Codex App Server protocol](https://developers.openai.com/codex/app-server) for native capabilities.
