@@ -170,7 +170,15 @@ async function fixture(
     busy: false,
     error: null,
   }
+  const retained = new Set<{ id: string }>()
   const controller = {
+    retainView(id: string) {
+      const view = { id }
+      retained.add(view)
+      return () => {
+        retained.delete(view)
+      }
+    },
     promotedThreadId: (id: string) => (id === "draft" ? "native" : null),
     snapshot: (threadId: string | null = null) => {
       scopes.push(threadId)
@@ -281,6 +289,7 @@ async function fixture(
   }
   return {
     ...server,
+    retained: () => [...retained].map((view) => view.id),
     request,
     login,
     calls,
@@ -1678,6 +1687,7 @@ describe("Remote HTTP boundaries", () => {
     const readerA = streamA.body!.getReader()
     const readerB = streamB.body!.getReader()
     const readerOverview = overview.body!.getReader()
+    expect(f.retained()).toEqual(["t1", "t2"])
     expect(await sseEvent(readerA)).toEqual({
       event: "state",
       data: { ...f.snapshot, ...privateView("t1", "secret A") },
@@ -1725,6 +1735,7 @@ describe("Remote HTTP boundaries", () => {
     // Revocation must discard a selected transcript already enqueued but not yet read.
     f.notify()
     expect((await f.request("/api/logout-all", {}, authB)).status).toBe(200)
+    expect(f.retained()).toEqual([])
     for (const reader of [readerA, readerB, readerOverview])
       await expect(reader.read()).rejects.toThrow("Stream closed.")
     f.close()
@@ -2095,6 +2106,7 @@ describe("Remote HTTP boundaries", () => {
       const response = await f.request(childPath, undefined, auth)
       expect(response.status).toBe(200)
       const reader = response.body!.getReader()
+      expect(f.retained()).toEqual(["parent"])
       // Deliberately leave initial detail unread. Revocation must purge it.
       if (action === "logout-all") {
         expect((await f.request("/api/logout-all", {}, auth)).status).toBe(200)
@@ -2105,6 +2117,7 @@ describe("Remote HTTP boundaries", () => {
         )
       }
       await expect(reader.read()).rejects.toThrow("Stream closed.")
+      expect(f.retained()).toEqual([])
       expect(mock.closed()).toBe(1)
       f.close()
     }

@@ -234,21 +234,59 @@ export class CodexController {
     ).length
   }
 
+  // Keep the same reservation through draft promotion and rollback.
+  retainView(id: string) {
+    const state = this.viewState(id)
+    if (!state) return () => {}
+    state.viewers++
+    return () => {
+      state.viewers--
+    }
+  }
+
+  private makeRoom(forDraft: boolean) {
+    const states = [...this.states.values()]
+    const draftLimit =
+      forDraft && states.filter((state) => state.draft).length >= MAX_DRAFTS
+    if (!draftLimit && states.length < MAX_LOADED_THREADS) return
+
+    const oldest = states.find(
+      (state) =>
+        (!draftLimit || state.draft)
+        && state.loaded
+        && !state.viewers
+        && !state.busy
+        && !state.changing
+        && !state.reserved
+        && !state.readingSubagent
+        && !state.approvals.size,
+    )
+    if (!oldest)
+      throw new RemoteActionError("busy", "All conversation slots are in use")
+
+    // Release only the in-memory view and native subscription. Keep the
+    // persisted index and native history so the thread can be resumed.
+    this.dropState(oldest)
+    if (!oldest.draft && this.rpc.process)
+      void this.rpc
+        .call("thread/unsubscribe", { threadId: oldest.id })
+        .catch(() => {})
+  }
+
   private newState(
     id: string,
     draft: SavedThread | null = null,
   ): ConversationState {
-    if (this.states.size >= MAX_LOADED_THREADS)
-      throw new RemoteActionError(
-        "busy",
-        "Loaded conversation limit reached; restart Remote",
-      )
+    this.makeRoom(!!draft)
     const state = new ConversationState(id, draft)
     this.states.set(id, state)
     return state
   }
 
   private selected(state: ConversationState) {
+    // Map iteration starts with the least recently selected conversation.
+    this.states.delete(state.id)
+    this.states.set(state.id, state)
     this.selectedId = state.id
   }
 
@@ -599,15 +637,6 @@ export class CodexController {
       throw new RemoteActionError("project_changed", "Project path changed")
     if (this.rpc.process !== child)
       throw new RemoteActionError("disconnected", "Codex is disconnected")
-    const drafts = [...this.states.values()].filter((state) => state.draft)
-    if (drafts.length >= MAX_DRAFTS || this.states.size >= MAX_LOADED_THREADS) {
-      const old = drafts.find(
-        (state) => !state.busy && !state.changing && !state.reserved,
-      )
-      if (old) this.dropState(old)
-      else if (drafts.length >= MAX_DRAFTS)
-        throw new RemoteActionError("busy", "Draft limit reached")
-    }
     const draft = {
       id: "draft-" + randomUUID(),
       projectId,

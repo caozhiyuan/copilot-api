@@ -248,6 +248,19 @@ export class CodexHistory {
     return { id, projectId: project.id, title, updatedAt, source, status }
   }
 
+  private rememberCandidate(threadId: string, project: Project) {
+    this.rememberHistory(
+      this.historyCandidates,
+      threadId,
+      {
+        projectId: project.id,
+        path: project.path,
+        expiresAt: Date.now() + HISTORY_TTL,
+      },
+      MAX_HISTORY_CANDIDATES,
+    )
+  }
+
   private rememberHistory<T>(
     cache: Map<string, T>,
     key: string,
@@ -345,16 +358,7 @@ export class CodexHistory {
         continue
       seen.add(entry.id)
       entries.push(entry)
-      this.rememberHistory(
-        this.historyCandidates,
-        entry.id,
-        {
-          projectId,
-          path: project.path,
-          expiresAt: Date.now() + HISTORY_TTL,
-        },
-        MAX_HISTORY_CANDIDATES,
-      )
+      this.rememberCandidate(entry.id, project)
     }
     let nextCursor: string | null = null
     const next = string(result.nextCursor)
@@ -456,6 +460,9 @@ export class CodexHistory {
     }
     await readMetadata()
     const entry = await listed()
-    return { entry, messages: historyMessages(items) }
+    const messages = historyMessages(items)
+    // Renew only this fully revalidated preview, never its page cursor.
+    this.rememberCandidate(threadId, project)
+    return { entry, messages }
   }
 }

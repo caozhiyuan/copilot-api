@@ -49,6 +49,7 @@ export class ConversationState {
   changing = false
   reserved = false
   readingSubagent = false
+  viewers = 0
   constructor(id: string, draft: SavedThread | null = null) {
     this.id = id
     this.draft = draft

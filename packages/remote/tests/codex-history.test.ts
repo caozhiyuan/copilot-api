@@ -786,3 +786,29 @@ test("history list and idle history adoption remain available during a different
   await remote.controller.interrupt("remote-thread")
   await until(() => !remote.controller.snapshot("remote-thread").busy)
 })
+
+test("a verified preview renews only its own expired resume candidate", async () => {
+  const c = remote.controller
+  const page = await c.listHistory("p")
+  await c.resumeHistory("p", "history-desktop")
+  const expired = Date.now() + 121000
+  const clock = spyOn(Date, "now").mockReturnValue(expired)
+  try {
+    await expect(c.resumeHistory("p", "history-desktop")).rejects.toMatchObject(
+      {
+        code: "history_expired",
+      },
+    )
+    await c.viewHistory("p", "history-desktop")
+    await c.resumeHistory("p", "history-desktop")
+    expect(c.snapshot().activeThreadId).toBe("history-desktop")
+    await expect(c.resumeHistory("p", "history-cli")).rejects.toMatchObject({
+      code: "history_expired",
+    })
+    await expect(c.listHistory("p", page.nextCursor!)).rejects.toMatchObject({
+      code: "history_expired",
+    })
+  } finally {
+    clock.mockRestore()
+  }
+})
