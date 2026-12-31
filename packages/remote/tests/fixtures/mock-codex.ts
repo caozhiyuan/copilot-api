@@ -141,6 +141,14 @@ readline.createInterface({input:process.stdin}).on("line", line => {
       persist(thread)
       parallelEvent(thread,"thread/goal/updated",{goal:thread.goal})
       if(process.env.FIXTURE_UNCERTAIN_GOAL) return errorResponse(id,"private persistence error",-32603)
+      if(process.env.FIXTURE_AUTOMATIC_GOAL_TURNS==="1"&&params.status==="active"&&!thread.active) {
+        const turnId=thread.id+"-goal-"+(++n)
+        thread.active=true
+        thread.activeTurnId=turnId
+        parallelTurns.set(thread.id,{thread,turnId,tag:"automatic-goal"})
+        persist(thread)
+        parallelEvent(thread,"turn/started",{turn:{id:turnId}})
+      }
       return respond(id,{goal:thread.goal})
     }
     case "skills/list": {
@@ -169,7 +177,7 @@ readline.createInterface({input:process.stdin}).on("line", line => {
       return respond(id,{thread:metadata(current),model:process.env.FIXTURE_MODEL||"m",reasoningEffort:process.env.FIXTURE_EFFORT||"high"})
     }
     case "thread/list": {
-      if(params.cwd!==process.env.FIXTURE_PROJECT||params.useStateDbOnly!==true||params.archived!==false||
+      if(params.cwd!==process.env.FIXTURE_PROJECT||params.useStateDbOnly!==true||typeof params.archived!=="boolean"||
           params.modelProviders!==undefined||params.sortKey!=="updated_at"||params.sortDirection!=="desc"||JSON.stringify([...params.sourceKinds].sort())!==JSON.stringify(["appServer","cli","exec","unknown","vscode"]))
         return errorResponse(id,"Unscoped history query",-32603)
       const owned=Object.values(persisted).filter(t=>t.id.startsWith("remote-thread")&&!t.archived).map(t=>metadata(t))
@@ -179,11 +187,15 @@ readline.createInterface({input:process.stdin}).on("line", line => {
         if(params.limit!==1||params.includedThreadIds.length!==1||params.cursor!==undefined)
           return errorResponse(id,"Invalid history recheck",-32603)
         const candidate=params.includedThreadIds[0]
+        if(params.archived) {
+          const found=persisted[candidate]
+          return respond(id,{data:found?.archived?[metadata(found)]:[],nextCursor:null})
+        }
         if(candidate==="history-archived-now") return respond(id,{data:[],nextCursor:null})
         const found=[...owned,...validHistory,...page2,...externalEntries].find(x=>x.id===candidate)
         return respond(id,{data:found?[candidate==="history-active-now"?{...found,status:{type:"active"}}:found]:[],nextCursor:null})
       }
-      if(params.limit!==20) return errorResponse(id,"Unbounded page",-32603)
+      if(params.archived||params.limit!==20) return errorResponse(id,"Unbounded page",-32603)
       if(params.cursor==="PRIVATE_NATIVE_CURSOR") return respond(id,{data:[...page2,page2[2],...hiddenPage2],nextCursor:null})
       if(params.cursor!==undefined) return errorResponse(id,"Invalid native cursor",-32603)
       return respond(id,{data:[...owned,...owned.slice(0,1),...externalEntries,...validHistory,...hiddenHistory].slice(0,20),nextCursor:"PRIVATE_NATIVE_CURSOR"})

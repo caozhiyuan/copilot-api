@@ -131,6 +131,37 @@ export class CodexHistory {
     return { project, existing, check, eligible }
   }
 
+  async isArchived(thread: SavedThread): Promise<boolean> {
+    const child = this.host.child()
+    const check = () =>
+      this.checkHistoryProject(thread.projectId, child, thread.path)
+    const project = await check()
+    // thread/read also returns archived metadata. Confirm archival explicitly
+    // with the native current-provider/project filter before local-only removal.
+    const page = object(
+      await this.historyRead("thread/list", {
+        ...this.historyFilter(project),
+        archived: true,
+        includedThreadIds: [thread.id],
+        limit: 1,
+      }),
+    )
+    await check()
+    if (!Array.isArray(page.data) || page.nextCursor)
+      throw new RemoteActionError(
+        "read_rejected",
+        "Codex history read unavailable",
+      )
+    if (!page.data.length) return false
+    const entry = this.historyEntry(page.data[0], project, false, true)
+    if (page.data.length !== 1 || entry?.id !== thread.id)
+      throw new RemoteActionError(
+        "thread_mismatch",
+        "Codex history project mismatch",
+      )
+    return true
+  }
+
   private async readRecentHistoryPage(
     method: "thread/turns/list" | "thread/items/list",
     threadId: string,
@@ -221,6 +252,7 @@ export class CodexHistory {
     value: unknown,
     project: Project,
     allowActive = false,
+    archived = false,
   ): HistoryEntry | null {
     const thread = object(value)
     const id = string(thread.id)
@@ -232,7 +264,7 @@ export class CodexHistory {
       || id.length > 128
       || thread.parentThreadId !== null
       || thread.ephemeral !== false
-      || thread.archived === true
+      || (archived ? thread.archived === false : thread.archived === true)
       || !samePath(string(thread.cwd), project.path)
       || !isHistorySourceKind(source)
       || (status !== "idle"

@@ -54,7 +54,7 @@ Run `copilot-remote start --shared-daemon` with the same OS user and `CODEX_HOME
 
 Open **History → Resume** to follow a running conversation read-only. **Take control** enables Stop, text steering and supported manual approvals for that turn only. The CLI stays connected. Use one writer at a time. Remote never automatically answers a taken-over prompt. Handle unsupported or missing prompts in the CLI.
 
-Start or resume a goal from the phone to manage its automatic turns until it pauses, ends, changes or Remote restarts. Stop pauses a phone-managed goal before interrupting its turn. Browser reconnects retain control. While a goal runs, avoid sending CLI input on its thread because the daemon does not identify the client behind each automatic turn.
+Start or resume a goal from the phone to manage its automatic turns until it pauses, ends, changes or Remote restarts. Browser reconnects retain control. While a goal runs, avoid sending CLI input on its thread because the daemon does not identify the client behind each automatic turn.
 
 In both modes, Remote hides Stop and blocks interruption during context compaction. Controls return when compaction finishes.
 
@@ -63,7 +63,7 @@ In both modes, Remote hides Stop and blocks interruption during context compacti
 - Register multiple directories with repeated `--project` flags, or opt in to `--import-codex-projects` to use existing trusted Codex projects. Imports are refreshed, and removed trust prevents new work. Projects constrain the UI, not Codex's OS sandbox.
 - **Send / Steer:** Press Enter to send, Shift+Enter for a newline. Sending text while a turn runs steers that same turn; Stop interrupts it. Start or switch among up to four concurrent parent tasks. Native approvals and follow-up questions appear in the conversation.
 - **History:** View saved messages from eligible conversations in the current project/provider, and use Refresh for updated saved progress. In isolated mode, stop work in the original client before resuming. Saved progress may lag. Archive removes a conversation from the active list without deleting its native history.
-- **Goals:** Use `/goal` to set an objective, see Codex’s status and elapsed time, or pause, resume and clear it. Turn off Plan mode in **+** before starting or resuming a goal. Codex uses the selected model, reasoning effort and Fast setting for automatic continuation. Pausing the goal does not interrupt the current turn. Requires native goal support.
+- **Goals:** Use `/goal` to set an objective, see Codex’s status and elapsed time, or pause, resume and clear it. Turn off Plan mode in **+** before starting or resuming a goal. Codex uses the selected model, reasoning effort and Fast setting for automatic continuation. Pausing a goal does not interrupt its current turn; Stop pauses a phone-managed goal before interrupting it. Requires native goal support.
 - **Tools:** Select models and reasoning effort from Codex, type `/` for `/skills` or `/goal` (`$` still opens skills directly), and open **+** for Plan, Fast, images (up to four, 8 MiB total) and Compact context. Plan must be turned off before asking Codex to implement. View verified subagent activity and Markdown, with code-copy buttons.
 - **Reconnect:** Closing the browser or losing the network does not cancel tasks. Reconnect to the current state; task continuity is not guaranteed after stopping Remote itself. Sign out revokes all Remote browser sessions without stopping Codex tasks.
 
