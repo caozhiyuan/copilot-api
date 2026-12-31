@@ -73,6 +73,7 @@ export class CodexHistory {
     projectId: string,
     threadId: string,
     requireCandidate = true,
+    allowActive = false,
   ) {
     const child = this.host.child()
     const check = (path?: string) =>
@@ -94,7 +95,7 @@ export class CodexHistory {
 
     const eligible = (value: unknown) => {
       const thread = object(value)
-      const entry = this.historyEntry(thread, project)
+      const entry = this.historyEntry(thread, project, allowActive)
       if (thread.id !== threadId || !entry)
         throw new RemoteActionError(
           object(thread.status).type === "active" ?

@@ -126,6 +126,7 @@ interface Controller {
     requestId: string,
   ): Promise<void>
   compact(threadId: string): Promise<unknown>
+  takeControl(threadId: string, expectedTurnId: string): Promise<void>
   interrupt(threadId: string, expectedTurnId: string): Promise<unknown>
   approve(
     threadId: string,
@@ -196,7 +197,6 @@ const actionMessages: Record<RemoteActionError["code"], string> = {
   unsupported_options:
     "The selected model does not support these settings. Check the model, images and Fast mode.",
   goal_plan_mode: goalPlanHint,
-  goal_shared_daemon: "Start or resume goals in the CLI when sharing a daemon.",
   goal_unavailable:
     "This Codex installation does not support goals or has them disabled.",
   goal_changed:
@@ -1013,19 +1013,23 @@ export function createApp(options: AppOptions) {
     }
     return actionResponse(c, threadId)
   })
-  app.post("/api/interrupt", async (c) => {
-    const body = await authorizedBody(c)
-    if (Object.keys(body).length !== 2)
-      throw new BadRequest("Expected threadId and expectedTurnId only.")
-    const threadId = stringField(body, "threadId")
-    const expectedTurnId = stringField(body, "expectedTurnId")
-    try {
-      await controller.interrupt(threadId, expectedTurnId)
-    } finally {
-      assertAuthorized(c)
-    }
-    return actionResponse(c, threadId)
-  })
+  for (const action of ["takeover", "interrupt"] as const) {
+    app.post(`/api/${action}`, async (c) => {
+      const body = await authorizedBody(c)
+      if (Object.keys(body).length !== 2)
+        throw new BadRequest("Expected threadId and expectedTurnId only.")
+      const threadId = stringField(body, "threadId")
+      const expectedTurnId = stringField(body, "expectedTurnId")
+      try {
+        if (action === "takeover")
+          await controller.takeControl(threadId, expectedTurnId)
+        else await controller.interrupt(threadId, expectedTurnId)
+      } finally {
+        assertAuthorized(c)
+      }
+      return actionResponse(c, threadId)
+    })
+  }
   app.post("/api/approval", async (c) => {
     const body = await authorizedBody(c)
     const decision = body.decision

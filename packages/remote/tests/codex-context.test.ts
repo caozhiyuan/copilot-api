@@ -79,7 +79,12 @@ test("compaction start updates only once and confirms interruption or missing co
       .snapshot()
       .messages.filter((m) => m.id === "pending-compact"),
   ).toHaveLength(1)
-  await remote.controller.interrupt("remote-thread")
+  expect(remote.controller.snapshot().compacting).toBe(true)
+  await expect(remote.controller.interrupt("remote-thread")).rejects.toThrow()
+  // The CLI may still interrupt the native operation.
+  remote.injectNative("remote-thread", "turn/completed", {
+    turn: { id: "turn", status: "interrupted" },
+  })
   await until(() => !remote.controller.snapshot().busy)
   expect(
     remote.controller
@@ -230,9 +235,19 @@ test("manual compact is idle-only and uses the native item lifecycle", async () 
             m.id.startsWith("manual-turn-") && m.text === "Compacting context…",
         ),
     )
-    const turnId = remote.controller.snapshot(id).activeTurnId
-    expect(turnId).toMatch(/^manual-turn-/)
-    expect(remote.controller.snapshot(id).busy).toBe(true)
+    const snapshot = remote.controller.snapshot(id)
+    const item = snapshot.messages.find(
+      (m) => m.text === "Compacting context…",
+    )!
+    const turnId = item.id.slice(0, -"-item".length)
+    expect(snapshot.activeTurnId).toBeNull()
+    expect(snapshot.busy).toBe(true)
+    expect(snapshot.compacting).toBe(true)
+    await expect(remote.controller.interrupt(id, turnId)).rejects.toMatchObject(
+      {
+        code: "stale_turn",
+      },
+    )
     await writeFile(join(remote.project, id + "-compact-finish"), "")
     await until(() => !remote.controller.snapshot(id).busy)
     expect(

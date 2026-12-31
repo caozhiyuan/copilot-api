@@ -22,7 +22,7 @@ export function goalSummary(goal: Goal) {
 
 export function GoalControls({
   goal,
-  sharedDaemon,
+  readOnly,
   plan,
   initial,
   busy,
@@ -32,7 +32,7 @@ export function GoalControls({
   onChange,
 }: {
   goal?: Goal | null
-  sharedDaemon?: boolean
+  readOnly?: boolean
   plan: boolean
   initial: string
   busy: boolean
@@ -50,11 +50,8 @@ export function GoalControls({
   const [objective, setObjective] = useState(initial)
   const [confirmClear, setConfirmClear] = useState(false)
   const showActivation =
-    !sharedDaemon
-    && !confirmClear
-    && goal?.status !== "active"
-    && goal?.status !== "complete"
-  const editingDisabled = working || (!!sharedDaemon && busy)
+    !confirmClear && goal?.status !== "active" && goal?.status !== "complete"
+  const editingDisabled = working || readOnly
   const pending = useRef(false)
   const previous = useRef<{ key: string; id: string } | null>(null)
   useEffect(() => {
@@ -95,12 +92,7 @@ export function GoalControls({
           {error}
         </p>
       )}
-      {sharedDaemon && (
-        <p role="status">
-          Start or resume goals in the CLI when sharing a daemon. You can pause
-          or clear a goal here while the conversation is idle.
-        </p>
-      )}
+      {readOnly && <p role="status">This turn is read-only.</p>}
       {plan && showActivation && <p role="status">{goalPlanHint}</p>}
       {goal && (
         <>
@@ -141,7 +133,7 @@ export function GoalControls({
           </div>
         </>
       )}
-      {!goal && !sharedDaemon && (
+      {!goal && (
         <form
           onSubmit={(event) => {
             event.preventDefault()

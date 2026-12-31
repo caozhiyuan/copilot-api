@@ -501,6 +501,8 @@ h1, h2 { margin: 0; }
 .goal-actions button:first-child { background: var(--surface); }
 .goal-chip { max-width:760px; margin-inline:auto; border:1px solid var(--border); border-radius:12px; }
 .goal-chip strong { flex-shrink:0; }
+.takeover { justify-content:space-between; font-size:13px; min-height:44px; }
+.takeover span { color:var(--muted); }
 .slash-options button { min-height:44px; }
 .goal-dialog textarea { width:100%; box-sizing:border-box; }
 .goal-objective { white-space:pre-wrap; overflow-wrap:anywhere; max-height:40dvh; overflow:auto; }

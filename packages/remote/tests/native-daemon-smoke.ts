@@ -54,6 +54,7 @@ const env = {
   NO_PROXY: "*",
 }
 let suppliedTurns = 0
+const gate = Promise.withResolvers<void>()
 const provider = Bun.serve({
   hostname: "127.0.0.1",
   port: 0,
@@ -66,6 +67,7 @@ const provider = Bun.serve({
     const body = (await req.json()) as { model?: string }
     suppliedTurns++
     const index = suppliedTurns
+    if (index === 2) await gate.promise
     const text = "MOCK_REPLY_" + index
     const id = "msg_" + index
     const part = { type: "output_text", text, annotations: [] }
@@ -310,39 +312,73 @@ try {
     (listed.entries as { id: string }[]).some((entry) => entry.id === thread),
     JSON.stringify(listed),
   )
-  const resumed = await api("history/resume", { projectId, threadId: thread })
-  assert.equal(resumed.activeThreadId, thread)
-  assert.match(JSON.stringify(resumed.messages), /MOCK_REPLY_1/)
-  await api("messages", {
-    threadId: thread,
-    text: "Remote second",
-    requestId: "daemon-smoke-2",
-  })
-  await eventually(async () => {
-    const snapshot = await api("state?threadId=" + encodeURIComponent(thread))
-    return (
-        JSON.stringify(snapshot.messages).includes("MOCK_REPLY_2")
-          && snapshot.busy === false
-      ) ?
-        snapshot
-      : undefined
-  })
-  assert.equal(suppliedTurns, 2)
-  const third = await run(codex, [
+  // Hold a real CLI turn open across the first Remote subscription.
+  const running = run(codex, [
     "exec",
     "--remote",
     address,
     "--json",
     "resume",
     thread,
-    "CLI third",
+    "CLI active",
   ])
-  assert.ok(third.includes("MOCK_REPLY_3"), third)
+  try {
+    await eventually(() =>
+      Promise.resolve(suppliedTurns === 2 ? true : undefined),
+    )
+    const resumed = await api("history/resume", { projectId, threadId: thread })
+    assert.equal(resumed.activeThreadId, thread)
+    assert.match(JSON.stringify(resumed.messages), /MOCK_REPLY_1/)
+    assert.equal(resumed.activeTurnId, null)
+    const expectedTurnId = resumed.takeoverTurnId
+    assert.ok(typeof expectedTurnId === "string", JSON.stringify(resumed))
+    const controlled = await api("takeover", {
+      threadId: thread,
+      expectedTurnId,
+    })
+    assert.equal(controlled.activeTurnId, expectedTurnId)
+  } finally {
+    gate.resolve()
+    await running
+  }
+  const read = () => api("state?threadId=" + encodeURIComponent(thread))
+  await eventually(async () => {
+    const snapshot = await read()
+    return !snapshot.busy && !snapshot.activeTurnId ? true : undefined
+  })
+  console.log(
+    "PASS: observed live CLI turn, took control, released on completion",
+  )
+  await api("messages", {
+    threadId: thread,
+    text: "Remote third",
+    requestId: "daemon-smoke-2",
+  })
+  await eventually(async () => {
+    const snapshot = await api("state?threadId=" + encodeURIComponent(thread))
+    return (
+        JSON.stringify(snapshot.messages).includes("MOCK_REPLY_3")
+          && snapshot.busy === false
+      ) ?
+        snapshot
+      : undefined
+  })
   assert.equal(suppliedTurns, 3)
+  const afterRemote = await run(codex, [
+    "exec",
+    "--remote",
+    address,
+    "--json",
+    "resume",
+    thread,
+    "CLI fourth",
+  ])
+  assert.ok(afterRemote.includes("MOCK_REPLY_4"), afterRemote)
+  assert.equal(suppliedTurns, 4)
   remote.kill("SIGTERM")
   if (remote.exitCode === null) await once(remote, "exit")
   remote = undefined
-  const fourth = await run(codex, [
+  const afterStop = await run(codex, [
     "exec",
     "--remote",
     address,
@@ -351,7 +387,7 @@ try {
     thread,
     "CLI after Remote stopped",
   ])
-  assert.ok(fourth.includes("MOCK_REPLY_4"), fourth)
+  assert.ok(afterStop.includes("MOCK_REPLY_5"), afterStop)
   console.log(
     "PASS: native CLI -> Remote -> native CLI, same thread ID; daemon survived Remote shutdown",
   )

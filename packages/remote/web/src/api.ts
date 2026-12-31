@@ -30,6 +30,7 @@ const minimalActions = new Set([
   "compact",
   "answers",
   "interrupt",
+  "takeover",
   "approval",
 ])
 

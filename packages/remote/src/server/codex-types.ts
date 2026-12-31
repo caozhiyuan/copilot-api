@@ -108,6 +108,8 @@ export type ContextUsage = {
 }
 export type Snapshot = {
   sharedDaemon?: boolean
+  takeoverTurnId?: string | null
+  compacting?: boolean
   goal?: import("./codex-goal").Goal | null
   projects: { id: string; name: string }[]
   threads: (Thread & { busy?: boolean; approvalCount?: number })[]
@@ -162,7 +164,6 @@ export type RemoteActionCode =
   | "goal_unavailable"
   | "goal_changed"
   | "goal_plan_mode"
-  | "goal_shared_daemon"
   | "history_too_large"
   | "codex_rejected"
   | "resume_rejected"
