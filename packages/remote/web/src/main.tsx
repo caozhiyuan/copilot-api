@@ -232,7 +232,7 @@ function App() {
     const epoch = viewEpoch.current
     const initiatedThread = currentThread.current
     try {
-      if (path === "messages") {
+      if (path === "messages" || path === "goal") {
         const ack = await api<Pick<
           Snapshot,
           "activeThreadId" | "materializedDraftId"

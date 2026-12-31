@@ -206,6 +206,10 @@ async function fixture(
       calls.push(["watch-subagent", parentId, childId])
       return watchChild(parentId, childId, notify)
     },
+    changeGoal: async (...args: unknown[]) => {
+      calls.push(["goal", ...args])
+      await dispatchMutation()
+    },
     listSkills: async (threadId: string) => {
       calls.push(["skills-list", threadId])
       return listSkills()
@@ -1409,7 +1413,55 @@ describe("Remote HTTP boundaries", () => {
     }
   })
 
+  test("goal changes require an authenticated, scoped request with an explicit action", async () => {
+    const f = await fixture()
+    try {
+      const auth = await f.login()
+      const payload = {
+        threadId: "t1",
+        change: "create",
+        requestId: "g",
+        objective: "ship",
+      }
+      expect((await f.request("/api/goal", payload)).status).toBe(401)
+      for (const invalid of [
+        { ...payload, objective: "   " },
+        { ...payload, origin: "automatic" },
+        { ...payload, change: "pause" },
+        { ...payload, change: "execute" },
+        { threadId: "t1", requestId: "a", change: "clear" },
+        {
+          threadId: "t1",
+          requestId: "a",
+          change: "clear",
+          expectedGoalId: "invalid",
+        },
+        { ...payload, plan: "true" },
+      ])
+        expect((await f.request("/api/goal", invalid, auth)).status).toBe(400)
+      expect(f.calls).toEqual([])
+    } finally {
+      f.close()
+    }
+  })
   const mutations = [
+    [
+      "/api/goal",
+      { threadId: "t1", change: "create", requestId: "g", objective: "ship" },
+      [
+        "goal",
+        "t1",
+        "create",
+        "g",
+        {
+          objective: "ship",
+          model: undefined,
+          effort: undefined,
+          plan: undefined,
+          fast: undefined,
+        },
+      ],
+    ],
     ["/api/threads", { projectId: "p1" }, "p1"],
     ["/api/threads/select", { threadId: "t1" }, "t1"],
     ["/api/threads/archive", { threadId: "t1" }, ["archive", "t1"]],

@@ -26,6 +26,7 @@ export function uncertainDelivery(
 const minimalActions = new Set([
   "messages",
   "steer",
+  "goal",
   "compact",
   "answers",
   "interrupt",

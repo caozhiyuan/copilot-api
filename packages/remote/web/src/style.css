@@ -478,3 +478,25 @@ h1, h2 { margin: 0; }
 .selected-skill { display: inline-flex; gap: 5px; align-items: center; font-size: 12px; border-radius: 8px; padding: 4px 6px; background: var(--surface); }
 .selected-skill button { display: grid; place-items: center; min-height: 26px; min-width: 26px; }
 .selected-skill svg { width: 14px; height: 14px; }
+
+.slash-options { display: grid; gap: 2px; margin-bottom: 6px; }
+.slash-options button, .goal-chip { display:flex; align-items:center; gap:.7rem; padding:.65rem .8rem; text-align:left; }
+.slash-options button[aria-selected="true"] { outline: 1px solid currentColor; outline-offset: -1px; }
+.slash-options span, .goal-status { opacity:.75; }
+.goal-chip { width:100%; margin-bottom:.4rem; min-width:0; }
+.goal-chip strong { white-space:nowrap; }
+.goal-chip span { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.goal-dialog { padding: 20px; }
+.goal-dialog h2 { margin-bottom: 10px; }
+.goal-dialog .goal-status { color: var(--accent); font-weight: 600; margin-bottom: 6px; }
+.goal-dialog form, .goal-dialog label { display:grid; gap:.5rem; }
+.goal-dialog form { box-shadow:none; padding:12px; margin-block:12px; }
+.goal-dialog > button { border: 1px solid var(--border); min-height: 42px; width:100%; }
+.goal-actions button { min-height:44px; border:1px solid var(--border); flex:1; }
+.goal-actions button:first-child { background: var(--surface); }
+.goal-chip { max-width:760px; margin-inline:auto; border:1px solid var(--border); border-radius:12px; }
+.goal-chip strong { flex-shrink:0; }
+.slash-options button { min-height:44px; }
+.goal-dialog textarea { width:100%; box-sizing:border-box; }
+.goal-objective { white-space:pre-wrap; overflow-wrap:anywhere; max-height:40dvh; overflow:auto; }
+.goal-actions { display:flex; flex-wrap:wrap; gap:.4rem; margin-bottom:.7rem; }

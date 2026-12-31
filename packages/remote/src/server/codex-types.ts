@@ -107,6 +107,7 @@ export type ContextUsage = {
   windowTokens: number | null
 }
 export type Snapshot = {
+  goal?: import("./codex-goal").Goal | null
   projects: { id: string; name: string }[]
   threads: (Thread & { busy?: boolean; approvalCount?: number })[]
   runningCount?: number
@@ -156,6 +157,9 @@ export type RemoteActionCode =
   | "stale_turn"
   | "unsupported_options"
   | "skill_unavailable"
+  | "goal_unavailable"
+  | "goal_changed"
+  | "goal_plan_mode"
   | "history_too_large"
   | "codex_rejected"
   | "resume_rejected"

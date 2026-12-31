@@ -53,7 +53,8 @@ https://github.com/user-attachments/assets/8c1a8851-c362-42cf-a008-91a5a9d98f57
 - 可通过多个 `--project` 参数注册目录，或主动启用 `--import-codex-projects` 导入 Codex 中现有的受信任项目。导入会动态更新，移除信任会阻止新的任务。项目注册是 UI 允许列表，不是操作系统沙箱。
 - **Send / Steer**：按 Enter 发送消息，Shift+Enter 换行。运行中发送文本会将其追加到当前 turn，Stop 可中断任务。可以在最多四个并行的主任务之间切换，支持原生审批和问答。
 - **History**：浏览当前获授权项目及 Provider 中符合条件的历史会话，Refresh 手动刷新已保存的进度。原客户端停止任务后，可 Resume 同一原生会话。Remote 不接管外部 CLI/Desktop 正在运行的任务，保存进度可能滞后，也无法保证识别所有外部活动。归档只是移出列表，不会删除原生历史。
-- **工具**：选择 Codex 中可用的模型与思考强度，通过 `/skills` 或 `$` 查找技能，在 **+** 菜单使用 Plan、Fast、图片（最多四张、总计 8 MiB）和 Compact context。需要实施方案时关闭 Plan 后再发送。支持查看经过验证的子 Agent 活动、Markdown 渲染和复制代码。
+- **目标**：用 `/goal` 设置目标，查看 Codex 返回的状态与耗时，也可暂停、继续或清除。创建或继续目标前，请先在 **+** 菜单中关闭 Plan 模式。Codex 会按选定的模型、推理等级和 Fast 设置自动继续。暂停目标不会中断当前回合。需要本机 Codex 支持目标功能。
+- **工具**：选择 Codex 中可用的模型与思考强度，输入 `/` 选择 `/skills` 或 `/goal`（`$` 仍可直接选技能），在 **+** 菜单使用 Plan、Fast、图片（最多四张、总计 8 MiB）和 Compact context。需要实施方案时关闭 Plan 后再发送。支持查看经过验证的子 Agent 活动、Markdown 渲染和复制代码。
 - **重新连接**：关闭浏览器或网络中断不会停止任务，重连后可以查看当前状态；停止 Remote 进程不保证运行中的任务继续。退出登录会撤销所有 Remote 浏览器会话，不会取消 Codex 任务。
 
 ## 进阶：私有网络直连 HTTPS

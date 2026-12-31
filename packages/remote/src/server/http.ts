@@ -7,7 +7,11 @@ import { Hono, type Context } from "hono"
 import { validatePublicOrigin } from "./config"
 import type { SnapshotPatch } from "../snapshot-patch"
 import { subagentPatch } from "../subagent-patch"
-import type { MessageOptions, RemoteSkill } from "../composer"
+import {
+  goalPlanHint,
+  type MessageOptions,
+  type RemoteSkill,
+} from "../composer"
 import {
   BadRequest,
   answerList,
@@ -85,6 +89,12 @@ function snapshotPatch(
 }
 
 interface Controller {
+  changeGoal(
+    threadId: string,
+    change: import("./codex-goal").GoalChange,
+    requestId: string,
+    details?: import("./codex-goal").GoalDetails,
+  ): Promise<void>
   retainView(threadId: string): () => void
   snapshot(threadId?: string | null): Snapshot
   promotedThreadId(draftId: string): string | null
@@ -185,6 +195,11 @@ const actionMessages: Record<RemoteActionError["code"], string> = {
     "This history listing expired. Refresh the list and try again.",
   unsupported_options:
     "The selected model does not support these settings. Check the model, images and Fast mode.",
+  goal_plan_mode: goalPlanHint,
+  goal_unavailable:
+    "This Codex installation does not support goals or has them disabled.",
+  goal_changed:
+    "The goal has changed. Check its current status before trying again.",
   skill_unavailable:
     "This Codex skill is unavailable. Open the skill picker and choose an available skill again.",
   dispatch_unknown:
@@ -863,6 +878,53 @@ export function createApp(options: AppOptions) {
       : c.body(null, 204)
   }
 
+  app.post("/api/goal", async (c) => {
+    const body = await authorizedBody(c)
+    const change = body.change
+    if (
+      change !== "create"
+      && change !== "pause"
+      && change !== "resume"
+      && change !== "clear"
+    )
+      throw new BadRequest("Invalid goal action.")
+    const activating = change === "create" || change === "resume"
+    const allowed = [
+      "threadId",
+      "change",
+      "requestId",
+      change === "create" ? "objective" : "expectedGoalId",
+      ...(activating ? ["model", "effort", "plan", "fast"] : []),
+    ]
+    if (Object.keys(body).some((key) => !allowed.includes(key)))
+      throw new BadRequest("Invalid goal action.")
+    const threadId = stringField(body, "threadId")
+    const requestId = stringField(body, "requestId", 128)
+    const objective =
+      change === "create" ?
+        stringField(body, "objective", 4000).trim()
+      : undefined
+    const expectedGoalId =
+      change !== "create" ? stringField(body, "expectedGoalId", 64) : undefined
+    if (expectedGoalId && !/^[a-f0-9]{64}$/.test(expectedGoalId))
+      throw new BadRequest("Invalid goal identity.")
+    const { plan, fast } = messageOptions(body)
+    try {
+      await controller.changeGoal(threadId, change, requestId, {
+        ...(objective && { objective }),
+        ...(expectedGoalId && { expectedGoalId }),
+        ...(activating && {
+          model: optionalField(body, "model"),
+          effort: optionalField(body, "effort"),
+          plan,
+          fast,
+        }),
+      })
+    } finally {
+      assertAuthorized(c)
+    }
+    return actionResponse(c, threadId, true)
+  })
   app.post("/api/skills/list", async (c) => {
     const body = await authorizedBody(c)
     if (Object.keys(body).length !== 1)

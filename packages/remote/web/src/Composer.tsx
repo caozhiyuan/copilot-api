@@ -13,6 +13,7 @@ import {
   maxImageBytes,
   maxImages,
 } from "../../src/composer"
+import { GoalControls, goalSummary } from "./GoalControls"
 import { ContextUsage } from "./ContextUsage"
 import { CompactSelect } from "./CompactSelect"
 import { Icon } from "./Icon"
@@ -293,7 +294,45 @@ export function Composer({
     }
     setPicker({ threadId: active.id, trigger, text })
   }
+  const [goalDialog, setGoalDialog] = useState<{
+    threadId: string
+    initial: string
+    command: boolean
+  }>()
+  const [dismissed, setDismissed] = useState(false)
+  const [option, setOption] = useState(0)
+  const [ime, setIme] = useState(false)
+  const goalOpen = live && !!active && goalDialog?.threadId === active.id
+  useEffect(() => {
+    if (!goalOpen) setGoalDialog(undefined)
+  }, [goalOpen])
+  const choices =
+    (
+      active
+      && live
+      && !working
+      && !ime
+      && !dismissed
+      && !pickerOpen
+      && !goalOpen
+      && /^\/[a-z]*$/.test(draft)
+    ) ?
+      (["/skills", "/goal"] as const).filter((name) => name.startsWith(draft))
+    : []
+  function choose(command: "/skills" | "/goal", initial = "") {
+    setDismissed(true)
+    if (!active || !canWrite || actionPending.current) return
+    if (command === "/skills") {
+      if (!pickerAllowed) {
+        setError("Choose a skill after the current turn ends.")
+        return
+      }
+      openPicker({ start: 0, end: draft.length, query: initial }, draft)
+    } else setGoalDialog({ threadId: active.id, initial, command: true })
+  }
   function updateDraft(text: string, cursor: number, isComposing: boolean) {
+    setDismissed(false)
+    setOption(0)
     const trigger = dollarSkillTrigger(draft, text, cursor)
     setDraft(text)
     if (!isComposing && trigger) openPicker(trigger, text)
@@ -301,6 +340,17 @@ export function Composer({
   function submit(event: FormEvent<HTMLFormElement>) {
     if (composing.current) {
       event.preventDefault()
+      return
+    }
+    const goal = /^\s*\/goal(?:\s+([\s\S]*))?\s*$/.exec(draft)
+    if (goal || goalOpen) {
+      event.preventDefault()
+      if (goal && !goalOpen) choose("/goal", goal[1]?.trim() ?? "")
+      return
+    }
+    if (choices.length) {
+      event.preventDefault()
+      choose(choices[option] ?? choices[0])
       return
     }
     const trigger = slashSkillTrigger(draft)
@@ -334,6 +384,52 @@ export function Composer({
           Connection lost. Running tasks continue; controls are unavailable
           until reconnect.
         </p>
+      )}
+      {state?.goal && active && (
+        <button
+          type="button"
+          className="goal-chip"
+          disabled={!live || working}
+          onClick={() =>
+            setGoalDialog({ threadId: active.id, initial: "", command: false })
+          }
+        >
+          <strong>Goal · {goalSummary(state.goal)}</strong>{" "}
+          <span>{state.goal.objective}</span>
+        </button>
+      )}
+      {goalOpen && goalDialog && active && (
+        <GoalControls
+          key={active.id + ":" + (state?.goal?.identity ?? "")}
+          goal={state?.goal}
+          plan={plan}
+          initial={goalDialog.initial}
+          error={error}
+          busy={!!state?.busy}
+          working={working}
+          onClose={() => {
+            setGoalDialog(undefined)
+            textarea.current?.focus()
+          }}
+          onChange={async (change, requestId, objective, expectedGoalId) => {
+            const { model, effort, plan, fast } = composer.messageContent()
+            const ok = await action("goal", {
+              threadId: active.id,
+              change,
+              requestId,
+              ...(objective && { objective }),
+              ...(expectedGoalId && { expectedGoalId }),
+              ...((change === "create" || change === "resume") && {
+                model,
+                effort,
+                plan,
+                fast,
+              }),
+            })
+            if (ok && goalDialog.command) setDraft("")
+            return ok
+          }}
+        />
       )}
       <form onSubmit={submit}>
         <input
@@ -401,8 +497,38 @@ export function Composer({
             </button>
           </div>
         )}
+        {choices.length > 0 && (
+          <div
+            className="slash-options"
+            aria-label="Commands"
+            role="listbox"
+            id="composer-commands"
+          >
+            {choices.map((command, i) => (
+              <button
+                type="button"
+                role="option"
+                aria-selected={i === option}
+                key={command}
+                id={"command-" + i}
+                onClick={() => choose(command)}
+              >
+                <strong>{command}</strong>
+                <span>
+                  {command === "/skills" ?
+                    "Choose a skill"
+                  : "Manage the conversation goal"}
+                </span>
+              </button>
+            ))}
+          </div>
+        )}
         <textarea
           ref={textarea}
+          aria-controls={choices.length ? "composer-commands" : undefined}
+          aria-activedescendant={
+            choices.length ? "command-" + option : undefined
+          }
           aria-label="Message to Codex"
           placeholder={
             active ?
@@ -444,14 +570,39 @@ export function Composer({
           }
           onBlur={() => {
             composing.current = false
+            setIme(false)
           }}
           onCompositionStart={() => {
             composing.current = true
+            setIme(true)
           }}
           onCompositionEnd={() => {
             composing.current = false
+            setIme(false)
           }}
           onKeyDown={(event) => {
+            if (
+              composing.current
+              || event.nativeEvent.isComposing
+              || event.nativeEvent.keyCode === 229
+            )
+              return
+            if (
+              choices.length
+              && (event.key === "Escape"
+                || event.key === "ArrowUp"
+                || event.key === "ArrowDown")
+            ) {
+              event.preventDefault()
+              if (event.key === "Escape") setDismissed(true)
+              else
+                setOption(
+                  (i) =>
+                    (i + (event.key === "ArrowDown" ? 1 : -1) + choices.length)
+                    % choices.length,
+                )
+              return
+            }
             if (
               event.key !== "Enter"
               || event.shiftKey
@@ -675,8 +826,8 @@ export function Composer({
           )}
         </div>
         <span className="composer-hint">
-          Enter to send · Shift+Enter for a new line · /skills or $ to choose a
-          skill
+          Enter to send · Shift+Enter for a new line · / for commands · $ for
+          skills
         </span>
         {active && state?.contextUsage && (
           <ContextUsage usage={state.contextUsage} />
