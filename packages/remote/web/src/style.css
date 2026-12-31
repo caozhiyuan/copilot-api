@@ -141,7 +141,7 @@ h1, h2 { margin: 0; }
 .recent-actions-content button strong { font-size: 13px; line-height: 1.25; font-weight: 620; }
 .recent-actions-content button small { font-size: 11px; line-height: 1.25; font-weight: 400; }
 .recent-actions-divider { height: 1px; background: var(--border); margin: 2px 7px; }
-.recent-actions.sheet { inset: auto 0 max(12px, env(safe-area-inset-bottom)); margin: 0 auto; width: 300px; max-width: calc(100% - 24px); max-height: calc(100dvh - max(12px, env(safe-area-inset-bottom)) - 12px); border-radius: 19px; }
+.recent-actions.sheet { inset: auto 0 max(12px, env(safe-area-inset-bottom)); margin: 0 auto; width: 250px; max-width: calc(100% - 24px); max-height: calc(100dvh - max(12px, env(safe-area-inset-bottom)) - 12px); border-radius: 19px; }
 .recent-actions.sheet::backdrop { background: #151e2b66; }
 .recent-actions.sheet .recent-actions-content { padding: 14px 12px 12px; }
 .recent-actions.sheet h2 { display: block; font-size: 15px; font-weight: 650; margin: 0 10px 10px; overflow-wrap: anywhere; text-transform: none; letter-spacing: normal; color: var(--text); }
