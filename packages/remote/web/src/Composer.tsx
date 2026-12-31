@@ -400,7 +400,7 @@ export function Composer({
       )}
       {goalOpen && goalDialog && active && (
         <GoalControls
-          key={active.id}
+          key={active.id + ":" + (state?.goal?.identity ?? "")}
           goal={state?.goal}
           initial={goalDialog.initial}
           error={error}
@@ -410,12 +410,20 @@ export function Composer({
             setGoalDialog(undefined)
             textarea.current?.focus()
           }}
-          onChange={async (change, requestId, objective) => {
+          onChange={async (change, requestId, objective, expectedGoalId) => {
+            const { model, effort, plan, fast } = composer.messageContent()
             const ok = await action("goal", {
               threadId: active.id,
               change,
               requestId,
               ...(objective && { objective }),
+              ...(expectedGoalId && { expectedGoalId }),
+              ...((change === "create" || change === "resume") && {
+                model,
+                effort,
+                plan,
+                fast,
+              }),
             })
             if (ok && goalDialog.command) setDraft("")
             return ok

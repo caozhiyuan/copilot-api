@@ -107,20 +107,37 @@ readline.createInterface({input:process.stdin}).on("line", line => {
       return respond(id,{status:"unsubscribed"})
     case "experimentalFeature/list":
       return respond(id,{data:[{name:"goals",enabled:process.env.FIXTURE_DISABLED_THREAD_GOALS!=="1"}],nextCursor:null})
+    case "thread/settings/update": {
+      const thread=live.get(params.threadId)
+      if(!thread || process.env.FIXTURE_NO_GOAL_SETTINGS) return errorResponse(id,"unsupported",-32601)
+      fs.appendFileSync(path.join(process.env.FIXTURE_PROJECT,"fixture-goal-settings.log"),JSON.stringify(params)+"\n")
+      const mode=params.collaborationMode
+      thread.settings={model:mode?.settings.model??params.model??"m",effort:mode?.settings.reasoning_effort??params.effort??"high",serviceTier:params.serviceTier??null,collaborationMode:{mode:mode?.mode??"default"}}
+      parallelEvent(thread,"thread/settings/updated",{threadSettings:thread.settings})
+      return respond(id,{})
+    }
     case "thread/goal/get":
     case "thread/goal/set":
     case "thread/goal/clear": {
       const thread=live.get(params.threadId)
       if(process.env.FIXTURE_NO_GOALS) return errorResponse(id,"unsupported",-32601)
       if(!thread) return errorResponse(id,"no such thread")
-      if(method==="thread/goal/get") return respond(id,{goal:thread.goal || null})
+      if(method==="thread/goal/get") {
+        const replacement=path.join(process.env.FIXTURE_PROJECT,"fixture-replace-goal.json")
+        if(fs.existsSync(replacement)) {
+          thread.goal=JSON.parse(fs.readFileSync(replacement,"utf8"))
+          fs.unlinkSync(replacement)
+          persist(thread)
+        }
+        return respond(id,{goal:thread.goal || null})
+      }
       if(params.origin!=="user") return errorResponse(id,"explicit origin required")
       if(method==="thread/goal/clear") {
         delete thread.goal;persist(thread)
         parallelEvent(thread,"thread/goal/cleared",{})
         return respond(id,{cleared:true})
       }
-      thread.goal={threadId:thread.id, objective:params.objective??thread.goal.objective, status:params.status, timeUsedSeconds:7, extra:"PRIVATE"}
+      thread.goal={threadId:thread.id, objective:params.objective??thread.goal.objective, status:params.status, createdAt:thread.goal?.createdAt??Date.now(), timeUsedSeconds:7, extra:"PRIVATE"}
       persist(thread)
       parallelEvent(thread,"thread/goal/updated",{goal:thread.goal})
       if(process.env.FIXTURE_UNCERTAIN_GOAL) return errorResponse(id,"private persistence error",-32603)

@@ -1429,6 +1429,14 @@ describe("Remote HTTP boundaries", () => {
         { ...payload, origin: "automatic" },
         { ...payload, change: "pause" },
         { ...payload, change: "execute" },
+        { threadId: "t1", requestId: "a", change: "clear" },
+        {
+          threadId: "t1",
+          requestId: "a",
+          change: "clear",
+          expectedGoalId: "invalid",
+        },
+        { ...payload, plan: "true" },
       ])
         expect((await f.request("/api/goal", invalid, auth)).status).toBe(400)
       expect(f.calls).toEqual([])
@@ -1440,7 +1448,19 @@ describe("Remote HTTP boundaries", () => {
     [
       "/api/goal",
       { threadId: "t1", change: "create", requestId: "g", objective: "ship" },
-      ["goal", "t1", "create", "g", "ship"],
+      [
+        "goal",
+        "t1",
+        "create",
+        "g",
+        {
+          objective: "ship",
+          model: undefined,
+          effort: undefined,
+          plan: undefined,
+          fast: undefined,
+        },
+      ],
     ],
     ["/api/threads", { projectId: "p1" }, "p1"],
     ["/api/threads/select", { threadId: "t1" }, "t1"],

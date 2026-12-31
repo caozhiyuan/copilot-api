@@ -55,10 +55,17 @@ test("composer selects a skill without sending, preserves drafts, and clears sta
     busy: false,
     models: [],
   } as unknown as Snapshot
+  let configureGoal!: () => void
   let setComposerDraft!: (text: string) => void
   function Harness() {
     const composer = useComposer(state, live, false, false, () => {})
     setComposerDraft = composer.setDraft
+    configureGoal = () => {
+      composer.setModel("m")
+      composer.setEffort("xhigh")
+      composer.setPlan(true)
+      composer.setFast(true)
+    }
     return createElement(Composer, {
       composer,
       state,
@@ -224,6 +231,25 @@ test("composer selects a skill without sending, preserves drafts, and clears sta
     await click(".slash-options button")
     expect(doc.querySelector(".goal-dialog")).not.toBeNull()
     await click(".goal-dialog > button")
+    state = {
+      ...state,
+      models: [
+        {
+          id: "m",
+          name: "Model",
+          efforts: ["xhigh"],
+          isDefault: true,
+          fast: true,
+          images: true,
+        },
+      ],
+    }
+    await act(async () => {
+      root!.render(createElement(Harness))
+    })
+    await act(async () => {
+      configureGoal()
+    })
     await type("/goal Write tests")
     await key("Enter")
     const goalForm = doc.querySelector<HTMLFormElement>(".goal-dialog form")!
@@ -235,29 +261,62 @@ test("composer selects a skill without sending, preserves drafts, and clears sta
         threadId: "thread-b",
         change: "create",
         objective: "Write tests",
+        model: "m",
+        effort: "xhigh",
+        plan: true,
+        fast: true,
       },
     })
     state = {
       ...state,
-      goal: { status: "active", objective: "Write tests", timeUsedSeconds: 62 },
+      goal: {
+        identity: "a",
+        status: "active",
+        objective: "Write tests",
+        timeUsedSeconds: 62,
+      },
     }
     await act(async () => root!.render(createElement(Harness)))
     expect(doc.querySelector(".goal-chip")?.textContent).toContain("1m 2s")
     await click(".goal-chip")
     await click(".goal-actions button")
-    expect(goalCalls.at(-1)).toMatchObject({ data: { change: "pause" } })
+    expect(goalCalls.at(-1)).toMatchObject({
+      data: { change: "pause", expectedGoalId: "a" },
+    })
     state = { ...state, goal: { ...state.goal!, status: "paused" } }
     await act(async () => root!.render(createElement(Harness)))
     await click(".goal-chip")
     await click(".goal-actions button")
-    expect(goalCalls.at(-1)).toMatchObject({ data: { change: "resume" } })
+    expect(goalCalls.at(-1)).toMatchObject({
+      data: {
+        change: "resume",
+        expectedGoalId: "a",
+        model: "m",
+        effort: "xhigh",
+        plan: true,
+        fast: true,
+      },
+    })
     await click(".goal-chip")
     await click(".goal-actions button:last-child")
     expect(doc.querySelector(".goal-actions")?.textContent).toContain(
       "Confirm clear",
     )
+    state = {
+      ...state,
+      goal: { ...state.goal!, identity: "b", objective: "Replacement" },
+    }
+    const beforeClear = goalCalls.length
+    await act(async () => root!.render(createElement(Harness)))
+    expect(doc.querySelector(".goal-actions")?.textContent).not.toContain(
+      "Confirm clear",
+    )
+    await click(".goal-actions button:last-child")
+    expect(goalCalls).toHaveLength(beforeClear)
     await click(".goal-actions button")
-    expect(goalCalls.at(-1)).toMatchObject({ data: { change: "clear" } })
+    expect(goalCalls.at(-1)).toMatchObject({
+      data: { change: "clear", expectedGoalId: "b" },
+    })
     await type("/sk")
     await key("Escape")
     expect(doc.querySelector(".slash-options")).toBeNull()

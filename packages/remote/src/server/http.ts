@@ -89,7 +89,7 @@ interface Controller {
     threadId: string,
     change: import("./codex-goal").GoalChange,
     requestId: string,
-    objective?: string,
+    details?: import("./codex-goal").GoalDetails,
   ): Promise<void>
   retainView(threadId: string): () => void
   snapshot(threadId?: string | null): Snapshot
@@ -877,12 +877,21 @@ export function createApp(options: AppOptions) {
     const body = await authorizedBody(c)
     const change = body.change
     if (
-      (change !== "create"
-        && change !== "pause"
-        && change !== "resume"
-        && change !== "clear")
-      || Object.keys(body).length !== (change === "create" ? 4 : 3)
+      change !== "create"
+      && change !== "pause"
+      && change !== "resume"
+      && change !== "clear"
     )
+      throw new BadRequest("Invalid goal action.")
+    const activating = change === "create" || change === "resume"
+    const allowed = [
+      "threadId",
+      "change",
+      "requestId",
+      change === "create" ? "objective" : "expectedGoalId",
+      ...(activating ? ["model", "effort", "plan", "fast"] : []),
+    ]
+    if (Object.keys(body).some((key) => !allowed.includes(key)))
       throw new BadRequest("Invalid goal action.")
     const threadId = stringField(body, "threadId")
     const requestId = stringField(body, "requestId", 128)
@@ -890,9 +899,22 @@ export function createApp(options: AppOptions) {
       change === "create" ?
         stringField(body, "objective", 4000).trim()
       : undefined
-    if (objective === "") throw new BadRequest("Enter a goal objective.")
+    const expectedGoalId =
+      change !== "create" ? stringField(body, "expectedGoalId", 64) : undefined
+    if (expectedGoalId && !/^[a-f0-9]{64}$/.test(expectedGoalId))
+      throw new BadRequest("Invalid goal identity.")
+    const { plan, fast } = messageOptions(body)
     try {
-      await controller.changeGoal(threadId, change, requestId, objective)
+      await controller.changeGoal(threadId, change, requestId, {
+        ...(objective && { objective }),
+        ...(expectedGoalId && { expectedGoalId }),
+        ...(activating && {
+          model: optionalField(body, "model"),
+          effort: optionalField(body, "effort"),
+          plan,
+          fast,
+        }),
+      })
     } finally {
       assertAuthorized(c)
     }

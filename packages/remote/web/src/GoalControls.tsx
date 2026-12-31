@@ -38,6 +38,7 @@ export function GoalControls({
     change: GoalChange,
     requestId: string,
     objective?: string,
+    expectedGoalId?: string,
   ) => Promise<boolean>
 }) {
   const dialog = useRef<HTMLDialogElement>(null)
@@ -55,12 +56,14 @@ export function GoalControls({
   async function change(kind: GoalChange) {
     if (working || pending.current) return
     const text = kind === "create" ? objective.trim() : undefined
-    const key = JSON.stringify([kind, text])
+    const expectedGoalId = kind !== "create" ? goal?.identity : undefined
+    const key = JSON.stringify([kind, text, expectedGoalId])
     if (previous.current?.key !== key)
       previous.current = { key, id: crypto.randomUUID() }
     pending.current = true
     try {
-      if (await onChange(kind, previous.current.id, text)) onClose()
+      if (await onChange(kind, previous.current.id, text, expectedGoalId))
+        onClose()
     } finally {
       pending.current = false
     }

@@ -28,6 +28,7 @@ export class ConversationState {
   materializedDraftId: string | null = null
   goal: import("./codex-goal").Goal | null = null
   goalRevision = 0
+  goalIncarnation = 0
   settingsRevision = 0
   activeModel: string | null = null
   activeEffort: string | null = null

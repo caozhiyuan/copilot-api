@@ -1,3 +1,5 @@
+import { createHash } from "node:crypto"
+import type { MessageOptions } from "../composer"
 import { object } from "./codex-values"
 
 export const maxGoalChars = 4000
@@ -10,13 +12,26 @@ const statuses = [
   "complete",
 ] as const
 export type Goal = {
+  identity: string
   objective: string
   status: (typeof statuses)[number]
   timeUsedSeconds: number
 }
 export type GoalChange = "create" | "pause" | "resume" | "clear"
+export type GoalSettings = Pick<MessageOptions, "plan" | "fast"> & {
+  model?: string
+  effort?: string
+}
+export type GoalDetails = GoalSettings & {
+  objective?: string
+  expectedGoalId?: string
+}
 
-export function nativeGoal(value: unknown, threadId: string): Goal | undefined {
+export function nativeGoal(
+  value: unknown,
+  threadId: string,
+  incarnation = 0,
+): Goal | undefined {
   const goal = object(value)
   const status = statuses.find((item) => item === goal.status)
   if (
@@ -24,11 +39,20 @@ export function nativeGoal(value: unknown, threadId: string): Goal | undefined {
     || !status
     || typeof goal.objective !== "string"
     || !goal.objective.trim()
+    || !Number.isSafeInteger(goal.createdAt)
+    || Number(goal.createdAt) < 0
     || !Number.isSafeInteger(goal.timeUsedSeconds)
     || Number(goal.timeUsedSeconds) < 0
   )
     return
   return {
+    // Native App Server does not expose its database goal ID. Bind mutations
+    // to the untruncated objective and creation timestamp, not changing usage.
+    identity: createHash("sha256")
+      .update(
+        JSON.stringify([threadId, goal.createdAt, goal.objective, incarnation]),
+      )
+      .digest("hex"),
     objective: goal.objective.slice(0, maxGoalChars),
     status,
     timeUsedSeconds: Number(goal.timeUsedSeconds),
