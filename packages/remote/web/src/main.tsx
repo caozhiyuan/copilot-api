@@ -16,6 +16,7 @@ import { ArchiveDialog } from "./ArchiveDialog"
 import { Icon, Brand } from "./Icon"
 import { useConversationStream } from "./useConversationStream"
 import { Sidebar } from "./Sidebar"
+import { threadActionsBlocked } from "./RecentThread"
 import { MessageList } from "./MessageList"
 import { useComposer, Composer } from "./Composer"
 import "./style.css"
@@ -58,6 +59,10 @@ function App() {
     title: string
   } | null>(null)
   const archiveTrigger = useRef<HTMLButtonElement | null>(null)
+  const [recentNotice, setRecentNotice] = useState<{
+    text: string
+    error?: boolean
+  } | null>(null)
   const newThreadButton = useRef<HTMLButtonElement>(null)
   const actionPending = useRef(false)
   const retry = useRef<{
@@ -90,6 +95,7 @@ function App() {
     clearDraft()
     setPassword("")
     setArchiveTarget(null)
+    setRecentNotice(null)
     setHistoryProjectId(null)
     setSelectedSubagent(null)
     setShowThreads(false)
@@ -116,6 +122,15 @@ function App() {
       cancelled = true
     }
   }, [])
+
+  useEffect(() => {
+    if (!recentNotice) return
+    const timer = window.setTimeout(
+      () => setRecentNotice(null),
+      recentNotice.error ? 5000 : 3000,
+    )
+    return () => window.clearTimeout(timer)
+  }, [recentNotice])
 
   const authenticated = session?.authenticated === true
 
@@ -251,7 +266,7 @@ function App() {
       }
       const received = await api<Snapshot | null>(path, data, session.csrf)
       if (path === "logout-all") return true
-      if (viewEpoch.current !== epoch) return false
+      if (viewEpoch.current !== epoch) return path === "threads/remove"
       if (
         path === "threads"
         || path === "threads/select"
@@ -271,7 +286,7 @@ function App() {
         applySnapshot(received)
         selectView(received.activeThreadId)
       } else if (
-        path === "threads/archive"
+        (path === "threads/archive" || path === "threads/remove")
         && "threadId" in data
         && data.threadId === initiatedThread
       ) {
@@ -566,6 +581,49 @@ function App() {
           archiveTrigger.current = trigger
           setArchiveTarget({ id, title })
         }}
+        onPin={(id, pinned, trigger) => {
+          if (
+            !canNavigate
+            || !state?.threads.some((thread) => thread.id === id)
+          )
+            return
+          setRecentNotice(null)
+          void action("threads/pin", { threadId: id, pinned }, (text) =>
+            setRecentNotice({ text, error: true }),
+          ).then((ok) => {
+            if (ok)
+              setRecentNotice({
+                text: pinned ? "Pinned to recents." : "Unpinned from recents.",
+              })
+            requestAnimationFrame(() => {
+              if (trigger.isConnected) trigger.focus()
+            })
+          })
+        }}
+        onRemove={(id, trigger) => {
+          if (
+            !canNavigate
+            || !state?.threads.some(
+              (thread) => thread.id === id && !threadActionsBlocked(thread),
+            )
+            || (active?.id === id && hasDraft)
+          )
+            return
+          setRecentNotice(null)
+          void action("threads/remove", { threadId: id }, (text) =>
+            setRecentNotice({ text, error: true }),
+          ).then((ok) => {
+            if (ok)
+              setRecentNotice({
+                text: "Removed from recents. Available in History.",
+              })
+            requestAnimationFrame(() => {
+              const target =
+                !ok && trigger.isConnected ? trigger : newThreadButton.current
+              target?.focus()
+            })
+          })
+        }}
         onClose={() => setShowThreads(false)}
         onNavigate={(threadId) => {
           if (threadId !== undefined) keepBottom.current = true
@@ -661,6 +719,14 @@ function App() {
           onClose={closeSubagent}
         />
       )}
+      {recentNotice && (
+        <div
+          className={"recent-notice" + (recentNotice.error ? " error" : "")}
+          role={recentNotice.error ? "alert" : "status"}
+        >
+          {recentNotice.text}
+        </div>
+      )}
       {archiveTarget && (
         <ArchiveDialog
           title={archiveTarget.title}
@@ -668,7 +734,8 @@ function App() {
           disabled={
             !canNavigate
             || !state?.threads.some(
-              (thread) => thread.id === archiveTarget.id && !thread.busy,
+              (thread) =>
+                thread.id === archiveTarget.id && !threadActionsBlocked(thread),
             )
           }
           onConfirm={(onError) =>

@@ -198,6 +198,14 @@ async function fixture(
       calls.push(["archive", id])
       await dispatchMutation()
     },
+    pinThread: async (id: string, pinned: boolean) => {
+      calls.push(["pin", id, pinned])
+      await dispatchMutation()
+    },
+    removeThread: async (id: string) => {
+      calls.push(["remove", id])
+      await dispatchMutation()
+    },
     readSubagent: async (parentThreadId: string, childId: string) => {
       calls.push(["subagent", parentThreadId, childId])
       return readChild()
@@ -1067,6 +1075,64 @@ describe("Remote HTTP boundaries", () => {
     f.close()
   })
 
+  test("remove requires authentication, exact origin, CSRF and a valid thread ID", async () => {
+    const f = await fixture()
+    const path = "/api/threads/remove"
+    const body = { threadId: "t1" }
+    expect((await f.request(path, body)).status).toBe(401)
+    const auth = await f.login()
+    expect((await f.request(path, body, { cookie: auth.cookie })).status).toBe(
+      403,
+    )
+    expect(
+      (await f.request(path, body, { ...auth, origin: "https://evil.example" }))
+        .status,
+    ).toBe(403)
+    expect(
+      (await f.request(path, body, { ...auth, host: "evil.example" })).status,
+    ).toBe(403)
+    for (const invalid of [
+      {},
+      { threadId: "" },
+      { threadId: 123 },
+      { threadId: "a".repeat(257) },
+    ]) {
+      expect((await f.request(path, invalid, auth)).status).toBe(400)
+    }
+    expect(f.calls).toEqual([])
+    expect((await f.request(path, body, auth)).status).toBe(200)
+    expect(f.calls).toEqual([["remove", "t1"]])
+    f.close()
+  })
+
+  test("pin requires authentication and a strict boolean without extra fields", async () => {
+    const f = await fixture()
+    const path = "/api/threads/pin"
+    const body = { threadId: "t1", pinned: true }
+    expect((await f.request(path, body)).status).toBe(401)
+    const auth = await f.login()
+    expect((await f.request(path, body, { cookie: auth.cookie })).status).toBe(
+      403,
+    )
+    for (const invalid of [
+      { threadId: "t1" },
+      { threadId: "t1", pinned: "true" },
+      { ...body, extra: true },
+    ]) {
+      expect((await f.request(path, invalid, auth)).status).toBe(400)
+    }
+    expect(f.calls).toEqual([])
+    expect((await f.request(path, body, auth)).status).toBe(200)
+    expect(
+      (await f.request(path, { ...body, pinned: false }, auth)).status,
+    ).toBe(200)
+    expect(f.calls).toEqual([
+      ["pin", "t1", true],
+      ["pin", "t1", false],
+    ])
+    f.close()
+  })
+
   test("child detail is a fixed authenticated read with no cache or raw fields", async () => {
     const f = await fixture()
     const path = "/api/subagents/read"
@@ -1485,6 +1551,8 @@ describe("Remote HTTP boundaries", () => {
     ["/api/threads", { projectId: "p1" }, "p1"],
     ["/api/threads/select", { threadId: "t1" }, "t1"],
     ["/api/threads/archive", { threadId: "t1" }, ["archive", "t1"]],
+    ["/api/threads/remove", { threadId: "t1" }, ["remove", "t1"]],
+    ["/api/threads/pin", { threadId: "t1", pinned: true }, ["pin", "t1", true]],
     [
       "/api/interrupt",
       { threadId: "t1", expectedTurnId: "turn1" },
@@ -1653,6 +1721,8 @@ describe("Remote HTTP boundaries", () => {
         "t1",
       ],
       ["/api/threads/archive", { threadId: "t2" }, null, null],
+      ["/api/threads/remove", { threadId: "t2" }, null, null],
+      ["/api/threads/pin", { threadId: "t2", pinned: true }, null, null],
     ] as const
     for (const [path, body, scope, resolved] of cases) {
       const response = await f.request(path, body, auth)
@@ -1804,6 +1874,35 @@ describe("Remote HTTP boundaries", () => {
       event: "state",
       data: f.snapshot,
     })
+    // A global Recent metadata update reaches every browser without
+    // changing the conversation selected in another browser.
+    expect(
+      (
+        await f.request(
+          "/api/threads/pin",
+          { threadId: "t1", pinned: true },
+          authB,
+        )
+      ).status,
+    ).toBe(200)
+    f.snapshot.threads[0].pinned = true
+    f.notify()
+    for (const reader of [readerA, readerB, readerOverview]) {
+      const event = await sseEvent(reader)
+      expect((event.data as Snapshot).threads[0].pinned).toBe(true)
+    }
+    expect(
+      (await f.request("/api/threads/remove", { threadId: "t2" }, authB))
+        .status,
+    ).toBe(200)
+    f.snapshot.threads.pop()
+    f.notify()
+    for (const reader of [readerA, readerB, readerOverview]) {
+      const event = await sseEvent(reader)
+      expect(
+        (event.data as Snapshot).threads.map((thread) => thread.id),
+      ).toEqual(["t1"])
+    }
     // Revocation must discard a selected transcript already enqueued but not yet read.
     f.notify()
     expect((await f.request("/api/logout-all", {}, authB)).status).toBe(200)

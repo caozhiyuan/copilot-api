@@ -70,8 +70,8 @@ export function ArchiveDialog({
           {title}
         </p>
         <p id={descriptionId}>
-          Remove this conversation from Recents. Its history will remain in
-          Codex.
+          Archive this conversation in Codex and remove it from Recents. Its
+          history will not be deleted.
         </p>
         {discardsDraft && (
           <p className="archive-draft-warning">

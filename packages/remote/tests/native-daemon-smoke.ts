@@ -332,6 +332,18 @@ try {
     assert.equal(resumed.activeTurnId, null)
     const expectedTurnId = resumed.takeoverTurnId
     assert.ok(typeof expectedTurnId === "string", JSON.stringify(resumed))
+    // Pinning is only Remote metadata, even for the CLI's running turn.
+    const pinned = await api("threads/pin", { threadId: thread, pinned: true })
+    assert.ok(
+      (pinned.threads as { id: string; pinned?: boolean }[]).some(
+        (entry) => entry.id === thread && entry.pinned,
+      ),
+    )
+    assert.equal(
+      (await api("state?threadId=" + encodeURIComponent(thread)))
+        .takeoverTurnId,
+      expectedTurnId,
+    )
     const controlled = await api("takeover", {
       threadId: thread,
       expectedTurnId,
@@ -364,6 +376,28 @@ try {
       : undefined
   })
   assert.equal(suppliedTurns, 3)
+  // Remove releases only Remote's idle subscription/index, never native history.
+  const removed = await api("threads/remove", { threadId: thread })
+  assert.ok(
+    !(removed.threads as { id: string }[]).some((entry) => entry.id === thread),
+  )
+  const stillListed = await api("history/list", { projectId })
+  assert.ok(
+    (stillListed.entries as { id: string }[]).some(
+      (entry) => entry.id === thread,
+    ),
+  )
+  const recovered = await api("history/resume", { projectId, threadId: thread })
+  assert.equal(recovered.activeThreadId, thread)
+  assert.match(JSON.stringify(recovered.messages), /MOCK_REPLY_3/)
+  assert.ok(
+    (recovered.threads as { id: string; pinned?: boolean }[]).some(
+      (entry) => entry.id === thread && !entry.pinned,
+    ),
+  )
+  console.log(
+    "PASS: pinned live CLI thread, removed idle Remote recent, resumed same unarchived native history",
+  )
   const afterRemote = await run(codex, [
     "exec",
     "--remote",

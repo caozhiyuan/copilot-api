@@ -2,6 +2,7 @@ import type { RefObject } from "react"
 import type { Snapshot } from "../../src/server/codex"
 import { Icon, Brand } from "./Icon"
 import { CompactSelect } from "./CompactSelect"
+import { RecentThread } from "./RecentThread"
 
 export function Sidebar({
   state,
@@ -16,6 +17,8 @@ export function Sidebar({
   onProject,
   onHistory,
   onArchive,
+  onPin,
+  onRemove,
   onClose,
   onNavigate,
   signOut,
@@ -32,6 +35,8 @@ export function Sidebar({
   onProject: (value: string) => void
   onHistory: (projectId: string) => void
   onArchive: (id: string, title: string, trigger: HTMLButtonElement) => void
+  onPin: (id: string, pinned: boolean, trigger: HTMLButtonElement) => void
+  onRemove: (id: string, trigger: HTMLButtonElement) => void
   onClose: () => void
   onNavigate: (threadId?: string) => void
   signOut: () => Promise<void>
@@ -111,67 +116,40 @@ export function Sidebar({
             <p className="muted">No conversations yet.</p>
           )}
           {state?.threads.map((thread) => (
-            <div className="thread-row" key={thread.id}>
-              <button
-                className={
-                  thread.id === active?.id ? "thread selected" : "thread"
+            <RecentThread
+              key={thread.id}
+              thread={thread}
+              projectName={
+                state.projects.find((item) => item.id === thread.projectId)
+                  ?.name
+              }
+              selected={thread.id === active?.id}
+              canNavigate={canNavigate}
+              hasDraft={hasDraft}
+              onNavigate={() => {
+                if (thread.id === active?.id) {
+                  onClose()
+                  return
                 }
-                aria-current={thread.id === active?.id ? "true" : undefined}
-                disabled={!canNavigate}
-                onClick={() => {
-                  if (thread.id === active?.id) {
-                    onClose()
-                    return
-                  }
-                  if (
-                    hasDraft
-                    && !window.confirm(
-                      "Switch conversations and discard your draft?",
-                    )
+                if (
+                  hasDraft
+                  && !window.confirm(
+                    "Switch conversations and discard your draft?",
                   )
-                    return
-                  onNavigate(thread.id)
-                }}
-              >
-                <Icon name="chat" />
-                <span className="thread-name">
-                  <strong>{thread.title || "New conversation"}</strong>
-                  <small className="thread-meta">
-                    <span>
-                      {
-                        state.projects.find(
-                          (item) => item.id === thread.projectId,
-                        )?.name
-                      }
-                    </span>
-                    {thread.approvalCount ?
-                      <span className="thread-approval">
-                        {thread.approvalCount} approval
-                        {thread.approvalCount > 1 ? "s" : ""}
-                      </span>
-                    : thread.busy && (
-                        <span className="thread-running">Running</span>
-                      )
-                    }
-                  </small>
-                </span>
-              </button>
-              <button
-                type="button"
-                className="archive-thread"
-                aria-label={`Archive ${thread.title || "New conversation"}`}
-                disabled={!canNavigate || thread.busy}
-                onClick={(event) =>
-                  onArchive(
-                    thread.id,
-                    thread.title || "New conversation",
-                    event.currentTarget,
-                  )
-                }
-              >
-                <Icon name="archive" />
-              </button>
-            </div>
+                )
+                  return
+                onNavigate(thread.id)
+              }}
+              onPin={(pinned, trigger) => onPin(thread.id, pinned, trigger)}
+              onRemove={(trigger) => onRemove(thread.id, trigger)}
+              onArchive={(trigger) =>
+                onArchive(
+                  thread.id,
+                  thread.title || "New conversation",
+                  trigger,
+                )
+              }
+            />
           ))}
         </section>
         <section className="account">

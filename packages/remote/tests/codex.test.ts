@@ -1,7 +1,8 @@
-import { expect, test } from "bun:test"
+import { expect, spyOn, test } from "bun:test"
 import { mkdir, writeFile, readFile } from "node:fs/promises"
 import { join } from "node:path"
 import { RemoteActionError } from "../src/server/codex"
+import type { CodexThreadIndex } from "../src/server/codex-thread-index"
 import { setupCodex, until } from "./fixtures/codex"
 
 const remote = setupCodex()
@@ -674,4 +675,147 @@ test("a changed model after preflight releases the empty handle and keeps the dr
   expect(trace).not.toContain("turn/start")
   expect(remote.controller.snapshot().draft?.id).toBe(id)
   expect(remote.controller.snapshot().threads).toEqual([])
+})
+
+test("remove drops only a Recent entry, releases its idle subscription and resumes the same native ID", async () => {
+  const c = remote.controller
+  const draft = await c.createThread("p")
+  await c.send(
+    draft,
+    "Keep my native history",
+    undefined,
+    undefined,
+    "recent-send",
+  )
+  await until(() => !c.snapshot(draft).busy)
+  const id = c.promotedThreadId(draft)!
+  const oldHistory = await readFile(
+    join(remote.project, "fixture-history.json"),
+    "utf8",
+  )
+  remote.changes.length = 0
+  await c.removeThread(id)
+  expect(remote.changes.some(([scope]) => scope === undefined)).toBe(true)
+  expect(c.snapshot().threads).toEqual([])
+  expect(c.snapshot(id).activeThreadId).toBeNull()
+  expect(c.snapshot(id).messages).toEqual([])
+  expect(await readFile(join(remote.data, "threads.json"), "utf8")).toBe("[]")
+  expect(
+    await readFile(join(remote.project, "fixture-history.json"), "utf8"),
+  ).toBe(oldHistory)
+  const trace = await readFile(join(remote.project, "fixture-rpc.log"), "utf8")
+  expect(trace).not.toContain("thread/archive")
+  expect(trace).toContain("thread/unsubscribe")
+  expect(
+    (await c.listHistory("p")).entries.some((entry) => entry.id === id),
+  ).toBe(true)
+  await c.resumeHistory("p", id)
+  expect(c.snapshot(id).activeThreadId).toBe(id)
+  expect(c.snapshot().threads.map((entry) => entry.id)).toEqual([id])
+})
+
+test("Recent actions fail closed while running or while a native active goal exists", async () => {
+  const c = remote.controller
+  const draft = await c.createThread("p")
+  await c.send(draft, "approval", undefined, undefined, "recent-approval")
+  const id = c.promotedThreadId(draft)!
+  await until(() => c.snapshot(id).approvals.length === 1)
+  expect(c.snapshot().threads[0].removalBlocked).toBe(true)
+  await expect(c.removeThread(id)).rejects.toMatchObject({ code: "busy" })
+  await expect(c.archiveThread(id)).rejects.toMatchObject({ code: "busy" })
+  await c.approve(id, c.snapshot(id).approvals[0].id, "decline")
+  await until(() => !c.snapshot(id).busy)
+  await c.changeGoal(id, "create", "recent-goal", { objective: "Finish work" })
+  expect(c.snapshot().threads[0].goalActive).toBe(true)
+  await expect(c.removeThread(id)).rejects.toMatchObject({ code: "busy" })
+  await expect(c.archiveThread(id)).rejects.toMatchObject({ code: "busy" })
+  // An unloaded Recent card must also inspect the persisted native goal.
+  await c.close()
+  await remote.startController()
+  await expect(remote.controller.removeThread(id)).rejects.toMatchObject({
+    code: "busy",
+  })
+  await expect(remote.controller.archiveThread(id)).rejects.toMatchObject({
+    code: "busy",
+  })
+  expect(
+    remote.controller.snapshot().threads.map((entry) => entry.id),
+  ).toContain(id)
+})
+
+test("pin is local metadata, works during approval, survives restart and keeps original Recent ordering", async () => {
+  const c = remote.controller
+  const first = await c.createThread("p")
+  await c.send(first, "First", undefined, undefined, "pin-first")
+  await until(() => !c.snapshot(first).busy)
+  const a = c.promotedThreadId(first)!
+  const second = await c.createThread("p")
+  await c.send(second, "approval", undefined, undefined, "pin-second")
+  const b = c.promotedThreadId(second)!
+  await until(() => c.snapshot(b).approvals.length === 1)
+  expect(c.snapshot().threads.map((entry) => entry.id)).toEqual([b, a])
+  const before = await readFile(join(remote.project, "fixture-rpc.log"), "utf8")
+  remote.changes.length = 0
+  await c.pinThread(a, true)
+  expect(remote.changes.some(([scope]) => scope === undefined)).toBe(true)
+  expect(c.snapshot().threads.map((entry) => entry.id)).toEqual([a, b])
+  await c.pinThread(b, true)
+  expect(c.snapshot().threads.map((entry) => entry.id)).toEqual([b, a])
+  expect(c.snapshot(b).approvals).toHaveLength(1)
+  expect(await readFile(join(remote.project, "fixture-rpc.log"), "utf8")).toBe(
+    before,
+  )
+  await c.pinThread(b, false)
+  expect(c.snapshot().threads.map((entry) => entry.id)).toEqual([a, b])
+  await c.approve(b, c.snapshot(b).approvals[0].id, "decline")
+  await until(() => !c.snapshot(b).busy)
+  await c.close()
+  await remote.startController()
+  expect(
+    remote.controller
+      .snapshot()
+      .threads.map((entry) => [entry.id, !!entry.pinned]),
+  ).toEqual([
+    [a, true],
+    [b, false],
+  ])
+  await remote.controller.pinThread(a, false)
+  expect(remote.controller.snapshot().threads.map((entry) => entry.id)).toEqual(
+    [b, a],
+  )
+  await remote.controller.pinThread(a, true)
+  await remote.controller.removeThread(a)
+  await remote.controller.listHistory("p")
+  await remote.controller.resumeHistory("p", a)
+  expect(
+    remote.controller.snapshot().threads.find((entry) => entry.id === a)
+      ?.pinned,
+  ).toBeUndefined()
+})
+
+test("Recent removal rolls back index persistence when a native turn starts before commit", async () => {
+  const c = remote.controller
+  const draft = await c.createThread("p")
+  await c.send(draft, "Keep my history", undefined, undefined, "recent-race")
+  await until(() => !c.snapshot(draft).busy)
+  const id = c.promotedThreadId(draft)!
+  const index = (c as unknown as { index: CodexThreadIndex }).index
+  const save = index.save.bind(index)
+  const old = await readFile(join(remote.data, "threads.json"), "utf8")
+  const mock = spyOn(index, "save").mockImplementation(async (threads) => {
+    await save(threads)
+    if (threads && !threads.some((thread) => thread.id === id))
+      remote.injectNative(id, "turn/started", { turn: { id: "external-race" } })
+  })
+  try {
+    await expect(c.removeThread(id)).rejects.toMatchObject({ code: "busy" })
+    expect(c.snapshot(id).busy).toBe(true)
+    expect(c.snapshot().threads.map((entry) => entry.id)).toContain(id)
+    expect(await readFile(join(remote.data, "threads.json"), "utf8")).toBe(old)
+    expect(
+      await readFile(join(remote.project, "fixture-rpc.log"), "utf8"),
+    ).not.toContain("thread/unsubscribe")
+  } finally {
+    mock.mockRestore()
+  }
 })
