@@ -384,7 +384,9 @@ async function getProviderModels(
 
 type ModelMappingValue = string | ReadonlyArray<string>
 
-function resolvePrimaryMappedTarget(target: unknown): string | undefined {
+export function resolvePrimaryMappedTarget(
+  target: unknown,
+): string | undefined {
   if (typeof target === "string") {
     const trimmed = target.trim()
     return trimmed || undefined
