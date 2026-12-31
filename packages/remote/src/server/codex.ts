@@ -30,6 +30,7 @@ import { CodexHistory } from "./codex-history"
 import { CodexSubagents } from "./codex-subagents"
 import { CodexRpc } from "./codex-rpc"
 import { CodexThreadIndex } from "./codex-thread-index"
+import { nativeGoal, maxGoalChars, type GoalChange } from "./codex-goal"
 import { CodexEvents } from "./codex-events"
 
 export type {
@@ -193,6 +194,7 @@ export class CodexController {
       fast: !!allowed && state.fast,
       activeModel: allowed ? state.activeModel : null,
       activeEffort: allowed ? state.activeEffort : null,
+      goal: allowed ? state.goal : null,
       contextUsage: allowed ? state.contextUsage : null,
       subagents:
         allowed ?
@@ -230,7 +232,8 @@ export class CodexController {
 
   private runningCount() {
     return [...this.states.values()].filter(
-      (state) => state.busy || state.reserved,
+      (state) =>
+        state.busy || state.reserved || state.goal?.status === "active",
     ).length
   }
 
@@ -239,6 +242,7 @@ export class CodexController {
     const state = this.viewState(id)
     if (!state) return () => {}
     state.viewers++
+    this.refreshViewedGoal(state)
     return () => {
       state.viewers--
     }
@@ -254,6 +258,7 @@ export class CodexController {
       (state) =>
         (!draftLimit || state.draft)
         && state.loaded
+        && state.goal?.status !== "active"
         && !state.viewers
         && !state.busy
         && !state.changing
@@ -301,6 +306,8 @@ export class CodexController {
   private invalidateState(state: ConversationState) {
     if (state.invalidated) return
     state.invalidated = true
+    state.goal = null
+    state.goalRevision++
     state.messages = []
     this.resetConversationMetadata(state)
     state.patches.clear()
@@ -490,7 +497,20 @@ export class CodexController {
 
   private receive(message: RecordValue) {
     const method = string(message.method)
-    if (method) this.events.receive(method, message)
+    if (method === "thread/goal/updated" || method === "thread/goal/cleared") {
+      const params = object(message.params)
+      const state = this.states.get(string(params.threadId))
+      if (!state?.loaded || state.draft || !this.allowedThread(state.id)) return
+      const goal =
+        method === "thread/goal/cleared" ? null : (
+          nativeGoal(params.goal, state.id)
+        )
+      if (goal !== undefined) {
+        state.goalRevision++
+        state.goal = goal
+        this.changed(state)
+      }
+    } else if (method) this.events.receive(method, message)
     else this.rpc.respond(message)
   }
 
@@ -594,12 +614,17 @@ export class CodexController {
     state: ConversationState,
     fn: () => Promise<T>,
     reserve = false,
+    allowBusy = false,
   ): Promise<T> {
-    if (state.busy || state.changing)
+    if ((state.busy && !allowBusy) || state.changing)
       throw new RemoteActionError("busy", "A Codex operation is in progress")
     if (!this.rpc.process)
       throw new RemoteActionError("disconnected", "Codex is disconnected")
-    if (reserve && this.runningCount() >= MAX_ACTIVE_THREADS)
+    if (
+      reserve
+      && state.goal?.status !== "active"
+      && this.runningCount() >= MAX_ACTIVE_THREADS
+    )
       throw new RemoteActionError(
         "busy",
         "Four conversations are already running",
@@ -660,6 +685,7 @@ export class CodexController {
       throw new RemoteActionError("unknown_thread", "Unknown thread")
     const existing = this.states.get(threadId)
     if (existing?.loaded) {
+      this.refreshViewedGoal(existing)
       this.selected(existing)
       this.changed()
       return
@@ -739,6 +765,198 @@ export class CodexController {
       for (const item of array(turn.items).slice(-MAX_MESSAGES))
         this.events.item(state, item)
     this.applyContextResume(state, context)
+    this.refreshViewedGoal(state)
+  }
+
+  private refreshViewedGoal(state: ConversationState) {
+    if (state.loaded && !state.draft && this.allowedThread(state.id)) {
+      // This optional read must never block reconnecting to an ordinary chat.
+      void this.readGoal(state).catch(() => {})
+    }
+  }
+
+  private readonly goalReads = new WeakMap<
+    ConversationState,
+    Promise<ConversationState["goal"]>
+  >()
+  private readGoal(state: ConversationState) {
+    const pending = this.goalReads.get(state)
+    if (pending) return pending
+    const read = this.fetchGoal(state).finally(() =>
+      this.goalReads.delete(state),
+    )
+    this.goalReads.set(state, read)
+    return read
+  }
+  private async fetchGoal(state: ConversationState) {
+    const id = state.id
+    const revision = state.goalRevision
+    const child = this.rpc.process
+    const result = object(
+      await this.rpc.readOnlyCall("thread/goal/get", { threadId: id }),
+    )
+    this.checkSendAccess(state, null)
+    if (!child || child !== this.rpc.process || state.id !== id)
+      throw new RemoteActionError("disconnected", "Codex disconnected")
+    if (state.goalRevision !== revision) return state.goal
+    const goal = result.goal === null ? null : nativeGoal(result.goal, id)
+    if (goal === undefined)
+      throw new RemoteActionError("goal_unavailable", "Goal unavailable")
+    state.goal = goal
+    state.goalRevision++
+    this.changed(state)
+    return goal
+  }
+
+  async changeGoal(
+    threadId: string,
+    change: GoalChange,
+    requestId: string,
+    objective?: string,
+  ) {
+    await this.refreshProjects()
+    const state = this.viewState(threadId)
+    if (!state?.loaded || !this.allowedThread(state.id))
+      throw new RemoteActionError("unknown_thread", "Unknown thread")
+    const key = (id: string) => "goal:" + id + ":" + requestId
+    if (this.alreadySent(key(threadId))) return
+    if (state.id !== threadId)
+      throw new RemoteActionError("unknown_thread", "Unknown draft")
+    if (
+      !requestId
+      || requestId.length > 128
+      || (change === "create"
+        && (!objective?.trim() || objective.length > maxGoalChars))
+    )
+      throw new Error("Invalid goal")
+    const activating = change === "create" || change === "resume"
+    return this.exclusive(
+      state,
+      async () => {
+        const draft = state.draft
+        const entry = this.checkSendAccess(state, draft)
+        await assertProjectPath(entry.path)
+        await this.refreshProjects()
+        this.checkSendAccess(state, draft)
+        if (this.requests.size + (draft ? 2 : 1) > 10_000)
+          throw new Error("Request history limit reached; restart Remote")
+        if (draft) {
+          if (change !== "create" || !objective)
+            throw new RemoteActionError("goal_changed", "No goal")
+          // Create a saved native thread but do not submit an ordinary user turn.
+          await this.materializeDraft(
+            state,
+            draft,
+            prepareTurn(this.models, null, true, { text: objective }),
+          )
+        }
+        let dispatched = false
+        const nativeId = state.id
+        try {
+          const current = await this.readGoal(state)
+          if (activating) {
+            // A resumed thread may have different feature overrides from the server.
+            // Never enable goals on the user's behalf. Pause/clear must stay available.
+            const features = object(
+              await this.rpc
+                .readOnlyCall("experimentalFeature/list", {
+                  threadId: nativeId,
+                  names: ["goals"],
+                  limit: 1,
+                })
+                .catch(() => null),
+            )
+            if (
+              !Array.isArray(features.data)
+              || features.nextCursor
+              || features.data.some(
+                (entry: unknown) =>
+                  object(entry).name === "goals"
+                  && object(entry).enabled !== true,
+              )
+            ) {
+              throw new RemoteActionError(
+                "goal_unavailable",
+                "Native goal tools are unavailable",
+              )
+            }
+          }
+          await this.refreshProjects()
+          this.checkSendAccess(state, null)
+          await assertProjectPath(entry.path)
+          this.checkSendAccess(state, null)
+          if (
+            change === "create" ?
+              !!current || !!state.goal
+            : !current
+              || current !== state.goal
+              || (change === "pause" && current.status !== "active")
+              || (change === "resume"
+                && (current.status === "active"
+                  || current.status === "complete"))
+          ) {
+            throw new RemoteActionError("goal_changed", "Goal changed")
+          }
+          const revision = state.goalRevision
+          const record = (status: "sent" | "pending" | "unknown") => {
+            this.requests.set(key(threadId), status)
+            this.requests.set(key(nativeId), status)
+          }
+          record("pending")
+          dispatched = true
+          const result = object(
+            await this.rpc.call(
+              change === "clear" ? "thread/goal/clear" : "thread/goal/set",
+              {
+                threadId: nativeId,
+                origin: "user",
+                ...(change !== "clear" && {
+                  status: change === "pause" ? "paused" : "active",
+                }),
+                ...(change === "create" && { objective: objective?.trim() }),
+              },
+            ),
+          )
+          record("sent")
+          await this.refreshProjects()
+          this.checkSendAccess(state, null)
+          // Notifications can precede the acknowledgement, including a newer state.
+          if (state.goalRevision === revision) {
+            const goal =
+              change === "clear" ? null : nativeGoal(result.goal, nativeId)
+            if (goal === undefined)
+              throw new RemoteActionError(
+                "dispatch_unknown",
+                "Goal response invalid",
+              )
+            state.goal = goal
+            state.goalRevision++
+          }
+        } catch (err) {
+          const rejected =
+            err instanceof RemoteActionError
+            && (err.code === "codex_rejected"
+              || err.code === "goal_unavailable")
+          if (dispatched && !rejected) {
+            this.requests.set(key(threadId), "unknown")
+            this.requests.set(key(nativeId), "unknown")
+            this.refreshViewedGoal(state)
+          } else {
+            this.requests.delete(key(threadId))
+            this.requests.delete(key(nativeId))
+            if (draft && !state.goal && !state.busy) {
+              await this.restoreDraft(state, draft)
+              void this.rpc
+                .call("thread/unsubscribe", { threadId: nativeId })
+                .catch(() => {})
+            }
+          }
+          throw err
+        }
+      },
+      activating,
+      !activating,
+    )
   }
 
   private alreadySent(key: string): boolean {

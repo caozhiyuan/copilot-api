@@ -201,7 +201,9 @@ export class CodexRpc {
       | "thread/items/list"
       | "thread/turns/list"
       | "thread/list"
-      | "skills/list",
+      | "skills/list"
+      | "experimentalFeature/list"
+      | "thread/goal/get",
     params: RecordValue,
     resumePage = false,
   ): Promise<unknown> {
@@ -212,6 +214,9 @@ export class CodexRpc {
       method === "thread/turns/list" && params.itemsView === "notLoaded"
     const resource =
       probe ? "probe:" + string(params.threadId)
+      : method === "experimentalFeature/list" ?
+        "features:" + string(params.threadId)
+      : method === "thread/goal/get" ? "goal:" + string(params.threadId)
       : method === "skills/list" ? "skills:" + string(array(params.cwds)[0])
       : string(params.threadId) || "list:" + string(params.cwd)
     const count = [...this.readOnlyResources.values()].filter(
@@ -338,6 +343,23 @@ export class CodexRpc {
     clearTimeout(pending.timer)
     if (message.error) {
       const error = object(message.error)
+      if (pending.method.startsWith("thread/goal/")) {
+        const unavailable =
+          error.code === -32601 || error.message === "goals feature is disabled"
+        const code =
+          unavailable ? "goal_unavailable"
+          : (
+            pending.method === "thread/goal/get"
+            || error.code === -32600
+            || error.code === -32602
+          ) ?
+            "codex_rejected"
+          : "dispatch_unknown"
+        pending.reject(
+          new RemoteActionError(code, "Goal operation was not confirmed"),
+        )
+        return
+      }
       if (pending.method === "turn/steer") {
         pending.reject(this.steerError(error, pending))
         return

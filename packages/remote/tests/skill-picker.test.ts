@@ -1,5 +1,10 @@
 import { expect, test } from "bun:test"
-import { Window, type HTMLElement, type HTMLInputElement } from "happy-dom"
+import {
+  Window,
+  type HTMLElement,
+  type HTMLFormElement,
+  type HTMLInputElement,
+} from "happy-dom"
 import { act, createElement } from "react"
 import type { Root } from "react-dom/client"
 import { Composer, useComposer } from "../web/src/Composer"
@@ -42,6 +47,7 @@ test("composer selects a skill without sending, preserves drafts, and clears sta
   const previous = Object.getOwnPropertyDescriptors(globalThis)
   const calls: object[] = []
   const sent: object[] = []
+  const goalCalls: object[] = []
   let live = true
   let state = {
     activeThreadId: "thread-a",
@@ -64,7 +70,10 @@ test("composer selects a skill without sending, preserves drafts, and clears sta
       csrf: "csrf-test",
       onUnauthorized: () => {},
       actionPending: { current: false },
-      action: async () => true,
+      action: async (path, data) => {
+        goalCalls.push({ path, data })
+        return true
+      },
       send: async (event) => {
         event.preventDefault()
         sent.push(composer.messageContent())
@@ -185,6 +194,77 @@ test("composer selects a skill without sending, preserves drafts, and clears sta
     expect(doc.querySelector(".skill-dialog")).not.toBeNull()
     await click(".skill-results li button")
     expect(input.value).toBe("Read $review ")
+    const type = (text: string) =>
+      act(async () => {
+        setter!(text)
+        input.setSelectionRange(text.length, text.length)
+        input.dispatchEvent(new win.Event("input", { bubbles: true }))
+      })
+    const key = (value: string, isComposing = false) =>
+      act(async () => {
+        input.dispatchEvent(
+          new win.KeyboardEvent("keydown", {
+            key: value,
+            bubbles: true,
+            cancelable: true,
+            isComposing,
+          }),
+        )
+      })
+    await type("/")
+    expect(doc.querySelectorAll(".slash-options button")).toHaveLength(2)
+    await key("ArrowDown")
+    await key("Enter", true)
+    expect(doc.querySelector(".goal-dialog")).toBeNull()
+    await key("Enter")
+    expect(doc.querySelector(".goal-dialog")).not.toBeNull()
+    await click(".goal-dialog > button")
+    await type("/g")
+    expect(doc.querySelectorAll(".slash-options button")).toHaveLength(1)
+    await click(".slash-options button")
+    expect(doc.querySelector(".goal-dialog")).not.toBeNull()
+    await click(".goal-dialog > button")
+    await type("/goal Write tests")
+    await key("Enter")
+    const goalForm = doc.querySelector<HTMLFormElement>(".goal-dialog form")!
+    expect(goalForm.querySelector("textarea")!.value).toBe("Write tests")
+    await act(async () => goalForm.requestSubmit())
+    expect(goalCalls.at(-1)).toMatchObject({
+      path: "goal",
+      data: {
+        threadId: "thread-b",
+        change: "create",
+        objective: "Write tests",
+      },
+    })
+    state = {
+      ...state,
+      goal: { status: "active", objective: "Write tests", timeUsedSeconds: 62 },
+    }
+    await act(async () => root!.render(createElement(Harness)))
+    expect(doc.querySelector(".goal-chip")?.textContent).toContain("1m 2s")
+    await click(".goal-chip")
+    await click(".goal-actions button")
+    expect(goalCalls.at(-1)).toMatchObject({ data: { change: "pause" } })
+    state = { ...state, goal: { ...state.goal!, status: "paused" } }
+    await act(async () => root!.render(createElement(Harness)))
+    await click(".goal-chip")
+    await click(".goal-actions button")
+    expect(goalCalls.at(-1)).toMatchObject({ data: { change: "resume" } })
+    await click(".goal-chip")
+    await click(".goal-actions button:last-child")
+    expect(doc.querySelector(".goal-actions")?.textContent).toContain(
+      "Confirm clear",
+    )
+    await click(".goal-actions button")
+    expect(goalCalls.at(-1)).toMatchObject({ data: { change: "clear" } })
+    await type("/sk")
+    await key("Escape")
+    expect(doc.querySelector(".slash-options")).toBeNull()
+    await type("/skills")
+    await key("Enter")
+    expect(doc.querySelector(".skill-dialog")).not.toBeNull()
+    await click('[aria-label="Close skills"]')
     expect(sent).toHaveLength(2)
   } finally {
     await act(async () => root?.unmount())
