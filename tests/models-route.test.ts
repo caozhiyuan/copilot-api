@@ -2854,6 +2854,59 @@ describe("model routes", () => {
       }
     },
   )
+  test("advertises Fast and access programs only for their actual catalog targets", async () => {
+    enableCodexCatalog()
+    const paidCapabilities = {
+      default_service_tier: "priority",
+      service_tiers: [
+        { id: "priority", name: "Fast", description: "Priority" },
+      ],
+      additional_speed_tiers: ["fast"],
+      available_access_programs: {
+        cyber: ["standard"],
+        daybreak_availability: "unavailable_for_model",
+      },
+    }
+    Object.assign(codexCatalogModels[0], paidCapabilities)
+    // A native catalog slug can also be explicitly routed back to Codex.
+    codexCatalogModels.push({ ...codexCatalogModels[0], slug: "gpt-mapped" })
+    modelMappings["gpt-mapped"] = "codex/gpt-mapped"
+    const syntheticIds = ["gemini-4-neon", "grok-4.7", "mai-code-2"]
+    state.models = createCopilotModels(["gpt-native", ...syntheticIds])
+    for (const model of state.models.data)
+      model.supported_endpoints = ["/responses"]
+    modelMappings["via-codex"] = ["codex/gpt-native", "gpt-native"]
+    modelMappings["via-copilot"] = ["gpt-native", "codex/gpt-native"]
+    setRouteConfig({ listedModelMappings: ["via-codex", "via-copilot"] })
+
+    const app = createApp()
+    const headers = { "user-agent": "codex-cli/0.180.0" }
+    const getCatalog = async (route: string) => {
+      const response = await app.request(route, { headers })
+      expect(response.status).toBe(200)
+      return ((await response.json()) as CodexModelsResponse).models
+    }
+    const models = await getCatalog("/v1/models")
+    for (const slug of ["gpt-native", "via-copilot", ...syntheticIds]) {
+      const model = models.find((entry) => entry.slug === slug)
+      expect(model).toBeDefined()
+      expect(model).toMatchObject({
+        default_service_tier: null,
+        service_tiers: [],
+        additional_speed_tiers: [],
+      })
+      expect(model).not.toHaveProperty("available_access_programs")
+    }
+    for (const slug of ["codex/gpt-native", "via-codex", "gpt-mapped"]) {
+      expect(models.find((entry) => entry.slug === slug)).toMatchObject(
+        paidCapabilities,
+      )
+    }
+    expect((await getCatalog("/codex/v1/models"))[0]).toMatchObject(
+      paidCapabilities,
+    )
+  })
+
   test("omits default review and reserve aliases while retaining their bare catalog entries", async () => {
     enableCodexCatalog()
     codexCatalogModels = ["codex-auto-review", "gpt-reserve"].map((slug) => ({
@@ -3938,7 +3991,12 @@ describe("model routes", () => {
     if (!template) {
       throw new Error("Bundled Codex catalog has no visible API model")
     }
-    expect(body.models).toContainEqual(template)
+    expect(body.models).toContainEqual({
+      ...template,
+      default_service_tier: null,
+      service_tiers: [],
+      additional_speed_tiers: [],
+    })
     expect(body.models.some((model) => model.slug === "gpt-6.3-astra")).toBe(
       false,
     )
@@ -4500,7 +4558,7 @@ describe("model routes", () => {
       max_context_window: 872_000,
       minimal_client_version: "0.177.0",
       input_modalities: ["text", "image", "audio"],
-      additional_speed_tiers: ["fast"],
+      additional_speed_tiers: [],
     })
     expect(
       astra?.supported_reasoning_levels.map((level) => level.effort),
