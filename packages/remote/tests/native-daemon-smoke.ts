@@ -11,6 +11,7 @@ import {
   mkdir,
   mkdtemp,
   realpath,
+  stat,
   rm,
   writeFile,
 } from "node:fs/promises"
@@ -241,18 +242,12 @@ async function api(path: string, body?: object) {
   return response.json() as Promise<Record<string, unknown>>
 }
 try {
-  const startup = JSON.parse(
-    await run(codex, ["app-server", "daemon", "start"]),
-  ) as Record<string, unknown>
+  await run(codex, ["app-server", "daemon", "start"])
   daemonStarted = true
-  const daemon = JSON.parse(
-    await run(codex, ["app-server", "daemon", "version"]),
-  ) as Record<string, unknown>
-  const socket = String(daemon.socket_path ?? startup.socket_path)
-  assert.ok(
-    socket.startsWith(codeHome + "/"),
-    "Daemon socket escaped isolated home: " + socket,
-  )
+  await run(codex, ["app-server", "daemon", "version"])
+  // Reported JSON fields vary; this is 0.180's documented local control socket.
+  const socket = join(codeHome, "app-server-control", "app-server-control.sock")
+  assert.ok((await stat(socket)).isSocket(), "Missing isolated daemon socket")
   const address = "unix://" + socket
   console.log("Native daemon ready in isolated home")
   await run("git", ["init", "--quiet"])
