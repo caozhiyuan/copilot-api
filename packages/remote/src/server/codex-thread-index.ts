@@ -50,6 +50,7 @@ export class CodexThreadIndex {
                 path,
                 projectId,
                 title: clip(string(t.title), 120),
+                ...(t.pinned === true && { pinned: true }),
               },
             ]
           : []

@@ -207,13 +207,26 @@ export class CodexController {
       projects: this.projects.map(({ id, name }) => ({ id, name })),
       threads: this.index.threads
         .filter((t) => this.threadAllowed(t))
-        .map(({ id, projectId, title }) => {
+        .sort((a, b) => Number(b.pinned === true) - Number(a.pinned === true))
+        .map(({ id, projectId, title, pinned }) => {
           const current = this.states.get(id)
           return {
             id,
             projectId,
             title,
+            ...(pinned && { pinned: true }),
             ...(current?.busy || current?.reserved ? { busy: true } : {}),
+            ...(current?.goal?.status === "active" ? { goalActive: true } : {}),
+            ...((
+              current
+              && (current.changing
+                || current.busy
+                || current.reserved
+                || current.approvals.size > 0
+                || current.goal?.status === "active")
+            ) ?
+              { removalBlocked: true }
+            : {}),
             ...(current?.approvals.size ?
               { approvalCount: current.approvals.size }
             : {}),
@@ -1812,7 +1825,85 @@ export class CodexController {
     }
   }
 
-  async archiveThread(threadId: string): Promise<{ archived: boolean }> {
+  async pinThread(threadId: string, pinned: boolean): Promise<void> {
+    await this.refreshProjects()
+    const entry = this.saved(threadId)
+    await assertProjectPath(entry.path)
+    await this.index.runExclusive(async () => {
+      await this.refreshProjects()
+      const current = this.saved(threadId)
+      if (!this.allowedThread(threadId) || !samePath(current.path, entry.path))
+        throw new RemoteActionError("unknown_thread", "Unknown thread")
+      if (!!current.pinned === pinned) return
+      const previous = this.index.threads
+      const { pinned: _pinned, ...fields } = current
+      const next = { ...fields, ...(pinned && { pinned: true }) }
+      await this.index.save(
+        previous.map((thread) => (thread === current ? next : thread)),
+      )
+      try {
+        await this.refreshProjects()
+        if (!this.allowedThread(threadId))
+          throw new RemoteActionError("unknown_thread", "Unknown thread")
+      } catch (error) {
+        await this.index.save(previous)
+        throw error
+      }
+      // Keep object identity for an in-flight title update on this thread.
+      if (pinned) current.pinned = true
+      else delete current.pinned
+      this.changed()
+    })
+  }
+
+  archiveThread(threadId: string): Promise<{ archived: boolean }> {
+    return this.removeRecent(threadId, true)
+  }
+
+  async removeThread(threadId: string): Promise<void> {
+    await this.removeRecent(threadId, false)
+  }
+
+  private assertRemovable(state: ConversationState) {
+    if (!this.rpc.process)
+      throw new RemoteActionError("disconnected", "Codex disconnected")
+    this.checkSendAccess(state, null)
+    if (state.busy || state.approvals.size || state.goal?.status === "active")
+      throw new RemoteActionError("busy", "Conversation is active")
+  }
+
+  private async checkRemovalGoal(state: ConversationState) {
+    // A fresh native read is needed even for an unloaded Recent entry. Only
+    // a proven unsupported/disabled Goals RPC is equivalent to no active goal.
+    while (this.goalReads.has(state))
+      await this.goalReads.get(state)?.catch(() => null)
+    this.assertRemovable(state)
+    const value = await this.rpc
+      .readOnlyCall("thread/goal/get", { threadId: state.id })
+      .catch((error: unknown) => {
+        if (
+          error instanceof RemoteActionError
+          && error.code === "goal_unavailable"
+        )
+          return { goal: null }
+        throw error
+      })
+    this.assertRemovable(state)
+    const result = object(value)
+    const goal =
+      result.goal === null ?
+        null
+      : nativeGoal(result.goal, state.id, state.goalIncarnation)
+    if (goal === undefined)
+      throw new RemoteActionError("goal_unavailable", "Goal unavailable")
+    if (goal?.status === "active")
+      throw new RemoteActionError("busy", "Conversation has an active goal")
+  }
+
+  private async removeRecent(
+    threadId: string,
+    archive: boolean,
+  ): Promise<{ archived: boolean }> {
     await this.refreshProjects()
     this.saved(threadId)
     const existingState = this.states.get(threadId)
@@ -1824,6 +1915,7 @@ export class CodexController {
         await assertProjectPath(entry.path)
         await this.refreshProjects()
         this.saved(threadId)
+        this.assertRemovable(state)
         let archived = false
         let metadata: RecordValue | undefined
         try {
@@ -1850,6 +1942,7 @@ export class CodexController {
             "thread_mismatch",
             "Codex thread project mismatch",
           )
+        let nativeLive = false
         if (metadata) {
           const thread = object(metadata.thread)
           if (
@@ -1870,19 +1963,44 @@ export class CodexController {
               "Conversation is not idle",
             )
           const alreadyArchived = await this.history.isArchived(entry)
-          this.checkSendAccess(state, null)
-          if (state.busy)
-            throw new RemoteActionError(
-              "thread_not_idle",
-              "Conversation is active",
-            )
-          if (!alreadyArchived) {
-            await this.checkSharedScope(state)
+          this.assertRemovable(state)
+          nativeLive = !alreadyArchived
+        }
+        if (nativeLive) {
+          if (archive) await this.checkSharedScope(state)
+          else {
+            // Removing an entry uses the native current-provider filter in
+            // isolated mode as well as shared mode.
+            await this.history.prepareResume(entry.projectId, threadId, false)
+          }
+          await this.checkRemovalGoal(state)
+          this.assertRemovable(state)
+          if (archive) {
             await this.rpc.call("thread/archive", { threadId })
             archived = true
           }
         }
-        await this.index.remove(threadId)
+        // Serialize with other index mutations and recheck after persistence.
+        await this.index.runExclusive(async () => {
+          if (!archived) this.assertRemovable(state)
+          const previous = this.index.threads
+          const remaining = previous.filter((thread) => thread.id !== threadId)
+          await this.index.save(remaining)
+          try {
+            await this.refreshProjects()
+            if (!archived) this.assertRemovable(state)
+          } catch (error) {
+            await this.index.save(previous)
+            throw error
+          }
+          this.index.threads = remaining
+        })
+        // Keep the state reserved until the local subscription is released:
+        // a concurrent History Resume cannot rejoin before unsubscribe settles.
+        if (!archive && metadata && state.loaded && !state.busy)
+          await this.rpc
+            .call("thread/unsubscribe", { threadId })
+            .catch(() => {})
         this.dropState(state)
         return { archived }
       })

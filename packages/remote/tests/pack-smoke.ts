@@ -196,6 +196,7 @@ createInterface({ input: process.stdin }).on("line", (line) => {
     respond({})
   }
   if (method === "thread/unsubscribe") respond({})
+  if (method === "thread/goal/get") respond({goal:null})
   if (method === "thread/compact/start") {
     if (!thread || thread.archived) return reject("Unknown thread")
     const turn = {id:"manual",status:"completed"}

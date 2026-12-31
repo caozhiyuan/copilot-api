@@ -119,7 +119,7 @@ readline.createInterface({input:process.stdin}).on("line", line => {
     case "thread/goal/get":
     case "thread/goal/set":
     case "thread/goal/clear": {
-      const thread=live.get(params.threadId)
+      const thread=live.get(params.threadId)||(method==="thread/goal/get"?persisted[params.threadId]:null)
       if(process.env.FIXTURE_NO_GOALS) return errorResponse(id,"unsupported",-32601)
       if(!thread) return errorResponse(id,"no such thread")
       if(method==="thread/goal/get") {

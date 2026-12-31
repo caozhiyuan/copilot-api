@@ -132,6 +132,10 @@ test("history, child activity and archive stay scoped to the selected conversati
           return Response.json(selected)
         case "/api/history/resume":
           return Response.json(selected)
+        case "/api/threads/pin":
+          return Response.json(initial)
+        case "/api/threads/remove":
+          return Response.json({ ...initial, threads: [entry] })
         case "/api/threads/archive":
           return archiveReply
         default:
@@ -308,10 +312,56 @@ test("history, child activity and archive stay scoped to the selected conversati
     )
     expect(child.closed).toBe(true)
     expect(doc.querySelector(".subagent-detail-dialog")).toBeNull()
-    await click(".archive-thread")
+    const activeGoal = {
+      ...entry,
+      busy: true,
+      goalActive: true,
+      removalBlocked: true,
+    }
+    await parent.emit({ ...selected, threads: [activeGoal] })
+    await click(".thread-more")
+    expect(
+      doc
+        .querySelector<HTMLElement>(".recent-remove")
+        ?.hasAttribute("disabled"),
+    ).toBe(true)
+    expect(
+      doc
+        .querySelector<HTMLElement>(".recent-archive")
+        ?.hasAttribute("disabled"),
+    ).toBe(true)
+    await click(".recent-pin")
+    expect(calls.at(-1)).toBe("/api/threads/pin")
+    await parent.emit({
+      ...selected,
+      threads: [{ ...activeGoal, pinned: true }],
+    })
+    expect(doc.querySelector(".thread-pin")).not.toBeNull()
+    await click(".thread-more")
+    expect(doc.querySelector(".recent-pin")?.textContent).toContain(
+      "Unpin conversation",
+    )
+    await click(".recent-pin")
+    expect(calls.at(-1)).toBe("/api/threads/pin")
+    await parent.emit(selected)
+    const other = { ...entry, id: "other-recent", title: "Other recent" }
+    await parent.emit({ ...selected, threads: [entry, other] })
+    await click('[aria-label="Conversation actions for Other recent"]')
+    expect(doc.querySelector(".recent-actions")).not.toBeNull()
+    await click(".recent-remove")
+    expect(calls.at(-1)).toBe("/api/threads/remove")
+    expect(doc.querySelector(".archive-dialog")).toBeNull()
+    await parent.emit(selected)
+    expect(doc.querySelector(".recent-notice")?.textContent).toContain(
+      "Removed from recents",
+    )
+    expect(doc.querySelector(".conversation")?.textContent).toContain("Done")
+    await click(".thread-more")
+    await click(".recent-archive")
     await click(".archive-dialog .dialog-cancel")
     expect(calls).not.toContain("/api/threads/archive")
-    await click(".archive-thread")
+    await click(".thread-more")
+    await click(".recent-archive")
     await click(".archive-dialog .primary")
     // SSE can remove the archived thread before the HTTP response arrives.
     await parent.emit(initial)

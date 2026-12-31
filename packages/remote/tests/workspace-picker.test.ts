@@ -75,6 +75,8 @@ test("workspace picker selects a project with pointer or keyboard and respects n
             onProject: (value) => changes.push(value),
             onHistory: (value) => history.push(value),
             onArchive: () => {},
+            onPin: () => {},
+            onRemove: () => {},
             onClose: () => {},
             onNavigate: () => {},
             signOut: async () => {},

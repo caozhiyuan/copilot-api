@@ -2,7 +2,7 @@ import type { Question } from "../composer"
 
 export type Project = { id: string; name: string; path: string }
 export type Thread = { id: string; projectId: string; title: string }
-export type SavedThread = Thread & { path: string }
+export type SavedThread = Thread & { path: string; pinned?: boolean }
 export type Message = {
   id: string
   role: "user" | "assistant" | "tool" | "status"
@@ -112,7 +112,13 @@ export type Snapshot = {
   compacting?: boolean
   goal?: import("./codex-goal").Goal | null
   projects: { id: string; name: string }[]
-  threads: (Thread & { busy?: boolean; approvalCount?: number })[]
+  threads: (Thread & {
+    busy?: boolean
+    approvalCount?: number
+    goalActive?: boolean
+    removalBlocked?: boolean
+    pinned?: boolean
+  })[]
   runningCount?: number
   maxActiveThreads?: number
   draft: Thread | null

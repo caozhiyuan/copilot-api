@@ -11,6 +11,10 @@ type IconName =
   | "plus"
   | "chat"
   | "archive"
+  | "more"
+  | "pin"
+  | "unpin"
+  | "remove-recent"
   | "logout"
   | "lock"
   | "terminal"
@@ -62,6 +66,18 @@ export function Icon({ name }: { name: IconName }) {
     chat: (
       <path d="M20 13a3 3 0 0 1-3 3H9l-5 4v-5a3 3 0 0 1-1-2V7a3 3 0 0 1 3-3h11a3 3 0 0 1 3 3Z" />
     ),
+    more: (
+      <>
+        <circle cx="5" cy="12" r="1.5" fill="currentColor" stroke="none" />
+        <circle cx="12" cy="12" r="1.5" fill="currentColor" stroke="none" />
+        <circle cx="19" cy="12" r="1.5" fill="currentColor" stroke="none" />
+      </>
+    ),
+    pin: <path d="M12 17v5M5 17h14v-2l-3-3V5h2V3H6v2h2v7l-3 3z" />,
+    unpin: (
+      <path d="m3 3 18 18M12 17v5M8 8v4l-3 3v2h12M16 8V5h2V3H8m8 9 3 3v2" />
+    ),
+    "remove-recent": <path d="M4 6h15M4 12h9M4 18h9M17 16h5" />,
     archive: (
       <>
         <rect x="4" y="4" width="16" height="5" rx="1.5" />

@@ -102,6 +102,8 @@ interface Controller {
   createThread(projectId: string): Promise<string>
   selectThread(threadId: string): Promise<unknown>
   archiveThread(threadId: string): Promise<unknown>
+  removeThread(threadId: string): Promise<unknown>
+  pinThread(threadId: string, pinned: boolean): Promise<void>
   listSkills(threadId: string): Promise<RemoteSkill[]>
   listHistory(projectId: string, cursor?: string): Promise<HistoryPage>
   viewHistory(projectId: string, threadId: string): Promise<HistoryView>
@@ -604,11 +606,28 @@ export function createApp(options: AppOptions) {
     }
     return c.json(controller.snapshot(threadId))
   })
-  app.post("/api/threads/archive", async (c) => {
+  for (const action of ["archive", "remove"] as const) {
+    app.post(`/api/threads/${action}`, async (c) => {
+      try {
+        const body = await authorizedBody(c)
+        if (action === "remove" && Object.keys(body).length !== 1)
+          throw new BadRequest("Expected threadId only.")
+        const threadId = stringField(body, "threadId")
+        if (action === "archive") await controller.archiveThread(threadId)
+        else await controller.removeThread(threadId)
+      } finally {
+        assertAuthorized(c)
+      }
+      return c.json(controller.snapshot(null))
+    })
+  }
+  app.post("/api/threads/pin", async (c) => {
+    const body = await authorizedBody(c)
+    if (Object.keys(body).length !== 2 || typeof body.pinned !== "boolean")
+      throw new BadRequest("Expected threadId and pinned only.")
+    const threadId = stringField(body, "threadId")
     try {
-      await controller.archiveThread(
-        stringField(await authorizedBody(c), "threadId"),
-      )
+      await controller.pinThread(threadId, body.pinned)
     } finally {
       assertAuthorized(c)
     }
