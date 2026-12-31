@@ -7,7 +7,11 @@ import { Hono, type Context } from "hono"
 import { validatePublicOrigin } from "./config"
 import type { SnapshotPatch } from "../snapshot-patch"
 import { subagentPatch } from "../subagent-patch"
-import type { MessageOptions, RemoteSkill } from "../composer"
+import {
+  goalPlanHint,
+  type MessageOptions,
+  type RemoteSkill,
+} from "../composer"
 import {
   BadRequest,
   answerList,
@@ -191,6 +195,7 @@ const actionMessages: Record<RemoteActionError["code"], string> = {
     "This history listing expired. Refresh the list and try again.",
   unsupported_options:
     "The selected model does not support these settings. Check the model, images and Fast mode.",
+  goal_plan_mode: goalPlanHint,
   goal_unavailable:
     "This Codex installation does not support goals or has them disabled.",
   goal_changed:

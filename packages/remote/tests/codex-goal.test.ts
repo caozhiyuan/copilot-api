@@ -124,6 +124,50 @@ test("rejects malformed native data and bounds the public snapshot", () => {
     expect(nativeGoal({ ...userGoal, ...bad }, "t")).toBeUndefined()
 })
 
+test("Plan blocks goal activation without consuming a slot or blocking pause and clear", async () => {
+  const c = remote.controller
+  const draft = await c.createThread("p")
+  const blocked = { code: "goal_plan_mode" }
+  await expect(
+    c.changeGoal(draft, "create", "blocked", {
+      objective: "Start",
+      plan: true,
+    }),
+  ).rejects.toMatchObject(blocked)
+  expect(c.promotedThreadId(draft)).toBeNull()
+  expect(c.snapshot(draft).runningCount).toBe(0)
+  await c.changeGoal(draft, "create", "start", { objective: "Start" })
+  const id = c.promotedThreadId(draft)!
+  const expectedGoalId = c.snapshot(id).goal!.identity
+  const enablePlan = () =>
+    remote.injectNative(id, "thread/settings/updated", {
+      threadSettings: {
+        model: "m",
+        effort: "high",
+        collaborationMode: { mode: "plan" },
+      },
+    })
+  enablePlan()
+  await c.changeGoal(id, "pause", "pause", { expectedGoalId })
+  await expect(
+    c.changeGoal(id, "resume", "resume", { expectedGoalId }),
+  ).rejects.toMatchObject(blocked)
+  expect(c.snapshot(id).goal?.status).toBe("paused")
+  expect(c.snapshot(id).runningCount).toBe(0)
+  await c.changeGoal(id, "resume", "resume", { expectedGoalId, plan: false })
+  expect(c.snapshot(id).goal?.status).toBe("active")
+  expect(c.snapshot(id).plan).toBe(false)
+  enablePlan()
+  await c.changeGoal(id, "clear", "clear", { expectedGoalId })
+  await expect(
+    c.changeGoal(id, "create", "new", { objective: "New" }),
+  ).rejects.toMatchObject(blocked)
+  expect(c.snapshot(id).goal).toBeNull()
+  const rpc = await readFile(join(remote.project, "fixture-rpc.log"), "utf8")
+  expect(rpc.match(/thread\/start/g)).toHaveLength(1)
+  expect(rpc.match(/thread\/goal\/set/g)).toHaveLength(3)
+})
+
 test("apply all selected settings before native automatic continuation, including resume", async () => {
   await remote.controller.close()
   await remote.startController({ env: { FIXTURE_MODEL: "basic" } })
@@ -134,14 +178,14 @@ test("apply all selected settings before native automatic continuation, includin
     model: "m",
     effort: "xhigh",
     fast: true,
-    plan: true,
+    plan: false,
   })
   const id = c.promotedThreadId(draft)!
   expect(c.snapshot(id)).toMatchObject({
     activeModel: "m",
     activeEffort: "xhigh",
     fast: true,
-    plan: true,
+    plan: false,
   })
   const expectedGoalId = c.snapshot(id).goal!.identity
   await c.changeGoal(id, "pause", "pause", { expectedGoalId })
@@ -162,7 +206,7 @@ test("apply all selected settings before native automatic continuation, includin
       threadId: id,
       serviceTier: "priority",
       collaborationMode: {
-        mode: "plan",
+        mode: "default",
         settings: {
           model: "m",
           reasoning_effort: "xhigh",

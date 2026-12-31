@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react"
+import { goalPlanHint } from "../../src/composer"
 import type { Goal, GoalChange } from "../../src/server/codex-goal"
 
 const labels = {
@@ -21,6 +22,7 @@ export function goalSummary(goal: Goal) {
 
 export function GoalControls({
   goal,
+  plan,
   initial,
   busy,
   working,
@@ -29,6 +31,7 @@ export function GoalControls({
   onChange,
 }: {
   goal?: Goal | null
+  plan: boolean
   initial: string
   busy: boolean
   working: boolean
@@ -44,6 +47,8 @@ export function GoalControls({
   const dialog = useRef<HTMLDialogElement>(null)
   const [objective, setObjective] = useState(initial)
   const [confirmClear, setConfirmClear] = useState(false)
+  const showActivation =
+    !confirmClear && goal?.status !== "active" && goal?.status !== "complete"
   const pending = useRef(false)
   const previous = useRef<{ key: string; id: string } | null>(null)
   useEffect(() => {
@@ -84,6 +89,7 @@ export function GoalControls({
           {error}
         </p>
       )}
+      {plan && showActivation && <p role="status">{goalPlanHint}</p>}
       {goal ?
         <>
           <p className="goal-status">{goalSummary(goal)}</p>
@@ -101,17 +107,15 @@ export function GoalControls({
                 Pause goal
               </button>
             )}
-            {!confirmClear
-              && goal.status !== "active"
-              && goal.status !== "complete" && (
-                <button
-                  type="button"
-                  disabled={working || busy}
-                  onClick={() => void change("resume")}
-                >
-                  Resume goal
-                </button>
-              )}
+            {showActivation && (
+              <button
+                type="button"
+                disabled={working || busy || plan}
+                onClick={() => void change("resume")}
+              >
+                Resume goal
+              </button>
+            )}
             <button
               type="button"
               disabled={working}
@@ -126,13 +130,14 @@ export function GoalControls({
       : <form
           onSubmit={(event) => {
             event.preventDefault()
-            if (!busy && objective.trim()) void change("create")
+            if (!busy && !plan && objective.trim()) void change("create")
           }}
         >
           <label>
             Objective
             <textarea
               value={objective}
+              readOnly={plan}
               maxLength={4000}
               rows={3}
               placeholder="What should Codex work toward?"
@@ -141,7 +146,7 @@ export function GoalControls({
           </label>
           <button
             className="primary"
-            disabled={working || busy || !objective.trim()}
+            disabled={working || busy || plan || !objective.trim()}
           >
             Start goal
           </button>

@@ -159,6 +159,7 @@ export type RemoteActionCode =
   | "skill_unavailable"
   | "goal_unavailable"
   | "goal_changed"
+  | "goal_plan_mode"
   | "history_too_large"
   | "codex_rejected"
   | "resume_rejected"

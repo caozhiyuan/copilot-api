@@ -252,6 +252,17 @@ test("composer selects a skill without sending, preserves drafts, and clears sta
     })
     await type("/goal Write tests")
     await key("Enter")
+    const planToggle = ".composer-tools button:nth-child(2)"
+    const blockedForm = doc.querySelector<HTMLFormElement>(".goal-dialog form")!
+    expect(doc.querySelector(".goal-dialog")?.textContent).toContain(
+      "Turn off Plan mode",
+    )
+    expect(blockedForm.querySelector("button")!.disabled).toBe(true)
+    await act(async () => blockedForm.requestSubmit())
+    expect(goalCalls).toHaveLength(0)
+    await click(".goal-dialog > button")
+    await click(planToggle)
+    await key("Enter")
     const goalForm = doc.querySelector<HTMLFormElement>(".goal-dialog form")!
     expect(goalForm.querySelector("textarea")!.value).toBe("Write tests")
     await act(async () => goalForm.requestSubmit())
@@ -263,7 +274,7 @@ test("composer selects a skill without sending, preserves drafts, and clears sta
         objective: "Write tests",
         model: "m",
         effort: "xhigh",
-        plan: true,
+        plan: false,
         fast: true,
       },
     })
@@ -278,6 +289,7 @@ test("composer selects a skill without sending, preserves drafts, and clears sta
     }
     await act(async () => root!.render(createElement(Harness)))
     expect(doc.querySelector(".goal-chip")?.textContent).toContain("1m 2s")
+    await click(planToggle)
     await click(".goal-chip")
     await click(".goal-actions button")
     expect(goalCalls.at(-1)).toMatchObject({
@@ -286,6 +298,15 @@ test("composer selects a skill without sending, preserves drafts, and clears sta
     state = { ...state, goal: { ...state.goal!, status: "paused" } }
     await act(async () => root!.render(createElement(Harness)))
     await click(".goal-chip")
+    expect(doc.querySelector(".goal-dialog")?.textContent).toContain(
+      "Turn off Plan mode",
+    )
+    expect(
+      doc.querySelector(".goal-actions button")!.hasAttribute("disabled"),
+    ).toBe(true)
+    await click(".goal-dialog > button")
+    await click(planToggle)
+    await click(".goal-chip")
     await click(".goal-actions button")
     expect(goalCalls.at(-1)).toMatchObject({
       data: {
@@ -293,7 +314,7 @@ test("composer selects a skill without sending, preserves drafts, and clears sta
         expectedGoalId: "a",
         model: "m",
         effort: "xhigh",
-        plan: true,
+        plan: false,
         fast: true,
       },
     })

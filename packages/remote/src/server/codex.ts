@@ -1,6 +1,10 @@
 import { randomUUID } from "node:crypto"
 import { promises as fs } from "node:fs"
-import type { MessageOptions, RemoteSkill } from "../composer"
+import {
+  goalPlanHint,
+  type MessageOptions,
+  type RemoteSkill,
+} from "../composer"
 import { normalizeSkills, unavailableSkill } from "./codex-skills"
 import type {
   Project,
@@ -849,6 +853,11 @@ export class CodexController {
     )
       throw new Error("Invalid goal")
     const activating = change === "create" || change === "resume"
+    const checkPlan = (plan: boolean) => {
+      if (activating && plan)
+        throw new RemoteActionError("goal_plan_mode", goalPlanHint)
+    }
+    checkPlan(settings.plan ?? state.plan)
     return this.exclusive(
       state,
       async () => {
@@ -960,6 +969,7 @@ export class CodexController {
           // token. Recheck as late as possible; independent App Servers may
           // still replace the goal between this check and the native write.
           verifyGoal(state.goal)
+          checkPlan(state.plan)
           const revision = state.goalRevision
           const record = (status: "sent" | "pending" | "unknown") => {
             this.requests.set(key(threadId), status)
