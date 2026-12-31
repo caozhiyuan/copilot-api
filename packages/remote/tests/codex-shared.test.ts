@@ -321,6 +321,50 @@ test("resuming an external compact blocks takeover until completion", async () =
   }
 })
 
+for (const method of ["item/started", "item/completed"]) {
+  test(`shared resume replays compact ${method} only for the active turn`, async () => {
+    const client = sharedClient()
+    const c = remote.controller
+    const id = "history-turn-active"
+    const turnId = "historical-turn"
+    const item = { type: "contextCompaction", id: "compact" }
+    const started = method === "item/started"
+    const read = client.rpc.readOnlyCall.bind(client.rpc)
+    const rpc = spyOn(client.rpc, "readOnlyCall").mockImplementation(
+      async (name, params, resume) => {
+        const value = await read(name, params, resume)
+        if (name !== "thread/turns/list") return value
+        const items = started ? [] : [item]
+        remote.injectNative(id, method, { turnId, item })
+        remote.injectNative(id, "item/started", {
+          turnId: "other",
+          item: { ...item, id: "foreign" },
+        })
+        return { data: [{ id: turnId, status: "inProgress", items }] }
+      },
+    )
+    try {
+      await c.listHistory("p")
+      await c.resumeHistory("p", id)
+      const snapshot = c.snapshot(id)
+      expect(snapshot.compacting).toBe(started)
+      expect(snapshot.takeoverTurnId).toBe(started ? null : turnId)
+      expect(snapshot.messages.some((m) => m.id === "foreign")).toBe(false)
+      expect(snapshot.messages.filter((m) => m.id === item.id)).toHaveLength(1)
+      if (started) {
+        await expect(c.takeControl(id, turnId)).rejects.toMatchObject({
+          code: "stale_turn",
+        })
+        remote.injectNative(id, "item/completed", { turnId, item })
+      }
+      expect(c.snapshot(id).takeoverTurnId).toBe(turnId)
+      expect(remote.scopedTexts(id)).toContain("Context compaction completed")
+    } finally {
+      rpc.mockRestore()
+    }
+  })
+}
+
 test("shared compact only shows progress and never grants control", async () => {
   sharedClient()
   const c = remote.controller

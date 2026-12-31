@@ -15,6 +15,7 @@ export type PendingContextResume = {
   path: string
   usage: ContextUsage | null
   liveTurnId?: string | null
+  compactions: { turnId: string; id: string; started: boolean }[]
 }
 export type PendingApproval = Approval & {
   rpcId: RpcId

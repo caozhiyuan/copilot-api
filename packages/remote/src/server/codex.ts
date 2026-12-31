@@ -562,7 +562,7 @@ export class CodexController {
       const params = object(message.params)
       const state = this.states.get(string(params.threadId))
       const restoring = state && this.pendingContextResumes.get(state.id)
-      // A resume can replay approvals and turn boundaries before history loads.
+      // Live notifications can arrive before the history snapshot is applied.
       if (restoring && !state?.loaded) {
         const id = string(object(params.turn).id)
         if (id && method === "turn/started") restoring.liveTurnId = id
@@ -572,6 +572,26 @@ export class CodexController {
           && (!restoring.liveTurnId || restoring.liveTurnId === id)
         )
           restoring.liveTurnId = null
+        if (method === "item/started" || method === "item/completed") {
+          const item = object(params.item)
+          const turnId = string(params.turnId)
+          const itemId = string(item.id)
+          if (
+            item.type === "contextCompaction"
+            && turnId
+            && turnId.length <= 128
+            && itemId
+            && itemId.length <= 128
+          ) {
+            const { compactions } = restoring
+            if (compactions.length >= MAX_MESSAGES) compactions.shift()
+            compactions.push({
+              turnId,
+              id: itemId,
+              started: method === "item/started",
+            })
+          }
+        }
       }
       if (
         state
@@ -736,7 +756,7 @@ export class CodexController {
     projectId: string,
     path: string,
   ): PendingContextResume {
-    const pending = { threadId, projectId, path, usage: null }
+    const pending = { threadId, projectId, path, usage: null, compactions: [] }
     this.pendingContextResumes.set(threadId, pending)
     return pending
   }
@@ -746,10 +766,16 @@ export class CodexController {
     pending: PendingContextResume,
   ) {
     if (
-      this.pendingContextResumes.get(pending.threadId) === pending
-      && this.contextResumeAllowed(pending)
+      this.pendingContextResumes.get(pending.threadId) !== pending
+      || !this.contextResumeAllowed(pending)
     )
-      state.contextUsage = pending.usage
+      return
+    state.contextUsage = pending.usage
+    for (const { turnId, id, started } of pending.compactions) {
+      if (turnId !== state.turnId) continue
+      const item = { type: "contextCompaction", id }
+      this.events.item(state, item, started, turnId)
+    }
   }
 
   private endContextResume(pending: PendingContextResume) {
