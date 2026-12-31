@@ -606,7 +606,7 @@ describe("GET /admin/clients/models", () => {
         return Promise.reject(new Error(`Unexpected fetch: ${requestUrl}`))
       },
       { preconnect: originalFetch.preconnect },
-    ) as typeof fetch
+    )
     writeConfig({
       auth: {
         adminApiKey: "admin-secret",
