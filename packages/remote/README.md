@@ -52,6 +52,8 @@ The `init` command is run once per installation. On later visits, repeat the Ser
 
 If your Codex CLI already uses a local daemon (Codex 0.180+), run `copilot-remote start --shared-daemon` under the **same OS user and CODEX_HOME**. After a CLI turn finishes, open **History → Resume** on the phone, then continue the same conversation in the CLI after the Remote turn finishes. Use one writer at a time: an active external turn stays read-only. If both clients submit at the same instant, native Codex can steer the active turn. Answer CLI-originated approval prompts in the CLI. The daemon must already be running (`codex app-server daemon version`); Remote never starts, stops or falls back from it. Without the flag, Remote still starts its own isolated app-server. Native Windows and WSL are separate environments.
 
+In shared mode, start or resume goals in the CLI. Remote can display goals and pause or clear them while the conversation is idle. Approval prompts for turns started by Remote time out after five minutes. Remote leaves CLI prompts to the CLI.
+
 ## Using Remote
 
 - Register multiple directories with repeated `--project` flags, or opt in to `--import-codex-projects` to use existing trusted Codex projects. Imports are refreshed, and removed trust prevents new work. Projects constrain the UI, not Codex's OS sandbox.

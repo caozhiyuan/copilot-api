@@ -443,22 +443,23 @@ export class CodexEvents {
     const file = method === "item/fileChange/requestApproval"
     if (!command && !file && !questions) {
       // Never grant permissions, credentials, dynamic tools or legacy approvals.
-      if (!shared)
-        this.host.write({
-          id,
-          error: {
-            code: -32601,
-            message: "Remote does not support this request",
-          },
-        })
+      this.host.write({
+        id,
+        error: {
+          code: -32601,
+          message: "Remote does not support this request",
+        },
+      })
       return
     }
+    // Only Remote-owned requests make it past the shared-client guard.
+    const decline = () =>
+      this.host.write({
+        id,
+        result: questions ? { answers: {} } : { decision: "decline" },
+      })
     if (!state || state.draft || !state.loaded) {
-      if (!shared)
-        this.host.write({
-          id,
-          result: questions ? { answers: {} } : { decision: "decline" },
-        })
+      decline()
       return
     }
     const reason = string(params.reason)
@@ -504,11 +505,7 @@ export class CodexEvents {
       || description.length > MAX_TEXT
       || state.approvals.size >= 16
     ) {
-      if (!shared)
-        this.host.write({
-          id,
-          result: questions ? { answers: {} } : { decision: "decline" },
-        })
+      decline()
       return
     }
     if ([...state.approvals.values()].some((p) => p.rpcId === id)) return
@@ -516,11 +513,7 @@ export class CodexEvents {
     const timer = setTimeout(() => {
       if (state.approvals.delete(approvalId)) {
         try {
-          if (!shared)
-            this.host.write({
-              id,
-              result: questions ? { answers: {} } : { decision: "decline" },
-            })
+          decline()
         } catch {
           /* Codex has already disconnected. */
         }

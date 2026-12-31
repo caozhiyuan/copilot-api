@@ -233,6 +233,7 @@ export class CodexController {
       activeModel: allowed ? state.activeModel : null,
       activeEffort: allowed ? state.activeEffort : null,
       goal: allowed ? state.goal : null,
+      ...(this.options.sharedDaemon && { sharedDaemon: true }),
       contextUsage: allowed ? state.contextUsage : null,
       subagents:
         allowed ?
@@ -562,22 +563,20 @@ export class CodexController {
             )
               pending.splice(i, 1)
       }
-      if (
-        method === "thread/settings/updated"
-        && state?.loaded
-        && !state.draft
-      ) {
+      if (method === "thread/settings/updated" && state && !state.draft) {
+        // A first import is subscribed before it has an index entry. Keep
+        // checking its pending scope until the transcript is published.
+        const resume = this.pendingContextResumes.get(state.id)
+        if (!state.loaded && !resume) return
         const settings = object(params.threadSettings)
-        const entry = this.index.threads.find(
-          (thread) => thread.id === state.id,
-        )
+        const path =
+          resume?.path
+          ?? this.index.threads.find((t) => t.id === state.id)?.path
         const provider = this.sharedProviders.get(state)
-        // The native notification contains the new workspace and provider.
-        // Never continue showing a conversation that another client moved.
         if (
-          !entry
+          !path
           || (settings.cwd !== undefined
-            && !samePath(string(settings.cwd), entry.path))
+            && !samePath(string(settings.cwd), path))
           || (provider
             && settings.modelProvider !== undefined
             && settings.modelProvider !== provider)
@@ -586,6 +585,8 @@ export class CodexController {
           this.changed()
           return
         }
+        if (resume && !provider && string(settings.modelProvider))
+          this.sharedProviders.set(state, string(settings.modelProvider))
       }
     }
     if (method === "thread/goal/updated" || method === "thread/goal/cleared") {
@@ -873,12 +874,27 @@ export class CodexController {
     }
   }
 
+  private checkResumeScope(state: ConversationState, result: RecordValue) {
+    if (!this.options.sharedDaemon) return
+    const observed = this.sharedProviders.get(state)
+    const thread = object(result.thread)
+    const provider =
+      string(result.modelProvider) || string(thread.modelProvider)
+    if (
+      state.invalidated
+      || this.states.get(state.id) !== state
+      || (observed && observed !== provider)
+    )
+      throw new RemoteActionError("thread_mismatch", "Scope changed")
+  }
+
   private restoreConversation(
     state: ConversationState,
     context: PendingContextResume,
     result: RecordValue,
     turns: RecordValue[],
   ) {
+    this.checkResumeScope(state, result)
     state.draft = null
     state.loaded = true
     state.messages = []
@@ -965,6 +981,9 @@ export class CodexController {
     )
       throw new Error("Invalid goal")
     const activating = change === "create" || change === "resume"
+    // Automatic goal turns have no turn/start reply proving client ownership.
+    if (activating && this.options.sharedDaemon)
+      throw new RemoteActionError("goal_shared_daemon", "Use CLI goals")
     const checkPlan = (plan: boolean) => {
       if (activating && plan)
         throw new RemoteActionError("goal_plan_mode", goalPlanHint)
@@ -1051,7 +1070,6 @@ export class CodexController {
             // creating a paid turn. Native goals may start work immediately.
             const { input: _input, ...overrides } = turn.params
             if (Object.keys(overrides).length) {
-              if (!draft) await this.checkSharedIdle(state)
               const settingsRevision = state.settingsRevision
               await this.rpc.call("thread/settings/update", {
                 threadId: nativeId,
@@ -1591,6 +1609,7 @@ export class CodexController {
               "Codex conversation is active",
             )
 
+          this.checkResumeScope(state, result)
           // Adopt the same native ID only after the successful verified resume.
           // Failed import leaves the current draft/conversation and index intact.
           if (!existing) {
@@ -1612,6 +1631,7 @@ export class CodexController {
               await this.index.save(next)
               try {
                 await check(project.path)
+                this.checkResumeScope(state, result)
               } catch (error) {
                 await this.index.save()
                 throw error

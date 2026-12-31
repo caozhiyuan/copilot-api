@@ -161,3 +161,95 @@ test("shared native workspace change revokes the visible transcript and approval
     remote.controller.send(id, "must not send", undefined, undefined, "send"),
   ).rejects.toMatchObject({ code: "unknown_thread" })
 })
+
+for (const field of ["cwd", "modelProvider"]) {
+  test(`shared resume rejects a ${field} change`, async () => {
+    const client = sharedClient()
+    const id = "history-cli"
+    await remote.controller.listHistory("p")
+    const read = client.rpc.readOnlyCall.bind(client.rpc)
+    const rpc = spyOn(client.rpc, "readOnlyCall").mockImplementation(
+      async (method, params, resume) => {
+        const result = await read(method, params, resume)
+        if (method === "thread/turns/list")
+          remote.injectNative(id, "thread/settings/updated", {
+            threadSettings: {
+              [field]: field === "cwd" ? remote.root : "other",
+            },
+          })
+        return result
+      },
+    )
+    try {
+      await expect(
+        remote.controller.resumeHistory("p", id),
+      ).rejects.toMatchObject({ code: "thread_mismatch" })
+      remote.injectNative(id, "item/agentMessage/delta", {
+        turnId: "external",
+        itemId: "private",
+        delta: "PRIVATE_OTHER_PROJECT",
+      })
+      const snapshot = remote.controller.snapshot(id)
+      expect(snapshot.messages).toEqual([])
+      expect(snapshot.threads.some((t) => t.id === id)).toBe(false)
+    } finally {
+      rpc.mockRestore()
+    }
+    await remote.controller.resumeHistory("p", id)
+    expect(remote.scopedTexts(id)).toContain("Prior Codex reply")
+  })
+}
+
+test("shared goals cannot launch automatic turns from Remote", async () => {
+  sharedClient()
+  const c = remote.controller
+  const draft = await c.createThread("p")
+  expect(c.snapshot(draft).sharedDaemon).toBe(true)
+  await expect(
+    c.changeGoal(draft, "create", "create", { objective: "Finish docs" }),
+  ).rejects.toMatchObject({ code: "goal_shared_daemon" })
+  expect(c.promotedThreadId(draft)).toBeNull()
+  expect(c.snapshot(draft).runningCount).toBe(0)
+  await c.listHistory("p")
+  await c.resumeHistory("p", "history-cli")
+  await expect(
+    c.changeGoal("history-cli", "resume", "resume", { expectedGoalId: "g" }),
+  ).rejects.toMatchObject({ code: "goal_shared_daemon" })
+})
+
+test("shared Remote approval timeout declines its own request", async () => {
+  sharedClient()
+  const c = remote.controller
+  const draft = await c.createThread("p")
+  const timers = spyOn(globalThis, "setTimeout")
+  try {
+    await c.send(draft, "approval", undefined, undefined, "send")
+    await until(() => c.snapshot(draft).approvals.length === 1)
+    const index = timers.mock.calls.findIndex((args) => args[1] === 300_000)
+    expect(index).toBeGreaterThanOrEqual(0)
+    const timer = timers.mock.results[index]
+    const expire = timers.mock.calls[index][0]
+    if (timer.type !== "return" || typeof expire !== "function")
+      throw new Error("Missing approval timeout")
+    clearTimeout(timer.value)
+    Reflect.apply(expire, globalThis, [])
+    await until(() => !c.snapshot(draft).busy)
+    expect(c.snapshot(draft).approvals).toEqual([])
+    expect(remote.scopedTexts(draft)).toContain("decline")
+  } finally {
+    timers.mockRestore()
+  }
+})
+
+for (const prompt of ["unsupported", "extra-permissions"]) {
+  test(`shared Remote resolves its own ${prompt} request`, async () => {
+    sharedClient()
+    const c = remote.controller
+    const draft = await c.createThread("p")
+    await c.send(draft, prompt, undefined, undefined, "send")
+    await until(() => !c.snapshot(draft).busy)
+    expect(remote.scopedTexts(draft)).toContain(
+      prompt === "unsupported" ? "unsupported" : "decline",
+    )
+  })
+}

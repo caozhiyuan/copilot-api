@@ -52,6 +52,8 @@ https://github.com/user-attachments/assets/8c1a8851-c362-42cf-a008-91a5a9d98f57
 
 如果你的 Codex CLI 已使用本地 daemon（Codex 0.180+），用**同一系统用户和同一 CODEX_HOME** 运行 `copilot-remote start --shared-daemon`。CLI 当前回合结束后，在手机选 **History → Resume**；手机回合结束后，CLI 也可继续同一会话。一次只从一端发送：仍在运行的外部回合只能查看；两端同时发送时，原生 Codex 可能把后到的消息追加到当前回合。CLI 发起的审批请在 CLI 处理。请先用 `codex app-server daemon version` 确认 daemon 已启动；Remote 不会启停它，也不会在连接失败后另起实例。不加参数仍使用原来的独立模式。原生 Windows 与 WSL 是不同环境。
 
+共享模式下，请在 CLI 创建或恢复 Goal。手机可以查看 Goal，并在会话空闲时暂停或清除它。手机发起的回合中，审批请求超过 5 分钟未处理会自动拒绝。CLI 发起的审批仍由 CLI 处理。
+
 ## 使用 Remote
 
 - 可通过多个 `--project` 参数注册目录，或主动启用 `--import-codex-projects` 导入 Codex 中现有的受信任项目。导入会动态更新，移除信任会阻止新的任务。项目注册是 UI 允许列表，不是操作系统沙箱。

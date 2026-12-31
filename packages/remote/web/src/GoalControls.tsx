@@ -22,6 +22,7 @@ export function goalSummary(goal: Goal) {
 
 export function GoalControls({
   goal,
+  sharedDaemon,
   plan,
   initial,
   busy,
@@ -31,6 +32,7 @@ export function GoalControls({
   onChange,
 }: {
   goal?: Goal | null
+  sharedDaemon?: boolean
   plan: boolean
   initial: string
   busy: boolean
@@ -48,7 +50,11 @@ export function GoalControls({
   const [objective, setObjective] = useState(initial)
   const [confirmClear, setConfirmClear] = useState(false)
   const showActivation =
-    !confirmClear && goal?.status !== "active" && goal?.status !== "complete"
+    !sharedDaemon
+    && !confirmClear
+    && goal?.status !== "active"
+    && goal?.status !== "complete"
+  const editingDisabled = working || (!!sharedDaemon && busy)
   const pending = useRef(false)
   const previous = useRef<{ key: string; id: string } | null>(null)
   useEffect(() => {
@@ -89,6 +95,12 @@ export function GoalControls({
           {error}
         </p>
       )}
+      {sharedDaemon && (
+        <p role="status">
+          Start or resume goals in the CLI when sharing a daemon. You can pause
+          or clear a goal here while the conversation is idle.
+        </p>
+      )}
       {plan && showActivation && <p role="status">{goalPlanHint}</p>}
       {goal && (
         <>
@@ -101,7 +113,7 @@ export function GoalControls({
             {!confirmClear && goal.status === "active" && (
               <button
                 type="button"
-                disabled={working}
+                disabled={editingDisabled}
                 onClick={() => void change("pause")}
               >
                 Pause goal
@@ -118,7 +130,7 @@ export function GoalControls({
             )}
             <button
               type="button"
-              disabled={working}
+              disabled={editingDisabled}
               onClick={() => {
                 if (confirmClear) void change("clear")
                 else setConfirmClear(true)
@@ -129,7 +141,7 @@ export function GoalControls({
           </div>
         </>
       )}
-      {!goal && (
+      {!goal && !sharedDaemon && (
         <form
           onSubmit={(event) => {
             event.preventDefault()

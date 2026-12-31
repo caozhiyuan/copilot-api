@@ -402,6 +402,7 @@ export function Composer({
         <GoalControls
           key={active.id + ":" + (state?.goal?.identity ?? "")}
           goal={state?.goal}
+          sharedDaemon={state?.sharedDaemon}
           plan={plan}
           initial={goalDialog.initial}
           error={error}
