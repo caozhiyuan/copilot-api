@@ -253,3 +253,194 @@ for (const prompt of ["unsupported", "extra-permissions"]) {
     )
   })
 }
+
+// Delay only the native turn/start response. The controller still loads,
+// authenticates and dispatches through its real RPC and timeout code.
+async function timedOutTurnStart(
+  client: ReturnType<typeof sharedClient>,
+  beforeTimeout?: (id: string) => void,
+) {
+  const controller = remote.controller
+  const draft = await controller.createThread("p")
+  let request: RecordValue | undefined
+  const originalWrite = client.rpc.write.bind(client.rpc)
+  const write = spyOn(client.rpc, "write").mockImplementation((message) => {
+    if (message.method === "turn/start") {
+      request = message
+      beforeTimeout?.(String((message.params as RecordValue).threadId))
+    } else originalWrite(message)
+  })
+  const originalTimeout = globalThis.setTimeout
+  const clock = spyOn(globalThis, "setTimeout").mockImplementation(((
+    ...args: Parameters<typeof setTimeout>
+  ) => {
+    if (args[1] === 60_000) args[1] = 100
+    return originalTimeout(...args)
+  }) as typeof setTimeout)
+  try {
+    const expected = expect(
+      controller.send(draft, "continue", undefined, undefined, "delayed"),
+    ).rejects.toMatchObject({ code: "dispatch_unknown" })
+    await until(() => !!request)
+    const id = controller.snapshot(draft).activeThreadId!
+    await expected
+    expect(request?.id).toBeNumber()
+    expect(controller.snapshot(id).activeTurnId).toBeNull()
+    expect(controller.snapshot(id).busy).toBe(true)
+    const callback = clock.mock.calls.find((args) => args[1] === 300_000)?.[0]
+    const expire = () => {
+      if (typeof callback !== "function") throw new Error("Missing expiry")
+      Reflect.apply(callback, globalThis, [])
+    }
+    return { id, requestId: request!.id, write, expire }
+  } catch (error) {
+    write.mockRestore()
+    throw error
+  } finally {
+    clock.mockRestore()
+  }
+}
+
+function requestApproval(
+  client: ReturnType<typeof sharedClient>,
+  threadId: string,
+  turnId: string,
+  id: string,
+) {
+  client.receive({
+    id,
+    method: "item/commandExecution/requestApproval",
+    params: {
+      threadId,
+      turnId,
+      itemId: id,
+      command: "echo fixture",
+      cwd: remote.project,
+    },
+  })
+}
+
+for (const before of [true, false]) {
+  test(`shared late start ACK recovers only its own current turn and unresolved approvals (${before ? "start before timeout" : "start after timeout"})`, async () => {
+    const client = sharedClient()
+    const controller = remote.controller
+    const started = (id: string) => {
+      remote.injectNative(id, "turn/started", { turn: { id: "owned" } })
+      requestApproval(client, id, "owned", "already-resolved")
+    }
+    const { id, requestId, write } = await timedOutTurnStart(
+      client,
+      before ? started : undefined,
+    )
+    try {
+      if (!before) started(id)
+      remote.injectNative(id, "serverRequest/resolved", {
+        requestId: "already-resolved",
+      })
+      requestApproval(client, id, "owned", "current-approval")
+      requestApproval(client, id, "other-turn", "foreign-approval")
+      expect(controller.snapshot(id).approvals).toEqual([])
+      expect(controller.snapshot(id).activeTurnId).toBeNull()
+      // A different RPC reply never establishes ownership.
+      client.receive({ id: 99999, result: { turn: { id: "owned" } } })
+      expect(controller.snapshot(id).activeTurnId).toBeNull()
+      client.receive({ id: requestId, result: { turn: { id: "owned" } } })
+      const snapshot = controller.snapshot(id)
+      expect(snapshot.activeTurnId).toBe("owned")
+      expect(snapshot.approvals).toHaveLength(1)
+      await controller.approve(id, snapshot.approvals[0].id, "accept")
+      expect(write).toHaveBeenCalledWith({
+        id: "current-approval",
+        result: { decision: "accept" },
+      })
+      expect(
+        write.mock.calls.some(([message]) =>
+          ["already-resolved", "foreign-approval"].includes(String(message.id)),
+        ),
+      ).toBe(false)
+      remote.injectNative(id, "turn/completed", {
+        turn: { id: "owned", status: "completed" },
+      })
+      expect(controller.snapshot(id).busy).toBe(false)
+    } finally {
+      write.mockRestore()
+    }
+  })
+}
+
+test("shared late ACK can establish ownership before the corresponding start notification", async () => {
+  const client = sharedClient()
+  const { id, requestId, write } = await timedOutTurnStart(client)
+  try {
+    client.receive({ id: requestId, result: { turn: { id: "owned" } } })
+    expect(remote.controller.snapshot(id).activeTurnId).toBe("owned")
+    remote.injectNative(id, "turn/started", { turn: { id: "owned" } })
+    expect(remote.controller.snapshot(id).activeTurnId).toBe("owned")
+  } finally {
+    write.mockRestore()
+  }
+})
+
+for (const failure of [
+  "different-turn",
+  "rejected",
+  "completed",
+  "expired",
+  "revoked",
+  "disconnected",
+]) {
+  test(`shared late ACK cannot take control after ${failure}`, async () => {
+    const client = sharedClient()
+    const controller = remote.controller
+    const { id, requestId, write, expire } = await timedOutTurnStart(client)
+    try {
+      if (failure === "completed") {
+        remote.injectNative(id, "turn/started", { turn: { id: "owned" } })
+        remote.injectNative(id, "turn/completed", {
+          turn: { id: "owned", status: "completed" },
+        })
+      }
+      const active =
+        ["different-turn", "rejected", "completed"].includes(failure) ?
+          "external"
+        : "owned"
+      remote.injectNative(id, "turn/started", { turn: { id: active } })
+      requestApproval(client, id, active, "pending")
+      if (failure === "expired") expire()
+      if (failure === "revoked")
+        remote.injectNative(id, "thread/settings/updated", {
+          threadSettings: { cwd: remote.root },
+        })
+      if (failure === "disconnected") await controller.close()
+      client.receive(
+        failure === "rejected" ?
+          { id: requestId, error: { code: -32600 } }
+        : { id: requestId, result: { turn: { id: "owned" } } },
+      )
+      const snapshot = controller.snapshot(id)
+      expect(snapshot.activeTurnId).toBeNull()
+      expect(snapshot.approvals).toEqual([])
+      if (failure !== "disconnected") expect(snapshot.busy).toBe(true)
+      expect(
+        write.mock.calls.some(([message]) => message.id === "pending"),
+      ).toBe(false)
+      await expect(controller.interrupt(id, active)).rejects.toMatchObject({
+        code: "stale_turn",
+      })
+    } finally {
+      write.mockRestore()
+    }
+  })
+}
+
+test("shared late definite rejection without an observed turn releases its slot", async () => {
+  const client = sharedClient()
+  const { id, requestId, write } = await timedOutTurnStart(client)
+  try {
+    client.receive({ id: requestId, error: { code: -32600 } })
+    expect(remote.controller.snapshot(id).busy).toBe(false)
+    expect(remote.controller.snapshot(id).activeTurnId).toBeNull()
+  } finally {
+    write.mockRestore()
+  }
+})
