@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react"
-import { goalPlanHint } from "../../src/composer"
+import { goalPlanHint, maxGoalChars } from "../../src/composer"
 import type { Goal, GoalChange } from "../../src/server/codex-goal"
 
 const labels = {
@@ -49,6 +49,7 @@ export function GoalControls({
   const dialog = useRef<HTMLDialogElement>(null)
   const [objective, setObjective] = useState(initial)
   const [confirmClear, setConfirmClear] = useState(false)
+  const validObjective = !!objective.trim() && objective.length <= maxGoalChars
   const showActivation =
     !confirmClear && goal?.status !== "active" && goal?.status !== "complete"
   const editingDisabled = working || readOnly
@@ -137,7 +138,7 @@ export function GoalControls({
         <form
           onSubmit={(event) => {
             event.preventDefault()
-            if (!busy && !plan && objective.trim()) void change("create")
+            if (!busy && !plan && validObjective) void change("create")
           }}
         >
           <label>
@@ -145,7 +146,7 @@ export function GoalControls({
             <textarea
               value={objective}
               readOnly={plan}
-              maxLength={4000}
+              maxLength={maxGoalChars}
               rows={3}
               placeholder="What should Codex work toward?"
               onChange={(event) => setObjective(event.target.value)}
@@ -153,7 +154,7 @@ export function GoalControls({
           </label>
           <button
             className="primary"
-            disabled={working || busy || plan || !objective.trim()}
+            disabled={working || busy || plan || !validObjective}
           >
             Start goal
           </button>

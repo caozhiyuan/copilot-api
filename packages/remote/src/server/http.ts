@@ -9,6 +9,7 @@ import type { SnapshotPatch } from "../snapshot-patch"
 import { subagentPatch } from "../subagent-patch"
 import {
   goalPlanHint,
+  maxGoalChars,
   type MessageOptions,
   type RemoteSkill,
 } from "../composer"
@@ -901,10 +902,17 @@ export function createApp(options: AppOptions) {
       throw new BadRequest("Invalid goal action.")
     const threadId = stringField(body, "threadId")
     const requestId = stringField(body, "requestId", 128)
-    const objective =
-      change === "create" ?
-        stringField(body, "objective", 4000).trim()
-      : undefined
+    let objective: string | undefined
+    if (change === "create") {
+      const value = body.objective
+      if (
+        typeof value !== "string"
+        || value.length > maxGoalChars
+        || !value.trim()
+      )
+        throw new BadRequest("Invalid objective.")
+      objective = value.trim()
+    }
     const expectedGoalId =
       change !== "create" ? stringField(body, "expectedGoalId", 64) : undefined
     if (expectedGoalId && !/^[a-f0-9]{64}$/.test(expectedGoalId))

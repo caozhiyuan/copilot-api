@@ -1,8 +1,7 @@
 import { createHash } from "node:crypto"
-import type { MessageOptions } from "../composer"
+import { maxGoalChars, type MessageOptions } from "../composer"
 import { object } from "./codex-values"
 
-export const maxGoalChars = 4000
 const statuses = [
   "active",
   "paused",

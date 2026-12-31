@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto"
 import { promises as fs } from "node:fs"
 import {
   goalPlanHint,
+  maxGoalChars,
   type MessageOptions,
   type RemoteSkill,
 } from "../composer"
@@ -37,7 +38,6 @@ import { CodexThreadIndex } from "./codex-thread-index"
 import {
   canChangeGoal,
   nativeGoal,
-  maxGoalChars,
   type GoalChange,
   type GoalDetails,
   type Goal,
@@ -1285,14 +1285,13 @@ export class CodexController {
           // that beat the response. A replacement cannot inherit this grant.
           if (
             activating
-            && this.options.sharedDaemon
             && goal?.status === "active"
             && state.goal?.status === "active"
             && state.goal.identity === goal.identity
             && state.goalIncarnation === incarnation
           ) {
             state.managedGoalId = goal.identity
-            if (state.turnId && !state.control)
+            if (this.options.sharedDaemon && state.turnId && !state.control)
               this.grantControl(state, "manual")
           }
         } catch (err) {
@@ -1870,9 +1869,18 @@ export class CodexController {
               "thread_not_idle",
               "Conversation is not idle",
             )
-          await this.checkSharedScope(state)
-          await this.rpc.call("thread/archive", { threadId })
-          archived = true
+          const alreadyArchived = await this.history.isArchived(entry)
+          this.checkSendAccess(state, null)
+          if (state.busy)
+            throw new RemoteActionError(
+              "thread_not_idle",
+              "Conversation is active",
+            )
+          if (!alreadyArchived) {
+            await this.checkSharedScope(state)
+            await this.rpc.call("thread/archive", { threadId })
+            archived = true
+          }
         }
         await this.index.remove(threadId)
         this.dropState(state)

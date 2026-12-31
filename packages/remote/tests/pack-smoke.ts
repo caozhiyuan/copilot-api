@@ -101,12 +101,13 @@ createInterface({ input: process.stdin }).on("line", (line) => {
     respond({ thread: fresh })
   }
   if (method === "thread/list") {
-    if (params.cwd !== fixtureProject || params.modelProviders !== undefined || params.archived !== false || params.useStateDbOnly !== true || params.sortKey !== "updated_at" || params.sortDirection !== "desc" || JSON.stringify(params.sourceKinds) !== JSON.stringify(["cli", "appServer", "vscode", "exec", "unknown"])) return reject("Unsafe history filter")
+    if (params.cwd !== fixtureProject || params.modelProviders !== undefined || typeof params.archived !== "boolean" || params.useStateDbOnly !== true || params.sortKey !== "updated_at" || params.sortDirection !== "desc" || JSON.stringify(params.sourceKinds) !== JSON.stringify(["cli", "appServer", "vscode", "exec", "unknown"])) return reject("Unsafe history filter")
     const metadata = (id) => ({ ...threads.get(id), turns: [] })
     if (params.includedThreadIds) {
       const exact = threads.get(params.includedThreadIds[0])
-      return respond({ data: exact && !exact.archived ? [metadata(exact.id)] : [], nextCursor: null })
+      return respond({ data: exact && !!exact.archived === params.archived ? [metadata(exact.id)] : [], nextCursor: null })
     }
+    if (params.archived) return reject("Expected exact archived query")
     if (params.cursor === undefined) {
       // Native Codex lists materialized Remote-created threads with the vscode
       // source too, but never an unsaved draft, archived thread or child.

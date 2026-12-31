@@ -358,7 +358,12 @@ export class CodexEvents {
         state.settledTurns.delete(id)
         if (state.turnId !== id) state.activity.reset()
         state.turnId = id
-        if (state.managedGoalId && !state.control && !state.manualCompact)
+        if (
+          this.host.sharedDaemon()
+          && state.managedGoalId
+          && !state.control
+          && !state.manualCompact
+        )
           state.control = "manual"
         if (!this.host.sharedDaemon()) state.timedOutStartId = null
         state.busy = true

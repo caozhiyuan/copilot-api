@@ -15,6 +15,7 @@ import {
   slashSkillTrigger,
 } from "../web/src/SkillPicker"
 import type { Snapshot } from "../src/server/codex"
+import { maxGoalChars } from "../src/composer"
 
 const skill = { id: "review-id", name: "review", description: "Review code" }
 
@@ -262,6 +263,15 @@ test("composer selects a skill without sending, preserves drafts, and clears sta
     expect(goalCalls).toHaveLength(0)
     await click(".goal-dialog > button")
     await click(planToggle)
+    await type("/goal " + "字".repeat(maxGoalChars + 1))
+    await key("Enter")
+    const oversized = doc.querySelector<HTMLFormElement>(".goal-dialog form")!
+    expect(oversized.querySelector("textarea")!.maxLength).toBe(maxGoalChars)
+    expect(oversized.querySelector("button")!.disabled).toBe(true)
+    await act(async () => oversized.requestSubmit())
+    expect(goalCalls).toHaveLength(0)
+    await click(".goal-dialog > button")
+    await type("/goal Write tests")
     await key("Enter")
     const goalForm = doc.querySelector<HTMLFormElement>(".goal-dialog form")!
     expect(goalForm.querySelector("textarea")!.value).toBe("Write tests")
