@@ -1,4 +1,4 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="1600" height="760" viewBox="0 0 1600 760" role="img" aria-label="Copilot API - Universal AI Gateway">
+<svg xmlns="http://www.w3.org/2000/svg" width="1600" height="760" viewBox="0 0 1600 760" role="img" aria-label="Copilot API - Universal AI Gateway with Copilot Remote for Codex">
   <defs>
     <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
       <stop offset="0" stop-color="#0d1117"/>
@@ -70,12 +70,26 @@
     <rect x="90" y="402" width="250" height="46" rx="10" fill="url(#box)" stroke="#30363d"/>
     <circle cx="118" cy="425" r="5" fill="#f778ba"/>
     <text x="134" y="431" fill="#e6edf3">Codex</text>
-    <rect x="90" y="462" width="250" height="46" rx="10" fill="url(#box)" stroke="#30363d"/>
-    <circle cx="118" cy="485" r="5" fill="#f2cc60"/>
-    <text x="134" y="491" fill="#e6edf3">Antigravity CLI (agy)</text>
-    <rect x="90" y="522" width="250" height="46" rx="10" fill="url(#box)" stroke="#30363d"/>
-    <circle cx="118" cy="545" r="5" fill="#8b949e"/>
-    <text x="134" y="551" fill="#e6edf3">Other Clients</text>
+    <rect x="90" y="542" width="250" height="46" rx="10" fill="url(#box)" stroke="#30363d"/>
+    <circle cx="118" cy="565" r="5" fill="#f2cc60"/>
+    <text x="134" y="571" fill="#e6edf3">Antigravity CLI (agy)</text>
+    <rect x="90" y="602" width="250" height="46" rx="10" fill="url(#box)" stroke="#30363d"/>
+    <circle cx="118" cy="625" r="5" fill="#8b949e"/>
+    <text x="134" y="631" fill="#e6edf3">Other Clients</text>
+  </g>
+
+  <!-- Mobile Remote: control path connects to Codex only -->
+  <g class="sans" transform="translate(0 -124)">
+    <path d="M 215 597 V 573" fill="none" stroke="#bc8cff" stroke-width="1.8" stroke-dasharray="3 3"/>
+    <path d="M 210 579 L 215 572 L 220 579" fill="none" stroke="#bc8cff" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+    <text x="229" y="588" font-size="10" font-weight="700" letter-spacing="1" fill="#bc8cff">CONTROL</text>
+    <rect x="90" y="598" width="250" height="52" rx="10" fill="#17162a" stroke="#a371f7" stroke-opacity="0.8" />
+    <g fill="none" stroke="#d2a8ff" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
+      <rect x="108" y="610" width="19" height="28" rx="4"/>
+      <path d="M 112 614 H 123 M 115 633 H 120"/>
+    </g>
+    <text x="142" y="619" font-size="17" font-weight="700" fill="#e6edf3">Copilot Remote</text>
+    <text x="142" y="638" font-size="12" font-weight="500" fill="#d2a8ff">Secure mobile control</text>
   </g>
 
   <!-- Provider chips -->
@@ -115,8 +129,8 @@
     <path class="flow" marker-end="url(#arrow-in)" d="M 340 305 C 470 305, 510 353, 642 365"/>
     <path class="flow" marker-end="url(#arrow-in)" d="M 340 365 C 470 365, 518 374, 642 382"/>
     <path class="flow" marker-end="url(#arrow-in)" d="M 340 425 C 470 425, 518 403, 642 399"/>
-    <path class="flow" marker-end="url(#arrow-in)" d="M 340 485 C 470 485, 510 419, 642 416"/>
-    <path class="flow" marker-end="url(#arrow-in)" d="M 340 545 C 470 545, 504 449, 642 433"/>
+    <path class="flow" marker-end="url(#arrow-in)" d="M 340 565 C 470 565, 510 419, 642 416"/>
+    <path class="flow" marker-end="url(#arrow-in)" d="M 340 625 C 470 625, 504 449, 642 433"/>
   </g>
 
   <!-- Flow arrows: gateway -> providers -->
