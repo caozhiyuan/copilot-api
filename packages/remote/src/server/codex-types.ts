@@ -131,6 +131,7 @@ export type Snapshot = {
   error: string | null
 }
 export type Options = {
+  sharedDaemon?: boolean
   codexPath: string
   // Internal executable argument prefix for cross-platform protocol fixtures.
   codexArgs?: readonly string[]

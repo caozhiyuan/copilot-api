@@ -69,12 +69,16 @@ export class CodexHistory {
       throw this.historyExpired()
   }
 
-  async prepareResume(projectId: string, threadId: string) {
+  async prepareResume(
+    projectId: string,
+    threadId: string,
+    requireCandidate = true,
+  ) {
     const child = this.host.child()
     const check = (path?: string) =>
       this.checkHistoryProject(projectId, child, path)
     const project = await check()
-    this.requireCandidate(threadId, project)
+    if (requireCandidate) this.requireCandidate(threadId, project)
     // History may include Remote-owned conversations. Keep their existing
     // ownership and title, and use the same native resume checks.
     const existing = this.host.threads().find((t) => t.id === threadId)
@@ -84,6 +88,7 @@ export class CodexHistory {
         || !samePath(existing.path, project.path))
     )
       throw this.historyExpired()
+    if (!existing && !requireCandidate) throw this.historyExpired()
     if (!existing && this.host.threads().length >= MAX_THREADS)
       throw new Error("Remote thread limit reached")
 

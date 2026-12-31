@@ -52,6 +52,8 @@ type EventHost = {
   contextResumeAllowed: (pending: PendingContextResume) => boolean
   write: (message: RecordValue) => void
   subagents: CodexSubagents
+  sharedDaemon: () => boolean
+  canControlTurn: (state: ConversationState) => boolean
 }
 
 export class CodexEvents {
@@ -233,10 +235,13 @@ export class CodexEvents {
       if (approval.itemId !== itemId) continue
       state.approvals.delete(approval.id)
       clearTimeout(approval.timer)
-      this.host.write({
-        id: approval.rpcId,
-        result: approval.questions ? { answers: {} } : { decision: "decline" },
-      })
+      // Shared clients may still be waiting for the same native request.
+      if (!this.host.sharedDaemon())
+        this.host.write({
+          id: approval.rpcId,
+          result:
+            approval.questions ? { answers: {} } : { decision: "decline" },
+        })
     }
   }
 
@@ -416,31 +421,46 @@ export class CodexEvents {
   }
 
   private serverRequest(id: RpcId, method: string, params: RecordValue) {
+    const shared = this.host.sharedDaemon()
+    const threadId = string(params.threadId)
+    const state = this.host.state(threadId)
+    const turnId = string(params.turnId)
+    // Native sends server requests to multiple subscribed connections. An
+    // observer must never settle another client's request automatically.
+    if (
+      shared
+      && (!state?.loaded
+        || state.draft
+        || !this.host.allowedThread(threadId)
+        || !turnId
+        || state.turnId !== turnId
+        || !this.host.canControlTurn(state))
+    )
+      return
     const input = method === "item/tool/requestUserInput"
     const questions = input ? parseQuestions(params.questions) : null
     const command = method === "item/commandExecution/requestApproval"
     const file = method === "item/fileChange/requestApproval"
     if (!command && !file && !questions) {
       // Never grant permissions, credentials, dynamic tools or legacy approvals.
-      this.host.write({
-        id,
-        error: {
-          code: -32601,
-          message: "Remote does not support this request",
-        },
-      })
+      if (!shared)
+        this.host.write({
+          id,
+          error: {
+            code: -32601,
+            message: "Remote does not support this request",
+          },
+        })
       return
     }
-    const threadId = string(params.threadId)
-    const state = this.host.state(threadId)
     if (!state || state.draft || !state.loaded) {
-      this.host.write({
-        id,
-        result: questions ? { answers: {} } : { decision: "decline" },
-      })
+      if (!shared)
+        this.host.write({
+          id,
+          result: questions ? { answers: {} } : { decision: "decline" },
+        })
       return
     }
-    const turnId = string(params.turnId)
     const reason = string(params.reason)
     const description = (
       questions ? ""
@@ -484,10 +504,11 @@ export class CodexEvents {
       || description.length > MAX_TEXT
       || state.approvals.size >= 16
     ) {
-      this.host.write({
-        id,
-        result: questions ? { answers: {} } : { decision: "decline" },
-      })
+      if (!shared)
+        this.host.write({
+          id,
+          result: questions ? { answers: {} } : { decision: "decline" },
+        })
       return
     }
     if ([...state.approvals.values()].some((p) => p.rpcId === id)) return
@@ -495,10 +516,11 @@ export class CodexEvents {
     const timer = setTimeout(() => {
       if (state.approvals.delete(approvalId)) {
         try {
-          this.host.write({
-            id,
-            result: questions ? { answers: {} } : { decision: "decline" },
-          })
+          if (!shared)
+            this.host.write({
+              id,
+              result: questions ? { answers: {} } : { decision: "decline" },
+            })
         } catch {
           /* Codex has already disconnected. */
         }

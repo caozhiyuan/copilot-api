@@ -1,4 +1,5 @@
 import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process"
+import { connectDaemonProxy } from "./codex-daemon"
 import type { Options, RecordValue } from "./codex-types"
 import {
   SubagentReadError,
@@ -62,6 +63,8 @@ type RpcHandlers = {
 
 export class CodexRpc {
   private child: ChildProcessWithoutNullStreams | null = null
+  private daemonSocket: ReturnType<typeof connectDaemonProxy>["socket"] | null =
+    null
   private pending = new Map<number, Pending>()
   private readOnlyIds = new Map<number, number>()
   private nextId = 0
@@ -77,11 +80,15 @@ export class CodexRpc {
     return this.child
   }
 
-  start(options: Options) {
+  async start(options: Options) {
     // Do not use a shell: the operator chooses a real native Codex executable.
     const child = spawn(
       options.codexPath,
-      [...(options.codexArgs ?? []), "app-server", "--listen", "stdio://"],
+      [
+        ...(options.codexArgs ?? []),
+        "app-server",
+        ...(options.sharedDaemon ? ["proxy"] : ["--listen", "stdio://"]),
+      ],
       {
         shell: false,
         env: options.env ?? process.env,
@@ -93,13 +100,39 @@ export class CodexRpc {
     this.child = child
     // Drain stderr without forwarding potentially sensitive local diagnostic output.
     child.stderr.resume()
-    child.on("error", () =>
-      this.handlers.failed("Cannot start Codex App Server"),
-    )
-    child.stdin.on("error", () =>
-      this.handlers.failed("Codex connection closed"),
-    )
-    child.on("close", () => this.handlers.failed("Codex connection closed"))
+    const failed = (message: string) => {
+      if (this.child === child) this.handlers.failed(message)
+    }
+    const closed =
+      options.sharedDaemon ?
+        "Codex daemon unavailable. Check codex app-server daemon version and use the same OS user and CODEX_HOME."
+      : "Codex connection closed"
+    child.on("error", () => failed("Cannot start Codex App Server"))
+    child.stdin.on("error", () => failed(closed))
+    child.on("close", () => failed(closed))
+    if (options.sharedDaemon) {
+      const { socket, ready } = connectDaemonProxy(
+        child,
+        MAX_LINE,
+        closed,
+        failed,
+      )
+      this.daemonSocket = socket
+      socket.addEventListener("message", ({ data }: { data: unknown }) => {
+        if (this.child !== child) return
+        if (typeof data !== "string")
+          return failed("Invalid Codex protocol response")
+        const id = this.readOnlyResultId(data)
+        if (id !== null && Buffer.byteLength(data) > this.frameLimit(id)) {
+          this.rejectOversizedRead(id)
+          this.readOnlyIds.delete(id)
+          this.readOnlyResources.delete(id)
+          return
+        }
+        this.receiveFrame(data)
+      })
+      return ready
+    }
     child.stdout.setEncoding("utf8")
     let partial = ""
     let discardingReadId: number | null = null
@@ -121,14 +154,7 @@ export class CodexRpc {
         const readId = this.readOnlyResultId(partial)
         // Expired IDs are never reused. Bound late responses without keeping
         // a per-request entry forever if Codex never replies.
-        let limit = MAX_LINE
-        if (readId !== null) {
-          limit =
-            this.pending.has(readId) ?
-              (this.readOnlyIds.get(readId) ?? MAX_LINE)
-            : MAX_SUBAGENT_READ_LINE
-        }
-        if (length > limit) {
+        if (length > this.frameLimit(readId)) {
           if (readId === null) {
             this.handlers.failed("Codex protocol response exceeds size limit")
             return
@@ -148,21 +174,32 @@ export class CodexRpc {
         if (newline < 0) return
         const line = partial.slice(0, newline).trim()
         partial = partial.slice(newline + 1)
-        if (line) {
-          try {
-            this.handlers.receive(object(JSON.parse(line)))
-          } catch {
-            this.handlers.failed("Invalid Codex protocol response")
-            return
-          }
-        }
+        if (line && !this.receiveFrame(line)) return
       }
     })
+  }
+
+  private frameLimit(id: number | null) {
+    if (id === null) return MAX_LINE
+    return this.pending.has(id) ?
+        (this.readOnlyIds.get(id) ?? MAX_LINE)
+      : MAX_SUBAGENT_READ_LINE
+  }
+
+  private receiveFrame(line: string) {
+    try {
+      this.handlers.receive(object(JSON.parse(line)))
+      return true
+    } catch {
+      this.handlers.failed("Invalid Codex protocol response")
+      return false
+    }
   }
 
   disconnect(message: string, onDetached: () => void) {
     const child = this.child
     this.child = null
+    this.daemonSocket = null
     onDetached()
     child?.kill()
     for (const pending of this.pending.values()) {
@@ -200,7 +237,9 @@ export class CodexRpc {
   write(message: RecordValue) {
     if (!this.child || !this.child.stdin.writable)
       throw new Error("Codex connection closed")
-    this.child.stdin.write(JSON.stringify(message) + "\n")
+    const json = JSON.stringify(message)
+    if (this.daemonSocket) this.daemonSocket.send(json)
+    else this.child.stdin.write(json + "\n")
   }
 
   private readOnlyResultId(frame: string): number | null {
