@@ -10,18 +10,11 @@ import {
   deduplicateModels,
   getAgentModels,
   getModelSourceId,
-  withAdaptiveProviderDisplayNames,
 } from "~/routes/models/model-discovery"
 
-export async function handleClaudeModels(
-  c: Context,
-  options?: {
-    filterModel?: (modelId: string) => boolean
-  },
-): Promise<Response> {
+export async function handleClaudeModels(c: Context): Promise<Response> {
   const models = await getAgentModels(
     stripInternalRequestHeaders(c.req.raw.headers),
-    { deferProviderDisplayNames: true },
   )
   const discovered = models.flatMap((model) => {
     const id = toClaudeDiscoveryModelId(model.id)
@@ -41,11 +34,8 @@ export async function handleClaudeModels(
       },
     ]
   })
-  const deduplicated = deduplicateModels(discovered, (model) => model.id)
-  const filterModel = options?.filterModel
-  const filtered =
-    filterModel ?
-      deduplicated.filter((model) => filterModel(model.id))
-    : deduplicated
-  return createModelListResponse(c, withAdaptiveProviderDisplayNames(filtered))
+  return createModelListResponse(
+    c,
+    deduplicateModels(discovered, (model) => model.id),
+  )
 }

@@ -14,29 +14,36 @@ test("a shared visual form excludes private fields and preserves unknown nested 
       futureTransportSetting: "keep",
     },
     responsesImageSoftLimit: 45,
+    showSingleProviderModelSuffix: false,
   }
   const form = projectSharedForm(original)
   expect(form).toEqual({
     upstreamTransport: { headersTimeoutMs: 1000 },
     responsesImageSoftLimit: 45,
+    showSingleProviderModelSuffix: false,
   })
   const baseline = JSON.stringify(form)
   expect(mergeSharedForm(original, baseline, baseline)).toBe(original)
   expect(
     mergeSharedForm(
       original,
-      JSON.stringify({ responsesImageSoftLimit: 60 }),
+      JSON.stringify({
+        responsesImageSoftLimit: 60,
+        showSingleProviderModelSuffix: true,
+      }),
       baseline,
     ),
   ).toEqual({
     ...original,
     responsesImageSoftLimit: 60,
+    showSingleProviderModelSuffix: true,
     upstreamTransport: { futureTransportSetting: "keep" },
   })
   for (const content of [
     { ...form, auth: {} },
     { ...form, upstreamTransport: { futureTransportSetting: "replace" } },
     { ...form, responsesImageSoftLimit: -1 },
+    { ...form, showSingleProviderModelSuffix: "false" },
   ])
     expect(() =>
       mergeSharedForm(original, JSON.stringify(content), baseline),

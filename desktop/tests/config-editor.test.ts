@@ -515,6 +515,8 @@ describe('configuration validation and editing helpers', () => {
     '{"useMessagesApi":"yes"}',
     '{"codexMultiAgentV1":"true"}',
     '{"codexMultiAgentV1":null}',
+    '{"showSingleProviderModelSuffix":"false"}',
+    '{"showSingleProviderModelSuffix":null}',
     '{"contextManagement":{"messages":null}}',
     '{"upstreamTransport":{"headersTimeoutMs":0}}',
     '{"opencodeModelContextWindow":1.2}',
@@ -538,6 +540,14 @@ describe('configuration validation and editing helpers', () => {
     const config = { codexMultiAgentV1: value }
     expect(validateConfigContent(JSON.stringify(config))).toEqual(config)
   })
+
+  test.each([false, true])(
+    'accepts showSingleProviderModelSuffix = %j',
+    (value) => {
+      const config = { showSingleProviderModelSuffix: value }
+      expect(validateConfigContent(JSON.stringify(config))).toEqual(config)
+    },
+  )
 
   test.each([{ models: [] }, { models: ['gpt-6-astra'] }])(
     'accepts encrypted output model exclusions %j',

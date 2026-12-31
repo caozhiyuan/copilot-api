@@ -41,6 +41,7 @@ const formPaths = [
   "requestTrace.mode",
   "requestTrace.retentionDays",
   "smallModels",
+  "showSingleProviderModelSuffix",
   "claudeAutoModel",
   "claudeSafeguardsModel",
   "modelReasoningEfforts",

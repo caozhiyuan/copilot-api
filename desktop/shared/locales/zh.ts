@@ -1071,6 +1071,11 @@ const zh: Locale = {
         label: '标题与预热模型',
         description: '按 provider 配置模型；空字符串表示禁用切换。',
       },
+      showSingleProviderModelSuffix: {
+        label: '单服务商显示模型后缀',
+        description:
+          '仅有一个有效服务商时，仍在聚合模型显示名中保留 (provider) 后缀。多个服务商同时生效时始终显示后缀。',
+      },
       claudeAutoModel: {
         label: 'Claude Code 安全审核模型',
         description: '支持继承动态默认值、禁用替换或指定模型。',

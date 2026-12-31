@@ -204,6 +204,7 @@ export const appConfigSchema = z
       .optional(),
     extraPrompts: stringMap.optional(),
     smallModels: stringMap.optional(),
+    showSingleProviderModelSuffix: z.boolean().optional(),
     contextManagement: z
       .looseObject({
         messages: z.boolean().optional(),

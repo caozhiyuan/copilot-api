@@ -1137,6 +1137,11 @@ const en = {
         description:
           'Set a model per provider; an empty string disables switching.',
       },
+      showSingleProviderModelSuffix: {
+        label: 'Show single-provider model suffix',
+        description:
+          'Keep the (provider) suffix in aggregated model display names when only one provider is active. Multi-provider gateways always show suffixes.',
+      },
       claudeAutoModel: {
         label: 'Claude Code Auto Model',
         description:

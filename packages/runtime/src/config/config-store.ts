@@ -93,6 +93,7 @@ export const defaultConfig: AppConfig = {
     codex: "gpt-6-luna",
     copilot: "gpt-6-luna",
   },
+  showSingleProviderModelSuffix: true,
   contextManagement: defaultContextManagement,
   opencodeModelContextWindow: defaultOpencodeModelContextWindow,
   modelResponsesApiCompactThresholds,
@@ -646,6 +647,12 @@ const positiveIntegerOrDefault = (value: unknown, fallback: number): number => {
 export function getAnthropicApiKey(): string | undefined {
   const config = getConfig()
   return config.anthropicApiKey ?? process.env.ANTHROPIC_API_KEY ?? undefined
+}
+
+export function shouldShowSingleProviderModelSuffix(
+  config: AppConfig = getConfig(),
+): boolean {
+  return config.showSingleProviderModelSuffix !== false
 }
 
 export function isResponsesApiWebSearchEnabled(): boolean {

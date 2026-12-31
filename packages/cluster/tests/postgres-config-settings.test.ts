@@ -8,6 +8,7 @@ import {
 test("only known public settings move out of the encrypted document", () => {
   const visible = {
     modelMappings: { longAlias: ["first", "second"], x: "single" },
+    showSingleProviderModelSuffix: false,
     useCopilotChatImageUploads: false,
     responsesImageSoftLimit: 45,
     upstreamTransport: { headersTimeoutMs: 60_000, future: { retryMs: 200 } },

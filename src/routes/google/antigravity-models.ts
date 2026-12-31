@@ -12,7 +12,6 @@ import {
   getListedModelMappingIds,
   getModelSourceId,
   getStringField,
-  withAdaptiveProviderDisplayNames,
   type ClientModel,
 } from "~/routes/models/model-discovery"
 import { getModelMetadata } from "~/routes/models/model-metadata"
@@ -151,6 +150,7 @@ export function createAntigravityModelCatalog(
     ) {
       visibleModelIds.add(model.id)
     }
+
     const metadata = getModelMetadata(providerName, modelId, model, config)
     pdfSupport.set(model.id, metadata.supportPdf)
     if (copilotModel) pdfSupport.set(copilotModel.id, metadata.supportPdf)
@@ -191,7 +191,7 @@ export function createAntigravityModelCatalog(
       return {
         ...model,
         id,
-        display_name: displayName,
+        display_name: `${displayName} (${EFFORT_LABELS[effort]})`,
       }
     })
   })
@@ -210,20 +210,8 @@ export function createAntigravityModelCatalog(
     const originalId = catalog.mediaAliases.get(id) ?? id
     return visibleModelIds.has(variants.get(originalId)?.model ?? originalId)
   })
-  const labeledEntries = withAdaptiveProviderDisplayNames(visibleEntries).map(
-    (entry) => {
-      const originalId = catalog.mediaAliases.get(entry.id) ?? entry.id
-      const variant = variants.get(originalId)
-      if (!variant) return entry
-      const displayName = getStringField(entry, "display_name") ?? entry.id
-      return {
-        ...entry,
-        display_name: `${displayName} (${EFFORT_LABELS[variant.effort]})`,
-      }
-    },
-  )
   return {
-    entries: labeledEntries,
+    entries: visibleEntries,
     mediaAliases: catalog.mediaAliases,
     pdfSupport,
     variants,

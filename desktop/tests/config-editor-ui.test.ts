@@ -762,6 +762,46 @@ describe('Desktop config editor', () => {
     )
   })
 
+  for (const { language, section, label, resetLabel, saveLabel } of [
+    {
+      language: 'en',
+      section: 'Model rules',
+      label: 'Show single-provider model suffix',
+      resetLabel: 'Reset to default',
+      saveLabel: 'Save and apply',
+    },
+    {
+      language: 'zh',
+      section: '模型规则',
+      label: '单服务商显示模型后缀',
+      resetLabel: '恢复默认值',
+      saveLabel: '保存并应用',
+    },
+  ]) {
+    test(`edits, saves and resets showSingleProviderModelSuffix in ${language}`, async () => {
+      win.localStorage.setItem('copilot-api-lang-pref', language)
+      await render(true)
+      await click(section)
+      expect(container.textContent).toContain(label)
+      expect(field('showSingleProviderModelSuffix').checked).toBe(true)
+
+      await act(async () => field('showSingleProviderModelSuffix').click())
+      await click(saveLabel)
+      expect(save).toHaveBeenCalledTimes(1)
+      expect(JSON.parse(save.mock.calls[0][0].content)).toMatchObject({
+        showSingleProviderModelSuffix: false,
+        future: { keep: true },
+      })
+
+      await click(resetLabel)
+      expect(field('showSingleProviderModelSuffix').checked).toBe(true)
+      await click(saveLabel)
+      expect(JSON.parse(save.mock.calls[1][0].content)).not.toHaveProperty(
+        'showSingleProviderModelSuffix',
+      )
+    })
+  }
+
   test('edits and resets encrypted output model exclusions through the visual form', async () => {
     await render(true)
     await click('Model rules')
