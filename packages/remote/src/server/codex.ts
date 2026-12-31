@@ -993,7 +993,7 @@ export class CodexController {
           state.busy
           && state.turnId === turn.id
           && object(item).status === "inProgress"
-        this.events.item(state, item, live, string(turn.id))
+        this.events.item(state, item, live || undefined, string(turn.id))
       }
     this.applyContextResume(state, context)
     this.refreshViewedGoal(state)
