@@ -23,7 +23,9 @@ const originalPaths = {
   GITHUB_TOKEN_PATH: PATHS.GITHUB_TOKEN_PATH,
 }
 const originalGitHubToken = state.githubToken
+const originalCopilotToken = state.copilotToken
 const originalModels = state.models
+const originalFetch = globalThis.fetch
 
 let tempDir = ""
 
@@ -39,6 +41,7 @@ beforeEach(() => {
   PATHS.CONFIG_PATH = path.join(tempDir, "config.json")
   PATHS.GITHUB_TOKEN_PATH = path.join(tempDir, "github_token")
   state.githubToken = undefined
+  state.copilotToken = undefined
   state.models = undefined
 })
 
@@ -47,7 +50,9 @@ afterEach(() => {
   PATHS.CONFIG_PATH = originalPaths.CONFIG_PATH
   PATHS.GITHUB_TOKEN_PATH = originalPaths.GITHUB_TOKEN_PATH
   state.githubToken = originalGitHubToken
+  state.copilotToken = originalCopilotToken
   state.models = originalModels
+  globalThis.fetch = originalFetch
   invalidateConfigCache()
   if (tempDir) {
     fs.rmSync(tempDir, { recursive: true, force: true })
@@ -506,5 +511,169 @@ describe("GET /admin/clients/models", () => {
     } finally {
       state.models = originalModels
     }
+  })
+
+  test("honors showSingleProviderModelSuffix at the gateway level across /admin/clients/models and /clients/models", async () => {
+    state.githubToken = "test-github-token"
+    state.copilotToken = "test-copilot-token"
+    state.models = {
+      object: "list",
+      data: [
+        {
+          id: "claude-sonnet-4.6",
+          name: "Claude Sonnet 4.6",
+          object: "model",
+          vendor: "anthropic",
+          version: "test",
+          preview: false,
+          model_picker_enabled: true,
+          supported_endpoints: ["/v1/messages"],
+          capabilities: {
+            family: "claude",
+            object: "model_capabilities",
+            tokenizer: "o200k_base",
+            type: "chat",
+            limits: {
+              max_context_window_tokens: 200_000,
+              max_prompt_tokens: 200_000,
+              max_output_tokens: 32_000,
+            },
+            supports: {
+              reasoning_effort: ["low", "high"],
+              vision: true,
+            },
+          },
+        },
+      ],
+    }
+
+    // Single-provider Copilot gateway with showSingleProviderModelSuffix: false omits suffix.
+    writeConfig({
+      auth: {
+        adminApiKey: "admin-secret",
+        apiKeyConfigs: [
+          {
+            id: "copilot-only",
+            name: "Copilot Only",
+            key: "sk-copilot-only",
+            enabled: true,
+            allowedModels: ["github-copilot/claude-sonnet-4.6"],
+          },
+        ],
+      },
+      showSingleProviderModelSuffix: false,
+      modelMappings: {
+        "team-sonnet": "claude-sonnet-4.6",
+      },
+      listedModelMappings: ["team-sonnet"],
+    })
+    const app = createServer()
+
+    const singleAdminRes = await app.request(
+      "/admin/clients/models?client=claude",
+      { headers: { "x-api-key": "admin-secret" } },
+    )
+    expect(singleAdminRes.status).toBe(200)
+    expect(await singleAdminRes.json()).toEqual([
+      { id: "claude-sonnet-4-6[1m]", name: "Claude Sonnet 4.6" },
+      { id: "my-claude-team-sonnet[1m]", name: "team-sonnet" },
+    ])
+
+    const singleClientRes = await app.request("/clients/models?client=claude", {
+      headers: { authorization: "Bearer sk-copilot-only" },
+    })
+    expect(singleClientRes.status).toBe(200)
+    expect(await singleClientRes.json()).toEqual([
+      { id: "claude-sonnet-4-6[1m]", name: "Claude Sonnet 4.6" },
+      { id: "my-claude-team-sonnet[1m]", name: "team-sonnet" },
+    ])
+
+    // Multi-provider gateway keeps suffixes even when an API key restricts models to Copilot.
+    globalThis.fetch = Object.assign(
+      (url: string | URL | Request) => {
+        const requestUrl =
+          typeof url === "string" ? url
+          : url instanceof URL ? url.toString()
+          : url.url
+        if (requestUrl === "https://provider.example.invalid/v1/models") {
+          return Promise.resolve(
+            Response.json({
+              object: "list",
+              data: [{ id: "qwen-plus", name: "Qwen Plus", object: "model" }],
+            }),
+          )
+        }
+        return Promise.reject(new Error(`Unexpected fetch: ${requestUrl}`))
+      },
+      { preconnect: originalFetch.preconnect },
+    )
+    writeConfig({
+      auth: {
+        adminApiKey: "admin-secret",
+        apiKeyConfigs: [
+          {
+            id: "copilot-only",
+            name: "Copilot Only",
+            key: "sk-copilot-only",
+            enabled: true,
+            allowedModels: ["github-copilot/claude-sonnet-4.6"],
+          },
+        ],
+      },
+      providers: {
+        custom: {
+          type: "openai-compatible",
+          baseUrl: "https://provider.example.invalid",
+          apiKey: "provider-key",
+        },
+      },
+      showSingleProviderModelSuffix: false,
+      modelMappings: {
+        "team-sonnet": "claude-sonnet-4.6",
+      },
+      listedModelMappings: ["team-sonnet"],
+    })
+
+    const scopedAdminRes = await app.request(
+      "/admin/clients/models?client=claude&apiKeyId=copilot-only",
+      { headers: { "x-api-key": "admin-secret" } },
+    )
+    expect(scopedAdminRes.status).toBe(200)
+    expect(await scopedAdminRes.json()).toEqual([
+      {
+        id: "claude-sonnet-4-6[1m]",
+        name: "Claude Sonnet 4.6 (github-copilot)",
+      },
+      { id: "my-claude-team-sonnet[1m]", name: "team-sonnet" },
+    ])
+
+    const scopedClientRes = await app.request("/clients/models?client=claude", {
+      headers: { authorization: "Bearer sk-copilot-only" },
+    })
+    expect(scopedClientRes.status).toBe(200)
+    expect(await scopedClientRes.json()).toEqual([
+      {
+        id: "claude-sonnet-4-6[1m]",
+        name: "Claude Sonnet 4.6 (github-copilot)",
+      },
+      { id: "my-claude-team-sonnet[1m]", name: "team-sonnet" },
+    ])
+
+    const unrestrictedAdminRes = await app.request(
+      "/admin/clients/models?client=claude",
+      { headers: { "x-api-key": "admin-secret" } },
+    )
+    expect(unrestrictedAdminRes.status).toBe(200)
+    expect(await unrestrictedAdminRes.json()).toEqual([
+      {
+        id: "claude-sonnet-4-6[1m]",
+        name: "Claude Sonnet 4.6 (github-copilot)",
+      },
+      {
+        id: "custom/my-claude-qwen-plus[1m]",
+        name: "Qwen Plus (custom)",
+      },
+      { id: "my-claude-team-sonnet[1m]", name: "team-sonnet" },
+    ])
   })
 })

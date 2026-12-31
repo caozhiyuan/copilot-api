@@ -24,6 +24,7 @@
       "codex": "gpt-6-luna",
       "copilot": "gpt-6-luna"
     },
+    "showSingleProviderModelSuffix": true,
     "contextManagement": {
       "messages": true,
       "responses": false
@@ -145,6 +146,8 @@
 - **extraPrompts：** 为指定模型补充提示词，格式为 `model -> prompt`。网关把 Messages 请求转换为 Responses 请求时，会把这段内容加到第一条系统提示词后面。对于 GPT-5.3+ 模型（如 `gpt-5.3-codex`、`gpt-5.4`、`gpt-5.5`），未显式配置时会自动使用内置的 commentary prompt。这段内置提示词会让模型在调用工具或继续思考前，先给用户一条简短的进度说明（commentary）。
 
 - **smallModels：** 为各个模型服务指定一个处理 Codex 会话标题的模型。`codex`、`copilot` 默认使用 `gpt-6-luna`；其他 provider 仅在配置同名键时切换（如 `smallModels.dashscope`）。模型须受对应 provider 支持；设为空字符串可禁用切换。标题提示词须出现在最后两个 input 项之一的 user `input_text` 中。`copilot` 也用于非 token-based 计费账户的 Claude Code 无工具预热；旧 `smallModel` 不再生效。
+
+- **showSingleProviderModelSuffix：** 默认为 `true`，保持聚合模型显示名中的 `(<provider>)` 后缀。设为 `false`（或在桌面端 / Web Console **高级配置 → 模型规则**中关闭**单服务商显示模型后缀**）后，当网关仅有一个有效生效的 provider 时会省略该后缀。有效 provider 在网关级计数，不依赖客户端 `agentsModels` 筛选或 API Key `allowedModels` 过滤，因此各客户端显示名保持一致，也不会因上游模型列表请求失败而跳变。多 provider 网关、模型 ID、路由、模型映射别名、单 provider 专用端点 `/:provider/v1/models` 及 Codex 目录行为均不受影响。
 
 - **claudeAutoModel：** Claude Code 后台自动审核使用的模型，作用于 `/v1/messages` 和 provider 的 Messages 路由。
 

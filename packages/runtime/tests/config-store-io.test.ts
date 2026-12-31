@@ -13,6 +13,7 @@ import {
   mergeConfigWithDefaults,
   reloadConfig,
   setConfiguredApiKeys,
+  shouldShowSingleProviderModelSuffix,
   writeConfigToDisk,
   type AppConfig,
 } from "@copilot-api/runtime/config/config-store"
@@ -115,6 +116,8 @@ test("reloadConfig creates a default config when it is missing", () => {
   expect(config.opencodeModelContextWindow).toBe(400_000)
   expect(config.noEncryptedOutputModels).toEqual([])
   expect(config.codexMultiAgentV1).toBe(false)
+  expect(config.showSingleProviderModelSuffix).toBe(true)
+  expect(shouldShowSingleProviderModelSuffix()).toBe(true)
   expect(isOutputEncryptedContentDisabled("gpt-6-astra")).toBe(false)
   expect(getOpencodeModelContextWindow()).toBe(400_000)
   expect(config.extraPrompts).toBeUndefined()
@@ -131,6 +134,41 @@ test("reloads Codex Multi-Agent V1 changes saved through the config store", () =
     expect(reloadConfig().codexMultiAgentV1).toBe(codexMultiAgentV1)
   }
 })
+
+test("reloads showSingleProviderModelSuffix changes saved through the config store", () => {
+  useTempConfigPath()
+  for (const showSingleProviderModelSuffix of [false, true]) {
+    writeConfigToDisk({ showSingleProviderModelSuffix })
+    expect(reloadConfig().showSingleProviderModelSuffix).toBe(
+      showSingleProviderModelSuffix,
+    )
+    expect(shouldShowSingleProviderModelSuffix()).toBe(
+      showSingleProviderModelSuffix,
+    )
+  }
+})
+
+test.each([
+  { configured: undefined, expected: true },
+  { configured: true, expected: true },
+  { configured: false, expected: false },
+  { configured: null, expected: true },
+  { configured: "false", expected: true },
+  { configured: 0, expected: true },
+])(
+  "defaults showSingleProviderModelSuffix to true for config %j",
+  ({ configured, expected }) => {
+    const configPath = useTempConfigPath()
+    fs.writeFileSync(
+      configPath,
+      JSON.stringify({ showSingleProviderModelSuffix: configured }),
+      "utf8",
+    )
+    invalidateConfigCache()
+
+    expect(shouldShowSingleProviderModelSuffix()).toBe(expected)
+  },
+)
 
 test.each([
   { configured: undefined, expected: false },

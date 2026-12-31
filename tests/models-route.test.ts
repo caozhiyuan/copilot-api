@@ -5534,4 +5534,460 @@ describe("model routes", () => {
       { id: "multi-target", label: "multi-target", tokens: 128_000 },
     ])
   })
+
+  test("omits single-provider Copilot suffixes across client endpoints only when showSingleProviderModelSuffix is false", async () => {
+    state.githubToken = "test-github-token"
+    state.copilotToken = "test-copilot-token"
+    state.models = {
+      object: "list",
+      data: [
+        {
+          capabilities: {
+            family: "claude",
+            limits: {
+              max_context_window_tokens: 200_000,
+              max_output_tokens: 32_000,
+              max_prompt_tokens: 180_000,
+            },
+            object: "model_capabilities",
+            supports: {
+              reasoning_effort: ["low", "high"],
+              vision: true,
+            },
+            tokenizer: "o200k_base",
+            type: "chat",
+          },
+          id: "claude-sonnet-4.6",
+          model_picker_enabled: true,
+          name: "Claude Sonnet 4.6",
+          object: "model",
+          preview: false,
+          vendor: "anthropic",
+          version: "test",
+        },
+        {
+          ...createCopilotModels(["gpt-5.4"]).data[0],
+          name: "GPT-5.4",
+        },
+      ],
+    }
+    modelMappings = { "team-sonnet": "claude-sonnet-4.6" }
+
+    const googleApp = new Hono().route("/v1beta/models", googleRoutes)
+    const inspectAllClients = async () => {
+      const app = createApp()
+      const defaultBody = (await (
+        await app.request("/v1/models", {
+          headers: { "user-agent": "curl/8.0" },
+        })
+      ).json()) as { data: Array<Record<string, unknown>> }
+      const claudeBody = (await (
+        await app.request("/v1/models", {
+          headers: { "user-agent": "claude-cli/2.1.258 (external, cli)" },
+        })
+      ).json()) as { data: Array<Record<string, unknown>> }
+      const opencodeBody = (await (
+        await app.request("/v1/models", {
+          headers: { "user-agent": "opencode/2.0" },
+        })
+      ).json()) as { data: Array<OpencodeModel> }
+      const deepseekBody = (await (
+        await app.request("/v1/models", {
+          headers: { "user-agent": "DeepSeek-CLI/1.0" },
+        })
+      ).json()) as { data: Array<Record<string, unknown>> }
+      const googleBody = (await (
+        await googleApp.request("/v1beta/models")
+      ).json()) as { models: Array<{ name: string; displayName: string }> }
+      return {
+        defaultBody,
+        claudeBody,
+        opencodeBody,
+        deepseekBody,
+        googleBody,
+      }
+    }
+
+    // Default (omitted / true) preserves existing provider suffixes.
+    setRouteConfig({ listedModelMappings: ["team-sonnet"] })
+    const defaultResult = await inspectAllClients()
+    expect(
+      defaultResult.defaultBody.data.find(
+        (model) => model.id === "claude-sonnet-4-6",
+      )?.display_name,
+    ).toBe("Claude Sonnet 4.6 (github-copilot)")
+    expect(
+      defaultResult.defaultBody.data.find(
+        (model) => model.id === "github-copilot/gpt-image-2.5-flare",
+      )?.display_name,
+    ).toBe("GPT Image 2.5 Flare (github-copilot)")
+    expect(
+      defaultResult.defaultBody.data.find(
+        (model) => model.id === "team-sonnet",
+      ),
+    ).toMatchObject({
+      display_name: "team-sonnet",
+      name: "team-sonnet",
+    })
+    expect(
+      defaultResult.claudeBody.data.find(
+        (model) => model.id === "claude-sonnet-4-6[1m]",
+      )?.display_name,
+    ).toBe("Claude Sonnet 4.6 (github-copilot)")
+    expect(
+      defaultResult.opencodeBody.data.find(
+        (model) => model.id === "claude-sonnet-4-6",
+      )?.name,
+    ).toBe("Claude Sonnet 4.6 (github-copilot)")
+    expect(
+      defaultResult.opencodeBody.data.find(
+        (model) => model.id === "github-copilot/gpt-image-2.5-flare",
+      )?.name,
+    ).toBe("GPT Image 2.5 Flare (github-copilot)")
+    expect(
+      defaultResult.deepseekBody.data.find(
+        (model) => model.id === "claude-sonnet-4-6",
+      )?.display_name,
+    ).toBe("Claude Sonnet 4.6 (github-copilot)")
+    expect(
+      defaultResult.googleBody.models.find(
+        (model) => model.name === "models/my-gemini-claude-sonnet-4-6-high",
+      )?.displayName,
+    ).toBe("Claude Sonnet 4.6 (github-copilot) (High)")
+
+    // Disabling showSingleProviderModelSuffix omits suffixes on a single-provider gateway.
+    setRouteConfig({
+      listedModelMappings: ["team-sonnet"],
+      showSingleProviderModelSuffix: false,
+    })
+    const singleResult = await inspectAllClients()
+    expect(
+      singleResult.defaultBody.data.find(
+        (model) => model.id === "claude-sonnet-4-6",
+      ),
+    ).toMatchObject({
+      id: "claude-sonnet-4-6",
+      display_name: "Claude Sonnet 4.6",
+    })
+    expect(
+      singleResult.defaultBody.data.find((model) => model.id === "gpt-5.4")
+        ?.display_name,
+    ).toBe("GPT-5.4")
+    expect(
+      singleResult.defaultBody.data.find(
+        (model) => model.id === "github-copilot/gpt-image-2.5-flare",
+      ),
+    ).toMatchObject({
+      id: "github-copilot/gpt-image-2.5-flare",
+      display_name: "GPT Image 2.5 Flare",
+    })
+    expect(
+      singleResult.defaultBody.data.find((model) => model.id === "team-sonnet"),
+    ).toMatchObject({
+      display_name: "team-sonnet",
+      name: "team-sonnet",
+    })
+    expect(
+      singleResult.claudeBody.data.find(
+        (model) => model.id === "claude-sonnet-4-6[1m]",
+      )?.display_name,
+    ).toBe("Claude Sonnet 4.6")
+    expect(
+      singleResult.claudeBody.data.find(
+        (model) => model.id === "my-claude-team-sonnet[1m]",
+      ),
+    ).toMatchObject({
+      display_name: "team-sonnet",
+      name: "team-sonnet",
+    })
+    expect(
+      singleResult.opencodeBody.data.find(
+        (model) => model.id === "claude-sonnet-4-6",
+      )?.name,
+    ).toBe("Claude Sonnet 4.6")
+    expect(
+      singleResult.opencodeBody.data.find(
+        (model) => model.id === "github-copilot/gpt-image-2.5-flare",
+      )?.name,
+    ).toBe("GPT Image 2.5 Flare")
+    expect(
+      singleResult.opencodeBody.data.find((model) => model.id === "team-sonnet")
+        ?.name,
+    ).toBe("team-sonnet")
+    expect(
+      singleResult.deepseekBody.data.find(
+        (model) => model.id === "claude-sonnet-4-6",
+      )?.display_name,
+    ).toBe("Claude Sonnet 4.6")
+    expect(
+      singleResult.googleBody.models.find(
+        (model) => model.name === "models/my-gemini-claude-sonnet-4-6-high",
+      )?.displayName,
+    ).toBe("Claude Sonnet 4.6 (High)")
+    expect(
+      singleResult.googleBody.models.find(
+        (model) => model.name === "models/my-gemini-team-sonnet-high",
+      )?.displayName,
+    ).toBe("team-sonnet (High)")
+  })
+
+  test("omits suffix on aggregated single-provider custom gateway while keeping provider-scoped /:provider/v1/models unchanged", async () => {
+    enabledProviders = ["custom"]
+    providerConfigs.custom = createProviderConfig(
+      "custom",
+      "https://kimi.example",
+    )
+    setRouteConfig({ showSingleProviderModelSuffix: false })
+
+    const app = createApp()
+    const aggregated = (await (
+      await app.request("/v1/models", { headers: { "user-agent": "curl/8.0" } })
+    ).json()) as { data: Array<Record<string, unknown>> }
+    expect(aggregated.data).toHaveLength(1)
+    expect(aggregated.data[0]).toMatchObject({
+      id: "custom/kimi-k2.5",
+      display_name: "Kimi K2.5",
+      name: "Kimi K2.5",
+    })
+
+    const claude = (await (
+      await app.request("/v1/models", {
+        headers: { "user-agent": "claude-cli/2.1" },
+      })
+    ).json()) as { data: Array<Record<string, unknown>> }
+    expect(claude.data).toHaveLength(1)
+    expect(claude.data[0]).toMatchObject({
+      id: "custom/my-claude-kimi-k2.5[1m]",
+      display_name: "Kimi K2.5",
+    })
+
+    const opencode = (await (
+      await app.request("/v1/models", {
+        headers: { "user-agent": "opencode/2.0" },
+      })
+    ).json()) as { data: Array<OpencodeModel> }
+    expect(opencode.data[0]).toMatchObject({
+      id: "custom/kimi-k2.5",
+      name: "Kimi K2.5",
+    })
+
+    const scoped = (await (
+      await app.request("/custom/v1/models", {
+        headers: { "user-agent": "curl/8.0" },
+      })
+    ).json()) as { data: Array<Record<string, unknown>> }
+    expect(scoped.data).toHaveLength(1)
+    expect(scoped.data[0]).toMatchObject({
+      id: "kimi-k2.5",
+      display_name: "Kimi K2.5 (custom)",
+    })
+
+    // Disabling Copilot excludes it from active providers even if tokens/models linger in state.
+    state.githubToken = "test-github-token"
+    state.copilotToken = "test-copilot-token"
+    state.models = createCopilotModels(["gpt-5.4"])
+    setRouteConfig({
+      showSingleProviderModelSuffix: false,
+      providers: { "github-copilot": { enabled: false } },
+    })
+    const disabledCopilot = (await (
+      await app.request("/v1/models", { headers: { "user-agent": "curl/8.0" } })
+    ).json()) as { data: Array<Record<string, unknown>> }
+    expect(disabledCopilot.data).toHaveLength(1)
+    expect(disabledCopilot.data[0]).toMatchObject({
+      id: "custom/kimi-k2.5",
+      display_name: "Kimi K2.5",
+      name: "Kimi K2.5",
+    })
+  })
+
+  test("counts active providers at the gateway level regardless of unauthenticated OAuth, agentsModels, or upstream model-list failures", async () => {
+    state.githubToken = "test-github-token"
+    state.copilotToken = "test-copilot-token"
+    state.models = {
+      object: "list",
+      data: [
+        {
+          ...createCopilotModels(["claude-sonnet-4.6"]).data[0],
+          name: "Claude Sonnet 4.6",
+        },
+      ],
+    }
+    setRouteConfig({ showSingleProviderModelSuffix: false })
+    const app = createApp()
+    const googleApp = new Hono().route("/v1beta/models", googleRoutes)
+
+    // Unauthenticated Codex does not count as an active provider.
+    enabledProviders = ["codex"]
+    providerConfigs.codex = {
+      name: "codex",
+      type: "openai-responses",
+      baseUrl: "https://chatgpt.com/backend-api",
+      apiKey: "codex-token",
+      authType: "oauth2",
+    }
+    codexSetupError = new Error(
+      "Codex credentials not found. Run `copilot-api auth login --provider codex` first.",
+    )
+    const unauthCodex = (await (
+      await app.request("/v1/models", { headers: { "user-agent": "curl/8.0" } })
+    ).json()) as { data: Array<Record<string, unknown>> }
+    expect(
+      unauthCodex.data.find((model) => model.id === "claude-sonnet-4-6")
+        ?.display_name,
+    ).toBe("Claude Sonnet 4.6")
+
+    // An active second provider with agentsModels: [] still counts at the gateway level.
+    codexSetupError = null
+    enabledProviders = ["custom"]
+    providerConfigs = {
+      custom: {
+        ...createProviderConfig("custom", "https://kimi.example"),
+        agentsModels: [],
+      },
+    }
+    for (const userAgent of [
+      "claude-cli/2.1",
+      "opencode/2.0",
+      "DeepSeek-CLI/1.0",
+    ]) {
+      const body = (await (
+        await app.request("/v1/models", {
+          headers: { "user-agent": userAgent },
+        })
+      ).json()) as { data: Array<Record<string, unknown>> }
+      const field = userAgent.startsWith("opencode") ? "name" : "display_name"
+      expect(
+        body.data.some((model) => String(model.id).startsWith("custom/")),
+      ).toBe(false)
+      const sonnet = body.data.find((model) =>
+        String(model.id).startsWith("claude-sonnet-4-6"),
+      )
+      expect(sonnet?.[field]).toBe("Claude Sonnet 4.6 (github-copilot)")
+    }
+    const hiddenGoogle = (await (
+      await googleApp.request("/v1beta/models")
+    ).json()) as { models: Array<{ name: string; displayName: string }> }
+    expect(hiddenGoogle.models).toHaveLength(1)
+    expect(hiddenGoogle.models[0]).toMatchObject({
+      name: "models/claude-sonnet-4-6",
+      displayName: "Claude Sonnet 4.6 (github-copilot)",
+    })
+
+    // Upstream /v1/models failures or empty lists must not flip display names.
+    for (const baseUrl of [
+      "https://bad.example",
+      "https://reject.example",
+      "https://invalid.example",
+    ]) {
+      providerConfigs = {
+        custom: createProviderConfig("custom", baseUrl),
+      }
+      const failedBody = (await (
+        await app.request("/v1/models", {
+          headers: { "user-agent": "curl/8.0" },
+        })
+      ).json()) as { data: Array<Record<string, unknown>> }
+      expect(
+        failedBody.data.find((model) => model.id === "claude-sonnet-4-6")
+          ?.display_name,
+      ).toBe("Claude Sonnet 4.6 (github-copilot)")
+    }
+
+    fetchMock.mockImplementationOnce(() =>
+      Promise.resolve(Response.json({ object: "list", data: [] })),
+    )
+    providerConfigs = {
+      custom: createProviderConfig("custom", "https://empty.example"),
+    }
+    const emptyListBody = (await (
+      await app.request("/v1/models", { headers: { "user-agent": "curl/8.0" } })
+    ).json()) as { data: Array<Record<string, unknown>> }
+    expect(
+      emptyListBody.data.find((model) => model.id === "claude-sonnet-4-6")
+        ?.display_name,
+    ).toBe("Claude Sonnet 4.6 (github-copilot)")
+
+    // Authenticated Copilot with empty state.models still counts alongside a custom provider.
+    state.models = undefined
+    providerConfigs = {
+      custom: createProviderConfig("custom", "https://kimi.example"),
+    }
+    const emptyCopilotBody = (await (
+      await app.request("/v1/models", { headers: { "user-agent": "curl/8.0" } })
+    ).json()) as { data: Array<Record<string, unknown>> }
+    expect(
+      emptyCopilotBody.data.find((model) => model.id === "custom/kimi-k2.5")
+        ?.display_name,
+    ).toBe("Kimi K2.5 (custom)")
+
+    // Two active custom providers without Copilot both keep their suffixes.
+    state.githubToken = undefined
+    state.copilotToken = undefined
+    enabledProviders = ["first", "second"]
+    providerConfigs = {
+      first: createProviderConfig("first", "https://first.example"),
+      second: createProviderConfig("second", "https://second.example"),
+    }
+    const twoCustomBody = (await (
+      await app.request("/v1/models", { headers: { "user-agent": "curl/8.0" } })
+    ).json()) as { data: Array<Record<string, unknown>> }
+    expect(
+      twoCustomBody.data.find((model) => model.id === "first/first-model")
+        ?.display_name,
+    ).toBe("first-model (first)")
+    expect(
+      twoCustomBody.data.find((model) => model.id === "second/second-model")
+        ?.display_name,
+    ).toBe("second-model (second)")
+  })
+
+  test("keeps Codex /v1/models display names unchanged when showSingleProviderModelSuffix is false", async () => {
+    enableCodexCatalog()
+    state.githubToken = "test-github-token"
+    state.copilotToken = "test-copilot-token"
+    state.models = {
+      object: "list",
+      data: [
+        {
+          ...createCopilotModels(["claude-sonnet-4.6"]).data[0],
+          name: "Claude Sonnet 4.6",
+          supported_endpoints: ["/v1/messages"],
+        },
+      ],
+    }
+
+    const fetchCodexCatalog = async () =>
+      (await (
+        await createApp(false).request("/v1/models?client_version=0.166.0", {
+          headers: { "user-agent": "codex-tui/0.166.0" },
+        })
+      ).json()) as CodexModelsResponse
+
+    setRouteConfig({ showSingleProviderModelSuffix: true })
+    const baseline = await fetchCodexCatalog()
+    setRouteConfig({ showSingleProviderModelSuffix: false })
+    const disabled = await fetchCodexCatalog()
+
+    expect(disabled.models).toEqual(baseline.models)
+    expect(
+      disabled.models.find((model) => model.slug === "gpt-native")
+        ?.display_name,
+    ).toBe("GPT Native")
+    expect(
+      disabled.models.find((model) => model.slug === "claude-sonnet-4-6")
+        ?.display_name,
+    ).toBe("Claude Sonnet 4.6")
+
+    // Single-provider Copilot under Codex UA is also unaffected.
+    enabledProviders = []
+    providerConfigs = {}
+    state.codexAccessToken = undefined
+    state.codexAccountId = undefined
+    setRouteConfig({ showSingleProviderModelSuffix: true })
+    const copilotBaseline = await fetchCodexCatalog()
+    setRouteConfig({ showSingleProviderModelSuffix: false })
+    const copilotDisabled = await fetchCodexCatalog()
+    expect(copilotDisabled.models).toEqual(copilotBaseline.models)
+  })
 })

@@ -28,6 +28,7 @@ const fields = {
   listedModelMappings: texts,
   modelMappingStrategies: dictionary(text),
   smallModels: dictionary(text),
+  showSingleProviderModelSuffix: flag,
   // Both groups are public in full, including any new subfields.
   contextManagement: isConfigObject,
   upstreamTransport: isConfigObject,

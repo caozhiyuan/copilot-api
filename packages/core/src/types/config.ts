@@ -126,6 +126,9 @@ export interface AppConfig {
   modelMappingStrategies?: Record<string, UpstreamRoutingStrategy>
   extraPrompts?: Record<string, string>
   smallModels?: SmallModelsConfig
+  // Keep the (provider) suffix in aggregated model display names even when
+  // only one provider is active on the gateway. Defaults to true.
+  showSingleProviderModelSuffix?: boolean
   contextManagement?: ContextManagementConfig
   opencodeModelContextWindow?: number
   modelResponsesApiCompactThresholds?: Record<string, number>

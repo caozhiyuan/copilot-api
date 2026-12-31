@@ -84,6 +84,12 @@ export const configFields = [
   },
   { id: 'smallModels', path: 'smallModels', section: 'models', type: 'json' },
   {
+    id: 'showSingleProviderModelSuffix',
+    path: 'showSingleProviderModelSuffix',
+    section: 'models',
+    type: 'boolean',
+  },
+  {
     id: 'claudeAutoModel',
     path: 'claudeAutoModel',
     section: 'models',
