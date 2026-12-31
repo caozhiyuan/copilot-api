@@ -987,14 +987,20 @@ export class CodexController {
       state.busy = !!state.turnId
       if (!state.busy) state.pendingRequests.length = 0
     }
-    for (const turn of turns)
-      for (const item of array(turn.items).slice(-MAX_MESSAGES)) {
+    for (const turn of turns) {
+      const items = array(turn.items).slice(-MAX_MESSAGES)
+      for (const item of items) {
+        // Native compact items have no status. Only a trailing one can
+        // still be running when we attach to an active turn.
+        const compact =
+          item === items.at(-1) && object(item).type === "contextCompaction"
         const live =
           state.busy
           && state.turnId === turn.id
-          && object(item).status === "inProgress"
+          && (compact || object(item).status === "inProgress")
         this.events.item(state, item, live || undefined, string(turn.id))
       }
+    }
     this.applyContextResume(state, context)
     this.refreshViewedGoal(state)
   }
@@ -1994,6 +2000,8 @@ export class CodexController {
     await this.checkSharedScope(state, true)
     if (this.takeoverId(state) !== expectedTurnId)
       throw new RemoteActionError("stale_turn", "The active turn has changed")
+    // A late turn/start ACK must not re-enable automatic approval replies.
+    state.clearStart()
     this.grantControl(state, "manual")
   }
 

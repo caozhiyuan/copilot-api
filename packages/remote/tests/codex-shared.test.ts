@@ -286,6 +286,41 @@ test("active history opens read-only, takeover replays only unresolved approvals
   })
 })
 
+test("resuming an external compact blocks takeover until completion", async () => {
+  const client = sharedClient()
+  const c = remote.controller
+  const id = "history-turn-active"
+  const turnId = "historical-turn"
+  const item = { type: "contextCompaction", id: "compact" }
+  const read = client.rpc.readOnlyCall.bind(client.rpc)
+  const rpc = spyOn(client.rpc, "readOnlyCall").mockImplementation(
+    async (method, params, resume) => {
+      const value = await read(method, params, resume)
+      if (method !== "thread/turns/list") return value
+      const items = [{ ...item, id: "previous" }, item]
+      return { data: [{ id: turnId, status: "inProgress", items }] }
+    },
+  )
+  try {
+    await c.listHistory("p")
+    await c.resumeHistory("p", id)
+    expect(c.snapshot(id).compacting).toBe(true)
+    expect(c.snapshot(id).takeoverTurnId).toBeNull()
+    expect(remote.scopedTexts(id)).toContain("Compacting context…")
+    await expect(c.takeControl(id, turnId)).rejects.toMatchObject({
+      code: "stale_turn",
+    })
+    await expect(c.interrupt(id, turnId)).rejects.toMatchObject({
+      code: "stale_turn",
+    })
+    remote.injectNative(id, "item/completed", { turnId, item })
+    expect(c.snapshot(id).compacting).toBe(false)
+    expect(c.snapshot(id).takeoverTurnId).toBe(turnId)
+  } finally {
+    rpc.mockRestore()
+  }
+})
+
 test("shared compact only shows progress and never grants control", async () => {
   sharedClient()
   const c = remote.controller
@@ -356,9 +391,10 @@ for (const prompt of ["unsupported", "extra-permissions"]) {
 async function timedOutTurnStart(
   client: ReturnType<typeof sharedClient>,
   beforeTimeout?: (id: string) => void,
+  threadId?: string,
 ) {
   const controller = remote.controller
-  const draft = await controller.createThread("p")
+  const draft = threadId ?? (await controller.createThread("p"))
   let request: RecordValue | undefined
   const originalWrite = client.rpc.write.bind(client.rpc)
   const write = spyOn(client.rpc, "write").mockImplementation((message) => {
@@ -464,6 +500,33 @@ for (const before of [true, false]) {
     }
   })
 }
+
+test("a late ACK keeps approvals manual after takeover", async () => {
+  const client = sharedClient()
+  const c = remote.controller
+  const id = "history-cli"
+  const turn = { id: "owned" }
+  await c.listHistory("p")
+  await c.resumeHistory("p", id)
+  const { requestId, write } = await timedOutTurnStart(client, undefined, id)
+  const timers = spyOn(globalThis, "setTimeout")
+  try {
+    remote.injectNative(id, "turn/started", { turn })
+    await c.takeControl(id, turn.id)
+    client.receive({ id: requestId, result: { turn } })
+    requestApproval(client, id, turn.id, "pending")
+    expect(c.snapshot(id).approvals).toHaveLength(1)
+    expect(timers.mock.calls.some((args) => args[1] === 300_000)).toBe(false)
+    await c.approve(id, c.snapshot(id).approvals[0].id, "accept")
+    expect(write).toHaveBeenCalledWith({
+      id: "pending",
+      result: { decision: "accept" },
+    })
+  } finally {
+    timers.mockRestore()
+    write.mockRestore()
+  }
+})
 
 test("shared late ACK can establish ownership before the corresponding start notification", async () => {
   const client = sharedClient()
