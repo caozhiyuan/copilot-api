@@ -11,14 +11,7 @@
     "codex",
     "opencode",
     "antigravity",
-    "openai-responses",
-    "anthropic-compatible",
-    "gemini-api",
-    "codex-remote",
-    "remote-coding",
-    "mobile-coding",
-    "codex-cli",
-    "ai-coding-agents"
+    "codex-remote"
   ],
   "homepage": "https://github.com/caozhiyuan/copilot-api",
   "bugs": "https://github.com/caozhiyuan/copilot-api/issues",
