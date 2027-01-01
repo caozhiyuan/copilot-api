@@ -97,22 +97,10 @@ test("file references preserve labels and line positions without fetching local 
     ...html.matchAll(/<button[^>]*class="file-link" title="([^"]+)"/g),
   ].map((m) => m[1])
   expect(paths).toEqual([
-    "D:\\My Files\\示例.png",
-    "docs/pic.gif",
-    "src/index.ts:12:4",
     "D:/project/index.ts#L8-L10",
     "C:\\dir\\a b.webp",
     "/tmp/out file.log",
-    "D:/file.jpg",
-    "./docs/result.md",
-    "/Users/me/My Project/截图.png",
-    "/home/me/code/main.rs:42",
     "/Users/me/src/app.swift#L12",
-    "/tmp/demo.webp",
-    "%TEMP%\\pic.png",
-    "$TMPDIR/log.txt",
-    "~/.codex/generated_images/a.png",
-    "$CODEX_HOME/generated_images/b.png",
     "/tmp/build(1).log",
     "/tmp/build report.log",
   ])
@@ -120,6 +108,13 @@ test("file references preserve labels and line positions without fetching local 
   for (const path of paths)
     expect(mentionsFile(message, locationOf(path).path)).toBe(true)
   for (const path of [
+    "D:\\My Files\\示例.png",
+    "docs/pic.gif",
+    "src/index.ts",
+    "/home/me/code/main.rs",
+    "D:/file.jpg",
+    "/tmp/demo.webp",
+    "$TMPDIR/log.txt",
     "test.png",
     "/tmp/build.log",
     "https://example.org/a.ts",
@@ -275,5 +270,69 @@ test("long Markdown streams flush the latest append and finish immediately", asy
       if (descriptor) Object.defineProperty(globalThis, name, descriptor)
       else Reflect.deleteProperty(globalThis, name)
     }
+  }
+})
+
+test("only explicit Codex citations create the same preview in the UI and server", () => {
+  const citation = ':codex-file-citation{path="src/standalone.ts"}'
+  const explicit = [
+    [citation, "src/standalone.ts"],
+    [
+      '::codex-file-citation{purpose=output path="docs/a b%20(1).md"}',
+      "docs/a b%20(1).md",
+    ],
+    [":::codex-file-citation{path='out/a*b*.png'}", "out/a*b*.png"],
+    [
+      String.raw`:codex-file-citation{path=C:\src\a.ts}`,
+      String.raw`C:\src\a.ts`,
+    ],
+    [String.raw`:codex-file-citation{path="a\"b.txt"}`, 'a"b.txt'],
+    [':codex-file-citation{path="file:///tmp/x%20y.png"}', "/tmp/x%20y.png"],
+    ['&amp;:codex-file-citation{path="a&amp;.txt"}!', "a&amp;.txt"],
+  ]
+  const literal = [
+    `\`${citation}\``,
+    `\`\`\`md\n${citation}\n\`\`\``,
+    "\\" + citation,
+    "&#58;" + citation.slice(1),
+    `[${citation}](https://example.org)`,
+    `![${citation}](https://example.org/img.png)`,
+    `<!-- ${citation} -->`,
+    `[ref]: ${citation}`,
+    `:other{value='${citation}'}`,
+    "::::" + citation.slice(1),
+    ':codex-file-citation{path="src/standalone.ts" path="other.txt"}',
+    ':codex-file-citation{path="src/standalone.ts"',
+    ':codex-file-citation{path="src/standalone.ts:5"}',
+    ':codex-file-citation{path="src/standalone.ts#L5"}',
+    ':codex-file-citation{path="../src/standalone.ts"}',
+    ':codex-file-citation{path="https://example.org/src/standalone.ts"}',
+  ]
+  const preview = (text: string) =>
+    renderToStaticMarkup(
+      createElement(MessageText, {
+        text,
+        projectId: "p",
+        threadId: "thread",
+        messageId: "reply",
+        csrf: "test",
+        onUnauthorized: () => {},
+      }),
+    )
+  for (const [text, path] of explicit) {
+    expect(preview(text)).toContain('class="file-link"')
+    expect(mentionsFile({ id: "reply", role: "assistant", text }, path)).toBe(
+      true,
+    )
+    expect(mentionsFile({ id: "reply", role: "user", text }, path)).toBe(false)
+  }
+  for (const text of literal) {
+    expect(preview(text)).not.toContain('class="file-link"')
+    expect(
+      mentionsFile(
+        { id: "reply", role: "assistant", text },
+        "src/standalone.ts",
+      ),
+    ).toBe(false)
   }
 })

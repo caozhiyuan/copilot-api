@@ -7,6 +7,7 @@ import remarkParse from "remark-parse"
 import remarkRehype from "remark-rehype"
 import { unified } from "unified"
 import { maxImageBytes } from "../composer"
+import { fileCitations } from "../file-citations"
 import { filePaths } from "../file-paths"
 import { locationOf, previewKind } from "../file-preview"
 import type { Message, Options } from "./codex-types"
@@ -46,6 +47,7 @@ export function mentionsFile(message: Message | undefined, path: string) {
   const processor = unified()
     .use(remarkParse)
     .use(remarkGfm)
+    .use(fileCitations, message.text)
     .use(remarkRehype, { allowDangerousHtml: true })
   const tree = processor.runSync(processor.parse(message.text))
   filePaths((value) => {

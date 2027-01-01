@@ -141,7 +141,7 @@ test("project and temporary previews recheck saved assistant references against 
   const item = {
     id: "saved",
     type: "agentMessage",
-    text: path + "\n`" + projectPath + "`",
+    text: `[log](<${path}>)\n![saved](${projectPath})`,
   }
   await writeExternalHistory(externalFixture({}, [item]))
   await remote.controller.listHistory("p")
@@ -163,7 +163,7 @@ test("project and temporary previews recheck saved assistant references against 
     }),
   ).toBeNull()
   await writeExternalHistory(
-    externalFixture({}, [{ ...item, text: "removed" }]),
+    externalFixture({}, [{ ...item, text: path + "\n`" + projectPath + "`" }]),
   )
   expect(await remote.controller.readPreview("p", path, source)).toBeNull()
   expect(
