@@ -90,7 +90,10 @@ export function fileCitations(this: Processor, source: string) {
             type: "emphasis",
             data: {
               hName: "span",
-              hProperties: { dataCodexFilePath: token.codexFilePath },
+              hProperties: {
+                dataCodexCitation: true,
+                dataCodexFilePath: token.codexFilePath,
+              },
             },
             children: [{ type: "text", value: this.sliceSerialize(token) }],
           },

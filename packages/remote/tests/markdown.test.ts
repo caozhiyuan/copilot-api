@@ -97,10 +97,14 @@ test("file references preserve labels and line positions without fetching local 
     ...html.matchAll(/<button[^>]*class="file-link" title="([^"]+)"/g),
   ].map((m) => m[1])
   expect(paths).toEqual([
+    "D:\\My Files\\示例.png",
     "D:/project/index.ts#L8-L10",
     "C:\\dir\\a b.webp",
     "/tmp/out file.log",
+    "/Users/me/My Project/截图.png",
+    "/home/me/code/main.rs:42",
     "/Users/me/src/app.swift#L12",
+    "/tmp/demo.webp",
     "/tmp/build(1).log",
     "/tmp/build report.log",
   ])
@@ -108,12 +112,9 @@ test("file references preserve labels and line positions without fetching local 
   for (const path of paths)
     expect(mentionsFile(message, locationOf(path).path)).toBe(true)
   for (const path of [
-    "D:\\My Files\\示例.png",
     "docs/pic.gif",
     "src/index.ts",
-    "/home/me/code/main.rs",
     "D:/file.jpg",
-    "/tmp/demo.webp",
     "$TMPDIR/log.txt",
     "test.png",
     "/tmp/build.log",
@@ -333,6 +334,64 @@ test("only explicit Codex citations create the same preview in the UI and server
         { id: "reply", role: "assistant", text },
         "src/standalone.ts",
       ),
+    ).toBe(false)
+  }
+})
+
+test("only full local absolute paths become bare preview references", () => {
+  const explicit = [
+    ["/tmp/a.png", "/tmp/a.png"],
+    ["`/tmp/build(1).log:22`", "/tmp/build(1).log:22"],
+    [String.raw`C:\My Files\结果.png`, String.raw`C:\My Files\结果.png`],
+    [
+      String.raw`C:\Users\alice\generated_images\output.png`,
+      String.raw`C:\Users\alice\generated_images\output.png`,
+    ],
+    ["`C:/workspace/src/index.ts`", "C:/workspace/src/index.ts"],
+    ["`z:/workspace/image.png`", "z:/workspace/image.png"],
+    ["`D:/project/README`", "D:/project/README"],
+    ["Output: /tmp/report.md#L7-L9.", "/tmp/report.md#L7-L9"],
+  ]
+  const literals = [
+    "a.png docs/a.png ./docs/a.png `src/app.ts:42`",
+    "~/a.png $CODEX_HOME/generated_images/a.png",
+    "[remote](https://example.org/tmp/a.png)",
+    "https://example.org/tmp/a.png `https://example.org/tmp/a.png`",
+    "file:///tmp/a.png `//example.org/tmp/a.png`",
+    "```sh\n/tmp/a.png C:/a.png\n```",
+    "    /tmp/a.png",
+    "/tmp/a.png.bak",
+    "/tmp/a.png?secret=x",
+    "/tmp/../a.png",
+    '\\:codex-file-citation{path="/tmp/a.png"}',
+    ':codex-file-citation{path="/tmp/a.png" path="x"}',
+    String.raw`\\server\tmp\a.png`,
+  ]
+  function markup(text: string) {
+    return renderToStaticMarkup(
+      createElement(MessageText, {
+        text,
+        projectId: "p",
+        threadId: "thread",
+        messageId: "reply",
+        csrf: "test",
+        onUnauthorized: () => {},
+      }),
+    )
+  }
+  for (const [text, path] of explicit) {
+    expect(markup(text)).toContain('title="' + path + '"')
+    expect(
+      mentionsFile(
+        { id: "reply", role: "assistant", text },
+        locationOf(path).path,
+      ),
+    ).toBe(true)
+  }
+  for (const text of literals) {
+    expect(markup(text)).not.toContain('class="file-link"')
+    expect(
+      mentionsFile({ id: "reply", role: "assistant", text }, "/tmp/a.png"),
     ).toBe(false)
   }
 })

@@ -163,7 +163,9 @@ test("project and temporary previews recheck saved assistant references against 
     }),
   ).toBeNull()
   await writeExternalHistory(
-    externalFixture({}, [{ ...item, text: path + "\n`" + projectPath + "`" }]),
+    externalFixture({}, [
+      { ...item, text: "\n`output.log`\n`" + projectPath + "`" },
+    ]),
   )
   expect(await remote.controller.readPreview("p", path, source)).toBeNull()
   expect(
@@ -893,4 +895,45 @@ test("a verified preview renews only its own expired resume candidate", async ()
   } finally {
     clock.mockRestore()
   }
+})
+
+test("history image generation previews are tied to the exact persisted item", async () => {
+  const path = join(remote.project, "generated.png")
+  const other = join(remote.project, "other.png")
+  const bytes = Buffer.from("89504e470d0a1a0a", "hex")
+  for (const file of [path, other]) await writeFile(file, bytes)
+  const item = {
+    id: "image-item",
+    type: "imageGeneration",
+    status: "completed",
+    savedPath: path,
+    result: "PRIVATE_IMAGE",
+    inputImages: [{ path: other }],
+  }
+  await writeExternalHistory(externalFixture({}, [item]))
+  await remote.controller.listHistory("p")
+  const source = {
+    history: true,
+    threadId: "history-external",
+    messageId: item.id,
+  }
+  const view = await remote.controller.viewHistory("p", source.threadId)
+  expect(view.messages).toContainEqual({
+    id: item.id,
+    role: "status",
+    text: "Image generated",
+    generatedImage: path,
+  })
+  expect(JSON.stringify(view)).not.toContain("PRIVATE_IMAGE")
+  expect(
+    (await remote.controller.readPreview("p", path, source))?.bytes,
+  ).toEqual(bytes)
+  expect(await remote.controller.readPreview("p", other, source)).toBeNull()
+  await writeExternalHistory(
+    externalFixture({}, [{ ...item, savedPath: other }]),
+  )
+  expect(await remote.controller.readPreview("p", path, source)).toBeNull()
+  expect(
+    (await remote.controller.readPreview("p", other, source))?.bytes,
+  ).toEqual(bytes)
 })

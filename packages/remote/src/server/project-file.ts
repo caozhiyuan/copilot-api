@@ -40,8 +40,14 @@ function inside(root: string, path: string) {
   return !isAbsolute(local) && local !== ".." && !local.startsWith(".." + sep)
 }
 
-// Match only the exact file links rendered by the assistant Markdown viewer.
+// Match the exact rendered assistant reference or native completed image.
 export function mentionsFile(message: Message | undefined, path: string) {
+  if (message?.role === "status")
+    return (
+      message.text === "Image generated"
+      && message.generatedImage === path
+      && previewKind(path) === "image"
+    )
   if (message?.role !== "assistant") return false
   let found = false
   const processor = unified()

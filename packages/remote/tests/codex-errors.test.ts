@@ -71,7 +71,14 @@ test("reports image-generation quota failures in live and saved transcripts", ()
   expect(imageGenerationStatusText({ status: "failed" })).toBe(
     "Image generation failed",
   )
-  expect(imageGenerationStatusText({ status: "completed" })).toBeNull()
+  expect(imageGenerationStatusText({ status: "completed" })).toBe(
+    "Image generated",
+  )
+  expect(imageGenerationStatusText({ status: "in_progress" })).toBe(
+    "Generating image…",
+  )
+  expect(imageGenerationStatusText({ status: "unknown" })).toBeNull()
+  expect(imageGenerationStatusText({ status: "" })).toBe("Generating image…")
   expect(
     historyMessages([
       {

@@ -56,6 +56,12 @@ test("history, child activity and archive stay scoped to the selected conversati
       role: "assistant",
       text: "**Done** with `check`\n```ts\nlet x = 1\n```\n![Chart](chart.png) [code](src/index.ts#L2) :codex-file-citation{path=missing.md} plain.md",
     },
+    {
+      id: "native-image",
+      role: "status",
+      text: "Image generated",
+      generatedImage: "/tmp/generated.png",
+    },
   ]
   const initial = {
     projects: [
@@ -118,14 +124,18 @@ test("history, child activity and archive stay scoped to the selected conversati
             path: string
           }
           expect(body.projectId).toBe("p")
-          expect(body).toMatchObject({ threadId: "saved", messageId: "4" })
+          expect(body).toMatchObject({
+            threadId: "saved",
+            messageId:
+              body.path === "/tmp/generated.png" ? "native-image" : "4",
+          })
           if (body.path === "src/index.ts")
             expect(body).toMatchObject({ history: true })
           if (body.path === "missing.md")
             expect(body).toMatchObject({ childId: "child" })
           expect(init.method).toBe("POST")
           expect(new Headers(init.headers).get("X-CSRF-Token")).toBe("test")
-          if (body.path === "chart.png")
+          if (body.path === "chart.png" || body.path === "/tmp/generated.png")
             return new Response(new Uint8Array([137, 80, 78, 71]), {
               headers: { "Content-Type": "image/png" },
             })
@@ -235,6 +245,11 @@ test("history, child activity and archive stay scoped to the selected conversati
     })
     expect(doc.querySelector(".file-dialog")).toBeNull()
     expect(doc.querySelector(".history-preview")).not.toBeNull()
+    await click('.history-preview [title="/tmp/generated.png"]')
+    expect(
+      doc.querySelector(".file-view img")?.getAttribute("src"),
+    ).toStartWith("blob:")
+    await click('[aria-label="Close preview"]')
     wrongPreview = true
     await click(".history-preview-actions button:last-child")
     expect(doc.querySelector(".history-preview code")).toBeNull()
@@ -277,6 +292,11 @@ test("history, child activity and archive stay scoped to the selected conversati
     await click('[aria-label="Close preview"]')
     expect(doc.querySelector(".file-dialog")).toBeNull()
     expect(resolveObjectURL(url!)).toBeUndefined()
+    await click('.conversation [title="/tmp/generated.png"]')
+    expect(
+      doc.querySelector(".file-view img")?.getAttribute("src"),
+    ).toStartWith("blob:")
+    await click('[aria-label="Close preview"]')
     await click(".diff-trigger")
     expect(doc.querySelector(".diff-file summary")?.textContent).toContain(
       "app.ts",
@@ -412,6 +432,11 @@ test("history, child activity and archive stay scoped to the selected conversati
       ],
     }
     await child.emit(activity, "activity")
+    await click('.subagent-detail-dialog [title="/tmp/generated.png"]')
+    expect(
+      doc.querySelector(".file-view img")?.getAttribute("src"),
+    ).toStartWith("blob:")
+    await click('[aria-label="Close preview"]')
     await click('.subagent-detail-dialog [title="missing.md"]')
     expect(doc.querySelector(".file-view [role=alert]")?.textContent).toContain(
       "Preview unavailable",

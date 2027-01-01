@@ -19,7 +19,7 @@ test("temporary files require the exact assistant reference and reject substitut
     item: {
       id: "out",
       type: "agentMessage",
-      text: "See [report](<" + path + ":3>) or `" + other + "`",
+      text: "See [report](<" + path + ":3>) or `" + other + ".bak`",
     },
   })
   expect(
@@ -218,6 +218,40 @@ test("project previews verify saved and live subagent messages", async () => {
         await remote.controller.readPreview("p", path, source)
       )?.bytes.toString(),
     ).toBe("child output")
+    const imagePath = join(remote.project, "child.png")
+    const bytes = Buffer.from("89504e470d0a1a0a", "hex")
+    await writeFile(imagePath, bytes)
+    const item = {
+      id: "child-image",
+      type: "imageGeneration",
+      status: "in_progress",
+      savedPath: imagePath,
+      result: "PRIVATE_IMAGE",
+    }
+    const imageSource = { ...source, messageId: item.id }
+    remote.injectChild("item/started", { item })
+    expect(feed.snapshot()?.items.find((m) => m.id === item.id)?.text).toBe(
+      "Generating image…",
+    )
+    expect(
+      await remote.controller.readPreview("p", imagePath, imageSource),
+    ).toBeNull()
+    remote.injectChild("item/completed", {
+      item: { ...item, status: "completed" },
+    })
+    expect(
+      feed.snapshot()?.items.find((m) => m.id === item.id)?.generatedImage,
+    ).toBe(imagePath)
+    expect(JSON.stringify(feed.snapshot())).not.toContain("PRIVATE_IMAGE")
+    expect(
+      (await remote.controller.readPreview("p", imagePath, imageSource))?.bytes,
+    ).toEqual(bytes)
+    await expect(
+      remote.controller.readPreview("p", imagePath, {
+        ...imageSource,
+        childId: "different",
+      }),
+    ).rejects.toThrow("Unknown subagent")
   } finally {
     feed.close()
   }
@@ -360,4 +394,84 @@ test("Remote's data directory stays private even inside a registered project", a
       async () => true,
     ),
   ).toBeNull()
+})
+
+test("native image generation tracks its item and authorizes only the completed saved image", async () => {
+  const home = join(remote.root, "native-home")
+  const output = join(home, "generated_images")
+  await mkdir(output, { recursive: true })
+  const path = join(output, "generated image.png")
+  const other = join(output, "other.png")
+  const secret = join(output, "credentials.png")
+  const bytes = Buffer.from("89504e470d0a1a0a", "hex")
+  for (const file of [path, other, secret]) await writeFile(file, bytes)
+  await remote.controller.close()
+  await remote.startController({ env: { CODEX_HOME: home } })
+  const { id, turn } = await remote.parallelTask("parallel-image-preview")
+  const source = { threadId: id, messageId: "native-image" }
+  const item = {
+    id: source.messageId,
+    type: "imageGeneration",
+    status: "in_progress",
+    savedPath: path,
+    result: "PRIVATE_BASE64",
+    revisedPrompt: "PRIVATE_PROMPT",
+    inputImages: [{ path: other, sha256: "private" }],
+    imageMetadata: { private: "PRIVATE_METADATA" },
+  }
+  const message = () =>
+    remote.controller.snapshot(id).messages.find((m) => m.id === item.id)
+  const inject = (method: string, value: typeof item) =>
+    remote.injectNative(id, method, { turnId: turn, item: value })
+  inject("item/started", item)
+  expect(message()).toEqual({
+    id: item.id,
+    role: "status",
+    text: "Generating image…",
+  })
+  expect(await remote.controller.readPreview("p", path, source)).toBeNull()
+  inject("item/completed", { ...item, status: "completed" })
+  expect(message()).toEqual({
+    id: item.id,
+    role: "status",
+    text: "Image generated",
+    generatedImage: path,
+  })
+  expect(JSON.stringify(remote.controller.snapshot(id))).not.toMatch(
+    /PRIVATE_BASE64|PRIVATE_PROMPT|PRIVATE_METADATA|other\.png/,
+  )
+  expect(
+    (await remote.controller.readPreview("p", path, source))?.bytes,
+  ).toEqual(bytes)
+  expect(await remote.controller.readPreview("p", other, source)).toBeNull()
+  expect(
+    await remote.controller.readPreview("p", path, {
+      ...source,
+      messageId: "different",
+    }),
+  ).toBeNull()
+  inject("item/started", item)
+  expect(message()?.generatedImage).toBe(path)
+  inject("item/completed", { ...item, status: "completed", savedPath: secret })
+  expect(await remote.controller.readPreview("p", secret, source)).toBeNull()
+  expect(await remote.controller.readPreview("p", path, source)).toBeNull()
+  for (const savedPath of [
+    "relative.png",
+    "https://example.org/a.png",
+    join(output, "README.md"),
+    path + ":2",
+  ]) {
+    inject("item/completed", { ...item, status: "completed", savedPath })
+    expect(message()).toEqual({
+      id: item.id,
+      role: "status",
+      text: "Image generated",
+    })
+  }
+  inject("item/completed", { ...item, status: "failed" })
+  expect(message()).toEqual({
+    id: item.id,
+    role: "status",
+    text: "Image generation failed",
+  })
 })

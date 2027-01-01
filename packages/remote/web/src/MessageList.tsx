@@ -133,9 +133,10 @@ export function MessageList({
                 </div>
               )}
               <div className="message-content">
-                {message.role === "assistant" ?
+                {message.role === "assistant" || message.generatedImage ?
                   <MessageText
                     text={message.text}
+                    generatedImage={message.generatedImage}
                     projectId={active.projectId}
                     threadId={active.id}
                     messageId={message.id}

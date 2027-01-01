@@ -69,7 +69,12 @@ function snapshotPatch(
   for (const [index, message] of next.messages.entries()) {
     const old = previous.messages[index]
     if (old && (old.id !== message.id || old.role !== message.role)) return null
-    if (old && message.text === old.text) continue
+    if (
+      old
+      && message.text === old.text
+      && message.generatedImage === old.generatedImage
+    )
+      continue
     const changes = (patch.messages ??= [])
     if (
       old
