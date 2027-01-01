@@ -10,6 +10,10 @@ import Markdown, { type Components } from "react-markdown"
 import remarkGfm from "remark-gfm"
 
 import type { TurnActivity } from "../../src/server/codex"
+import { Icon } from "./Icon"
+import { FilePreview } from "./FilePreview"
+import { filePaths } from "./file-paths"
+import { locationOf, type PreviewSource } from "../../src/file-preview"
 
 export type VisibleTurnActivity = Exclude<TurnActivity, "working">
 
@@ -95,7 +99,7 @@ const components: Components = {
       <table>{children}</table>
     </div>
   ),
-  // Never fetch model-provided images or open paths relative to the Remote host.
+  // Never fetch external images or navigate to local paths.
   img: ({ alt }) => (
     <span className="muted">{alt ? `[Image: ${alt}]` : "[Image]"}</span>
   ),
@@ -107,10 +111,39 @@ const components: Components = {
     : <>{children}</>,
 }
 
-const MarkdownBody = memo(function MarkdownBody({ text }: { text: string }) {
+const MarkdownBody = memo(function MarkdownBody({
+  text,
+  preview,
+}: {
+  text: string
+  preview?: (path: string) => void
+}) {
   return (
     <div className="prose">
-      <Markdown remarkPlugins={[remarkGfm]} components={components} skipHtml>
+      <Markdown
+        remarkPlugins={[remarkGfm]}
+        rehypePlugins={preview ? [filePaths] : []}
+        components={{
+          ...components,
+          button: ({ value, children }) => (
+            <button
+              type="button"
+              className="file-link"
+              title={String(value)}
+              aria-haspopup="dialog"
+              onClick={() => preview?.(String(value))}
+            >
+              <Icon
+                name={
+                  locationOf(String(value)).kind === "image" ? "image" : "file"
+                }
+              />
+              {children}
+            </button>
+          ),
+        }}
+        skipHtml
+      >
         {text}
       </Markdown>
     </div>
@@ -119,13 +152,24 @@ const MarkdownBody = memo(function MarkdownBody({ text }: { text: string }) {
 
 export const MessageText = memo(function MessageText({
   text,
+  projectId,
+  threadId,
+  messageId,
+  childId,
+  history,
+  csrf,
+  onUnauthorized,
   streaming = false,
   onFlush,
-}: {
+}: Partial<PreviewSource> & {
   text: string
+  projectId?: string
+  csrf?: string
+  onUnauthorized?: () => void
   streaming?: boolean
   onFlush?: () => void
 }) {
+  const [path, setPath] = useState("")
   const sample = streaming && text.length >= 4096 ? text : null
   const [shown, setShown] = useState(sample)
   const latest = useRef(sample)
@@ -150,5 +194,29 @@ export const MessageText = memo(function MessageText({
     if (shown !== null) onFlush?.()
   }, [shown, onFlush])
 
-  return <MarkdownBody text={pending ? shown : text} />
+  return (
+    <>
+      <MarkdownBody
+        text={pending ? shown : text}
+        preview={
+          projectId && csrf && onUnauthorized && threadId && messageId ?
+            setPath
+          : undefined
+        }
+      />
+      {path && projectId && csrf && onUnauthorized && threadId && messageId && (
+        <FilePreview
+          reference={path}
+          threadId={threadId}
+          messageId={messageId}
+          childId={childId}
+          history={history}
+          projectId={projectId}
+          csrf={csrf}
+          onUnauthorized={onUnauthorized}
+          onClose={() => setPath("")}
+        />
+      )}
+    </>
+  )
 })

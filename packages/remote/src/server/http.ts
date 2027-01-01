@@ -6,6 +6,7 @@ import { isDeepStrictEqual, promisify } from "node:util"
 import { Hono, type Context } from "hono"
 import { validatePublicOrigin } from "./config"
 import type { SnapshotPatch } from "../snapshot-patch"
+import type { PreviewSource } from "../file-preview"
 import { subagentPatch } from "../subagent-patch"
 import {
   goalPlanHint,
@@ -105,6 +106,11 @@ interface Controller {
   removeThread(threadId: string): Promise<unknown>
   pinThread(threadId: string, pinned: boolean): Promise<void>
   listSkills(threadId: string): Promise<RemoteSkill[]>
+  readPreview(
+    projectId: string,
+    path: string,
+    source?: PreviewSource,
+  ): Promise<{ type: string; bytes: Buffer } | null>
   readDiff(
     threadId: string,
     messageId: string,
@@ -367,7 +373,7 @@ export function createApp(options: AppOptions) {
     c.header("Referrer-Policy", "no-referrer")
     c.header(
       "Content-Security-Policy",
-      "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; font-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'",
+      "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; connect-src 'self'; font-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'",
     )
     // Match Host and Origin as one pair. Forwarded headers never select a
     // browser origin; a proxy must preserve the original Host.
@@ -957,6 +963,29 @@ export function createApp(options: AppOptions) {
     }
     return actionResponse(c, threadId, true)
   })
+  app.post("/api/preview", async (c) => {
+    const body = await authorizedBody(c)
+    const projectId = stringField(body, "projectId", 128)
+    const path = stringField(body, "path", 4096)
+    const source =
+      body.threadId === undefined ?
+        undefined
+      : {
+          threadId: stringField(body, "threadId"),
+          messageId: stringField(body, "messageId", 4096),
+          history: body.history === true,
+          childId: optionalField(body, "childId"),
+        }
+    const file = await controller
+      .readPreview(projectId, path, source)
+      .catch(() => null)
+    assertAuthorized(c)
+    if (!file) return c.json({ error: "File unavailable." }, 404)
+    return c.body(new Uint8Array(file.bytes), 200, {
+      "Content-Type": file.type,
+    })
+  })
+
   app.post("/api/diff", async (c) => {
     const body = await authorizedBody(c)
     if (Object.keys(body).length !== 2)

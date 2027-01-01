@@ -319,7 +319,8 @@ readline.createInterface({input:process.stdin}).on("line", line => {
       if(params.threadId==="history-external") {
         const external=externalHistory()
         if(!external||external.thread.historyMode!=="legacy"||params.limit>20||!params.limit||params.itemsView!=="full"||params.sortDirection!=="desc"||params.deferImages!==true) return errorResponse(id,"Invalid external turns request")
-        return respond(id,{data:[{id:"external-turn",status:"interrupted",items:external.items}],nextCursor:null})
+        const failed=external.thread.status?.type==="systemError"
+        return respond(id,{data:[{id:"external-turn",status:failed?"failed":"interrupted",...(failed&&{error:{message:"PRIVATE_USAGE_LIMIT_DETAIL",codexErrorInfo:"usageLimitExceeded"}}),items:external.items}],nextCursor:null})
       }
       if(params.threadId===current?.id) {
         if(params.itemsView!=="full"||params.sortDirection!=="desc"||params.limit>20||!params.limit)
@@ -357,6 +358,14 @@ readline.createInterface({input:process.stdin}).on("line", line => {
       return respond(id,{data:[{id:"agent-turn",items:detailItems}],nextCursor:null,backwardsCursor:null})
     case "thread/resume": {
       if(Object.keys(params).length!==2||!params.excludeTurns) return errorResponse(id,"Expected metadata-only resume",-32603)
+      if(params.threadId==="history-external") {
+        const external=externalHistory()
+        if(!externalVisible(external)) return errorResponse(id,"no rollout found for thread id "+params.threadId)
+        current={id:external.thread.id,cwd:external.thread.cwd,active:false}
+        live.set(current.id,current)
+        tokenEvent(current.id,12345,400000)
+        return respond(id,{model:"m",reasoningEffort:"high",thread:external.thread})
+      }
       if(params.threadId.startsWith("history-")) {
         if(params.threadId==="history-resume-fail") {
           tokenEvent(params.threadId,99999,100000)

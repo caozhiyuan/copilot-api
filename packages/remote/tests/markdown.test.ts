@@ -59,6 +59,63 @@ test("assistant messages open only web links and never embed HTML or images", ()
   expect(html).not.toMatch(/<img|<script|onerror|javascript:|data:|chart\.png/)
 })
 
+test("file references preserve labels and line positions without fetching local or external resources", () => {
+  const text = [
+    "图片：D:\\My Files\\示例.png，或 docs/pic.gif。",
+    "`src/index.ts:12:4` [code](/D:/project/index.ts#L8-L10)",
+    "![图](<C:\\dir\\a b.webp>) [log](file:///tmp/out%20file.log)",
+    "file:///D:/file.jpg ./docs/result.md.",
+    "/Users/me/My Project/截图.png /home/me/code/main.rs:42",
+    "[source](file:///Users/me/src/app.swift#L12) /tmp/demo.webp",
+    "%TEMP%\\pic.png $TMPDIR/log.txt ~/.codex/generated_images/a.png $CODEX_HOME/generated_images/b.png",
+    "",
+    "![external](https://example.org/a.png) [docs](https://example.org/a.ts)",
+    "[escape](../a.png) [network](//server/a.png) `../x.txt`",
+    "[bad](file:///tmp/%FF.txt) [unsafe](javascript:evil.png) `a.exe`",
+    "",
+    "```ts",
+    "const path = 'test.png'",
+    "```",
+  ].join("\n")
+  const html = renderToStaticMarkup(
+    createElement(MessageText, {
+      text,
+      projectId: "p",
+      threadId: "thread",
+      messageId: "reply",
+      csrf: "test",
+      onUnauthorized: () => {},
+    }),
+  )
+  expect(
+    [...html.matchAll(/<button[^>]*class="file-link" title="([^"]+)"/g)].map(
+      (m) => m[1],
+    ),
+  ).toEqual([
+    "D:\\My Files\\示例.png",
+    "docs/pic.gif",
+    "src/index.ts:12:4",
+    "D:/project/index.ts#L8-L10",
+    "C:\\dir\\a b.webp",
+    "/tmp/out file.log",
+    "D:/file.jpg",
+    "./docs/result.md",
+    "/Users/me/My Project/截图.png",
+    "/home/me/code/main.rs:42",
+    "/Users/me/src/app.swift#L12",
+    "/tmp/demo.webp",
+    "%TEMP%\\pic.png",
+    "$TMPDIR/log.txt",
+    "~/.codex/generated_images/a.png",
+    "$CODEX_HOME/generated_images/b.png",
+  ])
+  expect(html).toContain("图</button>")
+  expect(html).toContain("[Image: external]")
+  expect(html).toContain('href="https://example.org/a.ts"')
+  expect(html).not.toMatch(/<img|javascript:|href="file:|href="D:/)
+  expect(html).toContain("<pre><code>const path =")
+})
+
 test("code blocks stream safely and copy the current contents without the fence", async () => {
   const win = new Window()
   const container = win.document.createElement("div")

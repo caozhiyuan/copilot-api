@@ -10,6 +10,7 @@ import {
   toolSummary,
   userMessageText,
   completedThought,
+  imageGenerationStatusText,
   parseQuestions,
 } from "./codex-messages"
 import { reasoningEvent, activityItemId } from "./codex-activity"
@@ -50,7 +51,12 @@ type EventHost = {
   state: (id: string) => ConversationState | undefined
   allowedThread: (id: string) => boolean
   changed: (state?: ConversationState) => void
-  clearTurn: (state: ConversationState, status: string, turnId?: string) => void
+  clearTurn: (
+    state: ConversationState,
+    status: string,
+    turnId?: string,
+    error?: unknown,
+  ) => void
   pendingResume: (id: string) => PendingContextResume | undefined
   contextResumeAllowed: (pending: PendingContextResume) => boolean
   write: (message: RecordValue) => void
@@ -168,6 +174,11 @@ export class CodexEvents {
         if (!started || (text && !state.messages.some((m) => m.id === id))) {
           this.upsert(state, { id, role: "assistant", text: clip(text) })
         }
+        break
+      }
+      case "imageGeneration": {
+        const summary = imageGenerationStatusText(item)
+        if (summary) this.upsert(state, { id, role: "status", text: summary })
         break
       }
       case "mcpToolCall":
@@ -402,7 +413,8 @@ export class CodexEvents {
         break
       }
       case "turn/completed": {
-        const id = string(object(params.turn).id)
+        const turn = object(params.turn)
+        const id = string(turn.id)
         if (
           !id
           || state.settledTurns.has(id)
@@ -413,7 +425,7 @@ export class CodexEvents {
         state.settledTurns.add(id)
         if (state.settledTurns.size > MAX_MESSAGES)
           state.settledTurns.delete(state.settledTurns.values().next().value!)
-        this.host.clearTurn(state, string(object(params.turn).status), id)
+        this.host.clearTurn(state, string(turn.status), id, turn.error)
         break
       }
       case "item/started":

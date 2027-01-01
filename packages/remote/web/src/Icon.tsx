@@ -1,6 +1,7 @@
 import type { ReactNode } from "react"
 
 type IconName =
+  | "file"
   | "image"
   | "plan"
   | "fast"
@@ -31,6 +32,7 @@ type IconName =
 
 export function Icon({ name }: { name: IconName }) {
   const paths: Record<IconName, ReactNode> = {
+    file: <path d="M14 3H5v18h14V8l-5-5zm0 0v5h5M9 12h6m-6 4h6" />,
     image: (
       <>
         <rect x="3" y="4" width="18" height="16" rx="3" />

@@ -12,6 +12,90 @@ const MAX_SUBAGENT_MESSAGE_TEXT = 16 * 1024
 export const MAX_SUBAGENT_TRANSCRIPT = 128 * 1024
 export const MAX_TRANSCRIPT = 2 * 1024 * 1024
 
+export const USAGE_LIMIT_MESSAGE =
+  "Usage limit reached. Check your plan, credits, or spending limits, or try again after the limit resets."
+
+const USAGE_LIMIT_CODES = new Set([
+  "sessionBudgetExceeded",
+  "usageLimitExceeded",
+  "apiKeySpendLimitExceeded",
+  "projectSpendLimitExceeded",
+  "organizationSpendLimitExceeded",
+  "gatewaySpendLimitExceeded",
+])
+
+const POLICY_ERROR_MESSAGE = "The request was blocked by the provider's policy."
+const CONNECTION_ERROR_MESSAGE =
+  "The Codex connection was interrupted. Check the host connection and try again."
+
+const TURN_ERROR_MESSAGES: Record<string, string> = {
+  rateLimitExceeded: "Rate limit reached. Wait a moment and try again.",
+  contextWindowExceeded:
+    "This conversation is too long for the selected model. Compact it or start a new conversation.",
+  flexUnavailable:
+    "Flex processing is temporarily unavailable. Try again or choose another service tier.",
+  serverOverloaded: "The model service is busy. Try again shortly.",
+  policyCapacityUnavailable:
+    "The model is temporarily unavailable under the current policy. Try again later.",
+  modelNotFound:
+    "The selected model is unavailable. Choose another model and try again.",
+  cyberPolicy: POLICY_ERROR_MESSAGE,
+  bioPolicy: POLICY_ERROR_MESSAGE,
+  misalignmentPolicyViolation: POLICY_ERROR_MESSAGE,
+  inferenceHookDenied: "The workspace denied this request.",
+  tooManyDenials: "The turn stopped after too many denied approvals.",
+  unauthorized:
+    "Codex authorization failed. Check sign-in or provider credentials on the host.",
+  badRequest:
+    "Codex could not process this request. Check the selected model and settings.",
+  sandboxError:
+    "The sandbox could not run this turn. Check the sandbox configuration and try again.",
+  internalServerError: "Codex encountered an internal error. Try again.",
+  threadRollbackFailed:
+    "Codex could not roll back the failed turn. Start a new conversation and try again.",
+  httpConnectionFailed: CONNECTION_ERROR_MESSAGE,
+  responseStreamConnectionFailed: CONNECTION_ERROR_MESSAGE,
+  responseStreamDisconnected: CONNECTION_ERROR_MESSAGE,
+  responseTooManyFailedAttempts: CONNECTION_ERROR_MESSAGE,
+  activeTurnNotSteerable:
+    "The active turn changed before the message could be delivered.",
+}
+
+function codexErrorCode(error: unknown): string {
+  const info = object(error).codexErrorInfo
+  if (typeof info === "string") return info
+  const variant = object(info)
+  const keys = Object.keys(variant)
+  if (keys.length !== 1) return ""
+  const key = keys[0]
+  const status = object(variant[key]).httpStatusCode
+  if (status === 429) return "rateLimitExceeded"
+  if (status === 401) return "unauthorized"
+  return key
+}
+
+// Project structured Codex error codes into fixed user-facing text. Raw native
+// messages can contain private paths, request details or credentials.
+export function turnFailureMessage(error: unknown): string | null {
+  const code = codexErrorCode(error)
+  if (!code) return null
+  if (USAGE_LIMIT_CODES.has(code)) return USAGE_LIMIT_MESSAGE
+  return TURN_ERROR_MESSAGES[code] ?? null
+}
+
+export function turnStatusText(status: string, error?: unknown) {
+  const failure = status === "failed" ? turnFailureMessage(error) : null
+  return failure ? "Turn failed · " + failure : "Turn " + status
+}
+
+export function imageGenerationStatusText(item: RecordValue) {
+  const failure = string(object(item.failure).type)
+  if (failure === "usageLimitExceeded")
+    return "Image generation failed · " + USAGE_LIMIT_MESSAGE
+  if (string(item.status) === "failed") return "Image generation failed"
+  return null
+}
+
 export function clip(value: string, limit = MAX_TEXT): string {
   if (value.length <= limit) return value
   const last = value.charCodeAt(limit - 1)
@@ -284,6 +368,13 @@ export function historyMessages(
         if (!string(item.text)) continue
         text = "Plan: " + string(item.text)
         break
+      case "imageGeneration": {
+        const summary = imageGenerationStatusText(item)
+        if (!summary) continue
+        role = "status"
+        text = summary
+        break
+      }
       case "functionCallOutput": {
         // Explicit native V2 delegation may carry the parent-issued task in
         // an envelope. Show only its input, never source metadata or tool results.

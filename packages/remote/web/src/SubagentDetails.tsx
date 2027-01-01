@@ -33,6 +33,7 @@ const detailUnavailableText: Record<
 }
 
 export function SubagentDetails({
+  projectId,
   parentThreadId,
   agent,
   parentBusy,
@@ -40,6 +41,7 @@ export function SubagentDetails({
   onClose,
   onUnauthorized,
 }: {
+  projectId: string
   parentThreadId: string
   agent: Subagent
   parentBusy: boolean
@@ -528,7 +530,13 @@ export function SubagentDetails({
                 <div className="message-content">
                   {message.role === "assistant" ?
                     <MessageText
+                      threadId={parentThreadId}
+                      childId={childId}
+                      messageId={message.id}
                       text={message.text}
+                      projectId={projectId}
+                      csrf={csrf}
+                      onUnauthorized={onUnauthorized}
                       streaming={
                         childActivity === "responding"
                         && message === messages.at(-1)

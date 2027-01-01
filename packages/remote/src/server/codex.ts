@@ -28,7 +28,13 @@ import {
   assertProjectPath,
   MAX_THREADS,
 } from "./codex-values"
-import { clip, MAX_TEXT, MAX_MESSAGES, MAX_TRANSCRIPT } from "./codex-messages"
+import {
+  clip,
+  turnStatusText,
+  MAX_TEXT,
+  MAX_MESSAGES,
+  MAX_TRANSCRIPT,
+} from "./codex-messages"
 import { prepareTurn, type PreparedTurn, type ResolvedTurn } from "./codex-turn"
 import { type PendingContextResume, ConversationState } from "./codex-state"
 import { CodexHistory } from "./codex-history"
@@ -43,6 +49,8 @@ import {
   type Goal,
 } from "./codex-goal"
 import { CodexEvents } from "./codex-events"
+import { mentionsFile, readProjectFile } from "./project-file"
+import type { PreviewSource } from "../file-preview"
 
 export type {
   Project,
@@ -65,6 +73,7 @@ export { RemoteActionError } from "./codex-errors"
 const MAX_ACTIVE_THREADS = 4
 const MAX_LOADED_THREADS = 64
 const MAX_DRAFTS = 32
+const MAX_DIFF_TOTAL_BYTES = 1024 * 1024
 const LATE_TURN_START_TIMEOUT = 5 * 60_000
 
 export class CodexController {
@@ -134,7 +143,8 @@ export class CodexController {
     state: (id) => this.states.get(id),
     allowedThread: (id) => this.allowedThread(id),
     changed: (state) => this.changed(state),
-    clearTurn: (state, status, turnId) => this.clearTurn(state, status, turnId),
+    clearTurn: (state, status, turnId, error) =>
+      this.clearTurn(state, status, turnId, error),
     pendingResume: (id) => this.pendingContextResumes.get(id),
     contextResumeAllowed: (pending) => this.contextResumeAllowed(pending),
     write: (message) => this.rpc.write(message),
@@ -829,7 +839,12 @@ export class CodexController {
     if (this.pendingContextResumes.get(pending.threadId) === pending)
       this.pendingContextResumes.delete(pending.threadId)
   }
-  private clearTurn(state: ConversationState, status: string, turnId?: string) {
+  private clearTurn(
+    state: ConversationState,
+    status: string,
+    turnId?: string,
+    error?: unknown,
+  ) {
     const diff =
       turnId && state.pendingDiff?.turnId === turnId ?
         state.pendingDiff.change
@@ -852,14 +867,23 @@ export class CodexController {
       this.resetConversationMetadata(state)
     } else if (status) {
       const id = diff?.summary.messageId ?? randomUUID()
-      // Keep each diff until its status leaves the transcript.
-      if (diff) state.diffs.set(id, diff)
+      if (diff) {
+        state.diffs.set(id, diff)
+        // Keep the newest diffs within the per-conversation memory budget.
+        let total = 0
+        for (const item of state.diffs.values())
+          total += Buffer.byteLength(item.text)
+        for (const [cachedId, item] of state.diffs) {
+          if (total <= MAX_DIFF_TOTAL_BYTES) break
+          state.diffs.delete(cachedId)
+          total -= Buffer.byteLength(item.text)
+        }
+      }
       this.events.upsert(state, {
         id,
         role: "status",
         text:
-          "Turn "
-          + status
+          turnStatusText(status, error)
           + (diff === null ? " · Diff too large to display" : ""),
       })
     }
@@ -1083,6 +1107,13 @@ export class CodexController {
           && state.turnId === turn.id
           && (compact || object(item).status === "inProgress")
         this.events.item(state, item, live || undefined, string(turn.id))
+      }
+      if (string(turn.status) === "failed") {
+        this.events.upsert(state, {
+          id: randomUUID(),
+          role: "status",
+          text: turnStatusText("failed", turn.error),
+        })
       }
     }
     this.applyContextResume(state, context, string(turns.at(-1)?.id))
@@ -1365,6 +1396,63 @@ export class CodexController {
         "Message delivery is uncertain",
       )
     return state === "sent"
+  }
+
+  private async previewReference(
+    projectId: string,
+    path: string,
+    source: PreviewSource,
+  ) {
+    const { threadId, messageId, history, childId } = source
+    if (history) {
+      const view = await this.viewHistory(projectId, threadId)
+      return (
+        view.entry.projectId === projectId
+        && view.entry.id === threadId
+        && mentionsFile(
+          view.messages.find((m) => m.id === messageId),
+          path,
+        )
+      )
+    }
+    const state = this.states.get(threadId)
+    if (
+      !state?.loaded
+      || state.draft
+      || !this.allowedThread(threadId)
+      || this.saved(threadId).projectId !== projectId
+    )
+      return false
+    await this.checkSharedScope(state, true)
+    if (childId) {
+      const live = this.subagents.liveMessage(threadId, childId, messageId)
+      if (live) return mentionsFile(live, path)
+      const detail = await this.readSubagent(threadId, childId)
+      return (
+        detail.available
+        && mentionsFile(
+          detail.messages.find((m) => m.id === messageId),
+          path,
+        )
+      )
+    }
+    return mentionsFile(
+      state.messages.find((m) => m.id === messageId),
+      path,
+    )
+  }
+
+  async readPreview(projectId: string, path: string, source?: PreviewSource) {
+    await this.refreshProjects()
+    const project = this.project(projectId)
+    const file = await readProjectFile(
+      project.path,
+      path,
+      this.options,
+      () => source && this.previewReference(projectId, path, source),
+    )
+    await this.refreshProjects()
+    return samePath(this.project(projectId).path, project.path) ? file : null
   }
 
   async readDiff(threadId: string, messageId: string) {

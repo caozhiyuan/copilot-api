@@ -6,7 +6,7 @@ import { setupCodex, until } from "./fixtures/codex"
 
 const remote = setupCodex()
 
-test("lists only scoped idle native histories, uses an opaque page cursor and resumes the same existing ID", async () => {
+test("lists scoped resumable native histories, uses an opaque page cursor and resumes the same existing ID", async () => {
   await remote.controller.createThread("p")
   const localDraft = remote.draftId()
   const first = await remote.controller.listHistory("p")
@@ -28,7 +28,10 @@ test("lists only scoped idle native histories, uses an opaque page cursor and re
       status: "idle",
     },
   ])
-  expect(first.entries).toHaveLength(11)
+  expect(first.entries).toHaveLength(12)
+  expect(
+    first.entries.find((entry) => entry.id === "history-error")?.status,
+  ).toBe("systemError")
   expect(
     first.entries.find((entry) => entry.id === "history-active")?.status,
   ).toBe("active")
@@ -128,6 +131,26 @@ async function writeExternalHistory(value: ReturnType<typeof externalFixture>) {
   )
   expect(await writer.exited).toBe(0)
 }
+
+test("temporary previews recheck the saved assistant reference against current history", async () => {
+  const path = join(remote.root, "output.log")
+  await writeFile(path, "saved output")
+  const item = { id: "saved", type: "agentMessage", text: path }
+  await writeExternalHistory(externalFixture({}, [item]))
+  await remote.controller.listHistory("p")
+  const source = {
+    history: true,
+    threadId: "history-external",
+    messageId: item.id,
+  }
+  expect(
+    (await remote.controller.readPreview("p", path, source))?.bytes.toString(),
+  ).toBe("saved output")
+  await writeExternalHistory(
+    externalFixture({}, [{ ...item, text: "removed" }]),
+  )
+  expect(await remote.controller.readPreview("p", path, source)).toBeNull()
+})
 
 test("views fresh independently persisted history without resuming or disturbing a running Remote thread", async () => {
   await remote.controller.createThread("p")
@@ -462,7 +485,7 @@ test("views bounded legacy history, rejects unauthorized exact metadata and neve
     { parentThreadId: "other" },
     { cwd: remote.root },
     { source: { subAgent: "review" } },
-    { status: { type: "systemError" } },
+    { status: { type: "unknownStatus" } },
   ]) {
     await writeExternalHistory(externalFixture(overrides, items))
     await expect(
@@ -492,6 +515,36 @@ test("views bounded legacy history, rejects unauthorized exact metadata and neve
   await expect(
     readFile(join(remote.data, "threads.json"), "utf8"),
   ).rejects.toThrow()
+})
+
+test("opens and resumes a systemError history with its structured turn failure", async () => {
+  const items = [
+    {
+      id: "quota-user",
+      type: "userMessage",
+      content: [{ type: "text", text: "Generate an image" }],
+    },
+  ]
+  await writeExternalHistory(
+    externalFixture(
+      { status: { type: "systemError" }, historyMode: "legacy" },
+      items,
+    ),
+  )
+  const list = await remote.controller.listHistory("p")
+  expect(
+    list.entries.find((entry) => entry.id === "history-external")?.status,
+  ).toBe("systemError")
+  const preview = await remote.controller.viewHistory("p", "history-external")
+  expect(preview.entry.status).toBe("systemError")
+  await remote.controller.resumeHistory("p", "history-external")
+  const resumed = remote.controller.snapshot()
+  expect(resumed.activeThreadId).toBe("history-external")
+  expect(resumed.busy).toBe(false)
+  expect(resumed.messages.map((message) => message.text)).toContain(
+    "Turn failed · Usage limit reached. Check your plan, credits, or spending limits, or try again after the limit resets.",
+  )
+  expect(JSON.stringify(resumed)).not.toContain("PRIVATE_USAGE_LIMIT_DETAIL")
 })
 
 test("discards view results if external history is archived or imported project trust is revoked during native read", async () => {

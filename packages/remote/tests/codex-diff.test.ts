@@ -105,6 +105,40 @@ test("clear reverted and oversized diffs, keep every diff in the transcript", as
   expect(remote.controller.snapshot(id).diffSummaries).toEqual([])
 })
 
+test("bounds retained diffs per conversation by total bytes and keeps their status messages", async () => {
+  const { id, turn } = await remote.parallelTask("parallel-diff-cap")
+  finish(id, turn)
+  const ids = []
+  for (let i = 0; i < 5; i++) {
+    const next = "cap-" + i
+    remote.injectNative(id, "turn/started", { turn: { id: next } })
+    update(id, next, "x".repeat(256 * 1024))
+    ids.push(finish(id, next))
+  }
+  const snapshot = remote.controller.snapshot(id)
+  expect(snapshot.diffMessageIds).toEqual(ids.slice(1))
+  expect(snapshot.diffSummaries?.map((item) => item.messageId)).toEqual(
+    ids.slice(1),
+  )
+  for (const messageId of ids)
+    expect(snapshot.messages.some((message) => message.id === messageId)).toBe(
+      true,
+    )
+  await expect(remote.controller.readDiff(id, ids[0])).rejects.toThrow()
+  expect((await remote.controller.readDiff(id, ids[4])).diff).toBe(
+    "x".repeat(256 * 1024),
+  )
+
+  const other = await remote.parallelTask("parallel-diff-cap-other")
+  update(other.id, other.turn, "x".repeat(256 * 1024))
+  const otherId = finish(other.id, other.turn)
+  expect(remote.controller.snapshot(id).diffMessageIds).toEqual(ids.slice(1))
+  expect(remote.controller.snapshot(other.id).diffMessageIds).toEqual([otherId])
+  expect(
+    (await remote.controller.readDiff(other.id, otherId)).diff,
+  ).toHaveLength(256 * 1024)
+})
+
 test("revalidate imported project trust before returning a cached diff", async () => {
   await remote.controller.close()
   let trusted = true

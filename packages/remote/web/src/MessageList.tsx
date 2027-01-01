@@ -136,6 +136,11 @@ export function MessageList({
                 {message.role === "assistant" ?
                   <MessageText
                     text={message.text}
+                    projectId={active.projectId}
+                    threadId={active.id}
+                    messageId={message.id}
+                    csrf={csrf}
+                    onUnauthorized={onUnauthorized}
                     streaming={
                       activity === "responding"
                       && message === state.messages.at(-1)

@@ -303,6 +303,12 @@ export function HistoryDialog({
                             · Reported active
                           </span>
                         )}
+                        {entry.status === "systemError" && (
+                          <span className="history-reported-error">
+                            {" "}
+                            · Previous error
+                          </span>
+                        )}
                       </span>
                     </div>
                     <div className="history-row-actions">
@@ -523,7 +529,15 @@ function HistoryPreview({
             </div>
             <div className="message-content">
               {message.role === "assistant" ?
-                <MessageText text={message.text} />
+                <MessageText
+                  history
+                  threadId={threadId}
+                  messageId={message.id}
+                  text={message.text}
+                  projectId={projectId}
+                  csrf={csrf}
+                  onUnauthorized={onUnauthorized}
+                />
               : message.text}
             </div>
           </article>,

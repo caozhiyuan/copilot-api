@@ -710,9 +710,10 @@ function App() {
           }}
         />
       )}
-      {activeChild && selectedSubagent && live && session?.csrf && (
+      {active && activeChild && selectedSubagent && live && session?.csrf && (
         <SubagentDetails
           key={selectedSubagent.parentThreadId + ":" + activeChild.id}
+          projectId={active.projectId}
           parentThreadId={selectedSubagent.parentThreadId}
           agent={activeChild}
           parentBusy={state?.busy ?? false}

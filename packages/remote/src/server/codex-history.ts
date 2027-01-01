@@ -269,6 +269,7 @@ export class CodexHistory {
       || !isHistorySourceKind(source)
       || (status !== "idle"
         && status !== "notLoaded"
+        && status !== "systemError"
         && (!allowActive || status !== "active"))
       || typeof updatedAt !== "number"
       || !Number.isFinite(updatedAt)

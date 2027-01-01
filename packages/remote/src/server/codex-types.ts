@@ -90,7 +90,7 @@ export type HistoryEntry = {
   title: string
   updatedAt: number
   source: HistorySourceKind
-  status: "idle" | "notLoaded" | "active"
+  status: "idle" | "notLoaded" | "active" | "systemError"
 }
 
 export type HistoryPage = {

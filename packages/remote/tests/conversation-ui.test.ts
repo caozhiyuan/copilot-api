@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test"
+import { resolveObjectURL } from "node:buffer"
 import { Window, type HTMLElement } from "happy-dom"
 import { act } from "react"
 
@@ -34,7 +35,7 @@ test("history, child activity and archive stay scoped to the selected conversati
     id: "saved",
     projectId: "p",
     title: "Saved thread",
-    status: "idle",
+    status: "systemError",
     updatedAt: 100,
     source: "cli",
   }
@@ -53,7 +54,7 @@ test("history, child activity and archive stay scoped to the selected conversati
     {
       id: "4",
       role: "assistant",
-      text: "**Done** with `check`\n```ts\nlet x = 1\n```",
+      text: "**Done** with `check`\n```ts\nlet x = 1\n```\n![Chart](chart.png) [code](src/index.ts#L2) missing.md",
     },
   ]
   const initial = {
@@ -110,6 +111,28 @@ test("history, child activity and archive stay scoped to the selected conversati
       switch (path) {
         case "/api/session":
           return Response.json({ authenticated: true, csrf: "test" })
+        case "/api/preview": {
+          if (typeof init.body !== "string") throw new Error("Missing path")
+          const body = JSON.parse(init.body) as {
+            projectId: string
+            path: string
+          }
+          expect(body.projectId).toBe("p")
+          expect(body).toMatchObject({ threadId: "saved", messageId: "4" })
+          if (body.path === "src/index.ts")
+            expect(body).toMatchObject({ history: true })
+          if (body.path === "missing.md")
+            expect(body).toMatchObject({ childId: "child" })
+          expect(init.method).toBe("POST")
+          expect(new Headers(init.headers).get("X-CSRF-Token")).toBe("test")
+          if (body.path === "chart.png")
+            return new Response(new Uint8Array([137, 80, 78, 71]), {
+              headers: { "Content-Type": "image/png" },
+            })
+          if (body.path === "src/index.ts")
+            return new Response("first\n<b>second</b>\nthird")
+          return new Response(null, { status: 404 })
+        }
         case "/api/diff":
           if (typeof init.body !== "string") throw new Error("Missing body")
           expect(JSON.parse(init.body)).toEqual({
@@ -192,11 +215,26 @@ test("history, child activity and archive stay scoped to the selected conversati
     await click(".history-entry-button")
     await click(".history-more")
     expect(doc.querySelectorAll(".history-row")).toHaveLength(1)
+    expect(doc.querySelector(".history-reported-error")?.textContent).toContain(
+      "Previous error",
+    )
     await click(".history-view")
     expect(doc.querySelector(".history-preview code")?.textContent).toBe(
       "check",
     )
     expect(calls).not.toContain("/api/history/resume")
+    expect(calls).not.toContain("/api/preview")
+    await click('.history-preview [title="src/index.ts#L2"]')
+    expect(doc.querySelector(".file-text mark")?.textContent).toBe(
+      "<b>second</b>",
+    )
+    expect(doc.querySelector(".file-text b")).toBeNull()
+    expect(doc.querySelector(".file-text span")?.textContent).toBe("1\n2\n3")
+    await act(async () => {
+      doc.querySelector(".file-dialog")!.dispatchEvent(new win.Event("cancel"))
+    })
+    expect(doc.querySelector(".file-dialog")).toBeNull()
+    expect(doc.querySelector(".history-preview")).not.toBeNull()
     wrongPreview = true
     await click(".history-preview-actions button:last-child")
     expect(doc.querySelector(".history-preview code")).toBeNull()
@@ -231,6 +269,14 @@ test("history, child activity and archive stay scoped to the selected conversati
       "1 file changed",
     )
     expect(calls).not.toContain("/api/diff")
+    await click('.conversation [title="chart.png"]')
+    const url = doc.querySelector(".file-view img")?.getAttribute("src")
+    expect(url).toStartWith("blob:")
+    await click(".file-dialog header button")
+    expect(doc.querySelector(".file-view img.original")).not.toBeNull()
+    await click('[aria-label="Close preview"]')
+    expect(doc.querySelector(".file-dialog")).toBeNull()
+    expect(resolveObjectURL(url!)).toBeUndefined()
     await click(".diff-trigger")
     expect(doc.querySelector(".diff-file summary")?.textContent).toContain(
       "app.ts",
@@ -366,6 +412,11 @@ test("history, child activity and archive stay scoped to the selected conversati
       ],
     }
     await child.emit(activity, "activity")
+    await click('.subagent-detail-dialog [title="missing.md"]')
+    expect(doc.querySelector(".file-view [role=alert]")?.textContent).toContain(
+      "Preview unavailable",
+    )
+    await click('[aria-label="Close preview"]')
     expect(doc.querySelector(".subagent-detail-dialog")?.textContent).toContain(
       "Child response",
     )

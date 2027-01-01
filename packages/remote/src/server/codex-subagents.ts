@@ -537,6 +537,20 @@ export class CodexSubagents {
     }
   }
 
+  liveMessage(parentThreadId: string, childId: string, messageId: string) {
+    for (const feed of this.subagentFeeds) {
+      if (
+        feed.parent.id === parentThreadId
+        && feed.childId === childId
+        && !feed.initializing
+        && this.feedAllowed(feed)
+      ) {
+        const item = feed.items.get(messageId)
+        if (item) return item
+      }
+    }
+  }
+
   async readSubagent(
     parentThreadId: string,
     childId: string,

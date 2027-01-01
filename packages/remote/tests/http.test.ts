@@ -218,6 +218,19 @@ async function fixture(
       calls.push(["goal", ...args])
       await dispatchMutation()
     },
+    readPreview: async (projectId: string, path: string) => {
+      calls.push(["preview", projectId, path])
+      await dispatchMutation()
+      if (projectId !== "p1") throw new Error("private path")
+      if (path === "code.ts")
+        return {
+          type: "text/plain; charset=utf-8",
+          bytes: Buffer.from("<b>text</b>"),
+        }
+      return path === "a.png" ?
+          { type: "image/png", bytes: Buffer.from([137, 80, 78, 71]) }
+        : null
+    },
     readDiff: async (threadId: string, messageId: string) => {
       calls.push(["diff", threadId, messageId])
       await dispatchMutation()
@@ -359,6 +372,53 @@ async function fixture(
 }
 
 describe("Remote HTTP boundaries", () => {
+  test("file previews require a live session and CSRF and return uncached bytes", async () => {
+    const f = await fixture()
+    const body = {
+      projectId: "p1",
+      path: "a.png",
+      threadId: "thread",
+      messageId: "message",
+    }
+    const auth = await f.login()
+    try {
+      expect((await f.request("/api/preview", body)).status).toBe(401)
+      expect(
+        (await f.request("/api/preview", body, { cookie: auth.cookie })).status,
+      ).toBe(403)
+      expect(
+        (await f.request("/api/preview", { ...body, path: "" }, auth)).status,
+      ).toBe(400)
+      expect(f.calls).toEqual([])
+      const result = await f.request("/api/preview", body, auth)
+      expect(result.headers.get("content-type")).toBe("image/png")
+      expect(result.headers.get("cache-control")).toBe("no-store")
+      expect(result.headers.get("x-content-type-options")).toBe("nosniff")
+      expect(await result.bytes()).toEqual(new Uint8Array([137, 80, 78, 71]))
+      expect(f.calls).toEqual([["preview", "p1", "a.png"]])
+      const code = await f.request(
+        "/api/preview",
+        { ...body, path: "code.ts" },
+        auth,
+      )
+      expect(code.headers.get("content-type")).toBe("text/plain; charset=utf-8")
+      expect(await code.text()).toBe("<b>text</b>")
+      for (const invalid of [{ path: "missing.png" }, { projectId: "other" }]) {
+        const response = await f.request(
+          "/api/preview",
+          { ...body, ...invalid },
+          auth,
+        )
+        expect(response.status).toBe(404)
+        expect(await response.json()).toEqual({ error: "File unavailable." })
+      }
+      f.setDispatchMutation(async () => f.expire())
+      expect((await f.request("/api/preview", body, auth)).status).toBe(401)
+    } finally {
+      f.close()
+    }
+  })
+
   test("new passwords reject whitespace but existing passwords still work", async () => {
     for (const value of [
       " ".repeat(12),
