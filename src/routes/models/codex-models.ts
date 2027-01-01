@@ -278,7 +278,7 @@ export async function handleMergedCodexModels(
       if (candidate.catalogMatchRequired) return []
 
       return [
-        addCopilotPersistentMode(
+        applyCopilotCatalogMetadata(
           createSyntheticCodexModel(candidate, template, priorityBase + index),
           candidate,
           catalogModels,
@@ -423,23 +423,36 @@ function createCatalogAlias(
   }
 }
 
-// Codex sends its Persistent level as the "disabled" reasoning effort. GitHub
-// Copilot accepts that effort without advertising it, so a Copilot model keeps
-// Persistent when the model's own Codex catalog entry offers it, even if that
-// entry is not listed.
-function addCopilotPersistentMode(
+function applyCopilotCatalogMetadata(
   model: CodexModel,
   candidate: SyntheticCodexModelCandidate,
   catalogModels: Array<CodexModel>,
 ): CodexModel {
-  if (candidate.providerName || candidate.reasoningEfforts.length === 0) {
-    return model
-  }
+  if (candidate.providerName) return model
   const catalogModel =
     catalogModels.find((entry) => entry.slug === candidate.catalogSlug)
     ?? FALLBACK_CODEX_MODELS.find(
       (entry) => entry.slug === candidate.catalogSlug,
     )
+  // The bundled Astra entry is not evidence of availability. Once Copilot
+  // advertises it, use its prompt without inheriting native capabilities.
+  if (
+    catalogModel?.slug === "gpt-6.3-astra"
+    && catalogModel.model_messages?.instructions_template
+  ) {
+    model.model_messages = {
+      ...model.model_messages,
+      instructions_template: catalogModel.model_messages.instructions_template,
+      instructions_variables:
+        catalogModel.model_messages.instructions_variables,
+    }
+  }
+
+  // Codex sends its Persistent level as the "disabled" reasoning effort. GitHub
+  // Copilot accepts that effort without advertising it, so a Copilot model keeps
+  // Persistent when the model's own Codex catalog entry offers it, even if that
+  // entry is not listed.
+  if (candidate.reasoningEfforts.length === 0) return model
   const persistentLevel = catalogModel?.supported_reasoning_levels.find(
     (level) => level.effort === "persistent",
   )
