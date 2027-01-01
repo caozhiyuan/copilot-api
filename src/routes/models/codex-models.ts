@@ -277,7 +277,7 @@ export async function handleMergedCodexModels(
       if (candidate.catalogMatchRequired) return []
 
       return [
-        addCopilotPersistentMode(
+        applyCopilotCatalogMetadata(
           createSyntheticCodexModel(candidate, template, priorityBase + index),
           candidate,
           catalogModels,
@@ -422,23 +422,39 @@ function createCatalogAlias(
   }
 }
 
-// Codex sends its Persistent level as the "disabled" reasoning effort. GitHub
-// Copilot accepts that effort without advertising it, so a Copilot model keeps
-// Persistent when the model's own Codex catalog entry offers it, even if that
-// entry is not listed.
-function addCopilotPersistentMode(
+function applyCopilotCatalogMetadata(
   model: CodexModel,
   candidate: SyntheticCodexModelCandidate,
   catalogModels: Array<CodexModel>,
 ): CodexModel {
-  if (candidate.providerName || candidate.reasoningEfforts.length === 0) {
-    return model
-  }
+  if (candidate.providerName) return model
   const catalogModel =
     catalogModels.find((entry) => entry.slug === candidate.catalogSlug)
     ?? FALLBACK_CODEX_MODELS.find(
       (entry) => entry.slug === candidate.catalogSlug,
     )
+  // A live catalog may omit a Copilot model. Reuse that model's bundled
+  // instructions without replacing the capabilities of the synthesized entry.
+  const messages = catalogModel?.model_messages
+  const instructions =
+    messages?.instructions_template || catalogModel?.base_instructions
+  if (instructions) {
+    model = {
+      ...model,
+      base_instructions: catalogModel?.base_instructions || instructions,
+      model_messages: {
+        ...(model.model_messages ?? FALLBACK_CODEX_MODELS[0].model_messages),
+        instructions_template: instructions,
+        instructions_variables: messages?.instructions_variables,
+      },
+    }
+  }
+
+  // Codex sends its Persistent level as the "disabled" reasoning effort. GitHub
+  // Copilot accepts that effort without advertising it, so a Copilot model keeps
+  // Persistent when the model's own Codex catalog entry offers it, even if that
+  // entry is not listed.
+  if (candidate.reasoningEfforts.length === 0) return model
   const persistentLevel = catalogModel?.supported_reasoning_levels.find(
     (level) => level.effort === "persistent",
   )
