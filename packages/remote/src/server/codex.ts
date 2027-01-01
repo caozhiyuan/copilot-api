@@ -1641,16 +1641,16 @@ export class CodexController {
     )
     const thread = object(result.thread)
     const nativeThreadId = string(thread.id)
-    if (
-      !nativeThreadId
-      || !samePath(string(thread.cwd), draft.path)
-      || this.index.threads.some((t) => t.id === nativeThreadId)
-    )
-      throw new RemoteActionError(
-        "thread_mismatch",
-        "Codex thread project mismatch",
-      )
     try {
+      if (
+        !nativeThreadId
+        || !samePath(string(thread.cwd), draft.path)
+        || this.index.threads.some((t) => t.id === nativeThreadId)
+      )
+        throw new RemoteActionError(
+          "thread_mismatch",
+          "Codex thread project mismatch",
+        )
       const turn = prepared.resolve(
         string(result.model) || string(thread.model),
         string(result.reasoningEffort) || null,
@@ -1709,6 +1709,7 @@ export class CodexController {
       if (
         child
         && this.rpc.process === child
+        && nativeThreadId
         && !this.states.has(nativeThreadId)
         && !this.index.threads.some((t) => t.id === nativeThreadId)
       )

@@ -669,14 +669,15 @@ describe("Remote HTTP boundaries", () => {
       ).status,
     ).toBe(403)
     const auth = await f.login()
-    expect(
-      (
-        await f.request("/api/events", undefined, {
-          ...auth,
-          "sec-fetch-site": "cross-site",
-        })
-      ).status,
-    ).toBe(403)
+    for (const fetchSite of ["cross-site", "same-site"])
+      expect(
+        (
+          await f.request("/api/events", undefined, {
+            ...auth,
+            "sec-fetch-site": fetchSite,
+          })
+        ).status,
+      ).toBe(403)
     expect(
       (
         await f.request(

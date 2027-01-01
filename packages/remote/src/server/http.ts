@@ -389,8 +389,9 @@ export function createApp(options: AppOptions) {
     }
     const origin = c.req.header("origin")
     const api = c.req.path.startsWith("/api/")
+    const fetchSite = c.req.header("sec-fetch-site")
     if (
-      (api && c.req.header("sec-fetch-site") === "cross-site")
+      (api && (fetchSite === "cross-site" || fetchSite === "same-site"))
       || ((c.req.method === "POST" || (api && origin !== undefined))
         && !browserOrigins.some(
           (url) => url.host === host && url.origin === origin,

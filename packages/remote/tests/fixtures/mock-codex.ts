@@ -173,7 +173,7 @@ readline.createInterface({input:process.stdin}).on("line", line => {
       if(process.env.FIXTURE_FAIL_START==="1") return errorResponse(id,"failed to create native thread",-32603)
       let threadId
       do { next++; threadId=next===1?"remote-thread":"remote-thread-"+next } while (persisted[threadId])
-      current={id:threadId,cwd:params.cwd,active:false}
+      current={id:threadId,cwd:process.env.FIXTURE_WRONG_START_CWD==="1"?path.dirname(params.cwd):params.cwd,active:false}
       live.set(threadId,current)
       return respond(id,{thread:metadata(current),model:process.env.FIXTURE_MODEL||"m",reasoningEffort:process.env.FIXTURE_EFFORT||"high"})
     }

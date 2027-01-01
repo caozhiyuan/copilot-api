@@ -473,6 +473,23 @@ test("invalid first input and index persistence failure keep only a local draft"
   expect(after).toContain("thread/unsubscribe")
 })
 
+test("unsubscribes an unpublished native thread when thread/start returns a mismatched project", async () => {
+  await remote.controller.close()
+  await remote.startController({
+    env: { FIXTURE_WRONG_START_CWD: "1" },
+  })
+  await remote.controller.createThread("p")
+  const draft = remote.draftId()
+  await expect(
+    remote.controller.send(draft, "Hello", undefined, undefined, "mismatch"),
+  ).rejects.toMatchObject({ code: "thread_mismatch" })
+  const trace = await readFile(join(remote.project, "fixture-rpc.log"), "utf8")
+  expect(trace).toContain("thread/unsubscribe")
+  expect(trace).not.toContain("turn/start")
+  expect(remote.controller.snapshot().draft?.id).toBe(draft)
+  expect(remote.controller.snapshot().threads).toEqual([])
+})
+
 test("Plan and Fast use native thread settings, persist across resume and explicitly switch off", async () => {
   await remote.controller.createThread("p")
   await remote.controller.send(

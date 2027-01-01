@@ -6,6 +6,8 @@ import { clip } from "./codex-messages"
 import type { SavedThread } from "./codex-types"
 import { MAX_THREADS, object, string } from "./codex-values"
 
+const MAX_INDEX_BYTES = 1024 * 1024
+
 export class CodexThreadIndex {
   private readonly path: string
   private queue: Promise<void> = Promise.resolve()
@@ -34,7 +36,7 @@ export class CodexThreadIndex {
     this.threads = []
     try {
       const stat = await fs.stat(this.path)
-      if (stat.size > 1024 * 1024) throw new Error("Thread index too large")
+      if (stat.size > MAX_INDEX_BYTES) throw new Error("Thread index too large")
       const parsed: unknown = JSON.parse(await fs.readFile(this.path, "utf8"))
       if (!Array.isArray(parsed)) throw new Error("Invalid thread index")
       this.threads = parsed.slice(0, MAX_THREADS).flatMap((entry: unknown) => {
@@ -65,7 +67,10 @@ export class CodexThreadIndex {
   async save(threads = this.threads) {
     const temp = this.path + "." + randomUUID() + ".tmp"
     try {
-      await fs.writeFile(temp, JSON.stringify(threads), {
+      const text = JSON.stringify(threads)
+      if (Buffer.byteLength(text) > MAX_INDEX_BYTES)
+        throw new Error("Thread index too large")
+      await fs.writeFile(temp, text, {
         flag: "wx",
         mode: 0o600,
       })
