@@ -166,7 +166,7 @@ export async function handleMergedCodexModels(
 ): Promise<Response> {
   const hasCodex = enabledProviders.includes("codex")
   const [upstreamCatalogResult, candidates] = await Promise.all([
-    tryGetCodexCatalog(c),
+    hasCodex ? tryGetCodexCatalog(c) : null,
     Promise.resolve(candidatesRequest).catch((error: unknown) => {
       logger.warn("models.codex.candidates_error", { error })
       return []
@@ -176,12 +176,7 @@ export async function handleMergedCodexModels(
   const codexConfig = getRawProviderConfig("codex")
   const catalogModels = upstreamCatalog?.models ?? FALLBACK_CODEX_MODELS
   const upstreamModels = catalogModels.filter(
-    (model) =>
-      // A bundled Codex entry is not evidence of Copilot availability.
-      (upstreamCatalog !== undefined
-        || hasCodex
-        || model.slug !== "gpt-6.3-astra")
-      && !isImageOnlyModel("codex", model.slug, model, codexConfig),
+    (model) => !isImageOnlyModel("codex", model.slug, model, codexConfig),
   )
   const template = selectTemplate(upstreamModels)
   const catalogModelsBySlug = new Map(
@@ -195,21 +190,7 @@ export async function handleMergedCodexModels(
     ["codex", codexSelection],
     ["github-copilot", copilotSelection],
   ])
-  const visibleUpstreamModels = upstreamModels.filter(
-    (model) =>
-      (codexSelection === undefined || codexSelection.has(model.slug))
-      && (upstreamCatalog !== undefined
-        || codexConfig !== null
-        || copilotSelection === undefined
-        || copilotSelection.has(model.slug)),
-  )
   const explicitSlugs = new Set<string>()
-  for (const model of visibleUpstreamModels) {
-    if (codexSelection?.has(model.slug)) {
-      explicitSlugs.add(model.slug)
-      explicitSlugs.add(`codex/${model.slug}`)
-    }
-  }
   const visibleCandidates = candidates.filter((candidate) => {
     const providerName = candidate.providerName ?? "github-copilot"
     if (!selections.has(providerName)) {
@@ -232,6 +213,24 @@ export async function handleMergedCodexModels(
     if (selected) explicitSlugs.add(candidate.slug)
     return selected
   })
+  // Without Codex, the bundled catalog supplies metadata, not availability.
+  // Only eligible, selected Copilot candidates may expose its unscoped models.
+  const copilotSlugs = new Set(
+    visibleCandidates
+      .filter((candidate) => !candidate.providerName)
+      .map((candidate) => candidate.slug),
+  )
+  const visibleUpstreamModels = upstreamModels.filter((model) =>
+    hasCodex ?
+      codexSelection === undefined || codexSelection.has(model.slug)
+    : copilotSlugs.has(model.slug),
+  )
+  for (const model of visibleUpstreamModels) {
+    if (hasCodex && codexSelection?.has(model.slug)) {
+      explicitSlugs.add(model.slug)
+      explicitSlugs.add(`codex/${model.slug}`)
+    }
+  }
   const seenSlugs = new Set(visibleUpstreamModels.map((model) => model.slug))
   const modelMappings = getModelMappings()
   const codexProviderAliases =
@@ -278,7 +277,7 @@ export async function handleMergedCodexModels(
       if (candidate.catalogMatchRequired) return []
 
       return [
-        addCopilotPersistentMode(
+        applyCopilotCatalogMetadata(
           createSyntheticCodexModel(candidate, template, priorityBase + index),
           candidate,
           catalogModels,
@@ -423,23 +422,39 @@ function createCatalogAlias(
   }
 }
 
-// Codex sends its Persistent level as the "disabled" reasoning effort. GitHub
-// Copilot accepts that effort without advertising it, so a Copilot model keeps
-// Persistent when the model's own Codex catalog entry offers it, even if that
-// entry is not listed.
-function addCopilotPersistentMode(
+function applyCopilotCatalogMetadata(
   model: CodexModel,
   candidate: SyntheticCodexModelCandidate,
   catalogModels: Array<CodexModel>,
 ): CodexModel {
-  if (candidate.providerName || candidate.reasoningEfforts.length === 0) {
-    return model
-  }
+  if (candidate.providerName) return model
   const catalogModel =
     catalogModels.find((entry) => entry.slug === candidate.catalogSlug)
     ?? FALLBACK_CODEX_MODELS.find(
       (entry) => entry.slug === candidate.catalogSlug,
     )
+  // A live catalog may omit a Copilot model. Reuse that model's bundled
+  // instructions without replacing the capabilities of the synthesized entry.
+  const messages = catalogModel?.model_messages
+  const instructions =
+    messages?.instructions_template || catalogModel?.base_instructions
+  if (instructions) {
+    model = {
+      ...model,
+      base_instructions: catalogModel?.base_instructions || instructions,
+      model_messages: {
+        ...(model.model_messages ?? FALLBACK_CODEX_MODELS[0].model_messages),
+        instructions_template: instructions,
+        instructions_variables: messages?.instructions_variables,
+      },
+    }
+  }
+
+  // Codex sends its Persistent level as the "disabled" reasoning effort. GitHub
+  // Copilot accepts that effort without advertising it, so a Copilot model keeps
+  // Persistent when the model's own Codex catalog entry offers it, even if that
+  // entry is not listed.
+  if (candidate.reasoningEfforts.length === 0) return model
   const persistentLevel = catalogModel?.supported_reasoning_levels.find(
     (level) => level.effort === "persistent",
   )
