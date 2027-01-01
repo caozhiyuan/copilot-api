@@ -132,10 +132,17 @@ async function writeExternalHistory(value: ReturnType<typeof externalFixture>) {
   expect(await writer.exited).toBe(0)
 }
 
-test("temporary previews recheck the saved assistant reference against current history", async () => {
+test("project and temporary previews recheck saved assistant references against current history", async () => {
   const path = join(remote.root, "output.log")
+  const projectPath = "saved.png"
+  const bytes = Buffer.from("89504e470d0a1a0a", "hex")
+  await writeFile(join(remote.project, projectPath), bytes)
   await writeFile(path, "saved output")
-  const item = { id: "saved", type: "agentMessage", text: path }
+  const item = {
+    id: "saved",
+    type: "agentMessage",
+    text: path + "\n`" + projectPath + "`",
+  }
   await writeExternalHistory(externalFixture({}, [item]))
   await remote.controller.listHistory("p")
   const source = {
@@ -146,10 +153,32 @@ test("temporary previews recheck the saved assistant reference against current h
   expect(
     (await remote.controller.readPreview("p", path, source))?.bytes.toString(),
   ).toBe("saved output")
+  expect(
+    (await remote.controller.readPreview("p", projectPath, source))?.bytes,
+  ).toEqual(bytes)
+  expect(
+    await remote.controller.readPreview("p", projectPath, {
+      ...source,
+      childId: "not-a-history-source",
+    }),
+  ).toBeNull()
   await writeExternalHistory(
     externalFixture({}, [{ ...item, text: "removed" }]),
   )
   expect(await remote.controller.readPreview("p", path, source)).toBeNull()
+  expect(
+    await remote.controller.readPreview("p", projectPath, source),
+  ).toBeNull()
+  await writeExternalHistory(externalFixture({ historyMode: "legacy" }, [item]))
+  await remote.controller.resumeHistory("p", source.threadId)
+  expect(
+    (
+      await remote.controller.readPreview("p", projectPath, {
+        ...source,
+        history: false,
+      })
+    )?.bytes,
+  ).toEqual(bytes)
 })
 
 test("views fresh independently persisted history without resuming or disturbing a running Remote thread", async () => {

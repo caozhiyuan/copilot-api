@@ -967,15 +967,12 @@ export function createApp(options: AppOptions) {
     const body = await authorizedBody(c)
     const projectId = stringField(body, "projectId", 128)
     const path = stringField(body, "path", 4096)
-    const source =
-      body.threadId === undefined ?
-        undefined
-      : {
-          threadId: stringField(body, "threadId"),
-          messageId: stringField(body, "messageId", 4096),
-          history: body.history === true,
-          childId: optionalField(body, "childId"),
-        }
+    const source = {
+      threadId: stringField(body, "threadId"),
+      messageId: stringField(body, "messageId", 4096),
+      history: body.history === true,
+      childId: optionalField(body, "childId"),
+    }
     const file = await controller
       .readPreview(projectId, path, source)
       .catch(() => null)

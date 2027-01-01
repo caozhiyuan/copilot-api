@@ -183,8 +183,8 @@ test("temporary preview resolves balanced parentheses and reference links", asyn
   expect(await remote.controller.readPreview("p", path, source)).toBeNull()
 })
 
-test("temporary previews verify saved and live subagent messages", async () => {
-  const path = join(remote.root, "child.log")
+test("project previews verify saved and live subagent messages", async () => {
+  const path = join(remote.project, "child.log")
   await writeFile(path, "child output")
   await remote.controller.createThread("p")
   await remote.controller.send(
@@ -221,30 +221,82 @@ test("temporary previews verify saved and live subagent messages", async () => {
   }
 })
 
-test("project previews resolve actual files, absolute paths and matching image types", async () => {
+test("project previews require an exact reference for text and images", async () => {
   const dir = join(remote.project, "示例 files")
   await mkdir(dir)
-  const source = "第一行\n<b>raw</b>"
-  await writeFile(join(dir, "a.ts"), source)
-  const code = await remote.controller.readPreview("p", "示例 files/a.ts")
-  expect(code?.type).toBe("text/plain; charset=utf-8")
-  expect(code?.bytes.toString()).toBe(source)
-  for (const [name, type, signature] of [
+  const secondProject = join(remote.root, "second-project")
+  await mkdir(secondProject)
+  await remote.controller.close()
+  await remote.startController({
+    projects: [
+      { id: "p", name: "Project", path: remote.project },
+      { id: "p2", name: "Second project", path: secondProject },
+    ],
+  })
+  const codePath = "示例 files/a.ts"
+  const codeText = "第一行\n<b>raw</b>"
+  await writeFile(join(remote.project, codePath), codeText)
+  await writeFile(join(remote.project, "unmentioned.txt"), "other source")
+  const { id, turn } = await remote.parallelTask("parallel-project-preview")
+  const source = { threadId: id, messageId: "out" }
+  const images = [
     ["a.PNG", "image/png", "89504e470d0a1a0a"],
     ["b.jpeg", "image/jpeg", "ffd8ff"],
     ["c.gif", "image/gif", "474946383961"],
     ["d.webp", "image/webp", "524946460000000057454250"],
-  ]) {
-    const path = join(dir, name)
+  ]
+  const paths = images.map(([name]) => join(dir, name).replaceAll("\\", "/"))
+  remote.injectNative(id, "item/completed", {
+    turnId: turn,
+    item: {
+      id: "out",
+      type: "agentMessage",
+      text: [codePath, ...paths].map((path) => "`" + path + "`").join("\n"),
+    },
+  })
+  const code = await remote.controller.readPreview("p", codePath, source)
+  expect(code?.type).toBe("text/plain; charset=utf-8")
+  expect(code?.bytes.toString()).toBe(codeText)
+  expect(await remote.controller.readPreview("p", codePath)).toBeNull()
+  expect(
+    await remote.controller.readPreview("p", "unmentioned.txt", source),
+  ).toBeNull()
+  for (const [name, type, signature] of images) {
+    const path = join(dir, name).replaceAll("\\", "/")
     const bytes = Buffer.from(signature, "hex")
     await writeFile(path, bytes)
-    expect(await remote.controller.readPreview("p", path)).toEqual({
+    expect(await remote.controller.readPreview("p", path, source)).toEqual({
       type,
       bytes,
     })
+    expect(await remote.controller.readPreview("p", path)).toBeNull()
   }
+  await writeFile(
+    join(remote.project, "unmentioned.png"),
+    Buffer.from("89504e470d0a1a0a", "hex"),
+  )
+  expect(
+    await remote.controller.readPreview("p", "unmentioned.png", source),
+  ).toBeNull()
+  const second = await remote.parallelTask("parallel-other-conversation")
+  expect(
+    await remote.controller.readPreview("p", codePath, {
+      ...source,
+      threadId: second.id,
+    }),
+  ).toBeNull()
+  await mkdir(join(secondProject, "示例 files"))
+  await writeFile(join(secondProject, codePath), "separate workspace")
+  expect(await remote.controller.readPreview("p2", codePath, source)).toBeNull()
+  // Other clients may select a different conversation without removing a
+  // valid source in the first conversation.
+  expect(
+    (
+      await remote.controller.readPreview("p", codePath, source)
+    )?.bytes.toString(),
+  ).toBe(codeText)
   await expect(
-    remote.controller.readPreview("other", "示例 files/a.ts"),
+    remote.controller.readPreview("other", codePath, source),
   ).rejects.toThrow()
 })
 
@@ -258,10 +310,8 @@ test("project previews reject escapes, links, private files, binaries and oversi
   )
   await link(outside, join(remote.project, "linked.txt"))
   await mkdir(join(remote.project, "folder.md"))
-  for (const path of [
-    outside,
+  const paths = [
     "../outside.txt",
-    "~/outside.txt",
     "alias/outside.txt",
     "linked.txt",
     "folder.md",
@@ -269,10 +319,8 @@ test("project previews reject escapes, links, private files, binaries and oversi
     "https://example.org/test.png",
     "a.txt:stream.txt",
     "script.svg",
-  ]) {
-    expect(await remote.controller.readPreview("p", path)).toBeNull()
-  }
-  for (const [name, content] of Object.entries({
+  ]
+  const files = {
     ".env.local.txt": "private",
     "credentials.json": "{}",
     "key.txt": "-----BEGIN OPENSSH PRIVATE KEY-----",
@@ -280,22 +328,34 @@ test("project previews reject escapes, links, private files, binaries and oversi
     "binary.log": "binary\0file",
     "large.md": Buffer.alloc(512 * 1024 + 1),
     "large.png": Buffer.alloc(maxImageBytes + 1),
-  })) {
-    await writeFile(join(remote.project, name), content)
-    expect(await remote.controller.readPreview("p", name)).toBeNull()
   }
+  for (const [name, content] of Object.entries(files))
+    await writeFile(join(remote.project, name), content)
   await writeFile(join(remote.project, "bad.txt"), Buffer.from([255]))
-  await expect(remote.controller.readPreview("p", "bad.txt")).rejects.toThrow()
+  const referenced = async () => true
+  const options = { dataDir: remote.data }
+  for (const path of [...paths, ...Object.keys(files)])
+    expect(
+      await readProjectFile(remote.project, path, options, referenced),
+    ).toBeNull()
+  await expect(
+    readProjectFile(remote.project, "bad.txt", options, referenced),
+  ).rejects.toThrow()
+  for (const path of [outside, "~/outside.txt"])
+    expect(
+      await readProjectFile(remote.project, path, options, async () => false),
+    ).toBeNull()
 })
 
 test("Remote's data directory stays private even inside a registered project", async () => {
-  await remote.controller.close()
-  await remote.startController({
-    projects: [{ id: "p", name: "Parent", path: remote.root }],
-  })
   await mkdir(remote.data, { recursive: true })
   await writeFile(join(remote.data, "private.json"), "{}")
   expect(
-    await remote.controller.readPreview("p", "data/private.json"),
+    await readProjectFile(
+      remote.root,
+      "data/private.json",
+      { dataDir: remote.data },
+      async () => true,
+    ),
   ).toBeNull()
 })
