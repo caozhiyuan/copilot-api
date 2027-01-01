@@ -3,23 +3,30 @@ import { win32 } from "node:path"
 
 const READY = "COPILOT_REMOTE_AWAKE"
 
-// Acquisition, wait and release must all execute on the same Windows thread.
+// Keep all power calls on one Windows thread. Only the blocking EOF read moves off it.
 const WINDOWS_SCRIPT = String.raw`$ErrorActionPreference = 'Stop'
 Add-Type -TypeDefinition @'
 using System;
 using System.Runtime.InteropServices;
+using System.Threading.Tasks;
 public static class RemoteAwake {
+    private const uint Continuous = 0x80000000;
+    private const uint SystemRequired = 0x00000001;
     [DllImport("kernel32.dll")]
     private static extern uint SetThreadExecutionState(uint flags);
-    public static void Hold() {
-        const uint Continuous = 0x80000000;
-        const uint SystemRequired = 0x00000001;
+    private static void Request() {
         if (SetThreadExecutionState(Continuous | SystemRequired) == 0)
             throw new InvalidOperationException("Keep-awake request rejected");
+    }
+    public static void Hold() {
+        var eof = Task.Run(() => Console.In.ReadToEnd());
+        Request();
         try {
             Console.WriteLine("COPILOT_REMOTE_AWAKE");
             Console.Out.Flush();
-            Console.In.ReadToEnd();
+            // A manual sleep can clear the request while this helper survives.
+            while (!eof.Wait(TimeSpan.FromSeconds(30)))
+                Request();
         } finally {
             SetThreadExecutionState(Continuous);
         }

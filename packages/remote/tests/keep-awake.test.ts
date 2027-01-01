@@ -77,7 +77,10 @@ test("Windows holds SYSTEM_REQUIRED on one thread and resets on EOF", async () =
     expect(script).toContain(
       "SetThreadExecutionState(Continuous | SystemRequired)",
     )
-    expect(script).toContain("Console.In.ReadToEnd()")
+    expect(script).toContain("Task.Run(() => Console.In.ReadToEnd())")
+    expect(script).toMatch(
+      /while \(!eof\.Wait\(TimeSpan\.FromSeconds\(30\)\)\)\s+Request\(\);/,
+    )
     expect(script).toContain("finally")
     expect(script).toContain("SetThreadExecutionState(Continuous)")
     expect(script).not.toContain("ExecutionPolicy")
@@ -87,6 +90,50 @@ test("Windows holds SYSTEM_REQUIRED on one thread and resets on EOF", async () =
   }
   expect(f.child().exitCode).toBe(0)
 })
+
+test.skipIf(process.platform !== "win32")(
+  "Windows renews lost requests until EOF",
+  async () => {
+    let child!: ChildProcessWithoutNullStreams
+    const renewed = Promise.withResolvers<void>()
+    let output = ""
+    const release = await keepAwake({
+      spawnHelper(command, args) {
+        // Clear the real thread request after each acquisition to simulate sleep.
+        // Windows returns the previous flags, so each 1 confirms a new request.
+        const script = args[4]
+          .replace("FromSeconds(30)", "FromMilliseconds(50)")
+          .replaceAll(
+            "Request();",
+            "{ Request(); Console.WriteLine(SetThreadExecutionState(Continuous) & SystemRequired); }",
+          )
+        child = spawn(command, [...args.slice(0, 4), script], {
+          windowsHide: true,
+          stdio: "pipe",
+        })
+        child.stdout.on("data", (chunk: Buffer) => {
+          output += chunk.toString()
+          if (output.split(/\r?\n/).filter((line) => line === "1").length >= 3)
+            renewed.resolve()
+        })
+        return child
+      },
+    })
+    try {
+      await Promise.race([renewed.promise, Bun.sleep(2000)])
+      expect(output.trim().split(/\r?\n/).slice(0, 4)).toEqual([
+        "1",
+        "COPILOT_REMOTE_AWAKE",
+        "1",
+        "1",
+      ])
+    } finally {
+      await release()
+    }
+    expect(child.exitCode).toBe(0)
+  },
+  10000,
+)
 
 test("macOS process-scoped idle assertion uses -i and the parent PID", async () => {
   const f = fixture("setInterval(() => {}, 1000)")
