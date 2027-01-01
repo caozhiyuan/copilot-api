@@ -389,6 +389,17 @@ describe("Remote HTTP boundaries", () => {
       expect(
         (await f.request("/api/preview", { ...body, path: "" }, auth)).status,
       ).toBe(400)
+      for (const missing of ["threadId", "messageId"] as const) {
+        expect(
+          (
+            await f.request(
+              "/api/preview",
+              { ...body, [missing]: undefined },
+              auth,
+            )
+          ).status,
+        ).toBe(400)
+      }
       expect(f.calls).toEqual([])
       const result = await f.request("/api/preview", body, auth)
       expect(result.headers.get("content-type")).toBe("image/png")
@@ -414,6 +425,30 @@ describe("Remote HTTP boundaries", () => {
       }
       f.setDispatchMutation(async () => f.expire())
       expect((await f.request("/api/preview", body, auth)).status).toBe(401)
+    } finally {
+      f.close()
+    }
+  })
+
+  test("logout-all revokes an in-flight file preview", async () => {
+    const f = await fixture()
+    const auth = await f.login()
+    try {
+      f.setDispatchMutation(async () => {
+        expect((await f.request("/api/logout-all", {}, auth)).status).toBe(200)
+      })
+      const result = await f.request(
+        "/api/preview",
+        {
+          projectId: "p1",
+          path: "code.ts",
+          threadId: "thread",
+          messageId: "message",
+        },
+        auth,
+      )
+      expect(result.status).toBe(401)
+      expect(await result.text()).not.toContain("<b>text</b>")
     } finally {
       f.close()
     }

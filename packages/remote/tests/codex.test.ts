@@ -11,7 +11,7 @@ test("lists models, whitelists projects, persists only the created thread, strea
   expect(
     await Bun.file(join(remote.project, "fixture-client-info.json")).json(),
   ).toEqual({
-    name: "codex-copilot-remote",
+    name: "codex-tui",
     title: "Copilot Remote",
     version: "0.1.0",
   })

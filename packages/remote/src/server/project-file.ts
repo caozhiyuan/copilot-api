@@ -85,8 +85,7 @@ async function previewLocation(
   const home = [...homes, ...canonicalHomes].find((dir): dir is string =>
     Boolean(dir && inside(dir, target)),
   )
-  if (inside(project, target) && !home)
-    return { root: project, target, requiresReference: false }
+  if (inside(project, target) && !home) return { root: project, target }
   const roots =
     home ?
       previewKind(path) === "image" ?
@@ -100,12 +99,11 @@ async function previewLocation(
     // full user directory. Resolve only the configured root, not the file.
     const root = win && !home ? await realpath(alias).catch(() => null) : alias
     if (!root || root === dirname(root) || /^[\\/]{2}/.test(root)) continue
-    if (inside(root, target)) return { root, target, requiresReference: true }
+    if (inside(root, target)) return { root, target }
     if (inside(alias, target))
       return {
         root,
         target: join(root, relative(alias, target)),
-        requiresReference: true,
       }
   }
 }
@@ -127,11 +125,11 @@ export async function readProjectFile(
 
   const location = await previewLocation(project, path, env)
   if (!location || inside(hostPath(dataDir), location.target)) return null
-  const { root, target, requiresReference } = location
+  const { root, target } = location
   const privateRoot = await realpath(dataDir).catch(() => null)
   if (privateRoot && inside(privateRoot, target)) return null
   await assertProjectPath(project)
-  if (requiresReference && !(await referenced())) return null
+  if (!(await referenced())) return null
   if (root !== project) await assertProjectPath(root)
 
   // Walk from the registered root. Never follow links or Windows junctions.

@@ -513,7 +513,7 @@ export class CodexController {
         // Required by turn/start.collaborationMode.
         capabilities: { experimentalApi: true },
         clientInfo: {
-          name: "codex-copilot-remote",
+          name: "codex-tui",
           title: "Copilot Remote",
           version: "0.1.0",
         },
@@ -1405,6 +1405,7 @@ export class CodexController {
   ) {
     const { threadId, messageId, history, childId } = source
     if (history) {
+      if (childId) return false
       const view = await this.viewHistory(projectId, threadId)
       return (
         view.entry.projectId === projectId
@@ -1443,15 +1444,14 @@ export class CodexController {
   }
 
   async readPreview(projectId: string, path: string, source?: PreviewSource) {
+    if (!source) return null
     await this.refreshProjects()
     const project = this.project(projectId)
-    const file = await readProjectFile(
-      project.path,
-      path,
-      this.options,
-      () => source && this.previewReference(projectId, path, source),
+    const file = await readProjectFile(project.path, path, this.options, () =>
+      this.previewReference(projectId, path, source),
     )
     await this.refreshProjects()
+    if (!source.history && !this.allowedThread(source.threadId)) return null
     return samePath(this.project(projectId).path, project.path) ? file : null
   }
 
