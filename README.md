@@ -2,6 +2,8 @@
 
 Use **Claude Code, Codex, OpenCode and Antigravity CLI** with the AI subscriptions and API keys you already have. Copilot API runs locally and connects your coding tools to multiple model providers through one address.
 
+Use [Copilot Remote](#remote) on your phone to pick up a Codex session you started on your computer, check progress and approve actions.
+
 [Send your first request and verify which model served it](https://caozhiyuan.github.io/copilot-api/guides/codex-copilot/). The guide uses Codex + GitHub Copilot as an example; the same setup and verification workflow applies to other configured providers, including DeepSeek and OpenCode Go API keys.
 
 <p align="center">

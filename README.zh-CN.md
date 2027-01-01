@@ -2,6 +2,8 @@
 
 用已有的订阅和 API Key，在 **Claude Code、Codex、OpenCode 和 Antigravity CLI** 里使用你喜欢的模型。Copilot API 在本地运行，让这些编程助手通过同一个地址连接多家模型服务。
 
+用手机打开 [Copilot Remote](#remote)，就能继续电脑上的 Codex 会话，查看任务进度并处理审批。
+
 [发送第一条请求，确认实际使用的模型](https://caozhiyuan.github.io/copilot-api/zh/guides/codex-copilot/)。教程以 Codex + GitHub Copilot 为例，接入 DeepSeek 或 OpenCode Go API Key 等其他模型服务时也可参考相同的配置与验证流程。
 
 <p align="center">
