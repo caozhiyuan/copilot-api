@@ -7,7 +7,8 @@ import {
 } from "happy-dom"
 import { act, createElement } from "react"
 import type { Root } from "react-dom/client"
-import { Composer, useComposer } from "../web/src/Composer"
+import { Composer } from "../web/src/Composer"
+import { useComposer } from "../web/src/useComposer"
 import {
   dollarSkillTrigger,
   hasSkillMention,
@@ -49,6 +50,7 @@ test("composer selects a skill without sending, preserves drafts, and clears sta
   const calls: object[] = []
   const sent: object[] = []
   const goalCalls: object[] = []
+  const composerErrors: string[] = []
   let live = true
   let state = {
     activeThreadId: "thread-a",
@@ -59,7 +61,9 @@ test("composer selects a skill without sending, preserves drafts, and clears sta
   let configureGoal!: () => void
   let setComposerDraft!: (text: string) => void
   function Harness() {
-    const composer = useComposer(state, live, false, false, () => {})
+    const composer = useComposer(state, live, false, false, (message) =>
+      composerErrors.push(message),
+    )
     setComposerDraft = composer.setDraft
     configureGoal = () => {
       composer.setModel("m")
@@ -95,6 +99,7 @@ test("composer selects a skill without sending, preserves drafts, and clears sta
       document: doc,
       Node: win.Node,
       navigator: win.navigator,
+      FileReader: win.FileReader,
       requestAnimationFrame: win.requestAnimationFrame.bind(win),
       IS_REACT_ACT_ENVIRONMENT: true,
       fetch: (path: string, init: RequestInit) => {
@@ -356,6 +361,49 @@ test("composer selects a skill without sending, preserves drafts, and clears sta
     expect(doc.querySelector(".skill-dialog")).not.toBeNull()
     await click('[aria-label="Close skills"]')
     expect(sent).toHaveLength(2)
+
+    // The extracted tools, attachment controls and composer hook still use
+    // the same file input, image limits and outgoing message content.
+    state = { ...state, goal: null, busy: false }
+    await act(async () => root!.render(createElement(Harness)))
+    await type("Inspect")
+    const imageInput =
+      doc.querySelector<HTMLInputElement>('input[type="file"]')!
+    const chooseFiles = async (files: InstanceType<typeof win.File>[]) => {
+      Object.defineProperty(imageInput, "files", {
+        value: files,
+        configurable: true,
+      })
+      await act(async () => {
+        imageInput.dispatchEvent(new win.Event("change", { bubbles: true }))
+        await win.happyDOM.waitUntilComplete()
+      })
+    }
+    const image = new win.File(["fixture"], "fixture.png", {
+      type: "image/png",
+    })
+    await chooseFiles([
+      new win.File(["fixture"], "fixture.txt", { type: "text/plain" }),
+    ])
+    expect(composerErrors.at(-1)).toContain("Choose a model with image support")
+    await chooseFiles(Array.from({ length: 5 }, () => image))
+    expect(composerErrors.at(-1)).toContain("Attach up to 4 images")
+    await chooseFiles([image])
+    expect(
+      doc.querySelector(".attachments img")?.getAttribute("src"),
+    ).toStartWith("data:image/png;base64,")
+    await submit()
+    expect(sent.at(-1)).toMatchObject({
+      text: "Inspect",
+      images: [expect.stringContaining("data:image/png;base64,")],
+    })
+    state = { ...state, busy: true, activeTurnId: "turn" }
+    await act(async () => root!.render(createElement(Harness)))
+    expect(doc.querySelector(".connection-warning")?.textContent).toContain(
+      "Steering accepts text only",
+    )
+    await click('[aria-label="Remove image 1"]')
+    expect(doc.querySelector(".attachments")).toBeNull()
   } finally {
     await act(async () => root?.unmount())
     for (const [name, value] of Object.entries(previous))
@@ -365,6 +413,7 @@ test("composer selects a skill without sending, preserves drafts, and clears sta
       "document",
       "Node",
       "navigator",
+      "FileReader",
       "requestAnimationFrame",
       "IS_REACT_ACT_ENVIRONMENT",
     ])

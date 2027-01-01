@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto"
+import { maxDetailMessages } from "../conversation-limits"
 import { parseFileReference } from "../file-preview"
 import type { Question } from "../composer"
 import { truncationSuffix } from "../subagent-history"
@@ -8,7 +9,7 @@ import { object, string, array } from "./codex-values"
 export const MAX_TEXT = 64 * 1024
 const MAX_COMMAND_TEXT = 4096
 export const MAX_MESSAGES = 200
-export const MAX_SUBAGENT_MESSAGES = 50
+export { maxDetailMessages as MAX_SUBAGENT_MESSAGES } from "../conversation-limits"
 const MAX_SUBAGENT_MESSAGE_TEXT = 16 * 1024
 export const MAX_SUBAGENT_TRANSCRIPT = 128 * 1024
 export const MAX_TRANSCRIPT = 2 * 1024 * 1024
@@ -400,7 +401,7 @@ export function historyMessages(
     messages.push(message)
     size += messageLength(message)
     while (
-      messages.length > MAX_SUBAGENT_MESSAGES
+      messages.length > maxDetailMessages
       || size > MAX_SUBAGENT_TRANSCRIPT
     ) {
       size -= messageLength(messages.shift()!)

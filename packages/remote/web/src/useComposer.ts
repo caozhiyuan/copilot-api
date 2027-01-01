@@ -1,0 +1,190 @@
+import { useCallback, useEffect, useRef, useState } from "react"
+import type { Snapshot } from "../../src/server/codex"
+import { imageTypes, maxImageBytes, maxImages } from "../../src/composer"
+import { hasSkillMention, type Skill } from "./SkillPicker"
+
+export function useComposer(
+  state: Snapshot | null,
+  live: boolean,
+  working: boolean,
+  steering: boolean,
+  setError: (message: string) => void,
+) {
+  const [model, setModel] = useState("")
+  const [effort, setEffort] = useState("")
+  const [draft, setDraftText] = useState("")
+  const [skill, setSkill] = useState<Skill>()
+  const setDraft = useCallback((text: string) => {
+    setDraftText(text)
+    setSkill((current) =>
+      current && hasSkillMention(text, current) ? current : undefined,
+    )
+  }, [])
+  const [planOverride, setPlan] = useState<boolean>()
+  const [fastOverride, setFast] = useState<boolean>()
+  const [images, setImages] = useState<string[]>([])
+  const [reading, setReading] = useState(false)
+  const imageInput = useRef<HTMLInputElement>(null)
+  const imageRead = useRef(0)
+  const tools = useRef<HTMLDetailsElement>(null)
+  const clearDraft = useCallback(() => {
+    imageRead.current++
+    setReading(false)
+    setImages([])
+    setPlan(undefined)
+    setFast(undefined)
+    setDraftText("")
+    setSkill(undefined)
+    setModel("")
+    setEffort("")
+    if (tools.current) tools.current.open = false
+  }, [])
+  useEffect(() => {
+    const dismiss = (event: Event) => {
+      const menu = tools.current
+      if (
+        menu?.open
+        && event.target instanceof Node
+        && !menu.contains(event.target)
+      )
+        menu.open = false
+    }
+    document.addEventListener("pointerdown", dismiss)
+    document.addEventListener("focusin", dismiss)
+    return () => {
+      document.removeEventListener("pointerdown", dismiss)
+      document.removeEventListener("focusin", dismiss)
+    }
+  }, [])
+  const composing = useRef(false)
+  // Only send explicit overrides. The native thread owns its current settings.
+  const selectedModel =
+    state?.models.find((item) => item.id === (model || state.activeModel))
+    ?? (!model && state?.draft ?
+      state.models.find((m) => m.isDefault)
+    : undefined)
+  const plan = planOverride ?? state?.plan ?? false
+  const fast = fastOverride ?? state?.fast ?? false
+  const hasDraft = Boolean(draft || images.length || reading)
+  const canSend =
+    !reading
+    && (!!draft.trim() || !!images.length)
+    && !(images.length && selectedModel?.images === false)
+  const selectedEffort = selectedModel?.efforts.includes(effort) ? effort : ""
+  const active =
+    state?.draft && state.draft.id === state.activeThreadId ?
+      state.draft
+    : state?.threads.find((item) => item.id === state.activeThreadId)
+  const canWrite = live && !working
+  const stopTurnId = state?.activeTurnId ?? state?.stopTurnId
+  const canNavigate = canWrite && !steering
+  const canSwitch = canNavigate && !state?.busy
+  const canSteer = Boolean(
+    canWrite
+    && !steering
+    && state?.busy
+    && state.activeTurnId
+    && state.activeThreadId
+    && !state.draft
+    && !reading
+    && !images.length
+    && !skill
+    && draft.trim(),
+  )
+
+  async function attach(files: File[]) {
+    if (!active || reading || !canSwitch || !files.length) return
+    if (
+      selectedModel?.images === false
+      || files.some((file) => !imageTypes.includes(file.type))
+    ) {
+      setError(
+        "Choose a model with image support and a PNG, JPEG or WebP file.",
+      )
+      return
+    }
+    const total = images.reduce(
+      (n, url) =>
+        n + Math.floor((url.split(",")[1].replace(/=+$/, "").length * 3) / 4),
+      0,
+    )
+    if (
+      images.length + files.length > maxImages
+      || files.reduce((n, f) => n + f.size, total) > maxImageBytes
+    ) {
+      setError("Attach up to 4 images, 8 MiB total.")
+      return
+    }
+    const read = ++imageRead.current
+    setReading(true)
+    setError("")
+    try {
+      const urls = await Promise.all(
+        files.map(
+          (file) =>
+            new Promise<string>((resolve, reject) => {
+              const reader = new FileReader()
+              reader.onload = () =>
+                typeof reader.result === "string" ?
+                  resolve(reader.result)
+                : reject(new Error("Could not load image"))
+              reader.onerror = () => reject(new Error("Could not load image"))
+              reader.readAsDataURL(file)
+            }),
+        ),
+      )
+      if (imageRead.current === read)
+        setImages((previous) => [...previous, ...urls])
+    } catch {
+      if (imageRead.current === read)
+        setError("Could not read the selected images.")
+    } finally {
+      if (imageRead.current === read) setReading(false)
+    }
+  }
+
+  function messageContent() {
+    return {
+      text: draft.trim() ? draft : "",
+      ...(images.length && { images }),
+      ...(skill && { skillId: skill.id }),
+      ...(planOverride !== undefined && { plan: planOverride }),
+      ...(fastOverride !== undefined && { fast: fastOverride }),
+      ...(model && selectedModel && { model: selectedModel.id }),
+      ...(selectedEffort && { effort: selectedEffort }),
+    }
+  }
+
+  return {
+    model,
+    setModel,
+    setEffort,
+    draft,
+    setDraft,
+    skill,
+    setSkill,
+    setPlan,
+    setFast,
+    images,
+    setImages,
+    reading,
+    attach,
+    imageInput,
+    tools,
+    clearDraft,
+    composing,
+    selectedModel,
+    plan,
+    fast,
+    hasDraft,
+    canSend,
+    selectedEffort,
+    active,
+    canWrite,
+    stopTurnId,
+    canNavigate,
+    canSwitch,
+    canSteer,
+    messageContent,
+  }
+}
