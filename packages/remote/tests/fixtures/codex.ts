@@ -36,7 +36,10 @@ class CodexFixture {
 
   async startController(
     options: Partial<
-      Pick<Options, "projects" | "getProjects" | "onChange" | "env">
+      Pick<
+        Options,
+        "projects" | "getProjects" | "onChange" | "env" | "taskTools"
+      >
     > = {},
   ) {
     this.controller = new CodexController({
@@ -47,6 +50,7 @@ class CodexFixture {
         { id: "p", name: "Project", path: this.project },
       ],
       getProjects: options.getProjects,
+      taskTools: options.taskTools,
       onChange: options.onChange ?? (() => {}),
       env: { ...process.env, FIXTURE_PROJECT: this.project, ...options.env },
     })

@@ -250,7 +250,7 @@ export class CodexHistory {
 
   private historyEntry(
     value: unknown,
-    project: Project,
+    project: Pick<Project, "id" | "path">,
     allowActive = false,
     archived = false,
   ): HistoryEntry | null {
@@ -285,6 +285,16 @@ export class CodexHistory {
         120,
       ) || "Conversation"
     return { id, projectId: project.id, title, updatedAt, source, status }
+  }
+
+  taskEligible(thread: RecordValue, project: Pick<Project, "id" | "path">) {
+    const entry = this.historyEntry(thread, project, true)
+    if (!entry) return false
+    const owned = this.host.threads().find((record) => record.id === entry.id)
+    return (
+      !owned
+      || (owned.projectId === project.id && samePath(owned.path, project.path))
+    )
   }
 
   private rememberCandidate(threadId: string, project: Project) {

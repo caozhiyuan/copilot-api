@@ -53,6 +53,14 @@ export class CodexThreadIndex {
                 projectId,
                 title: clip(string(t.title), 120),
                 ...(t.pinned === true && { pinned: true }),
+                ...(Array.isArray(t.taskToolTokenHashes) && {
+                  taskToolTokenHashes: t.taskToolTokenHashes
+                    .filter(
+                      (hash: unknown): hash is string =>
+                        typeof hash === "string" && /^[a-f0-9]{64}$/.test(hash),
+                    )
+                    .slice(0, 2),
+                }),
               },
             ]
           : []

@@ -114,6 +114,9 @@ jobs:
           npm install --prefix "$RUNNER_TEMP/remote-native-codex" --no-audit --no-fund @openai/codex@0.180.0
           CODEX_BIN="$RUNNER_TEMP/remote-native-codex/node_modules/.bin/codex" bun packages/remote/tests/native-daemon-smoke.ts
 
+      - name: Test native Codex task history tools with a local model fixture
+        run: CODEX_BIN="$RUNNER_TEMP/remote-native-codex/node_modules/.bin/codex" bun packages/remote/tests/native-task-tools-smoke.ts
+
       - name: Verify published package boundaries
         run: |
           cd packages/remote

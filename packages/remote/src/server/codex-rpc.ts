@@ -78,6 +78,7 @@ function readResource(method: string, params: RecordValue, probe: boolean) {
   if (probe) return "probe:" + threadId
   if (method === "experimentalFeature/list") return "features:" + threadId
   if (method === "thread/goal/get") return "goal:" + threadId
+  if (method === "config/read") return "config:" + string(params.cwd)
   if (method === "skills/list") return "skills:" + string(array(params.cwds)[0])
   return threadId || "list:" + string(params.cwd)
 }
@@ -332,6 +333,7 @@ export class CodexRpc {
       | "thread/turns/list"
       | "thread/list"
       | "skills/list"
+      | "config/read"
       | "experimentalFeature/list"
       | "thread/goal/get",
     params: RecordValue,

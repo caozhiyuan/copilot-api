@@ -122,6 +122,7 @@ async function start(
     dataDir: home,
     codexPath: config.codexPath,
     sharedDaemon,
+    taskTools: true,
     onChange: (threadId, draftId) => {
       if (!threadId) broadcast = true
       else {
