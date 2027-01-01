@@ -91,7 +91,12 @@ test("reports image-generation quota failures in live and saved transcripts", ()
 })
 
 test("surfaces native turn and image-generation failures in the live conversation", async () => {
-  const turn = await remote.parallelTask("quota-live", "p", "m", "high")
+  const turn = await remote.parallelTask(
+    "parallel-quota-live",
+    "p",
+    "m",
+    "high",
+  )
   remote.injectNative(turn.id, "turn/completed", {
     turn: {
       id: turn.turn,
@@ -110,7 +115,7 @@ test("surfaces native turn and image-generation failures in the live conversatio
   expect(JSON.stringify(failed)).not.toContain("PRIVATE_TURN_USAGE_DETAIL")
 
   const imageTurn = await remote.parallelTask(
-    "image-quota-live",
+    "parallel-image-quota-live",
     "p",
     "m",
     "high",

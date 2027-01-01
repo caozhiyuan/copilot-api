@@ -4,6 +4,8 @@ import { act, createElement } from "react"
 import { createRoot } from "react-dom/client"
 import { renderToStaticMarkup } from "react-dom/server"
 import { MessageText } from "../web/src/Message"
+import { locationOf } from "../src/file-preview"
+import { mentionsFile } from "../src/server/project-file"
 
 function render(text: string) {
   return renderToStaticMarkup(createElement(MessageText, { text }))
@@ -69,6 +71,10 @@ test("file references preserve labels and line positions without fetching local 
     "[source](file:///Users/me/src/app.swift#L12) /tmp/demo.webp",
     "%TEMP%\\pic.png $TMPDIR/log.txt ~/.codex/generated_images/a.png $CODEX_HOME/generated_images/b.png",
     "",
+    "[report](/tmp/build(1).log) [ref][report-ref]",
+    "",
+    "[report-ref]: /tmp/build%20report.log",
+    "",
     "![external](https://example.org/a.png) [docs](https://example.org/a.ts)",
     "[escape](../a.png) [network](//server/a.png) `../x.txt`",
     "[bad](file:///tmp/%FF.txt) [unsafe](javascript:evil.png) `a.exe`",
@@ -87,11 +93,10 @@ test("file references preserve labels and line positions without fetching local 
       onUnauthorized: () => {},
     }),
   )
-  expect(
-    [...html.matchAll(/<button[^>]*class="file-link" title="([^"]+)"/g)].map(
-      (m) => m[1],
-    ),
-  ).toEqual([
+  const paths = [
+    ...html.matchAll(/<button[^>]*class="file-link" title="([^"]+)"/g),
+  ].map((m) => m[1])
+  expect(paths).toEqual([
     "D:\\My Files\\示例.png",
     "docs/pic.gif",
     "src/index.ts:12:4",
@@ -108,7 +113,19 @@ test("file references preserve labels and line positions without fetching local 
     "$TMPDIR/log.txt",
     "~/.codex/generated_images/a.png",
     "$CODEX_HOME/generated_images/b.png",
+    "/tmp/build(1).log",
+    "/tmp/build report.log",
   ])
+  const message = { id: "reply", role: "assistant" as const, text }
+  for (const path of paths)
+    expect(mentionsFile(message, locationOf(path).path)).toBe(true)
+  for (const path of [
+    "test.png",
+    "/tmp/build.log",
+    "https://example.org/a.ts",
+    "../a.png",
+  ])
+    expect(mentionsFile(message, path)).toBe(false)
   expect(html).toContain("图</button>")
   expect(html).toContain("[Image: external]")
   expect(html).toContain('href="https://example.org/a.ts"')

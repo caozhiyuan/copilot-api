@@ -12,7 +12,7 @@ import remarkGfm from "remark-gfm"
 import type { TurnActivity } from "../../src/server/codex"
 import { Icon } from "./Icon"
 import { FilePreview } from "./FilePreview"
-import { filePaths } from "./file-paths"
+import { filePaths } from "../../src/file-paths"
 import { locationOf, type PreviewSource } from "../../src/file-preview"
 
 export type VisibleTurnActivity = Exclude<TurnActivity, "working">

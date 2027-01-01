@@ -2,8 +2,13 @@ import { constants } from "node:fs"
 import { lstat, open, realpath } from "node:fs/promises"
 import { homedir, tmpdir } from "node:os"
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path"
+import remarkGfm from "remark-gfm"
+import remarkParse from "remark-parse"
+import remarkRehype from "remark-rehype"
+import { unified } from "unified"
 import { maxImageBytes } from "../composer"
-import { bareFile, localPath, locationOf, previewKind } from "../file-preview"
+import { filePaths } from "../file-paths"
+import { locationOf, previewKind } from "../file-preview"
 import type { Message, Options } from "./codex-types"
 import { assertProjectPath, samePath } from "./codex-values"
 
@@ -34,21 +39,19 @@ function inside(root: string, path: string) {
   return !isAbsolute(local) && local !== ".." && !local.startsWith(".." + sep)
 }
 
-// Check the actual assistant message. A substring (such as a prefix of a
-// longer filename) must never grant access to an unrelated temporary file.
+// Match only the exact file links rendered by the assistant Markdown viewer.
 export function mentionsFile(message: Message | undefined, path: string) {
   if (message?.role !== "assistant") return false
-  const matches = (value: string, encoded = false) => {
-    const ref = localPath(value, encoded)
-    return ref && locationOf(ref).path === path
-  }
-  for (const match of message.text.matchAll(bareFile))
-    if (matches(match[0])) return true
-  for (const match of message.text.matchAll(
-    /`([^`\r\n]+)`|\]\(\s*(?:<([^>\r\n]+)>|([^\s)]+))/g,
-  ))
-    if (matches(match[1] ?? match[2] ?? match[3], !match[1])) return true
-  return false
+  let found = false
+  const processor = unified()
+    .use(remarkParse)
+    .use(remarkGfm)
+    .use(remarkRehype, { allowDangerousHtml: true })
+  const tree = processor.runSync(processor.parse(message.text))
+  filePaths((value) => {
+    if (locationOf(value).path === path) found = true
+  })(tree)
+  return found
 }
 
 // macOS exposes these system paths through aliases. Normalize only the
@@ -67,17 +70,23 @@ async function previewLocation(
   const win = process.platform === "win32"
   const temp = (win ? env.TEMP || env.TMP : env.TMPDIR) || tmpdir()
   const defaults = join(homedir(), ".codex")
-  const codex = env.CODEX_HOME || defaults
+  const codex = resolve(env.CODEX_HOME || defaults)
   const expanded = path
     .replace(/^~(?=[\\/])/, () => homedir())
     .replace(/^\$CODEX_HOME(?=[\\/])/, () => codex)
     .replace(/^(?:%TEMP%|\$TMPDIR)(?=[\\/])/i, () => temp)
     .replace(/^%TMP%(?=[\\/])/i, () => (win && env.TMP) || temp)
   const target = hostPath(resolve(project, expanded))
-  const homes = [codex, defaults].filter(isAbsolute).map(hostPath)
-  const home = homes.find((dir) => inside(dir, target))
-  if (inside(project, target) && (!home || inside(home, project)))
-    return { root: project, target }
+  // Codex state is private even when the directory or a child is a registered project.
+  const homes = [...new Set([codex, defaults].map(hostPath))]
+  const canonicalHomes = await Promise.all(
+    homes.map((dir) => realpath(dir).catch(() => null)),
+  )
+  const home = [...homes, ...canonicalHomes].find((dir): dir is string =>
+    Boolean(dir && inside(dir, target)),
+  )
+  if (inside(project, target) && !home)
+    return { root: project, target, requiresReference: false }
   const roots =
     home ?
       previewKind(path) === "image" ?
@@ -91,9 +100,13 @@ async function previewLocation(
     // full user directory. Resolve only the configured root, not the file.
     const root = win && !home ? await realpath(alias).catch(() => null) : alias
     if (!root || root === dirname(root) || /^[\\/]{2}/.test(root)) continue
-    if (inside(root, target)) return { root, target }
+    if (inside(root, target)) return { root, target, requiresReference: true }
     if (inside(alias, target))
-      return { root, target: join(root, relative(alias, target)) }
+      return {
+        root,
+        target: join(root, relative(alias, target)),
+        requiresReference: true,
+      }
   }
 }
 
@@ -114,14 +127,12 @@ export async function readProjectFile(
 
   const location = await previewLocation(project, path, env)
   if (!location || inside(hostPath(dataDir), location.target)) return null
-  const { root, target } = location
+  const { root, target, requiresReference } = location
   const privateRoot = await realpath(dataDir).catch(() => null)
   if (privateRoot && inside(privateRoot, target)) return null
   await assertProjectPath(project)
-  if (root !== project) {
-    if (!(await referenced())) return null
-    await assertProjectPath(root)
-  }
+  if (requiresReference && !(await referenced())) return null
+  if (root !== project) await assertProjectPath(root)
 
   // Walk from the registered root. Never follow links or Windows junctions.
   let file = root

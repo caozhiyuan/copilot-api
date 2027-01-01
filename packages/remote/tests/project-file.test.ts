@@ -3,7 +3,7 @@ import { link, mkdir, symlink, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import { maxImageBytes } from "../src/composer"
 import { setupCodex, until } from "./fixtures/codex"
-import { mentionsFile } from "../src/server/project-file"
+import { mentionsFile, readProjectFile } from "../src/server/project-file"
 
 const remote = setupCodex()
 
@@ -105,6 +105,82 @@ test("temporary directory aliases and generated images use host settings and pre
     ).toEqual(image)
   for (const path of denied)
     expect(await remote.controller.readPreview("p", path, source)).toBeNull()
+})
+
+test("Codex state remains private when its root or a descendant is registered", async () => {
+  const home = join(remote.root, "codex")
+  const generated = join(home, "generated_images")
+  const sessions = join(home, "sessions")
+  await mkdir(generated, { recursive: true })
+  await mkdir(sessions)
+  await writeFile(join(home, "auth.json"), "{}")
+  await writeFile(join(home, "config.toml"), "# synthetic")
+  await writeFile(join(sessions, "session.jsonl"), "{}")
+  await writeFile(join(generated, "private.txt"), "synthetic")
+  const image = Buffer.from("89504e470d0a1a0a", "hex")
+  await writeFile(join(generated, "a.png"), image)
+  const options = { dataDir: remote.data, env: { CODEX_HOME: home } }
+  const referenced = async () => true
+  for (const [project, path] of [
+    [home, "auth.json"],
+    [home, "config.toml"],
+    [sessions, "session.jsonl"],
+    [generated, "private.txt"],
+    [remote.root, "codex/auth.json"],
+  ])
+    expect(await readProjectFile(project, path, options, referenced)).toBeNull()
+  expect(
+    await readProjectFile(generated, "a.png", options, () => undefined),
+  ).toBeNull()
+  expect(
+    (await readProjectFile(generated, "a.png", options, referenced))?.bytes,
+  ).toEqual(image)
+  const alias = join(remote.root, "codex-alias")
+  await symlink(home, alias, process.platform === "win32" ? "junction" : "dir")
+  expect(
+    await readProjectFile(
+      home,
+      "auth.json",
+      {
+        ...options,
+        env: { CODEX_HOME: alias },
+      },
+      referenced,
+    ),
+  ).toBeNull()
+})
+
+test("temporary preview resolves balanced parentheses and reference links", async () => {
+  const { id, turn } = await remote.parallelTask("parallel-preview-markdown")
+  const path = join(remote.root, "build(1).log").replaceAll("\\", "/")
+  await writeFile(path, "synthetic report")
+  const source = { threadId: id, messageId: "out" }
+  remote.injectNative(id, "item/completed", {
+    turnId: turn,
+    item: {
+      id: "out",
+      type: "agentMessage",
+      text: "[report](" + path + ")",
+    },
+  })
+  expect(
+    (await remote.controller.readPreview("p", path, source))?.bytes.toString(),
+  ).toBe("synthetic report")
+  const other = join(remote.root, "build(2).log").replaceAll("\\", "/")
+  await writeFile(other, "other report")
+  expect(await remote.controller.readPreview("p", other, source)).toBeNull()
+  remote.injectNative(id, "item/completed", {
+    turnId: turn,
+    item: {
+      id: "out",
+      type: "agentMessage",
+      text: "[report][result]\n\n[result]: " + other,
+    },
+  })
+  expect(
+    (await remote.controller.readPreview("p", other, source))?.bytes.toString(),
+  ).toBe("other report")
+  expect(await remote.controller.readPreview("p", path, source)).toBeNull()
 })
 
 test("temporary previews verify saved and live subagent messages", async () => {
