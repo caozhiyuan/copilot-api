@@ -93,6 +93,7 @@ test("history, child activity and archive stay scoped to the selected conversati
   const calls: string[] = []
   let wrongPreview = false
   let diffFailed = false
+  let revision = 1
   let acknowledge!: (response: Response) => void
   const archiveReply = new Promise<Response>((resolve) => {
     acknowledge = resolve
@@ -118,7 +119,11 @@ test("history, child activity and archive stay scoped to the selected conversati
           return diffFailed ?
               Response.json({}, { status: 409 })
             : Response.json({
-                diff: "--- a/app.ts\n+++ b/app.ts\n@@ -1 +1 @@\n-before\n+<img onerror=bad>",
+                revision,
+                diff:
+                  revision === 1 ?
+                    "--- a/app.ts\n+++ b/app.ts\n@@ -1 +1 @@\n-before\n+<img onerror=bad>"
+                  : "@@ -0,0 +1 @@\n+updated",
               })
         case "/api/history/list":
           return Response.json({
@@ -210,7 +215,21 @@ test("history, child activity and archive stay scoped to the selected conversati
       ],
       diffMessageIds: ["complete"],
     }
-    await parent.emit(withDiff)
+    const summary = {
+      messageId: "complete",
+      files: 1,
+      added: 1,
+      removed: 1,
+      revision,
+    }
+    await parent.emit({
+      ...selected,
+      busy: true,
+      diffSummaries: [{ ...summary, live: true }],
+    })
+    expect(doc.querySelector(".diff-trigger")?.textContent).toContain(
+      "1 file changed",
+    )
     expect(calls).not.toContain("/api/diff")
     await click(".diff-trigger")
     expect(doc.querySelector(".diff-file summary")?.textContent).toContain(
@@ -223,6 +242,35 @@ test("history, child activity and archive stay scoped to the selected conversati
     expect(doc.querySelector(".diff-file pre .removed")?.textContent).toContain(
       "-before",
     )
+    const dialog = doc.querySelector(".diff-dialog")
+    // StrictMode repeats mount effects. New revisions must not trigger reads.
+    const diffReads = () => calls.filter((path) => path === "/api/diff").length
+    const initialReads = diffReads()
+    revision++
+    const updated = { ...summary, files: 2, added: 3, revision }
+    await parent.emit({
+      ...selected,
+      busy: true,
+      diffSummaries: [{ ...updated, live: true }],
+    })
+    expect(doc.querySelector(".diff-trigger")?.textContent).toContain(
+      "2 files changed",
+    )
+    expect(doc.querySelector(".diff-trigger .added")?.textContent).toBe("+3")
+    expect(doc.querySelector(".diff-refresh")).not.toBeNull()
+    expect(doc.querySelector(".diff-file pre")?.textContent).toContain(
+      "-before",
+    )
+    expect(diffReads()).toBe(initialReads)
+    await parent.emit({ ...withDiff, diffSummaries: [updated] })
+    expect(doc.querySelector(".diff-dialog")).toBe(dialog)
+    expect(doc.querySelectorAll(".diff-trigger")).toHaveLength(1)
+    await click(".diff-refresh")
+    expect(diffReads()).toBe(initialReads + 1)
+    expect(doc.querySelector(".diff-file pre")?.textContent).toContain(
+      "+updated",
+    )
+    expect(doc.querySelector(".diff-refresh")).toBeNull()
     await click('[aria-label="Close changes"]')
     expect(doc.querySelector(".diff-dialog")).toBeNull()
     diffFailed = true

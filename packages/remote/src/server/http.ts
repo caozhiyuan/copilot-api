@@ -105,7 +105,10 @@ interface Controller {
   removeThread(threadId: string): Promise<unknown>
   pinThread(threadId: string, pinned: boolean): Promise<void>
   listSkills(threadId: string): Promise<RemoteSkill[]>
-  readDiff(threadId: string, messageId: string): Promise<string>
+  readDiff(
+    threadId: string,
+    messageId: string,
+  ): Promise<{ diff: string; revision: number }>
   listHistory(projectId: string, cursor?: string): Promise<HistoryPage>
   viewHistory(projectId: string, threadId: string): Promise<HistoryView>
   resumeHistory(projectId: string, threadId: string): Promise<void>
@@ -960,13 +963,12 @@ export function createApp(options: AppOptions) {
       throw new BadRequest("Expected threadId and messageId only.")
     const threadId = stringField(body, "threadId")
     const messageId = stringField(body, "messageId")
-    let diff: string
     try {
-      diff = await controller.readDiff(threadId, messageId)
+      const { diff, revision } = await controller.readDiff(threadId, messageId)
+      return c.json({ diff, revision })
     } finally {
       assertAuthorized(c)
     }
-    return c.json({ diff })
   })
   app.post("/api/skills/list", async (c) => {
     const body = await authorizedBody(c)

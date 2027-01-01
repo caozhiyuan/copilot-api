@@ -203,7 +203,13 @@ export class CodexController {
       ) ?
         state.turnId
       : null
+    const diffSummaries =
+      allowed ? Array.from(state.diffs.values(), (d) => d.summary) : []
+    if (allowed && state.liveDiff)
+      diffSummaries.push({ ...state.liveDiff.summary, live: true })
     const metadata = structuredClone({
+      diffSummaries,
+      // Older browser tabs use these IDs to open completed diffs.
       diffMessageIds: allowed ? [...state.diffs.keys()] : [],
       projects: this.projects.map(({ id, name }) => ({ id, name })),
       threads: this.index.threads
@@ -826,7 +832,7 @@ export class CodexController {
   private clearTurn(state: ConversationState, status: string, turnId?: string) {
     const diff =
       turnId && state.pendingDiff?.turnId === turnId ?
-        state.pendingDiff.text
+        state.pendingDiff.change
       : undefined
     state.pendingDiff = undefined
     state.pendingRequests.length = 0
@@ -845,12 +851,9 @@ export class CodexController {
       state.messages = []
       this.resetConversationMetadata(state)
     } else if (status) {
-      const id = randomUUID()
-      if (diff?.trim()) {
-        state.diffs.set(id, diff)
-        if (state.diffs.size > 4)
-          state.diffs.delete(state.diffs.keys().next().value!)
-      }
+      const id = diff?.summary.messageId ?? randomUUID()
+      // Keep each diff until its status leaves the transcript.
+      if (diff) state.diffs.set(id, diff)
       this.events.upsert(state, {
         id,
         role: "status",
@@ -1364,18 +1367,18 @@ export class CodexController {
     return state === "sent"
   }
 
-  async readDiff(threadId: string, messageId: string): Promise<string> {
+  async readDiff(threadId: string, messageId: string) {
     await this.refreshProjects()
     const state = this.states.get(threadId)
-    if (!state?.loaded || state.draft || !state.diffs.has(messageId))
+    if (!state?.loaded || state.draft || !state.findDiff(messageId))
       throw new RemoteActionError("unknown_thread", "No matching diff")
     await assertProjectPath(this.saved(threadId).path)
     await this.checkSharedScope(state, true)
     await this.refreshProjects()
     this.checkSendAccess(state, null)
-    const diff = state.diffs.get(messageId)
+    const diff = state.findDiff(messageId)
     if (!diff) throw new RemoteActionError("unknown_thread", "Diff expired")
-    return diff
+    return { diff: diff.text, revision: diff.summary.revision }
   }
 
   private async skillsForThread(threadId: string) {

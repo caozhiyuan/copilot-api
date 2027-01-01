@@ -133,6 +133,7 @@ export type Snapshot = {
   models: Model[]
   messages: Message[]
   diffMessageIds?: string[]
+  diffSummaries?: import("../turn-diff").DiffSummary[]
   contextUsage: ContextUsage | null
   subagents: Subagent[]
   approvals: Approval[]

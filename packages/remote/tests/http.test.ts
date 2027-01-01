@@ -221,7 +221,7 @@ async function fixture(
     readDiff: async (threadId: string, messageId: string) => {
       calls.push(["diff", threadId, messageId])
       await dispatchMutation()
-      return "+private change"
+      return { diff: "+private change", revision: 2 }
     },
     listSkills: async (threadId: string) => {
       calls.push(["skills-list", threadId])
@@ -750,7 +750,10 @@ describe("Remote HTTP boundaries", () => {
       const result = await f.request(path, body, auth)
       expect(f.calls).toEqual([["diff", "t", "m"]])
       expect(result.headers.get("cache-control")).toBe("no-store")
-      expect(await result.json()).toEqual({ diff: "+private change" })
+      expect(await result.json()).toEqual({
+        diff: "+private change",
+        revision: 2,
+      })
       f.setDispatchMutation(async () => f.expire())
       const expired = await f.request(path, body, auth)
       expect(expired.status).toBe(401)

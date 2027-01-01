@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto"
+import { parseDiff } from "../turn-diff"
 import type { Message, ContextUsage, RecordValue, RpcId } from "./codex-types"
 import { object, string, array, rpcId } from "./codex-values"
 import {
@@ -330,14 +331,28 @@ export class CodexEvents {
     if (method === "turn/diff/updated") {
       if (!trackActivity || typeof params.diff !== "string") return
       const text = params.diff
+      const previous = state.liveDiff
+      if (previous?.text === text) return
       const tooLarge =
         Buffer.byteLength(text) > MAX_DIFF_BYTES
         || text.replace(/\n$/, "").split("\n", MAX_DIFF_LINES + 1).length
           > MAX_DIFF_LINES
-      state.pendingDiff = {
-        turnId: eventTurn,
-        text: tooLarge ? null : text,
+      if (tooLarge) {
+        state.pendingDiff = { turnId: eventTurn, change: null }
+      } else if (!text.trim()) {
+        state.pendingDiff = undefined
+      } else {
+        const files = parseDiff(text)
+        const summary = {
+          messageId: previous?.summary.messageId ?? randomUUID(),
+          revision: (previous?.summary.revision ?? 0) + 1,
+          files: files.length,
+          added: files.reduce((n, f) => n + f.added, 0),
+          removed: files.reduce((n, f) => n + f.removed, 0),
+        }
+        state.pendingDiff = { turnId: eventTurn, change: { text, summary } }
       }
+      this.host.changed(state)
       return
     }
     if (reasoningEvent(method, params)) {

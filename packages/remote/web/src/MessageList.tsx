@@ -37,6 +37,22 @@ export function MessageList({
     if (node && keepBottom.current) node.scrollTop = node.scrollHeight
   }, [keepBottom])
   useEffect(scrollToBottom, [state, scrollToBottom])
+  const summaries = new Map(
+    state?.diffSummaries?.map((diff) => [diff.messageId, diff]),
+  )
+  const current = state?.diffSummaries?.find((diff) => diff.live)
+  // Use the same keyed row when the final status replaces the live preview.
+  const messages =
+    current && state ?
+      [
+        ...state.messages,
+        {
+          id: current.messageId,
+          role: "status" as const,
+          text: "Changes so far",
+        },
+      ]
+    : state?.messages
   const activity =
     (
       live
@@ -81,7 +97,7 @@ export function MessageList({
           )}
         </div>
       )}
-      {active && state?.messages.length === 0 && (
+      {active && messages?.length === 0 && (
         <div className="empty">
           <div className="empty-icon">
             <Icon name="terminal" />
@@ -91,7 +107,8 @@ export function MessageList({
         </div>
       )}
       {active
-        && state?.messages.map((message) =>
+        && state
+        && messages?.map((message) =>
           message.role === "status" && message.text === "Thought" ?
             <ThoughtMarker key={message.id} />
           : <article className={"message " + message.role} key={message.id}>
@@ -130,9 +147,11 @@ export function MessageList({
               {live
                 && csrf
                 && message.role === "status"
-                && state.diffMessageIds?.includes(message.id) && (
+                && (summaries.has(message.id)
+                  || state.diffMessageIds?.includes(message.id)) && (
                   <TurnDiff
                     key={active.id}
+                    summary={summaries.get(message.id)}
                     threadId={active.id}
                     messageId={message.id}
                     csrf={csrf}

@@ -1,64 +1,10 @@
 import { useEffect, useRef, useState } from "react"
 import { api, HttpError } from "./api"
 import { Icon } from "./Icon"
-
-type DiffFile = {
-  path: string
-  added: number
-  removed: number
-  lines: { text: string; kind: string }[]
-}
-
-export function parseDiff(diff: string) {
-  const files: DiffFile[] = []
-  let file: DiffFile | undefined
-  let inHunk = false
-  // Show invisible direction overrides literally, even in file names.
-  const lines = diff
-    .replace(
-      /[\u200b-\u200f\u202a-\u202e\u2060-\u206f\ufeff]/g,
-      (char) => "\\u" + char.charCodeAt(0).toString(16),
-    )
-    .split(/\r?\n/)
-  if (lines.at(-1) === "") lines.pop()
-  for (const line of lines) {
-    const git = line.startsWith("diff --git ")
-    if (!file || git) {
-      file = {
-        path: git ? line.slice(11).split(" b/").at(-1)! : "Patch",
-        added: 0,
-        removed: 0,
-        lines: [],
-      }
-      files.push(file)
-      inHunk = false
-    }
-    let kind = ""
-    if (line.startsWith("@@ ")) {
-      inHunk = true
-      kind = "hunk"
-    } else if (!inHunk) {
-      // Omit redundant Git headers and long blob IDs on narrow screens.
-      if (git || line.startsWith("index ")) continue
-      if (
-        (line.startsWith("--- ") || line.startsWith("+++ "))
-        && line.slice(4) !== "/dev/null"
-      )
-        file.path = line.slice(4).replace(/^[ab]\//, "")
-      if (line.startsWith("rename to ")) file.path = line.slice(10)
-    } else if (line.startsWith("+")) {
-      file.added++
-      kind = "added"
-    } else if (line.startsWith("-")) {
-      file.removed++
-      kind = "removed"
-    }
-    file.lines.push({ text: line, kind })
-  }
-  return files
-}
+import { parseDiff, type DiffSummary } from "../../src/turn-diff"
 
 type DiffProps = {
+  summary?: DiffSummary
   threadId: string
   messageId: string
   csrf: string
@@ -67,6 +13,7 @@ type DiffProps = {
 
 export function TurnDiff(props: DiffProps) {
   const [open, setOpen] = useState(false)
+  const { summary } = props
   return (
     <>
       <button
@@ -74,7 +21,14 @@ export function TurnDiff(props: DiffProps) {
         className="diff-trigger"
         onClick={() => setOpen(true)}
       >
-        View changes <Icon name="chevron-right" />
+        {summary ?
+          <>
+            {summary.files} {summary.files === 1 ? "file" : "files"} changed
+            <b className="added">+{summary.added}</b>
+            <b className="removed">−{summary.removed}</b>
+          </>
+        : "View changes"}
+        <Icon name="chevron-right" />
       </button>
       {open && <DiffDialog {...props} onClose={() => setOpen(false)} />}
     </>
@@ -82,6 +36,7 @@ export function TurnDiff(props: DiffProps) {
 }
 
 function DiffDialog({
+  summary,
   threadId,
   messageId,
   csrf,
@@ -89,27 +44,40 @@ function DiffDialog({
   onClose,
 }: DiffProps & { onClose: () => void }) {
   const dialog = useRef<HTMLDialogElement>(null)
-  const [files, setFiles] = useState<DiffFile[]>()
+  const [files, setFiles] = useState<ReturnType<typeof parseDiff>>()
+  const [revision, setRevision] = useState(0)
+  const [reload, setReload] = useState(0)
+  const [loading, setLoading] = useState(true)
   const [failed, setFailed] = useState(false)
   useEffect(() => {
     const node = dialog.current!
     node.showModal()
+    return () => node.close()
+  }, [])
+  useEffect(() => {
     const controller = new AbortController()
     const { signal } = controller
-    void api<{ diff: string }>("diff", { threadId, messageId }, csrf, signal)
-      .then(({ diff }) => {
-        if (!signal.aborted) setFiles(parseDiff(diff))
+    void api<{ diff: string; revision: number }>(
+      "diff",
+      { threadId, messageId },
+      csrf,
+      signal,
+    )
+      .then(({ diff, revision }) => {
+        if (signal.aborted) return
+        setFiles(parseDiff(diff))
+        setRevision(revision)
+        setLoading(false)
       })
       .catch((error: unknown) => {
         if (signal.aborted) return
+        setLoading(false)
+        setFiles(undefined)
         if (error instanceof HttpError && error.status === 401) onUnauthorized()
         else setFailed(true)
       })
-    return () => {
-      controller.abort()
-      node.close()
-    }
-  }, [csrf, messageId, onUnauthorized, threadId])
+    return () => controller.abort()
+  }, [csrf, messageId, onUnauthorized, threadId, reload])
 
   return (
     <dialog
@@ -130,6 +98,19 @@ function DiffDialog({
               </p>
             )}
           </div>
+          {files && summary && summary.revision > revision && (
+            <button
+              type="button"
+              className="diff-refresh"
+              disabled={loading}
+              onClick={() => {
+                setLoading(true)
+                setReload((n) => n + 1)
+              }}
+            >
+              {loading ? "Refreshing…" : "New changes · Refresh"}
+            </button>
+          )}
           <button
             type="button"
             className="icon-button"

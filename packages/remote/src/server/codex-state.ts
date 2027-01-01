@@ -8,6 +8,9 @@ import type {
   RecordValue,
 } from "./codex-types"
 import { TurnActivityTracker } from "./codex-activity"
+import type { DiffSummary } from "../turn-diff"
+
+type TurnDiff = { text: string; summary: DiffSummary }
 
 export type PendingContextResume = {
   threadId: string
@@ -57,8 +60,18 @@ export class ConversationState {
   activity = new TurnActivityTracker()
   messages: Message[] = []
   // Native diff updates replace the whole turn. null means too large to show.
-  pendingDiff?: { turnId: string; text: string | null }
-  diffs = new Map<string, string>()
+  pendingDiff?: { turnId: string; change: TurnDiff | null }
+  diffs = new Map<string, TurnDiff>()
+  get liveDiff() {
+    if (this.busy && this.pendingDiff?.turnId === this.turnId)
+      return this.pendingDiff?.change
+  }
+  findDiff(messageId: string) {
+    const live = this.liveDiff
+    return live?.summary.messageId === messageId ?
+        live
+      : this.diffs.get(messageId)
+  }
   contextUsage: ContextUsage | null = null
   pendingCompactions = new Map<string, string | null>()
   subagents = new Map<
