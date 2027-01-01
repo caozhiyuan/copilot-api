@@ -12,6 +12,7 @@ import remarkGfm from "remark-gfm"
 import type { TurnActivity } from "../../src/server/codex"
 import { Icon } from "./Icon"
 import { FilePreview } from "./FilePreview"
+import { fileCitations } from "../../src/file-citations"
 import { filePaths } from "../../src/file-paths"
 import { locationOf, type PreviewSource } from "../../src/file-preview"
 
@@ -121,7 +122,9 @@ const MarkdownBody = memo(function MarkdownBody({
   return (
     <div className="prose">
       <Markdown
-        remarkPlugins={[remarkGfm]}
+        remarkPlugins={
+          preview ? [remarkGfm, [fileCitations, text]] : [remarkGfm]
+        }
         rehypePlugins={preview ? [filePaths] : []}
         components={{
           ...components,

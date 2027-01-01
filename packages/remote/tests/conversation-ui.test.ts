@@ -54,7 +54,7 @@ test("history, child activity and archive stay scoped to the selected conversati
     {
       id: "4",
       role: "assistant",
-      text: "**Done** with `check`\n```ts\nlet x = 1\n```\n![Chart](chart.png) [code](src/index.ts#L2) missing.md",
+      text: "**Done** with `check`\n```ts\nlet x = 1\n```\n![Chart](chart.png) [code](src/index.ts#L2) :codex-file-citation{path=missing.md} plain.md",
     },
   ]
   const initial = {

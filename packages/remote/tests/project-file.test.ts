@@ -19,7 +19,7 @@ test("temporary files require the exact assistant reference and reject substitut
     item: {
       id: "out",
       type: "agentMessage",
-      text: "See `" + path + ":3` or " + other + ".bak",
+      text: "See [report](<" + path + ":3>) or `" + other + "`",
     },
   })
   expect(
@@ -96,7 +96,9 @@ test("temporary directory aliases and generated images use host settings and pre
     item: {
       id: "out",
       type: "agentMessage",
-      text: [...allowed, ...denied].join("\n"),
+      text: [...allowed, ...denied]
+        .map((p) => `:codex-file-citation{path="${p}"}`)
+        .join("\n"),
     },
   })
   for (const path of allowed)
@@ -209,7 +211,7 @@ test("project previews verify saved and live subagent messages", async () => {
   try {
     remote.injectChild("item/agentMessage/delta", {
       itemId: "live",
-      delta: path,
+      delta: `:codex-file-citation{path="${path}"}`,
     })
     expect(
       (
@@ -251,7 +253,7 @@ test("project previews require an exact reference for text and images", async ()
     item: {
       id: "out",
       type: "agentMessage",
-      text: [codePath, ...paths].map((path) => "`" + path + "`").join("\n"),
+      text: [codePath, ...paths].map((path) => `[file](<${path}>)`).join("\n"),
     },
   })
   const code = await remote.controller.readPreview("p", codePath, source)

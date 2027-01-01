@@ -18,10 +18,6 @@ export function previewKind(path: string) {
     return "text"
 }
 
-// Only match whole filenames, never part of a URL, query string or another extension.
-export const bareFile =
-  /(?<![^\s("'（【：，、])(?:file:\/\/\/)?(?:(?:(?:[a-z]:|~|%te?mp%|\$TMPDIR|\$CODEX_HOME)?[\\/])[\p{L}\p{N}_.%\\/ ~-]{1,4096}?\.\w{1,12}|(?:[a-z]:)?[\p{L}\p{N}_.%\\/~-]+?)(?::\d+(?::\d+)?|#L\d+(?:-L?\d+)?)?(?=$|[\s)"'）】，。！？、：,;!]|\.(?:\s|$))/giu
-
 export function locationOf(value: string) {
   const suffix = /(?::|#L)(\d+)(?::\d+|-L?\d+)?$/i.exec(value)
   const path = suffix ? value.slice(0, suffix.index) : value
