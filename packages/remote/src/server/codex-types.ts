@@ -2,7 +2,11 @@ import type { Question } from "../composer"
 
 export type Project = { id: string; name: string; path: string }
 export type Thread = { id: string; projectId: string; title: string }
-export type SavedThread = Thread & { path: string; pinned?: boolean }
+export type SavedThread = Thread & {
+  path: string
+  pinned?: boolean
+  taskToolTokenHashes?: string[]
+}
 export type Message = {
   id: string
   role: "user" | "assistant" | "tool" | "status"
@@ -146,6 +150,7 @@ export type Snapshot = {
 }
 export type Options = {
   sharedDaemon?: boolean
+  taskTools?: boolean
   codexPath: string
   // Internal executable argument prefix for cross-platform protocol fixtures.
   codexArgs?: readonly string[]

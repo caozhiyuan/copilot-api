@@ -38,6 +38,13 @@ import { CodexGoals } from "./codex-goals"
 import { CodexSubagents } from "./codex-subagents"
 import { CodexRpc, codexClientVersion } from "./codex-rpc"
 import { CodexThreadIndex } from "./codex-thread-index"
+import { CodexTaskMcp } from "./codex-task-mcp"
+import {
+  executeTaskTool,
+  taskToolFailure,
+  taskToolNamespace,
+  TaskReadQueue,
+} from "./codex-task-tools"
 import { nativeGoal, type GoalChange, type GoalDetails } from "./codex-goal"
 import { CodexEvents } from "./codex-events"
 import { mentionsFile, readProjectFile } from "./project-file"
@@ -73,6 +80,8 @@ export class CodexController {
   private projectTimer: ReturnType<typeof setInterval> | undefined
   private projectRefresh: Promise<void> | undefined
   private readonly index: CodexThreadIndex
+  private taskMcp?: CodexTaskMcp
+  private readonly taskReads = new TaskReadQueue()
   private states = new Map<string, ConversationState>()
   // Compatibility selector for internal tests only. HTTP always supplies a scope.
   private selectedId: string | null = null
@@ -508,6 +517,43 @@ export class CodexController {
     await this.index.load()
     try {
       const version = await codexClientVersion(this.options)
+      const [major, minor] = version.split(".").map(Number)
+      const hasTaskRegistrations = this.index.threads.some(
+        (thread) => !!thread.taskToolTokenHashes?.length,
+      )
+      if (this.options.taskTools && (major > 0 || minor >= 180)) {
+        const mcp = new CodexTaskMcp({
+          authorizedToken: (hash) =>
+            this.index.threads.some(
+              (thread) =>
+                thread.taskToolTokenHashes?.includes(hash)
+                && this.access.threadAllowed(thread),
+            ),
+          call: (hash, threadId, turnId, tool, args) =>
+            this.callTaskTool(hash, threadId, turnId, tool, args),
+        })
+        // An unavailable private endpoint must not prevent ordinary Remote use.
+        try {
+          await mcp.start(this.options.dataDir, hasTaskRegistrations)
+          this.taskMcp = mcp
+        } catch {
+          await mcp.close().catch(() => {})
+          console.warn(
+            "Codex task history tools unavailable: private endpoint could not be restored.",
+          )
+        }
+      }
+      // A loaded daemon thread may still hold the old endpoint. Do not start
+      // a Remote-owned turn against a missing or occupied prior MCP port.
+      if (
+        this.options.taskTools
+        && this.options.sharedDaemon
+        && hasTaskRegistrations
+        && !this.taskMcp
+      )
+        throw new Error(
+          "Cannot restore the private Codex task-tools endpoint; check the Remote data directory and listening port.",
+        )
       await this.rpc.start(this.options)
       await this.rpc.call("initialize", {
         // Required by turn/start.collaborationMode.
@@ -553,6 +599,8 @@ export class CodexController {
       }
       this.changed()
     } catch (err) {
+      await this.taskMcp?.close().catch(() => {})
+      this.taskMcp = undefined
       this.failed("Unable to initialize Codex App Server")
       throw err
     }
@@ -581,10 +629,161 @@ export class CodexController {
     this.changed()
   }
 
-  close(): Promise<void> {
+  async close(): Promise<void> {
     clearInterval(this.projectTimer)
     this.projectTimer = undefined
-    return this.rpc.close()
+    const mcp = this.taskMcp
+    this.taskMcp = undefined
+    await mcp?.close().catch(() => {})
+    await this.rpc.close()
+  }
+
+  private async callTaskTool(
+    hash: string,
+    threadId: string,
+    turnId: string,
+    tool: unknown,
+    args: unknown,
+  ) {
+    const state = this.states.get(threadId)
+    const child = this.rpc.process
+    const mcp = this.taskMcp
+    const tokenEntry = () => {
+      if (
+        !state?.loaded
+        || state.draft
+        || !child
+        || this.rpc.process !== child
+        || !mcp
+        || this.taskMcp !== mcp
+        || this.states.get(threadId) !== state
+        || !state.busy
+      )
+        throw new Error("Task is unavailable")
+      const entry = this.access.checkSendAccess(state, null)
+      if (!entry.taskToolTokenHashes?.includes(hash))
+        throw new Error("Task is unavailable")
+      return entry
+    }
+    const remoteOwns = () =>
+      !this.options.sharedDaemon || state?.control === "remote"
+    const checkCaller = () => {
+      const entry = tokenEntry()
+      if (state?.turnId !== turnId || !remoteOwns())
+        throw new Error("Task is unavailable")
+      return entry
+    }
+    try {
+      // A model request can beat the native turn/start ACK. Never authorize a
+      // shared observer; wait briefly only for a reserved Remote dispatch.
+      const deadline = Date.now() + 1000
+      while (
+        state?.reserved
+        && (state.turnId !== turnId || !remoteOwns())
+        && Date.now() < deadline
+      ) {
+        tokenEntry()
+        await Bun.sleep(10)
+      }
+      checkCaller()
+      const value = await executeTaskTool(
+        {
+          queue: this.taskReads,
+          checkCaller,
+          refreshProjects: () => this.refreshProjects(),
+          readOnlyCall: (method, params, resume) =>
+            this.rpc.readOnlyCall(method, params, resume),
+          eligible: (thread, project) =>
+            this.history.taskEligible(thread, project),
+        },
+        taskToolNamespace,
+        tool,
+        args,
+      )
+      checkCaller()
+      return value
+    } catch {
+      return taskToolFailure("Task is unavailable.")
+    }
+  }
+
+  private async taskConfig(path: string) {
+    const value = await this.rpc
+      .readOnlyCall("config/read", {
+        cwd: path,
+        includeLayers: false,
+        excludeOrigins: true,
+      })
+      .catch(() => null)
+    return object(value).config
+  }
+
+  private async taskResumeRegistration(
+    threadId: string,
+    path: string,
+    check: () => Promise<unknown>,
+  ) {
+    if (!this.taskMcp) return
+    const child = this.rpc.process
+    await check()
+    const result = await this.rpc
+      .readOnlyCall("thread/read", { threadId, includeTurns: false })
+      .catch(() => null)
+    await check()
+    const thread = object(object(result).thread)
+    // Resuming any already-loaded daemon thread ignores config overrides.
+    // In particular, never replace a connected native TUI's MCP transport.
+    if (
+      !child
+      || child !== this.rpc.process
+      || thread.id !== threadId
+      || object(thread.status).type !== "notLoaded"
+      || !samePath(string(thread.cwd), path)
+    )
+      return
+    const config = await this.taskConfig(path)
+    await check()
+    if (child !== this.rpc.process) return
+    return this.taskMcp?.registration(config)
+  }
+
+  private async rememberTaskToken(
+    threadId: string,
+    hash: string,
+    check: () => Promise<unknown>,
+  ) {
+    await this.index.runExclusive(async () => {
+      const entry = this.access.saved(threadId)
+      const previous = this.index.threads
+      const next = previous.map((thread) =>
+        thread.id === threadId ?
+          {
+            ...thread,
+            taskToolTokenHashes: [
+              hash,
+              ...(entry.taskToolTokenHashes ?? []).filter(
+                (value) => value !== hash,
+              ),
+            ].slice(0, 2),
+          }
+        : thread,
+      )
+      try {
+        await this.index.save(next)
+      } catch {
+        // Optional tooling may be unavailable if token persistence fails.
+        // Keep the original local index and preserve baseline Resume behavior.
+        await check()
+        return
+      }
+      try {
+        await check()
+      } catch (error) {
+        await this.index.save(previous)
+        throw error
+      }
+      this.index.threads = next
+    })
   }
 
   private receive(message: RecordValue) {
@@ -977,11 +1176,38 @@ export class CodexController {
           entry.projectId,
           entry.path,
         )
+        let registration: Awaited<
+          ReturnType<CodexController["taskResumeRegistration"]>
+        >
+        const check = async () => {
+          await this.refreshProjects()
+          const saved = this.access.saved(threadId)
+          await assertProjectPath(entry.path)
+          const current = this.access.saved(threadId)
+          if (
+            this.states.get(threadId) !== state
+            || state.invalidated
+            || current !== saved
+            || saved.projectId !== entry.projectId
+            || !samePath(saved.path, entry.path)
+            || !this.access.allowedThread(threadId)
+          )
+            throw new RemoteActionError(
+              "thread_mismatch",
+              "Codex thread project mismatch",
+            )
+        }
         try {
+          registration = await this.taskResumeRegistration(
+            threadId,
+            entry.path,
+            check,
+          )
           const result = object(
             await this.rpc.call("thread/resume", {
               threadId,
               excludeTurns: true,
+              ...(registration && { config: registration.config }),
             }),
           )
           await this.refreshProjects()
@@ -1017,9 +1243,12 @@ export class CodexController {
               "thread_not_idle",
               "Conversation is active elsewhere",
             )
+          if (registration)
+            await this.rememberTaskToken(threadId, registration.hash, check)
           this.restoreConversation(state, contextRestore, result, turns)
           this.selected(state)
         } finally {
+          registration?.release()
           this.endContextResume(contextRestore)
         }
       })
@@ -1323,30 +1552,40 @@ export class CodexController {
     if (this.index.threads.length >= MAX_THREADS)
       throw new Error("Remote thread limit reached")
     const child = this.rpc.process
-    if (prepared.needsConfiguredModel) {
-      // The project configuration can override the catalog default.
-      // Only inspect the model, and recheck the actual thread below.
-      const config = object(
-        await this.rpc
-          .call("config/read", {
-            cwd: draft.path,
-            includeLayers: false,
-            excludeOrigins: true,
-          })
-          .catch(() => null),
-      )
-      prepared.checkDraftModel(string(object(config.config).model))
+    if (!prepared.needsConfiguredModel) prepared.checkDraftModel()
+    let config: unknown
+    if (prepared.needsConfiguredModel || this.taskMcp) {
+      if (prepared.needsConfiguredModel) {
+        config = object(
+          await this.rpc
+            .call("config/read", {
+              cwd: draft.path,
+              includeLayers: false,
+              excludeOrigins: true,
+            })
+            .catch(() => null),
+        ).config
+        prepared.checkDraftModel(string(object(config).model))
+      } else config = await this.taskConfig(draft.path)
       await this.refreshProjects()
       this.access.checkSendAccess(state, draft)
       await assertProjectPath(draft.path)
       this.access.checkSendAccess(state, draft)
-    } else prepared.checkDraftModel()
-    const result = object(
-      await this.rpc.call("thread/start", {
-        cwd: draft.path,
-        ephemeral: false,
-      }),
-    )
+    }
+    const registration = this.taskMcp?.registration(config)
+    let result: RecordValue
+    try {
+      result = object(
+        await this.rpc.call("thread/start", {
+          cwd: draft.path,
+          ephemeral: false,
+          ...(registration && { config: registration.config }),
+        }),
+      )
+    } catch (error) {
+      registration?.release()
+      throw error
+    }
     const thread = object(result.thread)
     const nativeThreadId = string(thread.id)
     try {
@@ -1376,6 +1615,7 @@ export class CodexController {
         ...draft,
         id: nativeThreadId,
         title: prepared.title,
+        ...(registration && { taskToolTokenHashes: [registration.hash] }),
       }
       // Publish the actual native ID to disk immediately before dispatch,
       // but do not publish a fake Recent entry while setup is still pending.
@@ -1425,6 +1665,8 @@ export class CodexController {
           .call("thread/unsubscribe", { threadId: nativeThreadId })
           .catch(() => {})
       throw error
+    } finally {
+      registration?.release()
     }
   }
 
@@ -1561,6 +1803,9 @@ export class CodexController {
     try {
       return await this.exclusive(state, async () => {
         let contextRestore: PendingContextResume | null = null
+        let registration: Awaited<
+          ReturnType<CodexController["taskResumeRegistration"]>
+        >
         try {
           const { project, existing, check, eligible } =
             await this.history.prepareResume(
@@ -1580,10 +1825,16 @@ export class CodexController {
             projectId,
             project.path,
           )
+          registration = await this.taskResumeRegistration(
+            threadId,
+            project.path,
+            () => check(project.path),
+          )
           const result = object(
             await this.rpc.call("thread/resume", {
               threadId,
               excludeTurns: true,
+              ...(registration && { config: registration.config }),
             }),
           )
           await check(project.path)
@@ -1616,6 +1867,9 @@ export class CodexController {
                   projectId,
                   title: history.title,
                   path: project.path,
+                  ...(registration && {
+                    taskToolTokenHashes: [registration.hash],
+                  }),
                 },
                 ...this.index.threads,
               ]
@@ -1630,9 +1884,19 @@ export class CodexController {
               this.index.threads = next
             })
           }
+          if (existing && registration)
+            await this.rememberTaskToken(
+              threadId,
+              registration.hash,
+              async () => {
+                await check(project.path)
+                this.checkResumeScope(state, result)
+              },
+            )
           this.restoreConversation(state, contextRestore, result, turns)
           this.selected(state)
         } finally {
+          registration?.release()
           if (contextRestore) this.endContextResume(contextRestore)
         }
       })
