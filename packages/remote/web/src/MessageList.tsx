@@ -8,10 +8,13 @@ import {
 } from "./Message"
 import { Questions } from "./Questions"
 import { Icon } from "./Icon"
+import { TurnDiff } from "./TurnDiff"
 
 export function MessageList({
   state,
   active,
+  csrf,
+  onUnauthorized,
   live,
   canWrite,
   keepBottom,
@@ -20,6 +23,8 @@ export function MessageList({
 }: {
   state: Snapshot | null
   active: Snapshot["draft"] | undefined
+  csrf?: string
+  onUnauthorized: () => void
   live: boolean
   canWrite: boolean
   keepBottom: MutableRefObject<boolean>
@@ -122,6 +127,18 @@ export function MessageList({
                   />
                 : message.text}
               </div>
+              {live
+                && csrf
+                && message.role === "status"
+                && state.diffMessageIds?.includes(message.id) && (
+                  <TurnDiff
+                    key={active.id}
+                    threadId={active.id}
+                    messageId={message.id}
+                    csrf={csrf}
+                    onUnauthorized={onUnauthorized}
+                  />
+                )}
             </article>,
         )}
       {state?.approvals

@@ -56,6 +56,9 @@ export class ConversationState {
   settledTurns = new Set<string>()
   activity = new TurnActivityTracker()
   messages: Message[] = []
+  // Native diff updates replace the whole turn. null means too large to show.
+  pendingDiff?: { turnId: string; text: string | null }
+  diffs = new Map<string, string>()
   contextUsage: ContextUsage | null = null
   pendingCompactions = new Map<string, string | null>()
   subagents = new Map<

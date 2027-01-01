@@ -132,6 +132,7 @@ export type Snapshot = {
   fast: boolean
   models: Model[]
   messages: Message[]
+  diffMessageIds?: string[]
   contextUsage: ContextUsage | null
   subagents: Subagent[]
   approvals: Approval[]

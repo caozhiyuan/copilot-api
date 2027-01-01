@@ -218,6 +218,11 @@ async function fixture(
       calls.push(["goal", ...args])
       await dispatchMutation()
     },
+    readDiff: async (threadId: string, messageId: string) => {
+      calls.push(["diff", threadId, messageId])
+      await dispatchMutation()
+      return "+private change"
+    },
     listSkills: async (threadId: string) => {
       calls.push(["skills-list", threadId])
       return listSkills()
@@ -724,6 +729,35 @@ describe("Remote HTTP boundaries", () => {
       ["t", "a", ["yes"]],
     ])
     f.close()
+  })
+
+  test("diff reads require a valid session and CSRF through delivery", async () => {
+    const f = await fixture()
+    const path = "/api/diff"
+    const body = { threadId: "t", messageId: "m" }
+    try {
+      expect((await f.request(path, body)).status).toBe(401)
+      const auth = await f.login()
+      expect(
+        (await f.request(path, body, { cookie: auth.cookie })).status,
+      ).toBe(403)
+      for (const bad of [
+        { threadId: "t" },
+        { ...body, messageId: 0 },
+        { ...body, path: "/secret" },
+      ])
+        expect((await f.request(path, bad, auth)).status).toBe(400)
+      const result = await f.request(path, body, auth)
+      expect(f.calls).toEqual([["diff", "t", "m"]])
+      expect(result.headers.get("cache-control")).toBe("no-store")
+      expect(await result.json()).toEqual({ diff: "+private change" })
+      f.setDispatchMutation(async () => f.expire())
+      const expired = await f.request(path, body, auth)
+      expect(expired.status).toBe(401)
+      expect(await expired.text()).not.toContain("private change")
+    } finally {
+      f.close()
+    }
   })
 
   test("lists skills only through authenticated thread-scoped requests and accepts opaque skill IDs", async () => {

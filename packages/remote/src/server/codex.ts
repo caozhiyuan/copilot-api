@@ -204,6 +204,7 @@ export class CodexController {
         state.turnId
       : null
     const metadata = structuredClone({
+      diffMessageIds: allowed ? [...state.diffs.keys()] : [],
       projects: this.projects.map(({ id, name }) => ({ id, name })),
       threads: this.index.threads
         .filter((t) => this.threadAllowed(t))
@@ -550,6 +551,7 @@ export class CodexController {
       this.events.finishCompactions(state, "")
       this.events.clearApprovals(state)
       state.busy = false
+      state.pendingDiff = undefined
       state.reserved = false
       state.turnId = null
       state.clearStart()
@@ -766,6 +768,8 @@ export class CodexController {
     state.subagentEpoch++
     this.subagents.clearSubagentFeeds(state.id)
     state.contextUsage = null
+    state.pendingDiff = undefined
+    state.diffs.clear()
     state.pendingCompactions.clear()
     state.activity.reset()
   }
@@ -820,6 +824,11 @@ export class CodexController {
       this.pendingContextResumes.delete(pending.threadId)
   }
   private clearTurn(state: ConversationState, status: string, turnId?: string) {
+    const diff =
+      turnId && state.pendingDiff?.turnId === turnId ?
+        state.pendingDiff.text
+      : undefined
+    state.pendingDiff = undefined
     state.pendingRequests.length = 0
     state.control = null
     state.manualCompact = false
@@ -836,10 +845,19 @@ export class CodexController {
       state.messages = []
       this.resetConversationMetadata(state)
     } else if (status) {
+      const id = randomUUID()
+      if (diff?.trim()) {
+        state.diffs.set(id, diff)
+        if (state.diffs.size > 4)
+          state.diffs.delete(state.diffs.keys().next().value!)
+      }
       this.events.upsert(state, {
-        id: randomUUID(),
+        id,
         role: "status",
-        text: "Turn " + status,
+        text:
+          "Turn "
+          + status
+          + (diff === null ? " · Diff too large to display" : ""),
       })
     }
   }
@@ -1344,6 +1362,20 @@ export class CodexController {
         "Message delivery is uncertain",
       )
     return state === "sent"
+  }
+
+  async readDiff(threadId: string, messageId: string): Promise<string> {
+    await this.refreshProjects()
+    const state = this.states.get(threadId)
+    if (!state?.loaded || state.draft || !state.diffs.has(messageId))
+      throw new RemoteActionError("unknown_thread", "No matching diff")
+    await assertProjectPath(this.saved(threadId).path)
+    await this.checkSharedScope(state, true)
+    await this.refreshProjects()
+    this.checkSendAccess(state, null)
+    const diff = state.diffs.get(messageId)
+    if (!diff) throw new RemoteActionError("unknown_thread", "Diff expired")
+    return diff
   }
 
   private async skillsForThread(threadId: string) {

@@ -16,6 +16,8 @@ import type { PendingContextResume, ConversationState } from "./codex-state"
 import type { CodexSubagents } from "./codex-subagents"
 
 const APPROVAL_TIMEOUT = 5 * 60_000
+const MAX_DIFF_BYTES = 256 * 1024
+const MAX_DIFF_LINES = 5000
 
 function parseContextUsage(value: unknown): ContextUsage | null {
   const tokenUsage = object(value)
@@ -74,7 +76,9 @@ export class CodexEvents {
       0,
     )
     while (state.messages.length > MAX_MESSAGES || size > MAX_TRANSCRIPT) {
-      size -= state.messages.shift()?.text.length ?? 0
+      const removed = state.messages.shift()!
+      state.diffs.delete(removed.id)
+      size -= removed.text.length
     }
   }
   private contextCompaction(
@@ -323,6 +327,19 @@ export class CodexEvents {
       return
     const trackActivity =
       !!state.busy && !!state.turnId && eventTurn === state.turnId
+    if (method === "turn/diff/updated") {
+      if (!trackActivity || typeof params.diff !== "string") return
+      const text = params.diff
+      const tooLarge =
+        Buffer.byteLength(text) > MAX_DIFF_BYTES
+        || text.replace(/\n$/, "").split("\n", MAX_DIFF_LINES + 1).length
+          > MAX_DIFF_LINES
+      state.pendingDiff = {
+        turnId: eventTurn,
+        text: tooLarge ? null : text,
+      }
+      return
+    }
     if (reasoningEvent(method, params)) {
       if (trackActivity) {
         const phaseChanged = state.activity.observe(method, params)

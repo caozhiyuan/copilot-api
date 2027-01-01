@@ -92,6 +92,7 @@ test("history, child activity and archive stay scoped to the selected conversati
   }
   const calls: string[] = []
   let wrongPreview = false
+  let diffFailed = false
   let acknowledge!: (response: Response) => void
   const archiveReply = new Promise<Response>((resolve) => {
     acknowledge = resolve
@@ -108,6 +109,17 @@ test("history, child activity and archive stay scoped to the selected conversati
       switch (path) {
         case "/api/session":
           return Response.json({ authenticated: true, csrf: "test" })
+        case "/api/diff":
+          if (typeof init.body !== "string") throw new Error("Missing body")
+          expect(JSON.parse(init.body)).toEqual({
+            threadId: "saved",
+            messageId: "complete",
+          })
+          return diffFailed ?
+              Response.json({}, { status: 409 })
+            : Response.json({
+                diff: "--- a/app.ts\n+++ b/app.ts\n@@ -1 +1 @@\n-before\n+<img onerror=bad>",
+              })
         case "/api/history/list":
           return Response.json({
             entries: [entry],
@@ -190,6 +202,34 @@ test("history, child activity and archive stay scoped to the selected conversati
     await click(".history-resume")
     await click(".history-confirmation .primary")
     const parent = streams.at(-1)!
+    const withDiff = {
+      ...selected,
+      messages: [
+        ...messages,
+        { id: "complete", role: "status", text: "Turn completed" },
+      ],
+      diffMessageIds: ["complete"],
+    }
+    await parent.emit(withDiff)
+    expect(calls).not.toContain("/api/diff")
+    await click(".diff-trigger")
+    expect(doc.querySelector(".diff-file summary")?.textContent).toContain(
+      "app.ts",
+    )
+    expect(doc.querySelector(".diff-file pre .added")?.textContent).toContain(
+      "<img onerror=bad>",
+    )
+    expect(doc.querySelector(".diff-file img")).toBeNull()
+    expect(doc.querySelector(".diff-file pre .removed")?.textContent).toContain(
+      "-before",
+    )
+    await click('[aria-label="Close changes"]')
+    expect(doc.querySelector(".diff-dialog")).toBeNull()
+    diffFailed = true
+    await click(".diff-trigger")
+    expect(doc.querySelector(".diff-dialog [role=alert]")).not.toBeNull()
+    await parent.emit(selected)
+    expect(doc.querySelector(".diff-dialog")).toBeNull()
     expect(parent.url).toBe("/api/events?threadId=saved&patch=1")
     expect(lobby.closed).toBe(true)
     const observing = {

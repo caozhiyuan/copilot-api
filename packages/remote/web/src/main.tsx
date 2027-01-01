@@ -658,6 +658,8 @@ function App() {
           />
         )}
         <MessageList
+          csrf={session?.csrf}
+          onUnauthorized={resetSession}
           state={state}
           active={active}
           live={live}
