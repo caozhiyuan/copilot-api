@@ -3948,7 +3948,7 @@ describe("model routes", () => {
         const model = body.models.find((entry) => entry.slug === slug)
         expect(bundled).toBeDefined()
         expect(model).toBeDefined()
-        expect(model?.context_window).toBe(bundled?.context_window)
+        expect(model?.context_window).toBe(120_000)
         expect(model?.supported_reasoning_levels).toEqual(
           bundled?.supported_reasoning_levels,
         )
@@ -4118,6 +4118,60 @@ describe("model routes", () => {
     ).toBe(true)
   })
 
+  test("uses Copilot discovery context limits for bundled models without Codex", async () => {
+    const copilotModels = createCopilotModels(["gpt-6.3-astra"])
+    const [copilotAstra] = copilotModels.data
+    copilotAstra.supported_endpoints = ["/responses"]
+    copilotAstra.capabilities.supports.tool_calls = true
+    copilotAstra.capabilities.limits.max_prompt_tokens = 1_050_000
+    copilotAstra.capabilities.limits.max_context_window_tokens = 1_050_000
+    state.models = copilotModels
+
+    const response = await createApp().request("/v1/models?client=codex", {
+      headers: { "user-agent": "codex-cli/1.0.0" },
+    })
+
+    expect(response.status).toBe(200)
+    const body = (await response.json()) as CodexModelsResponse
+    const catalogEntry = bundledCodexModels.find(
+      (model) => model.slug === "gpt-6.3-astra",
+    )
+    const astra = body.models.find((model) => model.slug === "gpt-6.3-astra")
+    expect(astra).toMatchObject({
+      context_window: 1_050_000,
+      max_context_window: 1_050_000,
+    })
+    expect(
+      astra?.model_messages.instructions_template
+        === catalogEntry?.model_messages.instructions_template,
+    ).toBe(true)
+  })
+
+  test("keeps bundled context limits when Copilot discovery omits them", async () => {
+    const copilotModels = createCopilotModels(["gpt-6.3-astra"])
+    const [copilotAstra] = copilotModels.data
+    copilotAstra.supported_endpoints = ["/responses"]
+    copilotAstra.capabilities.supports.tool_calls = true
+    delete copilotAstra.capabilities.limits.max_prompt_tokens
+    delete copilotAstra.capabilities.limits.max_context_window_tokens
+    state.models = copilotModels
+
+    const response = await createApp().request("/v1/models?client=codex", {
+      headers: { "user-agent": "codex-cli/1.0.0" },
+    })
+
+    expect(response.status).toBe(200)
+    const body = (await response.json()) as CodexModelsResponse
+    const catalogEntry = bundledCodexModels.find(
+      (model) => model.slug === "gpt-6.3-astra",
+    )
+    const astra = body.models.find((model) => model.slug === "gpt-6.3-astra")
+    expect(astra).toMatchObject({
+      context_window: catalogEntry?.context_window,
+      max_context_window: catalogEntry?.max_context_window,
+    })
+  })
+
   test("keeps the bundled Persistent level in the fallback catalog", async () => {
     const copilotModels = createCopilotModels(["gpt-6.3-astra", "gpt-test"])
     for (const model of copilotModels.data) {
@@ -4154,7 +4208,8 @@ describe("model routes", () => {
     expect(
       astra?.supported_reasoning_levels.map((level) => level.effort),
     ).toEqual(["low", "medium", "high", "xhigh", "max", "ultra", "persistent"])
-    expect(astra?.context_window).toBe(catalogEntry.context_window)
+    expect(astra?.context_window).toBe(1_050_000)
+    expect(astra?.max_context_window).toBe(1_050_000)
     expect(astra?.model_messages.persistent_instructions).toBe(
       catalogEntry.model_messages.persistent_instructions,
     )

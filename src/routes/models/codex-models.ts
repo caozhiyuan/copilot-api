@@ -220,11 +220,25 @@ export async function handleMergedCodexModels(
       .filter((candidate) => !candidate.providerName)
       .map((candidate) => candidate.slug),
   )
-  const visibleUpstreamModels = upstreamModels.filter((model) =>
-    hasCodex ?
-      codexSelection === undefined || codexSelection.has(model.slug)
-    : copilotSlugs.has(model.slug),
+  const copilotCandidatesBySlug = new Map(
+    visibleCandidates
+      .filter((candidate) => !candidate.providerName)
+      .map((candidate) => [candidate.slug, candidate]),
   )
+  const visibleUpstreamModels = upstreamModels
+    .filter((model) =>
+      hasCodex ?
+        codexSelection === undefined || codexSelection.has(model.slug)
+      : copilotSlugs.has(model.slug),
+    )
+    .map((model) =>
+      hasCodex ? model : (
+        applyCopilotDiscoveryLimits(
+          model,
+          copilotCandidatesBySlug.get(model.slug),
+        )
+      ),
+    )
   for (const model of visibleUpstreamModels) {
     if (hasCodex && codexSelection?.has(model.slug)) {
       explicitSlugs.add(model.slug)
@@ -265,10 +279,13 @@ export async function handleMergedCodexModels(
       if (catalogModel) {
         return [
           {
-            ...createCatalogAlias(
-              catalogModel,
-              candidate.slug,
-              candidate.providerName,
+            ...applyCopilotDiscoveryLimits(
+              createCatalogAlias(
+                catalogModel,
+                candidate.slug,
+                candidate.providerName,
+              ),
+              candidate,
             ),
             priority: priorityBase + index,
           },
@@ -400,6 +417,24 @@ function createCodexCatalogResponse(
     "Content-Type": "application/json",
     "Cache-Control": "private, no-store",
   })
+}
+
+function applyCopilotDiscoveryLimits(
+  model: CodexModel,
+  candidate: SyntheticCodexModelCandidate | undefined,
+): CodexModel {
+  if (
+    !candidate
+    || candidate.providerName
+    || candidate.discoveredContextWindow === undefined
+  ) {
+    return model
+  }
+  return {
+    ...model,
+    context_window: candidate.discoveredContextWindow,
+    max_context_window: candidate.discoveredContextWindow,
+  }
 }
 
 function createCatalogAlias(

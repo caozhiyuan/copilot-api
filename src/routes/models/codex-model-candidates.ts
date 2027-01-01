@@ -90,15 +90,17 @@ function createCopilotCodexCandidate(
   const reasoningEfforts = normalizeReasoningEfforts(
     model.capabilities.supports.reasoning_effort,
   )
+  const discoveredContextWindow = positiveNumberOrUndefined(
+    model.capabilities.limits.max_prompt_tokens,
+    model.capabilities.limits.max_context_window_tokens,
+  )
   return {
     slug: toClientModelId(model.id),
     catalogSlug: model.id,
     displayName: model.name,
     description: model.name,
-    contextWindow: positiveNumber(
-      model.capabilities.limits.max_prompt_tokens,
-      256_000,
-    ),
+    contextWindow: discoveredContextWindow ?? 256_000,
+    ...(discoveredContextWindow !== undefined && { discoveredContextWindow }),
     maxOutputTokens: positiveNumber(
       model.capabilities.limits.max_output_tokens,
       32_000,
@@ -245,8 +247,17 @@ function selectDefaultReasoningEffort(
   return efforts[0] ?? "max"
 }
 
+function positiveNumberOrUndefined(
+  ...values: Array<unknown>
+): number | undefined {
+  for (const value of values) {
+    if (typeof value === "number" && Number.isFinite(value) && value > 0) {
+      return Math.floor(value)
+    }
+  }
+  return undefined
+}
+
 function positiveNumber(value: unknown, fallback: number): number {
-  return typeof value === "number" && Number.isFinite(value) && value > 0 ?
-      Math.floor(value)
-    : fallback
+  return positiveNumberOrUndefined(value) ?? fallback
 }

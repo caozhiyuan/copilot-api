@@ -150,6 +150,7 @@ export interface SyntheticCodexModelCandidate {
   displayName: string
   description: string
   contextWindow: number
+  discoveredContextWindow?: number
   maxOutputTokens: number
   inputModalities: Array<CodexInputModality>
   reasoningEfforts: Array<CodexReasoningEffort>
