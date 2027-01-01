@@ -922,6 +922,7 @@ test("history image generation previews are tied to the exact persisted item", a
     id: item.id,
     role: "status",
     text: "Image generated",
+    imageStatus: "completed",
     generatedImage: path,
   })
   expect(JSON.stringify(view)).not.toContain("PRIVATE_IMAGE")

@@ -9,7 +9,7 @@ import { unified } from "unified"
 import { maxImageBytes } from "../composer"
 import { fileCitations } from "../file-citations"
 import { filePaths } from "../file-paths"
-import { locationOf, previewKind } from "../file-preview"
+import { generatedImageReference, previewKind } from "../file-preview"
 import type { Message, Options } from "./codex-types"
 import { assertProjectPath, samePath } from "./codex-values"
 
@@ -43,11 +43,7 @@ function inside(root: string, path: string) {
 // Match the exact rendered assistant reference or native completed image.
 export function mentionsFile(message: Message | undefined, path: string) {
   if (message?.role === "status")
-    return (
-      message.text === "Image generated"
-      && message.generatedImage === path
-      && previewKind(path) === "image"
-    )
+    return generatedImageReference(message)?.path === path
   if (message?.role !== "assistant") return false
   let found = false
   const processor = unified()
@@ -56,8 +52,8 @@ export function mentionsFile(message: Message | undefined, path: string) {
     .use(fileCitations, message.text)
     .use(remarkRehype, { allowDangerousHtml: true })
   const tree = processor.runSync(processor.parse(message.text))
-  filePaths((value) => {
-    if (locationOf(value).path === path) found = true
+  filePaths((file) => {
+    if (file.path === path) found = true
   })(tree)
   return found
 }

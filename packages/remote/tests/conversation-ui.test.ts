@@ -59,7 +59,8 @@ test("history, child activity and archive stay scoped to the selected conversati
     {
       id: "native-image",
       role: "status",
-      text: "Image generated",
+      text: "Generated artwork",
+      imageStatus: "completed",
       generatedImage: "/tmp/generated.png",
     },
   ]
@@ -293,10 +294,30 @@ test("history, child activity and archive stay scoped to the selected conversati
     expect(doc.querySelector(".file-dialog")).toBeNull()
     expect(resolveObjectURL(url!)).toBeUndefined()
     await click('.conversation [title="/tmp/generated.png"]')
+    const generatedUrl = doc
+      .querySelector(".file-view img")
+      ?.getAttribute("src")
+    expect(generatedUrl).toStartWith("blob:")
+    const running = {
+      ...selected,
+      busy: true,
+      diffSummaries: [{ ...summary, live: true }],
+    }
+    await parent.emit({
+      ...running,
+      messages: messages.map((message) =>
+        message.id === "native-image" ?
+          { ...message, imageStatus: "failed" }
+        : message,
+      ),
+    })
+    expect(doc.querySelector(".file-dialog")).toBeNull()
+    expect(resolveObjectURL(generatedUrl!)).toBeUndefined()
     expect(
-      doc.querySelector(".file-view img")?.getAttribute("src"),
-    ).toStartWith("blob:")
-    await click('[aria-label="Close preview"]')
+      doc.querySelector('.conversation [title="/tmp/generated.png"]'),
+    ).toBeNull()
+    await parent.emit(running)
+    expect(doc.querySelector(".file-dialog")).toBeNull()
     await click(".diff-trigger")
     expect(doc.querySelector(".diff-file summary")?.textContent).toContain(
       "app.ts",

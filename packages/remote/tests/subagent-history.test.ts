@@ -35,6 +35,22 @@ test("legacy replay matches synthetic copies one-to-one within the same turn onl
   expect(replayedItems(legacy, [first], 0)).toEqual([])
 })
 
+test("image replay requires matching generation status and path even with identical labels", () => {
+  const image = live("image", "Artwork", {
+    role: "status",
+    imageStatus: "completed",
+    generatedImage: "/tmp/one.png",
+  })
+  const detail = { messages: [image] }
+  expect(
+    replayedItems(detail, [{ ...image, imageStatus: "generating" }], 1),
+  ).toEqual([])
+  expect(
+    replayedItems(detail, [{ ...image, generatedImage: "/tmp/two.png" }], 1),
+  ).toEqual([])
+  expect(replayedItems(detail, [{ ...image }], 1)).toEqual([image])
+})
+
 test("history settles a missed tool completion without rolling back a newer event", () => {
   const start = live("call", "Command execution: inProgress", {
     role: "tool",

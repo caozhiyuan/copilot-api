@@ -92,6 +92,7 @@ export function replayedItems(
     if (
       !match
       || match.role !== item.role
+      || match.imageStatus !== item.imageStatus
       || match.generatedImage !== item.generatedImage
     )
       continue

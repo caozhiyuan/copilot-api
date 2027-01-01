@@ -1,3 +1,5 @@
+import type { Message } from "./server/codex-types"
+
 export type PreviewSource = {
   threadId: string
   messageId: string
@@ -18,45 +20,64 @@ export function previewKind(path: string) {
     return "text"
 }
 
-export function locationOf(value: string) {
-  const suffix = /(?::|#L)(\d+)(?::\d+|-L?\d+)?$/i.exec(value)
-  const path = suffix ? value.slice(0, suffix.index) : value
-  return { path, line: suffix ? Number(suffix[1]) : 0, kind: previewKind(path) }
+export type FileReference = {
+  value: string
+  path: string
+  line: number
+  kind: "image" | "text"
 }
 
-export function localPath(value: string, encoded = false) {
-  let path = value
-  if (encoded || /^file:\/\/\//i.test(path)) {
+type ReferenceSource = "markdown" | "absolute" | "citation" | "generated"
+
+export function parseFileReference(
+  value: string,
+  source: ReferenceSource,
+): FileReference | undefined {
+  if (source === "absolute" || source === "generated") {
+    if (
+      value.length > 4096
+      || !/^(?:\/(?![\\/])|[a-z]:[\\/])/i.test(value)
+      || /\p{Cc}/u.test(value)
+    )
+      return
+  }
+  if (source === "markdown") {
     try {
-      path = decodeURIComponent(path)
+      value = decodeURIComponent(value)
     } catch {
       return
     }
   }
-  path = path.replace(/^file:\/\/\//i, "/").replace(/^\/([a-z]:[\\/])/i, "$1")
-  const file = locationOf(path)
+  value = value.replace(/^file:\/\/\//i, "/").replace(/^\/([a-z]:[\\/])/i, "$1")
+  // Native citations and saved image paths are literal, including percent signs.
+  const suffix =
+    source === "markdown" || source === "absolute" ?
+      /(?::|#L)(\d+)(?::\d+|-L?\d+)?$/i.exec(value)
+    : null
+  const path = suffix ? value.slice(0, suffix.index) : value
+  const kind = previewKind(path)
   if (
-    file.kind
-    && !/^[\\/]{2}|[?#\n\r]/.test(file.path)
-    && !file.path.replace(/^[a-z]:[\\/]/i, "").includes(":")
-    && !file.path.split(/[\\/]/).includes("..")
+    !kind
+    || (source === "generated" && kind !== "image")
+    || /^[\\/]{2}|[?#\n\r]/.test(path)
+    || path.replace(/^[a-z]:[\\/]/i, "").includes(":")
+    || path.split(/[\\/]/).includes("..")
   )
-    return path
+    return
+  return { value, path, line: suffix ? Number(suffix[1]) : 0, kind }
 }
 
-// Bare paths must be absolute on POSIX or Windows. Relative paths still require
-// an explicit Markdown link or native citation, and UNC/URL paths are excluded.
-export function absoluteLocalPath(value: string) {
+export function generatedImageReference(message: Message) {
   if (
-    value.length <= 4096
-    && /^(?:\/(?![\\/])|[a-z]:[\\/])/i.test(value)
-    && !/\p{Cc}/u.test(value)
+    message.role === "status"
+    && message.imageStatus === "completed"
+    && message.generatedImage
   )
-    return localPath(value)
+    return parseFileReference(message.generatedImage, "generated")
 }
 
 // Bound a complete filename on both sides rather than linking a prefix of a
-// larger path or the path component of a URL. Use inline code or explicit links
-// for filenames containing punctuation that is ambiguous in prose.
+// larger path or the path component of a URL. Parentheses may contain part
+// of a filename, but never the next path in e.g. "/tmp/README (/tmp/a.txt)".
 export const absoluteFile =
-  /(?<![^\s("'（【：，、])(?:\/(?![\\/])|[a-z]:[\\/])(?:[\p{L}\p{N}_.%\\/ ~()-]{1,4096}?\.\w{1,12}|(?:[\p{L}\p{N}_.%\\/ ~()-]{0,4096}?[\\/])?(?:README|LICENSE|Dockerfile|Makefile))(?::\d+(?::\d+)?|#L\d+(?:-L?\d+)?)?(?=$|[\s)"'）】，。！？、：,;!]|\.(?:\s|$))/giu
+  /(?<![^\s("'（【：，、])(?:\/(?![\\/])|[a-z]:[\\/])(?:[\p{L}\p{N}_.%\\/~-]| (?!\/)|\([\p{L}\p{N}_.% ~-]{0,255}\)){0,4096}?(?:\.\w{1,12}|(?<=[\\/])(?:README|LICENSE|Dockerfile|Makefile))(?::\d+(?::\d+)?|#L\d+(?:-L?\d+)?)?(?=$|[\s)"'）】，。！？、：,;!]|\.(?:\s|$))/giu

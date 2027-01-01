@@ -1,12 +1,13 @@
 import { expect, test } from "bun:test"
 import {
-  imageGenerationStatusText,
+  imageGenerationMessage,
+  finishImageGeneration,
   historyMessages,
   turnFailureMessage,
   turnStatusText,
   USAGE_LIMIT_MESSAGE,
 } from "../src/server/codex-messages"
-import { setupCodex } from "./fixtures/codex"
+import { setupCodex, until } from "./fixtures/codex"
 
 const remote = setupCodex()
 
@@ -62,23 +63,18 @@ test("projects structured turn failures without exposing raw native text", () =>
 })
 
 test("reports image-generation quota failures in live and saved transcripts", () => {
-  expect(
-    imageGenerationStatusText({
-      status: "failed",
-      failure: { type: "usageLimitExceeded", resetsAt: 1760000000 },
-    }),
-  ).toBe("Image generation failed · " + USAGE_LIMIT_MESSAGE)
-  expect(imageGenerationStatusText({ status: "failed" })).toBe(
-    "Image generation failed",
-  )
-  expect(imageGenerationStatusText({ status: "completed" })).toBe(
-    "Image generated",
-  )
-  expect(imageGenerationStatusText({ status: "in_progress" })).toBe(
-    "Generating image…",
-  )
-  expect(imageGenerationStatusText({ status: "unknown" })).toBeNull()
-  expect(imageGenerationStatusText({ status: "" })).toBe("Generating image…")
+  const generation = (status: string) =>
+    imageGenerationMessage({ id: "image", status })
+  expect(generation("failed")?.text).toBe("Image generation failed")
+  expect(generation("completed")?.text).toBe("Image generated")
+  expect(generation("in_progress")?.text).toBe("Generating image…")
+  expect(generation("unknown")).toBeUndefined()
+  expect(generation("")?.text).toBe("Generating image…")
+  const pending = generation("in_progress")!
+  pending.text = "Working on artwork"
+  expect(finishImageGeneration(pending, "interrupted")).toBe(true)
+  expect(pending.imageStatus).toBe("interrupted")
+  expect(finishImageGeneration(pending, "failed")).toBe(false)
   expect(
     historyMessages([
       {
@@ -92,9 +88,53 @@ test("reports image-generation quota failures in live and saved transcripts", ()
     {
       id: "image-quota",
       role: "status",
+      imageStatus: "failed",
       text: "Image generation failed · " + USAGE_LIMIT_MESSAGE,
     },
   ])
+})
+
+test("turn settlement clears pending images without changing completed items or assistant text", async () => {
+  const item = { type: "imageGeneration", id: "pending", status: "in_progress" }
+  for (const [status, expected] of [
+    ["interrupted", "Image generation interrupted"],
+    ["failed", "Image generation failed"],
+    ["completed", "Image generation ended without confirmation"],
+  ]) {
+    const { id, turn } = await remote.parallelTask("parallel-image-" + status)
+    remote.injectNative(id, "item/started", { turnId: turn, item })
+    remote.injectNative(id, "item/completed", {
+      turnId: turn,
+      item: {
+        ...item,
+        id: "done",
+        status: "completed",
+        savedPath: "/tmp/a.png",
+      },
+    })
+    remote.injectNative(id, "item/completed", {
+      turnId: turn,
+      item: { type: "agentMessage", id: "reply", text: "Generating image…" },
+    })
+    const message = (key: string) =>
+      remote.controller.snapshot(id).messages.find((m) => m.id === key)
+    expect(message(item.id)?.text).toBe("Generating image…")
+    if (status === "interrupted") {
+      await remote.controller.interrupt(id, turn)
+      await until(() => !remote.controller.snapshot(id).busy)
+    } else {
+      remote.injectNative(id, "turn/completed", { turn: { id: turn, status } })
+    }
+    expect(message(item.id)?.text).toBe(expected)
+    expect(message("done")?.generatedImage).toBe("/tmp/a.png")
+    expect(message("reply")?.text).toBe("Generating image…")
+  }
+  expect(historyMessages([item], { active: false })[0].text).toBe(
+    "Image generation ended without confirmation",
+  )
+  expect(historyMessages([item], { active: true })[0].text).toBe(
+    "Generating image…",
+  )
 })
 
 test("surfaces native turn and image-generation failures in the live conversation", async () => {

@@ -9,12 +9,15 @@ import {
 import Markdown, { type Components } from "react-markdown"
 import remarkGfm from "remark-gfm"
 
-import type { TurnActivity } from "../../src/server/codex"
+import type { Message, TurnActivity } from "../../src/server/codex-types"
 import { Icon } from "./Icon"
-import { FilePreview } from "./FilePreview"
+import { FilePreview, type PreviewContext } from "./FilePreview"
 import { fileCitations } from "../../src/file-citations"
 import { filePaths } from "../../src/file-paths"
-import { locationOf, type PreviewSource } from "../../src/file-preview"
+import {
+  generatedImageReference,
+  type FileReference,
+} from "../../src/file-preview"
 
 export type VisibleTurnActivity = Exclude<TurnActivity, "working">
 
@@ -112,12 +115,37 @@ const components: Components = {
     : <>{children}</>,
 }
 
+type OpenPreview = (file: FileReference) => void
+
+function PreviewLink({
+  file,
+  onOpen,
+  children,
+}: {
+  file: FileReference
+  onOpen: OpenPreview
+  children: ReactNode
+}) {
+  return (
+    <button
+      type="button"
+      className="file-link"
+      title={file.value}
+      aria-haspopup="dialog"
+      onClick={() => onOpen(file)}
+    >
+      <Icon name={file.kind === "image" ? "image" : "file"} />
+      {children}
+    </button>
+  )
+}
+
 const MarkdownBody = memo(function MarkdownBody({
   text,
   preview,
 }: {
   text: string
-  preview?: (path: string) => void
+  preview?: OpenPreview
 }) {
   return (
     <div className="prose">
@@ -128,22 +156,14 @@ const MarkdownBody = memo(function MarkdownBody({
         rehypePlugins={preview ? [filePaths] : []}
         components={{
           ...components,
-          button: ({ value, children }) => (
-            <button
-              type="button"
-              className="file-link"
-              title={String(value)}
-              aria-haspopup="dialog"
-              onClick={() => preview?.(String(value))}
-            >
-              <Icon
-                name={
-                  locationOf(String(value)).kind === "image" ? "image" : "file"
-                }
-              />
-              {children}
-            </button>
-          ),
+          button: ({ node, children }) => {
+            const file = node?.data?.fileReference
+            return file && preview ?
+                <PreviewLink file={file} onOpen={preview}>
+                  {children}
+                </PreviewLink>
+              : <>{children}</>
+          },
         }}
         skipHtml
       >
@@ -153,28 +173,14 @@ const MarkdownBody = memo(function MarkdownBody({
   )
 })
 
+type StreamingProps = { streaming?: boolean; onFlush?: () => void }
+
 export const MessageText = memo(function MessageText({
   text,
-  generatedImage,
-  projectId,
-  threadId,
-  messageId,
-  childId,
-  history,
-  csrf,
-  onUnauthorized,
+  preview,
   streaming = false,
   onFlush,
-}: Partial<PreviewSource> & {
-  text: string
-  generatedImage?: string
-  projectId?: string
-  csrf?: string
-  onUnauthorized?: () => void
-  streaming?: boolean
-  onFlush?: () => void
-}) {
-  const [path, setPath] = useState("")
+}: StreamingProps & { text: string; preview?: OpenPreview }) {
   const sample = streaming && text.length >= 4096 ? text : null
   const [shown, setShown] = useState(sample)
   const latest = useRef(sample)
@@ -199,45 +205,53 @@ export const MessageText = memo(function MessageText({
     if (shown !== null) onFlush?.()
   }, [shown, onFlush])
 
+  return <MarkdownBody text={pending ? shown : text} preview={preview} />
+})
+
+export function MessageContent({
+  message,
+  preview,
+  streaming,
+  onFlush,
+}: StreamingProps & {
+  message: Message
+  preview?: PreviewContext
+}) {
+  const [file, setFile] = useState<FileReference>()
+  const { role, text, id } = message
+  const context =
+    id && preview?.threadId && preview.projectId && preview.csrf ?
+      preview
+    : undefined
+  const image = generatedImageReference(message)
+  // A correction can replace or withdraw a saved image on the same message.
+  const stale = file && role !== "assistant" && file.path !== image?.path
+  if (stale) setFile(undefined)
   return (
-    <>
-      <MarkdownBody
-        text={pending ? shown : text}
-        preview={
-          projectId && csrf && onUnauthorized && threadId && messageId ?
-            setPath
-          : undefined
-        }
-      />
-      {generatedImage
-        && projectId
-        && csrf
-        && onUnauthorized
-        && threadId
-        && messageId && (
-          <button
-            type="button"
-            className="file-link"
-            title={generatedImage}
-            aria-haspopup="dialog"
-            onClick={() => setPath(generatedImage)}
-          >
-            <Icon name="image" /> View image
-          </button>
-        )}
-      {path && projectId && csrf && onUnauthorized && threadId && messageId && (
+    <div className="message-content">
+      {role === "assistant" ?
+        <MessageText
+          text={text}
+          preview={context ? setFile : undefined}
+          streaming={streaming}
+          onFlush={onFlush}
+        />
+      : image ?
+        <div>{text}</div>
+      : text}
+      {context && image && (
+        <PreviewLink file={image} onOpen={setFile}>
+          View image
+        </PreviewLink>
+      )}
+      {context && file && !stale && (
         <FilePreview
-          reference={path}
-          threadId={threadId}
-          messageId={messageId}
-          childId={childId}
-          history={history}
-          projectId={projectId}
-          csrf={csrf}
-          onUnauthorized={onUnauthorized}
-          onClose={() => setPath("")}
+          {...context}
+          messageId={id}
+          reference={file}
+          onClose={() => setFile(undefined)}
         />
       )}
-    </>
+    </div>
   )
-})
+}

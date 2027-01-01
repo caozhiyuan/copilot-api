@@ -17,7 +17,7 @@ import {
   turnActivity,
   ActivityIndicator,
   ThoughtMarker,
-  MessageText,
+  MessageContent,
 } from "./Message"
 import { agentStatusLabels } from "./SubagentPanel"
 import { Icon } from "./Icon"
@@ -393,13 +393,18 @@ export function SubagentDetails({
         mergeToolMetrics(item.text, saved.text)
       : item.text
     rendered.set(item.id, {
-      id: item.id,
-      role: item.role,
+      ...item,
       text: item.partial ? "… " + text : text,
-      ...(item.generatedImage && { generatedImage: item.generatedImage }),
     })
   }
   const messages = [...rendered.values()]
+  const preview = {
+    projectId,
+    threadId: parentThreadId,
+    childId,
+    csrf,
+    onUnauthorized,
+  }
 
   return (
     <dialog
@@ -528,24 +533,14 @@ export function SubagentDetails({
                     }[message.role]
                   }
                 </div>
-                <div className="message-content">
-                  {message.role === "assistant" || message.generatedImage ?
-                    <MessageText
-                      threadId={parentThreadId}
-                      childId={childId}
-                      messageId={message.id}
-                      text={message.text}
-                      generatedImage={message.generatedImage}
-                      projectId={projectId}
-                      csrf={csrf}
-                      onUnauthorized={onUnauthorized}
-                      streaming={
-                        childActivity === "responding"
-                        && message === messages.at(-1)
-                      }
-                    />
-                  : message.text}
-                </div>
+                <MessageContent
+                  message={message}
+                  preview={preview}
+                  streaming={
+                    childActivity === "responding"
+                    && message === messages.at(-1)
+                  }
+                />
               </article>,
           )}
           {childActivity && <ActivityIndicator activity={childActivity} />}

@@ -4,7 +4,7 @@ import {
   turnActivity,
   ActivityIndicator,
   ThoughtMarker,
-  MessageText,
+  MessageContent,
 } from "./Message"
 import { Questions } from "./Questions"
 import { Icon } from "./Icon"
@@ -37,6 +37,10 @@ export function MessageList({
     if (node && keepBottom.current) node.scrollTop = node.scrollHeight
   }, [keepBottom])
   useEffect(scrollToBottom, [state, scrollToBottom])
+  const preview =
+    active && csrf ?
+      { projectId: active.projectId, threadId: active.id, csrf, onUnauthorized }
+    : undefined
   const summaries = new Map(
     state?.diffSummaries?.map((diff) => [diff.messageId, diff]),
   )
@@ -132,24 +136,14 @@ export function MessageList({
                   }
                 </div>
               )}
-              <div className="message-content">
-                {message.role === "assistant" || message.generatedImage ?
-                  <MessageText
-                    text={message.text}
-                    generatedImage={message.generatedImage}
-                    projectId={active.projectId}
-                    threadId={active.id}
-                    messageId={message.id}
-                    csrf={csrf}
-                    onUnauthorized={onUnauthorized}
-                    streaming={
-                      activity === "responding"
-                      && message === state.messages.at(-1)
-                    }
-                    onFlush={scrollToBottom}
-                  />
-                : message.text}
-              </div>
+              <MessageContent
+                message={message}
+                preview={preview}
+                streaming={
+                  activity === "responding" && message === state.messages.at(-1)
+                }
+                onFlush={scrollToBottom}
+              />
               {live
                 && csrf
                 && message.role === "status"

@@ -72,6 +72,7 @@ function snapshotPatch(
     if (
       old
       && message.text === old.text
+      && message.imageStatus === old.imageStatus
       && message.generatedImage === old.generatedImage
     )
       continue

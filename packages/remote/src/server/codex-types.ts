@@ -7,6 +7,8 @@ export type Message = {
   id: string
   role: "user" | "assistant" | "tool" | "status"
   text: string
+  imageStatus?:
+    "generating" | "completed" | "failed" | "interrupted" | "unconfirmed"
   generatedImage?: string
 }
 export type Approval = {

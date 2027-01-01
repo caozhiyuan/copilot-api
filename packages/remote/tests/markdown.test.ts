@@ -3,9 +3,51 @@ import { Window } from "happy-dom"
 import { act, createElement } from "react"
 import { createRoot } from "react-dom/client"
 import { renderToStaticMarkup } from "react-dom/server"
-import { MessageText } from "../web/src/Message"
-import { locationOf } from "../src/file-preview"
+import { MessageContent, MessageText } from "../web/src/Message"
+import { parseFileReference } from "../src/file-preview"
 import { mentionsFile } from "../src/server/project-file"
+
+function markup(text: string) {
+  return renderToStaticMarkup(
+    createElement(MessageContent, {
+      message: { id: "reply", role: "assistant", text },
+      preview: {
+        projectId: "p",
+        threadId: "thread",
+        csrf: "test",
+        onUnauthorized: () => {},
+      },
+    }),
+  )
+}
+
+test("file references apply source-specific decoding, location and image rules", () => {
+  expect(parseFileReference("file:///tmp/a%20b.md#L4-L7", "markdown")).toEqual({
+    path: "/tmp/a b.md",
+    value: "/tmp/a b.md#L4-L7",
+    line: 4,
+    kind: "text",
+  })
+  expect(parseFileReference("/tmp/a%20b.md:2:4", "absolute")).toEqual({
+    path: "/tmp/a%20b.md",
+    value: "/tmp/a%20b.md:2:4",
+    line: 2,
+    kind: "text",
+  })
+  expect(parseFileReference("a%20b.md", "citation")?.path).toBe("a%20b.md")
+  expect(parseFileReference("/tmp/a%20b.png", "generated")?.path).toBe(
+    "/tmp/a%20b.png",
+  )
+  for (const source of ["citation", "generated"] as const) {
+    expect(parseFileReference("/tmp/a.png:2", source)).toBeUndefined()
+    expect(parseFileReference("/tmp/a.png#L2", source)).toBeUndefined()
+  }
+  for (const source of ["absolute", "generated"] as const) {
+    expect(parseFileReference("a.png", source)).toBeUndefined()
+    expect(parseFileReference("/tmp/a\tb.png", source)).toBeUndefined()
+  }
+  expect(parseFileReference("/tmp/a.md", "generated")).toBeUndefined()
+})
 
 function render(text: string) {
   return renderToStaticMarkup(createElement(MessageText, { text }))
@@ -83,16 +125,7 @@ test("file references preserve labels and line positions without fetching local 
     "const path = 'test.png'",
     "```",
   ].join("\n")
-  const html = renderToStaticMarkup(
-    createElement(MessageText, {
-      text,
-      projectId: "p",
-      threadId: "thread",
-      messageId: "reply",
-      csrf: "test",
-      onUnauthorized: () => {},
-    }),
-  )
+  const html = markup(text)
   const paths = [
     ...html.matchAll(/<button[^>]*class="file-link" title="([^"]+)"/g),
   ].map((m) => m[1])
@@ -110,7 +143,7 @@ test("file references preserve labels and line positions without fetching local 
   ])
   const message = { id: "reply", role: "assistant" as const, text }
   for (const path of paths)
-    expect(mentionsFile(message, locationOf(path).path)).toBe(true)
+    expect(mentionsFile(message, path.split(/(?::\d+|#L\d+)/, 1)[0])).toBe(true)
   for (const path of [
     "docs/pic.gif",
     "src/index.ts",
@@ -278,6 +311,8 @@ test("only explicit Codex citations create the same preview in the UI and server
   const citation = ':codex-file-citation{path="src/standalone.ts"}'
   const explicit = [
     [citation, "src/standalone.ts"],
+    ["\uFEFF" + citation, "src/standalone.ts"],
+    ["\uFEFFResults: " + citation, "src/standalone.ts"],
     [
       '::codex-file-citation{purpose=output path="docs/a b%20(1).md"}',
       "docs/a b%20(1).md",
@@ -309,26 +344,15 @@ test("only explicit Codex citations create the same preview in the UI and server
     ':codex-file-citation{path="../src/standalone.ts"}',
     ':codex-file-citation{path="https://example.org/src/standalone.ts"}',
   ]
-  const preview = (text: string) =>
-    renderToStaticMarkup(
-      createElement(MessageText, {
-        text,
-        projectId: "p",
-        threadId: "thread",
-        messageId: "reply",
-        csrf: "test",
-        onUnauthorized: () => {},
-      }),
-    )
   for (const [text, path] of explicit) {
-    expect(preview(text)).toContain('class="file-link"')
+    expect(markup(text)).toContain('class="file-link"')
     expect(mentionsFile({ id: "reply", role: "assistant", text }, path)).toBe(
       true,
     )
     expect(mentionsFile({ id: "reply", role: "user", text }, path)).toBe(false)
   }
   for (const text of literal) {
-    expect(preview(text)).not.toContain('class="file-link"')
+    expect(markup(text)).not.toContain('class="file-link"')
     expect(
       mentionsFile(
         { id: "reply", role: "assistant", text },
@@ -341,6 +365,8 @@ test("only explicit Codex citations create the same preview in the UI and server
 test("only full local absolute paths become bare preview references", () => {
   const explicit = [
     ["/tmp/a.png", "/tmp/a.png"],
+    ["/tmp/build(1).log", "/tmp/build(1).log"],
+    ["/tmp/my (copy).png", "/tmp/my (copy).png"],
     ["`/tmp/build(1).log:22`", "/tmp/build(1).log:22"],
     [String.raw`C:\My Files\结果.png`, String.raw`C:\My Files\结果.png`],
     [
@@ -367,24 +393,59 @@ test("only full local absolute paths become bare preview references", () => {
     ':codex-file-citation{path="/tmp/a.png" path="x"}',
     String.raw`\\server\tmp\a.png`,
   ]
-  function markup(text: string) {
-    return renderToStaticMarkup(
-      createElement(MessageText, {
-        text,
-        projectId: "p",
-        threadId: "thread",
-        messageId: "reply",
-        csrf: "test",
-        onUnauthorized: () => {},
-      }),
-    )
+  for (const [text, paths] of [
+    ["/tmp/README (/tmp/a.txt)", ["/tmp/README", "/tmp/a.txt"]],
+    ["/tmp/logs (see /tmp/a.log)", ["/tmp/a.log"]],
+    ["/tmp/README /tmp/a.txt", ["/tmp/README", "/tmp/a.txt"]],
+    ["C:/work/README (notes.txt)", ["C:/work/README"]],
+    ["**C:\\work\\(new)\\result.txt**", ["C:\\work\\(new)\\result.txt"]],
+    ["[file](<C:\\work\\(new)\\result.txt>)", ["C:\\work\\(new)\\result.txt"]],
+    ["![img](<C:\\work\\_out\\result.png>)", ["C:\\work\\_out\\result.png"]],
+    [
+      '/tmp/a.png \\:codex-file-citation{path="a} /tmp/no.png"} /tmp/b.png',
+      ["/tmp/a.png", "/tmp/b.png"],
+    ],
+    [
+      "See C:\\work\\(new)\\result.txt and C:\\work\\_build\\out.png",
+      ["C:\\work\\(new)\\result.txt", "C:\\work\\_build\\out.png"],
+    ],
+    [
+      "C:\\Users\\alice\\.codex\\generated_images\\a.png",
+      ["C:\\Users\\alice\\.codex\\generated_images\\a.png"],
+    ],
+    [
+      '/tmp/a.png\n:codex-file-citation{path="/tmp/no.png"\n/tmp/b.png',
+      ["/tmp/a.png", "/tmp/b.png"],
+    ],
+    [
+      '/tmp/a.png \\:codex-file-citation{path="/tmp/no.png"} /tmp/b.png',
+      ["/tmp/a.png", "/tmp/b.png"],
+    ],
+    [
+      '/tmp/a.png :codex-file-citation{path="/tmp/no.png" path="bad"} /tmp/b.png',
+      ["/tmp/a.png", "/tmp/b.png"],
+    ],
+  ] satisfies [string, string[]][]) {
+    const message = { id: "reply", role: "assistant" as const, text }
+    expect(
+      [...markup(text).matchAll(/class="file-link" title="([^"]+)"/g)].map(
+        (match) => match[1],
+      ),
+    ).toEqual(paths)
+    for (const path of paths) expect(mentionsFile(message, path)).toBe(true)
+    for (const path of [
+      "/tmp/no.png",
+      "/tmp/README (/tmp/a.txt",
+      "C:\\work(new)\\result.txt",
+    ])
+      expect(mentionsFile(message, path)).toBe(false)
   }
   for (const [text, path] of explicit) {
     expect(markup(text)).toContain('title="' + path + '"')
     expect(
       mentionsFile(
         { id: "reply", role: "assistant", text },
-        locationOf(path).path,
+        path.split(/(?::\d+|#L\d+)/, 1)[0],
       ),
     ).toBe(true)
   }

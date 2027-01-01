@@ -7,6 +7,24 @@ import { mentionsFile, readProjectFile } from "../src/server/project-file"
 
 const remote = setupCodex()
 
+test("generated image authorization follows the native status, independent of display text", () => {
+  const path = "/tmp/generated.png"
+  const message = {
+    id: "result",
+    role: "status" as const,
+    text: "Image generated",
+    generatedImage: path,
+  }
+  expect(mentionsFile(message, path)).toBe(false)
+  expect(mentionsFile({ ...message, imageStatus: "failed" }, path)).toBe(false)
+  expect(
+    mentionsFile(
+      { ...message, text: "Artwork ready", imageStatus: "completed" },
+      path,
+    ),
+  ).toBe(true)
+})
+
 test("temporary files require the exact assistant reference and reject substituted paths", async () => {
   const { id, turn } = await remote.parallelTask("parallel-preview")
   const path = join(remote.root, "临时 report.log")
@@ -185,6 +203,32 @@ test("temporary preview resolves balanced parentheses and reference links", asyn
   expect(await remote.controller.readPreview("p", path, source)).toBeNull()
 })
 
+test.if(process.platform === "win32")(
+  "bare Windows paths keep separators before parentheses",
+  async () => {
+    const { id, turn } = await remote.parallelTask("parallel-preview-windows")
+    const source = { threadId: id, messageId: "out" }
+    const intended = join(remote.project, "work", "(new)")
+    const different = join(remote.project, "work(new)")
+    for (const dir of [intended, different])
+      await mkdir(dir, { recursive: true })
+    const path = join(intended, "result.txt")
+    const other = join(different, "result.txt")
+    await writeFile(path, "intended")
+    await writeFile(other, "different")
+    remote.injectNative(id, "item/completed", {
+      turnId: turn,
+      item: { id: source.messageId, type: "agentMessage", text: path },
+    })
+    expect(
+      (
+        await remote.controller.readPreview("p", path, source)
+      )?.bytes.toString(),
+    ).toBe("intended")
+    expect(await remote.controller.readPreview("p", other, source)).toBeNull()
+  },
+)
+
 test("project previews verify saved and live subagent messages", async () => {
   const path = join(remote.project, "child.log")
   await writeFile(path, "child output")
@@ -252,6 +296,25 @@ test("project previews verify saved and live subagent messages", async () => {
         childId: "different",
       }),
     ).rejects.toThrow("Unknown subagent")
+    const pending = { ...item, id: "unfinished" }
+    remote.injectChild("item/started", { item: pending })
+    remote.injectChild("turn/completed", {
+      turn: { id: "synthetic-turn", status: "interrupted" },
+    })
+    const snapshot = feed.snapshot()!
+    expect(snapshot.items.find((m) => m.id === pending.id)).toMatchObject({
+      text: "Image generation interrupted",
+      revision: snapshot.revision,
+    })
+    expect(snapshot.items.find((m) => m.id === item.id)?.generatedImage).toBe(
+      imagePath,
+    )
+    remote.injectChild("item/completed", {
+      item: { ...pending, status: "completed" },
+    })
+    expect(
+      feed.snapshot()?.items.find((m) => m.id === pending.id)?.generatedImage,
+    ).toBe(imagePath)
   } finally {
     feed.close()
   }
@@ -428,6 +491,7 @@ test("native image generation tracks its item and authorizes only the completed 
     id: item.id,
     role: "status",
     text: "Generating image…",
+    imageStatus: "generating",
   })
   expect(await remote.controller.readPreview("p", path, source)).toBeNull()
   inject("item/completed", { ...item, status: "completed" })
@@ -435,6 +499,7 @@ test("native image generation tracks its item and authorizes only the completed 
     id: item.id,
     role: "status",
     text: "Image generated",
+    imageStatus: "completed",
     generatedImage: path,
   })
   expect(JSON.stringify(remote.controller.snapshot(id))).not.toMatch(
@@ -466,6 +531,7 @@ test("native image generation tracks its item and authorizes only the completed 
       id: item.id,
       role: "status",
       text: "Image generated",
+      imageStatus: "completed",
     })
   }
   inject("item/completed", { ...item, status: "failed" })
@@ -473,5 +539,6 @@ test("native image generation tracks its item and authorizes only the completed 
     id: item.id,
     role: "status",
     text: "Image generation failed",
+    imageStatus: "failed",
   })
 })

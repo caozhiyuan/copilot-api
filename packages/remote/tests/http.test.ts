@@ -2122,6 +2122,7 @@ describe("Remote HTTP boundaries", () => {
       id: "generated",
       role: "status" as const,
       text: "Image generated",
+      imageStatus: "completed" as const,
       generatedImage: "/tmp/generated.png",
     }
     expect((await update({ messages: [...current, image] })).messages).toEqual([
@@ -2135,6 +2136,10 @@ describe("Remote HTTP boundaries", () => {
     expect(
       (await update({ messages: [...current, removedImage] })).messages,
     ).toEqual([{ index: 4, message: removedImage }])
+    const statusOnly = { ...removedImage, imageStatus: "unconfirmed" as const }
+    expect(
+      (await update({ messages: [...current, statusOnly] })).messages,
+    ).toEqual([{ index: 4, message: statusOnly }])
     delete f.snapshot.activity
     const stopped = await update({
       activeTurnId: null,

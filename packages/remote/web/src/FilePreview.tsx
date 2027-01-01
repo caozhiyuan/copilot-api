@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react"
 import { Icon } from "./Icon"
-import { locationOf, type PreviewSource } from "../../src/file-preview"
+import type { FileReference, PreviewSource } from "../../src/file-preview"
 
 function TextView({ text, line }: { text: string; line: number }) {
   const selected = useRef<HTMLElement>(null)
@@ -28,6 +28,12 @@ function TextView({ text, line }: { text: string; line: number }) {
   )
 }
 
+export type PreviewContext = Omit<PreviewSource, "messageId"> & {
+  projectId: string
+  csrf: string
+  onUnauthorized: () => void
+}
+
 export function FilePreview({
   reference,
   threadId,
@@ -38,11 +44,9 @@ export function FilePreview({
   csrf,
   onUnauthorized,
   onClose,
-}: PreviewSource & {
-  reference: string
-  projectId: string
-  csrf: string
-  onUnauthorized: () => void
+}: PreviewContext & {
+  messageId: string
+  reference: FileReference
   onClose: () => void
 }) {
   const dialog = useRef<HTMLDialogElement>(null)
@@ -50,7 +54,7 @@ export function FilePreview({
   const [text, setText] = useState<string>()
   const [failed, setFailed] = useState(false)
   const [original, setOriginal] = useState(false)
-  const { path, line, kind } = locationOf(reference)
+  const { path, line, kind, value } = reference
   const name = path.split(/[\\/]/).at(-1)
 
   useEffect(() => {
@@ -125,7 +129,7 @@ export function FilePreview({
         <header className="history-header">
           <div className="history-heading">
             <h2>{name}</h2>
-            <p title={reference}>{reference}</p>
+            <p title={value}>{value}</p>
           </div>
           {src && !failed && (
             <button type="button" onClick={() => setOriginal(!original)}>

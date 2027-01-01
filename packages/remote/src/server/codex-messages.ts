@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto"
-import { absoluteLocalPath, previewKind } from "../file-preview"
+import { parseFileReference } from "../file-preview"
 import type { Question } from "../composer"
 import { truncationSuffix } from "../subagent-history"
 import type { Message, RecordValue } from "./codex-types"
@@ -89,43 +89,54 @@ export function turnStatusText(status: string, error?: unknown) {
   return failure ? "Turn failed · " + failure : "Turn " + status
 }
 
-export function imageGenerationStatusText(
-  item: RecordValue,
-  started?: boolean,
-) {
-  const failure = string(object(item.failure).type)
-  if (failure === "usageLimitExceeded")
-    return "Image generation failed · " + USAGE_LIMIT_MESSAGE
-  const status = string(item.status)
-  if (status === "failed") return "Image generation failed"
-  if (
-    started === true
-    || status === "in_progress"
-    || (started === undefined && item.status === "")
-  )
-    return "Generating image…"
-  if (status === "completed") return "Image generated"
-  return null
+type ImageStatus = NonNullable<Message["imageStatus"]>
+const imageLabels: Record<ImageStatus, string> = {
+  generating: "Generating image…",
+  completed: "Image generated",
+  failed: "Image generation failed",
+  interrupted: "Image generation interrupted",
+  unconfirmed: "Image generation ended without confirmation",
 }
 
-// The native item supplies the only generated output reference. Never derive
-// one from its raw result, input images, revised prompt, or a browser request.
+export function finishImageGeneration(message: Message, status: string) {
+  if (message.role !== "status" || message.imageStatus !== "generating")
+    return false
+  message.imageStatus =
+    status === "interrupted" || status === "failed" ? status : "unconfirmed"
+  message.text = imageLabels[message.imageStatus]
+  return true
+}
+
+// Only completed native items can supply a saved image. Never include raw
+// results, inputs, or prompts in the public transcript.
 export function imageGenerationMessage(
   item: RecordValue,
   started?: boolean,
 ): Message | undefined {
-  const text = imageGenerationStatusText(item, started)
   const id = string(item.id)
-  if (!text || !id || id.length > 128) return
-  const path = absoluteLocalPath(string(item.savedPath))
-  return {
+  if (!id || id.length > 128) return
+  const quota = object(item.failure).type === "usageLimitExceeded"
+  let imageStatus: ImageStatus
+  if (quota || item.status === "failed") imageStatus = "failed"
+  else if (
+    started
+    || item.status === "in_progress"
+    || (started === undefined && item.status === "")
+  )
+    imageStatus = "generating"
+  else if (item.status === "completed") imageStatus = "completed"
+  else return
+  const message: Message = {
     id,
     role: "status",
-    text,
-    ...(text === "Image generated"
-      && path
-      && previewKind(path) === "image" && { generatedImage: path }),
+    imageStatus,
+    text: imageLabels[imageStatus] + (quota ? " · " + USAGE_LIMIT_MESSAGE : ""),
   }
+  if (imageStatus === "completed") {
+    const file = parseFileReference(string(item.savedPath), "generated")
+    if (file) message.generatedImage = file.path
+  }
+  return message
 }
 
 export function messageLength(message: Message) {
@@ -373,11 +384,28 @@ export function completedThought(
 
 export function historyMessages(
   items: unknown[],
-  delegationParentId?: string,
-  started?: boolean,
+  {
+    delegationParentId,
+    started,
+    active = true,
+  }: {
+    delegationParentId?: string
+    started?: boolean
+    active?: boolean
+  } = {},
 ): Message[] {
   const messages: Message[] = []
   let size = 0
+  function append(message: Message) {
+    messages.push(message)
+    size += messageLength(message)
+    while (
+      messages.length > MAX_SUBAGENT_MESSAGES
+      || size > MAX_SUBAGENT_TRANSCRIPT
+    ) {
+      size -= messageLength(messages.shift()!)
+    }
+  }
   for (const value of items) {
     const item = object(value)
     const thought = completedThought(item)
@@ -385,7 +413,6 @@ export function historyMessages(
     if (!id || id.length > 128) continue
     let role: Message["role"]
     let text: string
-    let generatedImage: string | undefined
     switch (item.type) {
       case "reasoning":
         if (!thought) continue
@@ -408,10 +435,9 @@ export function historyMessages(
       case "imageGeneration": {
         const generation = imageGenerationMessage(item, started)
         if (!generation) continue
-        role = generation.role
-        text = generation.text
-        generatedImage = generation.generatedImage
-        break
+        if (!active) finishImageGeneration(generation, "")
+        append(generation)
+        continue
       }
       case "functionCallOutput": {
         // Explicit native V2 delegation may carry the parent-issued task in
@@ -447,20 +473,7 @@ export function historyMessages(
         continue
     }
     if (!text) continue
-    const message = {
-      id,
-      role,
-      text: clip(text, MAX_SUBAGENT_MESSAGE_TEXT),
-      ...(generatedImage && { generatedImage }),
-    }
-    messages.push(message)
-    size += messageLength(message)
-    while (
-      messages.length > MAX_SUBAGENT_MESSAGES
-      || size > MAX_SUBAGENT_TRANSCRIPT
-    ) {
-      size -= messageLength(messages.shift()!)
-    }
+    append({ id, role, text: clip(text, MAX_SUBAGENT_MESSAGE_TEXT) })
   }
   return messages
 }

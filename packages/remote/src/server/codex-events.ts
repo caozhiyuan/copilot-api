@@ -10,6 +10,7 @@ import {
   toolSummary,
   userMessageText,
   completedThought,
+  finishImageGeneration,
   imageGenerationMessage,
   messageLength,
   parseQuestions,
@@ -122,11 +123,14 @@ export class CodexEvents {
     }
   }
 
-  finishCompactions(
+  finishPendingItems(
     state: ConversationState,
     turnStatus: string,
     turnId?: string,
   ) {
+    // A stopped turn can end without an item/completed notification.
+    for (const message of state.messages)
+      finishImageGeneration(message, turnStatus)
     for (const [id, itemTurnId] of state.pendingCompactions) {
       this.upsert(state, {
         id,
@@ -180,7 +184,10 @@ export class CodexEvents {
       case "imageGeneration": {
         if (started === true && state.messages.some((m) => m.id === id)) break
         const generation = imageGenerationMessage(item, started)
-        if (generation) this.upsert(state, generation)
+        if (!generation) break
+        if (started === undefined && (!state.busy || state.turnId !== turnId))
+          finishImageGeneration(generation, "")
+        this.upsert(state, generation)
         break
       }
       case "mcpToolCall":

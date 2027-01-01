@@ -26,6 +26,7 @@ import {
   MAX_SUBAGENT_TRANSCRIPT,
   clipLiveText,
   completedThought,
+  finishImageGeneration,
   historyMessages,
 } from "./codex-messages"
 import { reasoningEvent, TurnActivityTracker } from "./codex-activity"
@@ -290,6 +291,12 @@ export class CodexSubagents {
         } else {
           feed.settled++
           feed.settledTurns.add(id)
+          // Retain the ability to accept a late authoritative completion.
+          const status = string(object(params.turn).status)
+          for (const item of feed.items.values()) {
+            if (item.turnId === id && finishImageGeneration(item, status))
+              item.revision = feed.revision + 1
+          }
           if (feed.settledTurns.size > MAX_SUBAGENT_MESSAGES) {
             const oldest = feed.settledTurns.values().next().value
             if (oldest) feed.settledTurns.delete(oldest)
@@ -350,7 +357,11 @@ export class CodexSubagents {
       const phaseChanged = activity?.observe(method, params)
       if (lifecycle) {
         message =
-          thought ?? historyMessages([item], feed.parent.id, !complete)[0]
+          thought
+          ?? historyMessages([item], {
+            delegationParentId: feed.parent.id,
+            started: !complete,
+          })[0]
         if (!message && method === "item/started") {
           // Native text starts often have an empty prefix.
           if (item.type === "agentMessage")
@@ -397,6 +408,7 @@ export class CodexSubagents {
       if (
         old
         && old.text === next.text
+        && old.imageStatus === next.imageStatus
         && old.generatedImage === next.generatedImage
         && old.complete === next.complete
         && old.partial === next.partial
@@ -697,7 +709,6 @@ export class CodexSubagents {
             .reverse()
             .map((entry: unknown) => object(entry).item)
         : array(object(data[0]).items)
-      const messages = historyMessages(items, parentThreadId)
       const legacyTurnId = !paginated && string(object(data[0]).id)
       let activeTurn = active && !paginated ? object(data[0]) : undefined
       if (active && paginated && initialize) {
@@ -728,10 +739,15 @@ export class CodexSubagents {
       const finalThread = validateMetadata(finalMetadata.response)
       if (finalThread.ephemeral === true)
         return unavailable("history_unavailable")
+      const stillActive = object(finalThread.status).type === "active"
+      const messages = historyMessages(items, {
+        delegationParentId: parentThreadId,
+        active: stillActive,
+      })
       const activeTurnId = string(activeTurn?.id)
       if (
         initialize
-        && object(finalThread.status).type === "active"
+        && stillActive
         && activeTurn?.status === "inProgress"
         && activeTurnId
         && activeTurnId.length <= 128

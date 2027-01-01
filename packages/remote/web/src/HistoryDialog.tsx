@@ -5,7 +5,7 @@ import type {
   HistoryView,
 } from "../../src/server/codex"
 import { HttpError, api } from "./api"
-import { ThoughtMarker, MessageText } from "./Message"
+import { ThoughtMarker, MessageContent } from "./Message"
 import { Icon } from "./Icon"
 
 export function HistoryDialog({
@@ -406,6 +406,7 @@ function HistoryPreview({
   const request = useRef<AbortController | null>(null)
   const back = useRef<HTMLButtonElement>(null)
   const threadId = entry.id
+  const preview = { projectId, threadId, history: true, csrf, onUnauthorized }
 
   const refresh = useCallback(async () => {
     if (request.current) return
@@ -527,20 +528,7 @@ function HistoryPreview({
                 }[message.role]
               }
             </div>
-            <div className="message-content">
-              {message.role === "assistant" || message.generatedImage ?
-                <MessageText
-                  history
-                  threadId={threadId}
-                  messageId={message.id}
-                  text={message.text}
-                  generatedImage={message.generatedImage}
-                  projectId={projectId}
-                  csrf={csrf}
-                  onUnauthorized={onUnauthorized}
-                />
-              : message.text}
-            </div>
+            <MessageContent message={message} preview={preview} />
           </article>,
       )}
     </section>

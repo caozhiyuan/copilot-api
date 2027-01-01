@@ -565,7 +565,7 @@ export class CodexController {
     this.history.clear()
     this.pendingContextResumes.clear()
     for (const state of this.states.values()) {
-      this.events.finishCompactions(state, "")
+      this.events.finishPendingItems(state, "")
       this.events.clearApprovals(state)
       state.busy = false
       state.pendingDiff = undefined
@@ -854,7 +854,7 @@ export class CodexController {
     state.pendingRequests.length = 0
     state.control = null
     state.manualCompact = false
-    this.events.finishCompactions(state, status, turnId)
+    this.events.finishPendingItems(state, status, turnId)
     this.events.clearApprovals(state)
     state.patches.clear()
     state.busy = false
@@ -1399,23 +1399,18 @@ export class CodexController {
     return state === "sent"
   }
 
-  private async previewReference(
+  private async resolvePreviewMessage(
     projectId: string,
-    path: string,
     source: PreviewSource,
   ) {
     const { threadId, messageId, history, childId } = source
+    const matches = (message: { id: string }) => message.id === messageId
     if (history) {
-      if (childId) return false
+      if (childId) return
       const view = await this.viewHistory(projectId, threadId)
-      return (
-        view.entry.projectId === projectId
-        && view.entry.id === threadId
-        && mentionsFile(
-          view.messages.find((m) => m.id === messageId),
-          path,
-        )
-      )
+      if (view.entry.projectId !== projectId || view.entry.id !== threadId)
+        return
+      return view.messages.find(matches)
     }
     const state = this.states.get(threadId)
     if (
@@ -1424,32 +1419,25 @@ export class CodexController {
       || !this.allowedThread(threadId)
       || this.saved(threadId).projectId !== projectId
     )
-      return false
+      return
     await this.checkSharedScope(state, true)
-    if (childId) {
-      const live = this.subagents.liveMessage(threadId, childId, messageId)
-      if (live) return mentionsFile(live, path)
-      const detail = await this.readSubagent(threadId, childId)
-      return (
-        detail.available
-        && mentionsFile(
-          detail.messages.find((m) => m.id === messageId),
-          path,
-        )
-      )
-    }
-    return mentionsFile(
-      state.messages.find((m) => m.id === messageId),
-      path,
-    )
+    if (!childId) return state.messages.find(matches)
+    const live = this.subagents.liveMessage(threadId, childId, messageId)
+    if (live) return live
+    const detail = await this.readSubagent(threadId, childId)
+    if (detail.available) return detail.messages.find(matches)
   }
 
   async readPreview(projectId: string, path: string, source?: PreviewSource) {
     if (!source) return null
     await this.refreshProjects()
     const project = this.project(projectId)
-    const file = await readProjectFile(project.path, path, this.options, () =>
-      this.previewReference(projectId, path, source),
+    const file = await readProjectFile(
+      project.path,
+      path,
+      this.options,
+      async () =>
+        mentionsFile(await this.resolvePreviewMessage(projectId, source), path),
     )
     await this.refreshProjects()
     if (!source.history && !this.allowedThread(source.threadId)) return null

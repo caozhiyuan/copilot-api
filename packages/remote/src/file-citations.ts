@@ -1,6 +1,5 @@
 import type { Processor } from "unified"
 import type { State, Tokenizer } from "micromark-util-types"
-import { localPath, previewKind } from "./file-preview"
 
 declare module "micromark-util-types" {
   interface TokenTypeMap {
@@ -38,39 +37,20 @@ function attributes(input: string, escaped: boolean) {
   }
 }
 
-export function fileCitations(this: Processor, source: string) {
-  if (!source.includes("codex-file-citation{")) return
-  const tokenize: Tokenizer = function (effects, ok, nok) {
+// Both token types consume a literal span up to a source offset.
+function consumeUntil(
+  type: "data" | "codexFileCitation",
+  match: (start: number) => { end: number; path?: string } | undefined,
+): Tokenizer {
+  return function (effects, ok, nok) {
     return (code) => {
-      const start = this.now().offset
-      if (source[start - 1] === ":") return nok(code)
-      const head = /:{1,3}([a-zA-Z][\w-]*)\{/y
-      head.lastIndex = start
-      const marker = head.exec(source)
-      if (!marker) return nok(code)
-      // Bound malformed and partial streaming candidates; the preview API's
-      // path budget is 4096, leaving room for normal citation metadata.
-      const input = source.slice(head.lastIndex, head.lastIndex + 8192)
-      const attrs = attributes(input, false) ?? attributes(input, true)
-      if (!attrs) return nok(code)
-      const end = head.lastIndex + attrs.length
-      const citation = marker[1] === "codex-file-citation"
-      // A citation inside another directive's attributes is literal text.
-      if (
-        !citation
-        && !input.slice(0, attrs.length).includes("codex-file-citation{")
-      )
-        return nok(code)
-      const token = effects.enter("codexFileCitation")
-      if (citation && attrs.path) {
-        // Unlike a Markdown destination, the path is not URL-decoded and
-        // #L42 / :42 are not source locations in a native citation.
-        const literal = attrs.path.replace(/^file:\/\/\//i, "/")
-        if (previewKind(literal)) token.codexFilePath = localPath(literal)
-      }
+      const span = match(this.now().offset)
+      if (!span) return nok(code)
+      const token = effects.enter(type)
+      if (span.path) token.codexFilePath = span.path
       const consume: State = (next) => {
-        if (this.now().offset === end) {
-          effects.exit("codexFileCitation")
+        if (this.now().offset === span.end) {
+          effects.exit(type)
           return ok(next)
         }
         if (next === null) return nok(next)
@@ -80,8 +60,49 @@ export function fileCitations(this: Processor, source: string) {
       return consume(code)
     }
   }
+}
+
+export function fileCitations(this: Processor, markdown: string) {
+  // Micromark discards the leading BOM before counting token offsets.
+  const source = markdown.replace(/^\uFEFF/, "")
+  if (!source.includes("codex-file-citation{") && !/[a-z]:[\\/]/i.test(source))
+    return
+  // Only protect the prefix through the last escaped punctuation. Markdown
+  // formatting around the path (e.g. **C:\work\(new)\a.txt**) is still parsed.
+  const drivePath =
+    /(?<![a-z0-9])[a-z]:(?=[\\/])[\p{L}\p{N}_.%\\/ ~()-]{0,4092}\\[()._~%\\-]/iuy
+  const windowsPath = consumeUntil("data", (start) => {
+    if (!start) return
+    drivePath.lastIndex = start - 1
+    if (drivePath.test(source)) return { end: drivePath.lastIndex }
+  })
+  const tokenize = consumeUntil("codexFileCitation", (start) => {
+    if (source[start - 1] === ":") return
+    const head = /:{1,3}([a-zA-Z][\w-]*)\{/y
+    head.lastIndex = start
+    const marker = head.exec(source)
+    if (!marker) return
+    // Bound malformed and partial streaming candidates; the preview API's
+    // path budget is 4096, leaving room for normal citation metadata.
+    const input = source.slice(head.lastIndex, head.lastIndex + 8192)
+    const attrs = attributes(input, false) ?? attributes(input, true)
+    if (!attrs) return
+    const end = head.lastIndex + attrs.length
+    const citation = marker[1] === "codex-file-citation"
+    // A citation inside another directive's attributes is literal text.
+    if (
+      !citation
+      && !input.slice(0, attrs.length).includes("codex-file-citation{")
+    )
+      return
+    return { end, path: citation ? attrs.path : undefined }
+  })
   const data = this.data()
-  ;(data.micromarkExtensions ??= []).push({ text: { 58: { tokenize } } })
+  ;(data.micromarkExtensions ??= []).push({
+    text: { 58: [{ tokenize: windowsPath }, { tokenize }] },
+    // Link and image destinations use the string tokenizer.
+    string: { 58: { tokenize: windowsPath } },
+  })
   ;(data.fromMarkdownExtensions ??= []).push({
     enter: {
       codexFileCitation(token) {
