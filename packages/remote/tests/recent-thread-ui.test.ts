@@ -1,4 +1,4 @@
-import { expect, test } from "bun:test"
+import { expect, spyOn, test } from "bun:test"
 import { Window, type HTMLButtonElement } from "happy-dom"
 import { act, createElement } from "react"
 import type { Root } from "react-dom/client"
@@ -71,7 +71,14 @@ test("recent actions support keyboard, touch hold, cancellation, pinning and pro
         }),
       ),
     )
-  const waitForHold = () => Bun.sleep(550)
+  const originalSetTimeout = globalThis.setTimeout
+  const holdTimer = spyOn(globalThis, "setTimeout").mockImplementation(((
+    ...args: Parameters<typeof setTimeout>
+  ) => {
+    if (args[1] === 500) args[1] = 5
+    return originalSetTimeout(...args)
+  }) as typeof setTimeout)
+  const waitForHold = () => Bun.sleep(20)
   try {
     for (const [name, value] of Object.entries(globals))
       Object.defineProperty(globalThis, name, {
@@ -171,6 +178,7 @@ test("recent actions support keyboard, touch hold, cancellation, pinning and pro
     expect(doc.querySelector(".recent-actions")).toBeNull()
     expect(more().disabled).toBe(true)
   } finally {
+    holdTimer.mockRestore()
     await act(async () => root?.unmount())
     for (const name of Object.keys(globals)) {
       if (previous[name])

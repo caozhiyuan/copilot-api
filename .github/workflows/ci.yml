@@ -84,11 +84,30 @@ jobs:
       - uses: actions/checkout@v4
       - uses: ./.github/actions/setup-workspace
 
-      - name: Build and test the independent package
+      - name: Build the independent package
         run: |
           bun run typecheck:remote
           bun run build:remote
-          bun run test:remote
+
+      - name: Run tests with coverage
+        run: |
+          set -o pipefail
+          # Bun writes test and coverage results to stderr; capture both streams.
+          bun run --cwd packages/remote test:coverage 2>&1 | tee "$RUNNER_TEMP/remote-coverage.txt"
+          {
+            echo '### Remote coverage'
+            echo ''
+            echo '```text'
+            cat "$RUNNER_TEMP/remote-coverage.txt"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload coverage report
+        uses: actions/upload-artifact@v4
+        with:
+          name: remote-coverage
+          path: packages/remote/coverage/lcov.info
+          if-no-files-found: error
 
       - name: Test CLI to Remote handoff on a private Codex daemon
         run: |

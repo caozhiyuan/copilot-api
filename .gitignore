@@ -8,6 +8,7 @@ node_modules/
 /data/
 /copilot-data/
 /coverage/
+/packages/remote/coverage/
 
 # aider
 .aider*

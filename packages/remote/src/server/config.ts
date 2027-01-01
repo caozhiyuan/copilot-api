@@ -157,7 +157,10 @@ async function canonicalProject(path: string): Promise<string> {
   return canonical
 }
 
-export async function validateConfig(value: unknown): Promise<RemoteConfig> {
+export async function validateConfig(
+  value: unknown,
+  verifyProjects = true,
+): Promise<RemoteConfig> {
   if (!value || typeof value !== "object")
     throw new Error("Invalid remote configuration.")
   const config = value as Partial<RemoteConfig>
@@ -251,9 +254,10 @@ export async function validateConfig(value: unknown): Promise<RemoteConfig> {
     ) {
       throw new Error("Invalid or duplicate project registration.")
     }
-    const path = await canonicalProject(entry.path)
+    const path =
+      verifyProjects ? await canonicalProject(entry.path) : entry.path
     // Never silently retarget an already-registered project if a symlink/junction changes.
-    if (path !== entry.path || paths.has(path)) {
+    if ((verifyProjects && path !== entry.path) || paths.has(path)) {
       throw new Error(
         "A registered project path changed or is duplicated. Review the local configuration.",
       )
@@ -273,9 +277,13 @@ export async function validateConfig(value: unknown): Promise<RemoteConfig> {
   }
 }
 
-export async function loadConfig(home: string): Promise<RemoteConfig> {
+export async function loadConfig(
+  home: string,
+  verifyProjects = true,
+): Promise<RemoteConfig> {
   return validateConfig(
     JSON.parse(await readFile(join(home, "config.json"), "utf8")) as unknown,
+    verifyProjects,
   )
 }
 
@@ -362,6 +370,7 @@ export async function createConfig(
     !loopbackHttp && options.cert === undefined && options.key === undefined ?
       await generateTls(home, endpoint.origin, host, options.mtlsPassword)
     : undefined
+  let created = false
   try {
     const serverTls =
       generated ? { cert: generated.cert, key: generated.key }
@@ -384,6 +393,7 @@ export async function createConfig(
     })
     if (config.tls) await loadTls(config.tls, config.origin)
     const handle = await open(file, "wx", 0o600)
+    created = true
     try {
       await handle.writeFile(JSON.stringify(config, null, 2) + "\n")
     } finally {
@@ -391,6 +401,7 @@ export async function createConfig(
     }
     return { config, generated }
   } catch (error) {
+    if (created) await unlink(file).catch(() => {})
     // Only clean the new directory generated for this initialization.
     if (generated)
       await rm(generated.directory, { recursive: true, force: true })
@@ -399,10 +410,13 @@ export async function createConfig(
 }
 
 export async function changePassword(home: string, passwordHash: string) {
-  const config = await validateConfig({
-    ...(await loadConfig(home)),
-    passwordHash,
-  })
+  const config = await validateConfig(
+    {
+      ...(await loadConfig(home, false)),
+      passwordHash,
+    },
+    false,
+  )
   const file = join(home, "config.json")
   const temporary = join(home, `config-${randomUUID()}.tmp`)
   const handle = await open(temporary, "wx", 0o600)

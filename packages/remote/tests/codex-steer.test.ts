@@ -304,7 +304,32 @@ test("a timed-out steer ACK leaves the native parent alive and cannot be replaye
     undefined,
     "start",
   )
-  await withShortRpcTimeout(async () => {
+  const lateAck = spyOn(
+    remote.controller as unknown as {
+      lateResponse: (message: Record<string, unknown>) => void
+    },
+    "lateResponse",
+  )
+  try {
+    await withShortRpcTimeout(async () => {
+      await expect(
+        remote.controller.steer(
+          "remote-thread",
+          "turn",
+          "delayed-ack",
+          "timeout",
+        ),
+      ).rejects.toMatchObject({ code: "dispatch_unknown" })
+    })
+    expect(remote.controller.snapshot().busy).toBe(true)
+    expect(remote.controller.snapshot().activeTurnId).toBe("turn")
+    expect(remote.controller.snapshot().error).toBeNull()
+    // Wait for the late success ACK to be handled; it is intentionally not
+    // treated as a reason to replay.
+    await until(() => lateAck.mock.calls.length > 0)
+    expect(lateAck.mock.calls[0]?.[0]).toMatchObject({
+      result: { turnId: "turn" },
+    })
     await expect(
       remote.controller.steer(
         "remote-thread",
@@ -313,23 +338,17 @@ test("a timed-out steer ACK leaves the native parent alive and cannot be replaye
         "timeout",
       ),
     ).rejects.toMatchObject({ code: "dispatch_unknown" })
-  })
-  expect(remote.controller.snapshot().busy).toBe(true)
-  expect(remote.controller.snapshot().activeTurnId).toBe("turn")
-  expect(remote.controller.snapshot().error).toBeNull()
-  // Late success is intentionally not treated as a reason to replay.
-  await Bun.sleep(300)
-  await expect(
-    remote.controller.steer("remote-thread", "turn", "delayed-ack", "timeout"),
-  ).rejects.toMatchObject({ code: "dispatch_unknown" })
-  expect(
-    remote.controller
-      .snapshot()
-      .messages.filter((m) => m.id === "steered-timeout"),
-  ).toHaveLength(1)
-  await remote.controller.interrupt("remote-thread")
-  await until(() => !remote.controller.snapshot().busy)
-  expect(remote.controller.snapshot().activeTurnId).toBeNull()
+    expect(
+      remote.controller
+        .snapshot()
+        .messages.filter((m) => m.id === "steered-timeout"),
+    ).toHaveLength(1)
+    await remote.controller.interrupt("remote-thread")
+    await until(() => !remote.controller.snapshot().busy)
+    expect(remote.controller.snapshot().activeTurnId).toBeNull()
+  } finally {
+    lateAck.mockRestore()
+  }
 })
 
 test("revoked project hides native turn id and prevents steer without stopping an active turn", async () => {

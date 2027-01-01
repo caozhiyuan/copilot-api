@@ -20,6 +20,7 @@
     "build": "tsdown && vite build",
     "typecheck": "bun check --noEmit -p tsconfig.json",
     "test": "bun test --isolate tests",
+    "test:coverage": "bun test --isolate --coverage --coverage-reporter=text --coverage-reporter=lcov --coverage-dir=coverage tests",
     "prepack": "bun run build"
   },
   "dependencies": {

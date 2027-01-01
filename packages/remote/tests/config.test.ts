@@ -1,5 +1,6 @@
-import { afterEach, beforeEach, expect, test } from "bun:test"
+import { afterEach, beforeEach, expect, spyOn, test } from "bun:test"
 import { X509Certificate } from "node:crypto"
+import * as fs from "node:fs/promises"
 import {
   mkdtemp,
   mkdir,
@@ -64,6 +65,52 @@ test("secure local HTTPS, canonical project, exclusive initialization and rotati
     ...config,
     passwordHash: replacement,
   })
+})
+
+test("changes the password while a registered project directory is offline", async () => {
+  const { config } = await createConfig(home, {
+    paths: [project],
+    host: "127.0.0.1",
+    passwordHash,
+    loopbackHttp: true,
+  })
+  await rm(project, { recursive: true, force: true })
+  await expect(loadConfig(home)).rejects.toThrow()
+  const replacement = await hashPassword("offline-rotation-password")
+  await changePassword(home, replacement)
+  expect(await loadConfig(home, false)).toEqual({
+    ...config,
+    passwordHash: replacement,
+  })
+  await expect(loadConfig(home)).rejects.toThrow()
+})
+
+test("removes a partial config.json when initialization cannot write it", async () => {
+  const originalOpen = fs.open
+  const open = spyOn(fs, "open").mockImplementationOnce(
+    async (...args: Parameters<typeof fs.open>) => {
+      const handle = await originalOpen(...args)
+      return {
+        writeFile: async () => {
+          throw new Error("disk full")
+        },
+        close: () => handle.close(),
+      } as unknown as Awaited<ReturnType<typeof fs.open>>
+    },
+  )
+  try {
+    await expect(
+      createConfig(home, {
+        paths: [project],
+        host: "127.0.0.1",
+        passwordHash,
+        loopbackHttp: true,
+      }),
+    ).rejects.toThrow("disk full")
+  } finally {
+    open.mockRestore()
+  }
+  expect(await readdir(home)).toEqual([])
 })
 
 test("opts in to certificate-free HTTP only on the exact IPv4 loopback endpoint", async () => {
