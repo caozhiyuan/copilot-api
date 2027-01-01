@@ -74,8 +74,12 @@
   },
   "overrides": {
     "@hono/node-server": "^2.1.13",
+    "css-select": "^7.0.0",
+    "domutils": "^4.1.2",
+    "js-yaml": "^4.3.3",
     "node-gyp": "^13.2.0",
-    "tar": "^8.1.9"
+    "tar": "^8.1.9",
+    "ws": "^8.23.4"
   },
   "dependencies": {
     "@azure/identity": "^4.14.1",
