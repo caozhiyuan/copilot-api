@@ -152,9 +152,6 @@ const bundledCodexModels = (bundledCodexCatalogJson as CodexModelsResponse)
 const bundledCodexSlugs = bundledCodexModels
   .toSorted((a, b) => a.priority - b.priority)
   .map((model) => model.slug)
-const bundledSlugsWithoutCodex = bundledCodexSlugs.filter(
-  (slug) => slug !== "gpt-6.3-astra",
-)
 const CODEX_CATALOG_ETAG = 'W/"catalog-1"'
 
 let codexCatalogModels: Array<Record<string, unknown>> =
@@ -3309,7 +3306,7 @@ describe("model routes", () => {
     expect(response.headers.get("etag")).toBeNull()
     const body = (await response.json()) as CodexModelsResponse
     expect(body.models.map((model) => model.slug)).toEqual([
-      ...bundledSlugsWithoutCodex,
+      ...bundledCodexSlugs,
       "claude-sonnet-4-6",
     ])
   })
@@ -3858,7 +3855,7 @@ describe("model routes", () => {
       models: Array<Record<string, unknown> & { slug: string }>
     }
     expect(body.models.map((model) => model.slug)).toEqual([
-      ...bundledSlugsWithoutCodex,
+      ...bundledCodexSlugs,
       "gpt-responses-http",
       "gpt-responses-websocket",
     ])
@@ -3918,24 +3915,81 @@ describe("model routes", () => {
     })
   })
 
-  test("uses discovered Copilot capabilities for GPT-6.3 Astra without Codex", async () => {
-    const copilot = createCopilotModels(["gpt-6.3-astra"])
-    copilot.data[0].supported_endpoints = ["/responses"]
-    copilot.data[0].capabilities.supports.tool_calls = true
-    copilot.data[0].capabilities.limits.max_prompt_tokens = 120_000
-    state.models = copilot
+  test.each([true, false])(
+    "uses the same bundled catalog policy for both Astra versions with Copilot only (advertised: %s)",
+    async (advertised) => {
+      enabledProviders = ["github-copilot"]
+      providerConfigs["github-copilot"] = createProviderConfig(
+        "github-copilot",
+        "https://unused.example",
+      )
+      const copilot = createCopilotModels(
+        advertised ? ["gpt-6.2-astra", "gpt-6.3-astra"] : [],
+      )
+      for (const model of copilot.data) {
+        model.supported_endpoints = ["/responses"]
+        model.capabilities.supports.tool_calls = true
+        model.capabilities.limits.max_prompt_tokens = 120_000
+      }
+      state.models = copilot
 
-    const response = await createApp().request("/v1/models", {
-      headers: { "user-agent": "codex-cli/0.177.3" },
-    })
-    const body = (await response.json()) as CodexModelsResponse
-    expect(
-      body.models.find((model) => model.slug === "gpt-6.3-astra"),
-    ).toMatchObject({
-      context_window: 120_000,
-      service_tiers: [],
-    })
-  })
+      const response = await createApp().request(
+        "/v1/models?client_version=0.180.0",
+        { headers: { "x-codex-client": "codex" } },
+      )
+      expect(response.status).toBe(200)
+      const body = (await response.json()) as CodexModelsResponse
+      for (const slug of ["gpt-6.2-astra", "gpt-6.3-astra"]) {
+        const bundled = bundledCodexModels.find((model) => model.slug === slug)
+        const model = body.models.find((entry) => entry.slug === slug)
+        expect(bundled).toBeDefined()
+        expect(model).toBeDefined()
+        expect(model?.context_window).toBe(bundled?.context_window)
+        expect(model?.supported_reasoning_levels).toEqual(
+          bundled?.supported_reasoning_levels,
+        )
+        expect(
+          model?.model_messages.instructions_template
+            === bundled?.model_messages.instructions_template,
+        ).toBe(true)
+        expect(model?.service_tiers).toEqual([])
+      }
+    },
+  )
+
+  test.each([true, false])(
+    "honors Copilot Agents Models for both bundled Astra versions (disabled Codex config: %s)",
+    async (disabledCodexConfig) => {
+      enabledProviders = ["github-copilot"]
+      if (disabledCodexConfig) {
+        providerConfigs.codex = {
+          ...createProviderConfig("codex", "https://unused.example"),
+          enabled: false,
+        }
+      }
+      providerConfigs["github-copilot"] = {
+        ...createProviderConfig("github-copilot", "https://unused.example"),
+        agentsModels: ["gpt-6.2-astra"],
+      }
+      const copilot = createCopilotModels(["gpt-6.2-astra", "gpt-6.3-astra"])
+      for (const model of copilot.data) {
+        model.supported_endpoints = ["/responses"]
+        model.capabilities.supports.tool_calls = true
+      }
+      state.models = copilot
+
+      const response = await createApp().request(
+        "/models?client_version=0.180.0",
+        { headers: { "x-codex-client": "codex" } },
+      )
+      expect(response.status).toBe(200)
+      const body = (await response.json()) as CodexModelsResponse
+      expect(body.models.map((model) => model.slug)).toEqual([
+        "gpt-6.2-astra",
+        "github-copilot/gpt-6.2-astra",
+      ])
+    },
+  )
 
   test("uses model names for Copilot model descriptions", async () => {
     const copilotModels = createCopilotModels([
@@ -3998,9 +4052,11 @@ describe("model routes", () => {
       additional_speed_tiers: [],
     })
     expect(body.models.some((model) => model.slug === "gpt-6.3-astra")).toBe(
-      false,
+      true,
     )
-    const gpt62Models = body.models.slice(0, 2)
+    const gpt62Models = body.models.filter((model) =>
+      model.slug.startsWith("gpt-6.2-"),
+    )
     expect(gpt62Models.map((model) => model.slug)).toEqual([
       "gpt-6.2-sol",
       "gpt-6.2-astra",
@@ -4052,7 +4108,7 @@ describe("model routes", () => {
     )
   })
 
-  test("uses Astra instructions and keeps Copilot capabilities for advertised models", async () => {
+  test("keeps the bundled Persistent level in the fallback catalog", async () => {
     const copilotModels = createCopilotModels(["gpt-6.3-astra", "gpt-test"])
     for (const model of copilotModels.data) {
       model.supported_endpoints = ["/responses"]
@@ -4068,12 +4124,9 @@ describe("model routes", () => {
     }
     state.models = copilotModels
 
-    const response = await createApp().request(
-      "/v1/models?client_version=0.180.0",
-      {
-        headers: { "x-codex-client": "codex" },
-      },
-    )
+    const response = await createApp().request("/v1/models?client=codex", {
+      headers: { "user-agent": "codex-cli/1.0.0" },
+    })
 
     expect(response.status).toBe(200)
     const body = (await response.json()) as CodexModelsResponse
@@ -4087,18 +4140,11 @@ describe("model routes", () => {
       throw new Error("Bundled GPT-6.3 Astra entry has no persistent level")
     }
     const astra = body.models.find((model) => model.slug === "gpt-6.3-astra")
-    expect(
-      astra?.model_messages.instructions_template
-        === catalogEntry.model_messages.instructions_template,
-    ).toBe(true)
-    expect(astra?.model_messages.instructions_variables).toEqual(
-      catalogEntry.model_messages.instructions_variables,
-    )
     expect(astra?.supported_reasoning_levels.at(-1)).toEqual(persistentLevel)
     expect(
       astra?.supported_reasoning_levels.map((level) => level.effort),
     ).toEqual(["low", "medium", "high", "xhigh", "max", "ultra", "persistent"])
-    expect(astra?.context_window).toBe(1_050_000)
+    expect(astra?.context_window).toBe(catalogEntry.context_window)
     expect(astra?.model_messages.persistent_instructions).toBe(
       catalogEntry.model_messages.persistent_instructions,
     )
@@ -4111,37 +4157,6 @@ describe("model routes", () => {
       other?.supported_reasoning_levels.map((level) => level.effort),
     ).toEqual(["low", "medium", "high", "xhigh", "max", "ultra"])
     expect(other?.model_messages.persistent_turn_budget).toBeUndefined()
-  })
-
-  test("uses Astra's template even if Copilot does not advertise reasoning efforts", async () => {
-    const copilotModels = createCopilotModels(["gpt-6.3-astra"])
-    const [model] = copilotModels.data
-    model.supported_endpoints = ["/responses"]
-    model.capabilities.supports.tool_calls = true
-    model.capabilities.supports.reasoning_effort = []
-    state.models = copilotModels
-
-    const response = await createApp().request(
-      "/models?client_version=0.180.0",
-      {
-        headers: { "x-codex-client": "codex" },
-      },
-    )
-    expect(response.status).toBe(200)
-    const body = (await response.json()) as CodexModelsResponse
-    const astra = body.models.find((entry) => entry.slug === "gpt-6.3-astra")
-    const catalog = bundledCodexModels.find(
-      (entry) => entry.slug === "gpt-6.3-astra",
-    )
-    expect(astra).toBeDefined()
-    expect(catalog).toBeDefined()
-    expect(
-      astra?.model_messages.instructions_template
-        === catalog?.model_messages.instructions_template,
-    ).toBe(true)
-    expect(
-      astra?.supported_reasoning_levels.map((level) => level.effort),
-    ).not.toContain("persistent")
   })
 
   test("keeps Copilot Persistent when the live Codex catalog omits the model", async () => {
@@ -4176,7 +4191,8 @@ describe("model routes", () => {
   })
 
   test("does not add the persistent level to other providers' models with the same ID", async () => {
-    enabledProviders = ["custom"]
+    enableCodexCatalog()
+    enabledProviders.push("custom")
     providerConfigs.custom = createProviderConfig(
       "custom",
       "https://custom.example",
@@ -4207,12 +4223,6 @@ describe("model routes", () => {
     expect(
       providerModel?.supported_reasoning_levels.map((level) => level.effort),
     ).toEqual(["low", "high", "max", "ultra"])
-    const solTemplate = bundledCodexModels.find(
-      (entry) => entry.slug === "gpt-6.2-sol",
-    )?.model_messages.instructions_template
-    expect(
-      providerModel?.model_messages.instructions_template === solTemplate,
-    ).toBe(true)
     expect(providerModel?.model_messages.persistent_turn_budget).toBeUndefined()
   })
 
