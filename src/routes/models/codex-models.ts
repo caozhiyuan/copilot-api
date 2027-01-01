@@ -166,7 +166,7 @@ export async function handleMergedCodexModels(
 ): Promise<Response> {
   const hasCodex = enabledProviders.includes("codex")
   const [upstreamCatalogResult, candidates] = await Promise.all([
-    tryGetCodexCatalog(c),
+    hasCodex ? tryGetCodexCatalog(c) : null,
     Promise.resolve(candidatesRequest).catch((error: unknown) => {
       logger.warn("models.codex.candidates_error", { error })
       return []
@@ -190,21 +190,7 @@ export async function handleMergedCodexModels(
     ["codex", codexSelection],
     ["github-copilot", copilotSelection],
   ])
-  const visibleUpstreamModels = upstreamModels.filter(
-    (model) =>
-      (codexSelection === undefined || codexSelection.has(model.slug))
-      && (upstreamCatalog !== undefined
-        || codexConfig !== null
-        || copilotSelection === undefined
-        || copilotSelection.has(model.slug)),
-  )
   const explicitSlugs = new Set<string>()
-  for (const model of visibleUpstreamModels) {
-    if (codexSelection?.has(model.slug)) {
-      explicitSlugs.add(model.slug)
-      explicitSlugs.add(`codex/${model.slug}`)
-    }
-  }
   const visibleCandidates = candidates.filter((candidate) => {
     const providerName = candidate.providerName ?? "github-copilot"
     if (!selections.has(providerName)) {
@@ -227,6 +213,24 @@ export async function handleMergedCodexModels(
     if (selected) explicitSlugs.add(candidate.slug)
     return selected
   })
+  // Without Codex, the bundled catalog supplies metadata, not availability.
+  // Only eligible, selected Copilot candidates may expose its unscoped models.
+  const copilotSlugs = new Set(
+    visibleCandidates
+      .filter((candidate) => !candidate.providerName)
+      .map((candidate) => candidate.slug),
+  )
+  const visibleUpstreamModels = upstreamModels.filter((model) =>
+    hasCodex ?
+      codexSelection === undefined || codexSelection.has(model.slug)
+    : copilotSlugs.has(model.slug),
+  )
+  for (const model of visibleUpstreamModels) {
+    if (hasCodex && codexSelection?.has(model.slug)) {
+      explicitSlugs.add(model.slug)
+      explicitSlugs.add(`codex/${model.slug}`)
+    }
+  }
   const seenSlugs = new Set(visibleUpstreamModels.map((model) => model.slug))
   const modelMappings = getModelMappings()
   const codexProviderAliases =
