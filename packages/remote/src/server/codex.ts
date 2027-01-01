@@ -43,6 +43,7 @@ import {
   executeTaskTool,
   taskToolFailure,
   taskToolNamespace,
+  TaskReadQueue,
 } from "./codex-task-tools"
 import { nativeGoal, type GoalChange, type GoalDetails } from "./codex-goal"
 import { CodexEvents } from "./codex-events"
@@ -80,6 +81,7 @@ export class CodexController {
   private projectRefresh: Promise<void> | undefined
   private readonly index: CodexThreadIndex
   private taskMcp?: CodexTaskMcp
+  private readonly taskReads = new TaskReadQueue()
   private states = new Map<string, ConversationState>()
   // Compatibility selector for internal tests only. HTTP always supplies a scope.
   private selectedId: string | null = null
@@ -686,6 +688,7 @@ export class CodexController {
       checkCaller()
       const value = await executeTaskTool(
         {
+          queue: this.taskReads,
           checkCaller,
           refreshProjects: () => this.refreshProjects(),
           readOnlyCall: (method, params, resume) =>

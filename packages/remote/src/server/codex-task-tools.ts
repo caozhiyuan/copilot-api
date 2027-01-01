@@ -158,6 +158,8 @@ function publicMessage(value: unknown): RecordValue | null {
   const item = object(value)
   const id = boundedString(item.id, 128)
   if (!id) return null
+  if (item.type === "plan" && typeof item.text === "string")
+    return { type: item.type, id, text: truncate(item.text, maxOutputChars) }
   if (item.type === "agentMessage" && typeof item.text === "string")
     return {
       type: item.type,
@@ -236,9 +238,10 @@ function serialize(value: RecordValue): string {
   if (Array.isArray(value.turns)) {
     compact.turns = value.turns.map((entry: unknown) => {
       const turn = object(entry)
-      const answer = array(turn.items).findLast(
-        (item) => object(item).type === "agentMessage",
-      )
+      const answer = array(turn.items).findLast((item) => {
+        const type = object(item).type
+        return type === "agentMessage" || type === "plan"
+      })
       return {
         id: turn.id,
         status: turn.status,
@@ -278,7 +281,28 @@ function serialize(value: RecordValue): string {
   return best ?? invalid("Task response metadata exceeds the output budget.")
 }
 
+// CodexRpc admits one read per thread or project listing. Queue only the
+// conflicting task reads, keeping independent targets and UI reads separate.
+export class TaskReadQueue {
+  private readonly tails = new Map<string, Promise<void>>()
+
+  async run(params: RecordValue, read: () => Promise<unknown>) {
+    const key = string(params.threadId) || "list:" + string(params.cwd)
+    const previous = this.tails.get(key)
+    const { promise, resolve } = Promise.withResolvers<void>()
+    this.tails.set(key, promise)
+    try {
+      await previous
+      return await read()
+    } finally {
+      resolve()
+      if (this.tails.get(key) === promise) this.tails.delete(key)
+    }
+  }
+}
+
 type TaskReadHost = {
+  queue: TaskReadQueue
   checkCaller: () => SavedThread
   refreshProjects: () => Promise<void>
   readOnlyCall: ReadOnlyCall
@@ -319,10 +343,12 @@ class TaskScope {
   }
 
   private async call(method: Parameters<ReadOnlyCall>[0], params: RecordValue) {
+    const value = await this.host.queue.run(params, async () => {
+      await this.check()
+      return this.host.readOnlyCall(method, params)
+    })
     await this.check()
-    const value = object(await this.host.readOnlyCall(method, params))
-    await this.check()
-    return value
+    return object(value)
   }
 
   private eligible(thread: RecordValue) {

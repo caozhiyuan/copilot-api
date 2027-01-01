@@ -6,6 +6,7 @@ import {
   taskToolFailure,
   taskToolNamespace,
   taskToolSpecs,
+  TaskReadQueue,
   type TaskToolResponse,
 } from "../src/server/codex-task-tools"
 import { SubagentReadError } from "../src/server/codex-errors"
@@ -100,6 +101,7 @@ function fixture(overrides: RecordValue = {}) {
     nextCursor: null as string | null,
   }
   const host: Host = {
+    queue: new TaskReadQueue(),
     checkCaller() {
       if (!state.authorized) throw new Error("SECRET_AUTH")
       return state.entry
@@ -340,6 +342,66 @@ test("reads a running, unimported thread using paginated native history without 
     deferOutput: { commandExecution: true, mcpToolCall: true },
     limit: 20,
   })
+})
+
+test("parallel tools share caller and list slots without rejecting sibling reads", async () => {
+  const f = fixture()
+  f.threads.set("other", thread("other"))
+  const active = new Set<unknown>()
+  const read = f.host.readOnlyCall
+  f.host.readOnlyCall = async (method, params) => {
+    const key = params.threadId ?? params.cwd
+    if (active.has(key)) throw new SubagentReadError("read_timeout")
+    active.add(key)
+    try {
+      await Bun.sleep(2)
+      return await read(method, params)
+    } finally {
+      active.delete(key)
+    }
+  }
+  const results = await Promise.all([
+    f.call("read_thread", { threadId: "target" }),
+    f.call("read_thread", { threadId: "other" }),
+    f.call("read_thread", { threadId: "target" }),
+    f.call("list_threads"),
+  ])
+  for (const result of results) success(result)
+  expect(resultText(results[0])).toContain("Task answer")
+  expect(resultText(results[1])).toContain("other title")
+})
+
+test("a failed read releases its slot and queued calls recheck access", async () => {
+  const f = fixture()
+  const pending = f.host.queue.run({ threadId: caller.id }, async () => {
+    f.state.authorized = false
+    throw new Error("revoked")
+  })
+  const queued = f.call("list_threads")
+  await expect(pending).rejects.toThrow("revoked")
+  failure(await queued, "Task history read unavailable")
+  expect(f.calls).toHaveLength(0)
+  f.state.authorized = true
+  success(await f.call("list_threads"))
+})
+
+test("Plan replies survive full and paginated reads and the byte budget", async () => {
+  const plan = { type: "plan", id: "plan", text: "Review the changes" }
+  for (const historyMode of [undefined, "paginated"]) {
+    const f = fixture({ historyMode })
+    const read = () => f.call("read_thread", { threadId: "target" })
+    f.state.turns = [turn({ items: [{ ...plan, extra: "SECRET" }] })]
+    expect(success(await read()).turns[0].items).toEqual([plan])
+    const long = { ...plan, text: plan.text.repeat(1000) }
+    f.state.turns = [turn({ items: [userMessage, ...privateItems, long] })]
+    const result = await read()
+    const value = success(result)
+    expect(value.truncated).toBe(true)
+    expect(value.turns[0].items[0].type).toBe("plan")
+    expect(value.turns[0].items[0].text).toContain(plan.text)
+    expect(Buffer.byteLength(resultText(result))).toBeLessThanOrEqual(8000)
+    expect(resultText(result)).not.toContain("SECRET")
+  }
 })
 
 test("legacy full turn pages include voice/image placeholders, failed status, and zero or missing outputs options", async () => {
