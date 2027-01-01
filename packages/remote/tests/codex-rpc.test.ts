@@ -1,7 +1,7 @@
 import { tmpdir } from "node:os"
 import { expect, spyOn, test } from "bun:test"
 import { CodexHistory } from "../src/server/codex-history"
-import { CodexRpc } from "../src/server/codex-rpc"
+import { CodexRpc, codexClientVersion } from "../src/server/codex-rpc"
 
 test("lost read replies release both global and per-resource slots without settling a retry", async () => {
   const rpc = new CodexRpc({
@@ -140,3 +140,47 @@ test("shared daemon uses framed messages, preserves read limits and only closes 
     await server.stop(true)
   }
 }, 15000)
+
+test("client version prefers running daemon, otherwise uses configured executable and handles failure", async () => {
+  const script = `
+const args = process.argv.slice(1).join(" ");
+if (args === "app-server daemon version") {
+  if (process.env.PROBE_FAIL) process.exit(1);
+  console.log(JSON.stringify({ cliVersion: "0.181.0", appServerVersion: "0.180.0" }));
+} else if (args === "--version") {
+  if (process.env.BAD_VERSION) console.log("not a version");
+  else console.log("codex-cli 0.181.0-beta.1");
+} else process.exit(2);
+`
+  const options = {
+    codexPath: process.execPath,
+    codexArgs: ["-e", script, "--"],
+    dataDir: tmpdir(),
+    projects: [],
+    onChange: () => {},
+    env: { ...process.env },
+  }
+  expect(await codexClientVersion(options)).toBe("0.181.0-beta.1")
+  expect(await codexClientVersion({ ...options, sharedDaemon: true })).toBe(
+    "0.180.0",
+  )
+  expect(
+    await codexClientVersion({
+      ...options,
+      sharedDaemon: true,
+      env: { ...options.env, PROBE_FAIL: "1" },
+    }),
+  ).toBe("0.181.0-beta.1")
+  expect(
+    await codexClientVersion({
+      ...options,
+      env: { ...options.env, BAD_VERSION: "1" },
+    }),
+  ).toBe("unknown")
+  expect(
+    await codexClientVersion({
+      ...options,
+      codexPath: "nonexistent-codex-test-executable",
+    }),
+  ).toBe("unknown")
+})

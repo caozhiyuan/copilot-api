@@ -13,7 +13,7 @@ test("lists models, whitelists projects, persists only the created thread, strea
   ).toEqual({
     name: "codex-tui",
     title: "Copilot Remote",
-    version: "0.1.0",
+    version: "0.180.0",
   })
   expect(remote.controller.snapshot().models).toEqual([
     {

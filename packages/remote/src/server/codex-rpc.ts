@@ -1,4 +1,9 @@
-import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process"
+import {
+  execFile,
+  spawn,
+  type ChildProcessWithoutNullStreams,
+} from "node:child_process"
+import { promisify } from "node:util"
 import { connectDaemonProxy } from "./codex-daemon"
 import type { Options, RecordValue } from "./codex-types"
 import {
@@ -25,6 +30,48 @@ const MAX_READ_ONLY_CALLS = 8
 const SUBAGENT_READ_TIMEOUT = 6000
 const TURN_PROBE_TIMEOUT = 1000
 const REQUEST_TIMEOUT = 60_000
+
+const run = promisify(execFile)
+const VERSION = /^\d+\.\d+\.\d+(?:-[\w.-]+)?(?:\+[\w.-]+)?$/
+
+function version(value: unknown) {
+  return typeof value === "string" && VERSION.test(value) ? value : undefined
+}
+
+export async function codexClientVersion(options: Options) {
+  const read = async (args: string[]) => {
+    const { stdout } = await run(
+      options.codexPath,
+      [...(options.codexArgs ?? []), ...args],
+      {
+        cwd: options.dataDir,
+        env: options.env ?? process.env,
+        windowsHide: true,
+        timeout: 3000,
+        maxBuffer: 64 * 1024,
+      },
+    )
+    return stdout.trim()
+  }
+  if (options.sharedDaemon) {
+    try {
+      const status = object(
+        JSON.parse(await read(["app-server", "daemon", "version"])),
+      )
+      const running = version(status.appServerVersion)
+      if (running) return running
+    } catch {
+      // Older CLI versions may not support the daemon status command.
+    }
+  }
+  try {
+    const output = await read(["--version"])
+    return version(output.match(/^codex(?:-cli)?\s+(\S+)$/)?.[1]) ?? "unknown"
+  } catch {
+    // Version discovery must not prevent an otherwise usable server starting.
+    return "unknown"
+  }
+}
 
 function readResource(method: string, params: RecordValue, probe: boolean) {
   const threadId = string(params.threadId)

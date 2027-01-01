@@ -1,5 +1,6 @@
 export const mockCodex = String.raw`
 // Run through the test runner's native executable, not a Unix shebang.
+if (process.argv.slice(2).join(" ")==="--version") { console.log("codex-cli 0.180.0"); process.exit(0) }
 if (JSON.stringify(process.argv.slice(2))!==JSON.stringify(["app-server","--listen","stdio://"])) process.exit(2)
 const readline = require("node:readline")
 const fs = require("node:fs")

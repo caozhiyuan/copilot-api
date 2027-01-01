@@ -39,7 +39,7 @@ import { prepareTurn, type PreparedTurn, type ResolvedTurn } from "./codex-turn"
 import { type PendingContextResume, ConversationState } from "./codex-state"
 import { CodexHistory } from "./codex-history"
 import { CodexSubagents } from "./codex-subagents"
-import { CodexRpc } from "./codex-rpc"
+import { CodexRpc, codexClientVersion } from "./codex-rpc"
 import { CodexThreadIndex } from "./codex-thread-index"
 import {
   canChangeGoal,
@@ -508,6 +508,7 @@ export class CodexController {
     await this.refreshProjects()
     await this.index.load()
     try {
+      const version = await codexClientVersion(this.options)
       await this.rpc.start(this.options)
       await this.rpc.call("initialize", {
         // Required by turn/start.collaborationMode.
@@ -515,7 +516,7 @@ export class CodexController {
         clientInfo: {
           name: "codex-tui",
           title: "Copilot Remote",
-          version: "0.1.0",
+          version,
         },
       })
       this.rpc.write({ method: "initialized" })
