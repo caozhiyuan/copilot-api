@@ -1,5 +1,7 @@
 import { useEffect, useState } from 'react'
 
+import type { OAuthAccountSummary } from '@copilot-api/core/types/oauth'
+import { formatAccountId } from './auth/auth-constants'
 import { useLanguage } from '../contexts/LanguageContext'
 import { subscriptionProviders } from '../lib/subscription-providers'
 import type {
@@ -221,12 +223,34 @@ export function SubscriptionQuotaDetails({
   )
 }
 
+// Serialize account queries per provider while allowing different providers to load in parallel.
+const pending = new Map<SubscriptionProvider, Promise<void>>()
+
+async function queueAccountUsage(
+  provider: SubscriptionProvider,
+  load: () => Promise<SubscriptionUsage | null>,
+) {
+  const result = (pending.get(provider) ?? Promise.resolve()).then(load)
+  const done = result.then(
+    () => {},
+    () => {},
+  )
+  pending.set(provider, done)
+  try {
+    return await result
+  } finally {
+    if (pending.get(provider) === done) pending.delete(provider)
+  }
+}
+
 export default function SubscriptionQuotaCard({
+  account,
   provider,
   refreshKey,
   fetchUsage = window.electronAPI.fetchSubscriptionUsage,
   onUnavailable,
 }: {
+  account?: OAuthAccountSummary
   onUnavailable?: (provider: SubscriptionProvider) => void
   fetchUsage?: Window['electronAPI']['fetchSubscriptionUsage']
   provider: SubscriptionProvider
@@ -242,7 +266,15 @@ export default function SubscriptionQuotaCard({
     setLoading(true)
     setFailed(false)
     setUsage(null)
-    void fetchUsage(provider)
+    const request =
+      account ?
+        queueAccountUsage(provider, () =>
+          active ?
+            fetchUsage(provider, account.accountId)
+          : Promise.resolve(null),
+        )
+      : fetchUsage(provider)
+    void request
       .then((result) => {
         if (!active) return
         setUsage(result)
@@ -257,9 +289,17 @@ export default function SubscriptionQuotaCard({
     return () => {
       active = false
     }
-  }, [provider, refreshKey, revision, fetchUsage, onUnavailable])
+  }, [account, provider, refreshKey, revision, fetchUsage, onUnavailable])
 
   const meta = subscriptionProviders[provider]
+  const label =
+    account ?
+      (account.alias
+      ?? (account.login ?
+        `@${account.login}`
+      : formatAccountId(account.accountId)))
+    : undefined
+  const name = label ? `${meta.name} · ${label}` : meta.name
   const status =
     loading ? t('dashboard.loading')
     : failed ? t('dashboard.quotaLoadFailedShort')
@@ -270,7 +310,7 @@ export default function SubscriptionQuotaCard({
     <section
       className="quota-provider-card"
       data-provider={provider}
-      aria-label={`${meta.name} ${t('dashboard.subscriptionQuota')}`}
+      aria-label={`${name} ${t('dashboard.subscriptionQuota')}`}
     >
       <div className="quota-card-header">
         <span className="quota-provider-logo">
@@ -278,13 +318,22 @@ export default function SubscriptionQuotaCard({
         </span>
         <div className="min-w-0 flex-1">
           <h3>{meta.name}</h3>
-          <p className="quota-provider-product">{meta.product}</p>
+          <p className="quota-provider-product flex items-center gap-1.5">
+            <span className="truncate" title={label}>
+              {label ?? meta.product}
+            </span>
+            {account?.active && (
+              <span className="shrink-0 rounded-full bg-emerald-500/10 px-2 py-0.5 text-[10px] font-semibold text-emerald-600 dark:text-emerald-400">
+                {t('auth.codexActiveAccount')}
+              </span>
+            )}
+          </p>
         </div>
         <button
           className="quota-refresh"
           title={t('dashboard.refresh')}
           aria-label={t('dashboard.quotaRefreshProvider', {
-            provider: meta.name,
+            provider: name,
           })}
           disabled={loading}
           onClick={() => setRevision((value) => value + 1)}

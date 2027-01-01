@@ -37,6 +37,8 @@ import { closeUsageStore } from "~/lib/token-usage/runtime"
 import { getTokenUsageEventsPage } from "~/lib/token-usage/store"
 import { getVideoUsageJob } from "~/lib/video-settlement"
 import { alphaSearchRoutes } from "~/routes/alpha-search/route"
+import * as grokBuild from "~/lib/providers/grok-build"
+import { adminUsageRoute, usageRoute } from "~/routes/usage/route"
 import { imageRoutes } from "~/routes/images/route"
 import { messageRoutes } from "~/routes/messages/route"
 import { modelRoutes } from "~/routes/models/route"
@@ -203,6 +205,45 @@ afterEach(async () => {
     delete process.env.COPILOT_API_SQLITE_DB_PATH
   else process.env.COPILOT_API_SQLITE_DB_PATH = originalDbPath
   fs.rmSync(directory, { recursive: true, force: true })
+})
+
+test("queries each saved subscription independently of the session and default account", async () => {
+  saveCopilotFixtures(["1", "2"])
+  state.githubToken = "default-token"
+  spyOn(grokBuild, "getGrokBuildVersion").mockResolvedValue("1.0.0")
+  const upstream = mockFetch(() =>
+    Promise.resolve(Response.json({ plan_type: "plus" })),
+  )
+  const read = (provider: string, id: string) =>
+    adminUsageRoute.request(`/${provider}/account?accountId=${id}`)
+  await inSession(async () => {
+    for (const id of ["2", "1"]) {
+      expect((await read("codex", id)).status).toBe(200)
+      const headers = new Headers(upstream.mock.calls.at(-1)?.[1]?.headers)
+      expect(headers.get("chatgpt-account-id")).toBe(id)
+      expect(headers.get("authorization")).toBe(`Bearer codex-access-${id}`)
+    }
+    expect((await read("xai", "2")).status).toBe(200)
+    const xai = new Headers(upstream.mock.calls.at(-1)?.[1]?.headers)
+    expect(xai.get("x-userid")).toBe("2")
+    expect(xai.get("authorization")).toBe("Bearer xai-access-2")
+    expect((await read("github-copilot", "2")).status).toBe(200)
+    const github = new Headers(upstream.mock.calls.at(-1)?.[1]?.headers)
+    expect(github.get("authorization")).toContain("fixture-github-2")
+  }, rootFor("1"))
+  expect(state.githubToken).toBe("default-token")
+  expect(state.codexAccountId).toBeUndefined()
+  for (const provider of ["codex", "xai", "github-copilot"]) {
+    expect((await read(provider, "removed")).ok).toBe(false)
+  }
+  expect((await read("codex", "")).status).toBe(400)
+  expect((await read("opencode-go", "2")).status).toBe(400)
+  expect((await usageRoute.request("/codex/account?accountId=2")).status).toBe(
+    404,
+  )
+  expect(upstream).toHaveBeenCalledTimes(4)
+  expect((await adminUsageRoute.request("/codex")).status).toBe(200)
+  expect(state.codexAccountId).toBe("1")
 })
 
 test("binds a root across child sessions and keeps it across SQLite reopen and account changes", async () => {

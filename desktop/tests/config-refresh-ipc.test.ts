@@ -357,6 +357,11 @@ describe('desktop subscription quota IPC', () => {
       }),
     )
     expect(fetcher.mock.calls[0][1]?.signal).toBeInstanceOf(AbortSignal)
+    await invoke('server:fetch-subscription-usage', 'codex', 'work&team')
+    expect(fetch).toHaveBeenLastCalledWith(
+      'http://127.0.0.1:4141/admin/usage/codex/account?accountId=work%26team',
+      expect.objectContaining({ headers: { 'x-api-key': 'quota-admin-key' } }),
+    )
     expect(await invoke('server:fetch-subscription-usage', 'xai')).toEqual(
       usage,
     )
@@ -396,20 +401,23 @@ describe('desktop subscription quota IPC', () => {
   test('exposes typed quota queries through preload', async () => {
     await import('../electron/preload')
     if (!preloadApi) throw new Error('Preload bridge was not exposed')
-    await preloadApi.fetchSubscriptionUsage('codex')
+    await preloadApi.fetchSubscriptionUsage('codex', 'secondary')
     expect(rendererInvoke).toHaveBeenCalledWith(
       'server:fetch-subscription-usage',
       'codex',
+      'secondary',
     )
     await preloadApi.fetchSubscriptionUsage('xai')
     expect(rendererInvoke).toHaveBeenLastCalledWith(
       'server:fetch-subscription-usage',
       'xai',
+      undefined,
     )
     await preloadApi.fetchSubscriptionUsage('opencode-go')
     expect(rendererInvoke).toHaveBeenLastCalledWith(
       'server:fetch-subscription-usage',
       'opencode-go',
+      undefined,
     )
   })
 })

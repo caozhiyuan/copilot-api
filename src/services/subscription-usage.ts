@@ -1,4 +1,7 @@
-import { readSelectedGitHubToken } from "@copilot-api/runtime/auth/copilot-accounts"
+import {
+  readCopilotAccountById,
+  readSelectedGitHubToken,
+} from "@copilot-api/runtime/auth/copilot-accounts"
 import { usesSharedOAuth } from "@copilot-api/runtime/auth/shared-oauth"
 import { z } from "zod"
 import os from "node:os"
@@ -455,22 +458,30 @@ export function getCodexSubscriptionPlanType(
 export async function getSubscriptionUsage(
   provider: SubscriptionProvider,
   signal?: AbortSignal,
+  accountId?: string,
 ): Promise<SubscriptionUsage | null> {
   if (provider === "github-copilot") {
     if (!isGitHubCopilotEnabled()) return null
     const shared = usesSharedOAuth()
-    const token = shared ? await readSelectedGitHubToken() : undefined
+    const token =
+      accountId ? ((await readCopilotAccountById(accountId))?.token ?? null)
+      : shared ? await readSelectedGitHubToken()
+      : undefined
     if (token === null) return null
     const timeout = AbortSignal.timeout(15_000)
     const usage = await getCopilotUsage(
       token,
       signal ? AbortSignal.any([signal, timeout]) : timeout,
-      shared,
+      shared || Boolean(accountId),
     )
     return usage ? normalizeCopilotUsage(usage) : null
   }
-  const config = await resolveProviderConfig(provider)
-  if (!config) return null
+  const config = await resolveProviderConfig(
+    provider,
+    undefined,
+    accountId ? { oauthAccountId: accountId } : undefined,
+  )
+  if (!config || (accountId && config.oauthAccountId !== accountId)) return null
   if (provider !== "opencode-go" && config.authType !== "oauth2") return null
 
   let headers: Headers

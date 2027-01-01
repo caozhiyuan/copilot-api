@@ -278,6 +278,8 @@ describe('runtime-mode and web-api bridge', () => {
         if (url === '/admin/models') return jsonResponse({ data: [] })
         if (url === '/admin/usage') return jsonResponse({ ok: true })
         if (url === '/admin/usage/codex') return jsonResponse({ ok: true })
+        if (url === '/admin/usage/codex/account?accountId=a%26b')
+          return jsonResponse({ ok: true })
         if (url === '/admin/usage/xai') return jsonResponse({}, 404)
         if (url.startsWith('/admin/token-usage')) return jsonResponse({})
         if (url === '/admin/providers') {
@@ -464,6 +466,8 @@ describe('runtime-mode and web-api bridge', () => {
       ok: true,
     } as unknown as Awaited<ReturnType<typeof api.fetchSubscriptionUsage>>)
     expect(await api.fetchSubscriptionUsage('xai')).toBeNull()
+    await api.fetchSubscriptionUsage('codex', 'a&b')
+    expect(calls.at(-1)?.url).toBe('/admin/usage/codex/account?accountId=a%26b')
 
     await api.fetchRequestTraces({ traceId: 'example', apiKeyId: 'k1' })
     expect(calls.at(-1)?.url).toBe(

@@ -111,7 +111,11 @@ describe("network-exposed server policy", () => {
       const response = await request("/admin/usage/codex", "admin")
       expect(response.status).toBe(200)
       expect(await response.json()).toEqual(usage)
-      expect(usageSpy).toHaveBeenCalledTimes(1)
+      const accountPath = "/admin/usage/codex/account?accountId=second"
+      expect((await request(accountPath, "regular")).status).toBe(401)
+      expect((await request(accountPath, "admin")).status).toBe(200)
+      expect(usageSpy).toHaveBeenCalledTimes(2)
+      expect(usageSpy.mock.calls[1]?.[2]).toBe("second")
     } finally {
       usageSpy.mockRestore()
       configSpy.mockRestore()

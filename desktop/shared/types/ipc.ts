@@ -408,6 +408,7 @@ declare global {
       fetchUsage: () => Promise<unknown>
       fetchSubscriptionUsage: (
         provider: SubscriptionProvider,
+        accountId?: string,
       ) => Promise<SubscriptionUsage | null>
       fetchModels: () => Promise<unknown>
       fetchDiagnostics?: () => Promise<AdminDiagnosticsResponse | null>

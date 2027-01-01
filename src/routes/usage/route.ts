@@ -1,14 +1,25 @@
 import { readSelectedGitHubToken } from "@copilot-api/runtime/auth/copilot-accounts"
 import { usesSharedOAuth } from "@copilot-api/runtime/auth/shared-oauth"
 import consola from "consola"
-import { Hono } from "hono"
+import { type Context, Hono } from "hono"
 
 import { getCopilotUsage } from "@copilot-api/runtime/auth/github/get-copilot-usage"
 import { getSubscriptionUsage } from "~/services/subscription-usage"
 
 export const usageRoute = new Hono()
 
-usageRoute.get("/:provider", async (c) => {
+usageRoute.get("/:provider", (c) => subscriptionResponse(c))
+
+export const adminUsageRoute = new Hono()
+adminUsageRoute.get("/:provider/account", (c) => {
+  const accountId = c.req.query("accountId")?.trim()
+  if (!accountId || c.req.param("provider") === "opencode-go") {
+    return c.json({ error: "Invalid subscription account" }, 400)
+  }
+  return subscriptionResponse(c, accountId)
+})
+
+async function subscriptionResponse(c: Context, accountId?: string) {
   const provider = c.req.param("provider")
   c.header("Cache-Control", "no-store")
   if (
@@ -20,14 +31,18 @@ usageRoute.get("/:provider", async (c) => {
     return c.json({ error: "Unsupported subscription provider" }, 404)
   }
   try {
-    const usage = await getSubscriptionUsage(provider, c.req.raw.signal)
+    const usage = await getSubscriptionUsage(
+      provider,
+      c.req.raw.signal,
+      accountId,
+    )
     return usage ?
         c.json(usage)
       : c.json({ error: "Subscription account is not available" }, 404)
   } catch {
     return c.json({ error: "Failed to fetch subscription usage" }, 502)
   }
-})
+}
 
 usageRoute.get("/", async (c) => {
   c.header("Cache-Control", "no-store")
@@ -46,3 +61,5 @@ usageRoute.get("/", async (c) => {
     return c.json({ error: "Failed to fetch Copilot usage" }, 502)
   }
 })
+
+adminUsageRoute.route("/", usageRoute)

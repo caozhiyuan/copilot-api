@@ -65,6 +65,9 @@ export async function getCodexSessionCredentials(options?: {
   ) {
     return await getSharedCodexCredentials(options?.oauthAccountId)
   }
+  if (options?.oauthAccountId) {
+    return await getLocalCodexCredentials(options.oauthAccountId)
+  }
   if (!request) return
   const targetKey = getOAuthRequestCacheKey()
   const cached = requestCredentials.get(request)
@@ -80,20 +83,7 @@ export async function getCodexSessionCredentials(options?: {
       return sharedCredentials
     }
     if (!accountId) return
-    const credentials = await readCodexCredentials(accountId)
-    if (!credentials) throw unavailableOAuthSessionAccount("codex")
-    if (!isCodexCredentialsExpired(credentials)) return credentials
-
-    return await withCredentialFileLock(
-      `${PATHS.CODEX_CREDENTIAL_PATH}.refresh`,
-      async () => {
-        const current = await readCodexCredentials(accountId)
-        if (!current) throw unavailableOAuthSessionAccount("codex")
-        return isCodexCredentialsExpired(current) ?
-            await refreshCodexCredentialsOnce(current)
-          : current
-      },
-    )
+    return await getLocalCodexCredentials(accountId)
   })()
   const entry = { targetKey, pending }
   requestCredentials.set(request, entry)
@@ -105,4 +95,21 @@ export async function getCodexSessionCredentials(options?: {
     }
     throw error
   }
+}
+
+async function getLocalCodexCredentials(accountId: string) {
+  const credentials = await readCodexCredentials(accountId)
+  if (!credentials) throw unavailableOAuthSessionAccount("codex")
+  if (!isCodexCredentialsExpired(credentials)) return credentials
+
+  return await withCredentialFileLock(
+    `${PATHS.CODEX_CREDENTIAL_PATH}.refresh`,
+    async () => {
+      const current = await readCodexCredentials(accountId)
+      if (!current) throw unavailableOAuthSessionAccount("codex")
+      return isCodexCredentialsExpired(current) ?
+          await refreshCodexCredentialsOnce(current)
+        : current
+    },
+  )
 }

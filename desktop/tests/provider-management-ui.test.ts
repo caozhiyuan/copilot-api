@@ -880,6 +880,7 @@ describe('provider management UI', () => {
       getAuthStatus: () => Promise.resolve({ success: true, mode: 'copilot' }),
       getServerStatus: () => Promise.resolve({ running: true }),
       getServerAuthInfo: () => Promise.resolve({ enabled: false }),
+      getCopilotAccounts: () => Promise.resolve([]),
       fetchSubscriptionUsage: () =>
         Promise.resolve({
           provider: 'github-copilot',

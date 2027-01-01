@@ -696,6 +696,7 @@ const zh: Locale = {
     quotaLiveUsage: '订阅实时额度 · 支持手动刷新',
     quotaAccountUsage: '账户用量',
     quotaPageDescription: '统一查看订阅额度、可用余额与重置时间。',
+    quotaAccountCount: ' · {{n}} 个登录账号',
     quotaProviderCount: '已启用 {{n}} 个提供商',
     quotaEmptyTitle: '在这里查看你的订阅',
     quotaEmptyDescription: '启用订阅提供商后，即可查看对应的可用额度。',

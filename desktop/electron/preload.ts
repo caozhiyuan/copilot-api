@@ -139,7 +139,9 @@ contextBridge.exposeInMainWorld('electronAPI', {
   fetchUsage: () => ipcRenderer.invoke('server:fetch-usage'),
   fetchSubscriptionUsage: (
     provider: 'github-copilot' | 'codex' | 'xai' | 'opencode-go',
-  ) => ipcRenderer.invoke('server:fetch-subscription-usage', provider),
+    accountId?: string,
+  ) =>
+    ipcRenderer.invoke('server:fetch-subscription-usage', provider, accountId),
   fetchModels: () => ipcRenderer.invoke('server:fetch-models'),
   fetchDiagnostics: () => ipcRenderer.invoke('server:fetch-diagnostics'),
   getClientIntegrations: (agent?: string) =>

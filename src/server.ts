@@ -53,7 +53,7 @@ import { providerModelRoutes } from "./routes/provider/models/route"
 import { providerResponsesRoutes } from "./routes/provider/responses/route"
 import { responsesRoutes } from "./routes/responses/route"
 import { requestTraceRoute, tokenUsageRoute } from "./routes/token-usage/route"
-import { usageRoute } from "./routes/usage/route"
+import { adminUsageRoute, usageRoute } from "./routes/usage/route"
 import { videoRoutes } from "./routes/videos/route"
 import {
   UPSTREAM_MODEL_HEADER,
@@ -241,7 +241,7 @@ export function createServer(options: CreateServerOptions = {}): Hono {
   server.route("/decisions", decisionRoutes)
   server.route("/embeddings", embeddingRoutes)
   server.route("/usage", usageRoute)
-  server.route("/admin/usage", usageRoute)
+  server.route("/admin/usage", adminUsageRoute)
   server.route("/token-usage", tokenUsageRoute)
   server.route("/admin/token-usage", tokenUsageRoute)
   server.route("/token-usage/traces", requestTraceRoute)

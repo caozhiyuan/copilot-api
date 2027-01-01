@@ -1,3 +1,4 @@
+import { subscriptionUsagePath } from '../../../shared/subscription-usage'
 import type { AdminDiagnosticsResponse } from '@copilot-api/core/types/admin'
 import type {
   SubscriptionProvider,
@@ -37,8 +38,10 @@ function subscriptionReader(
 ) {
   return async (
     provider: SubscriptionProvider,
+    accountId?: string,
   ): Promise<SubscriptionUsage | null> => {
-    const response = await read(`${prefix}/usage/${provider}`)
+    const path = subscriptionUsagePath(provider, prefix ? accountId : undefined)
+    const response = await read(prefix + path)
     if (response.status === 404) return null
     if (!response.ok) throw new Error('Failed to fetch subscription usage')
     return (await response.json()) as SubscriptionUsage

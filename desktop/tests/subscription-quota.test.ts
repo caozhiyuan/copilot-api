@@ -16,7 +16,7 @@ let win: Window
 let root: Root
 let container: HTMLDivElement
 let fetchUsage: ReturnType<
-  typeof mock<(provider: string) => Promise<SubscriptionUsage | null>>
+  typeof mock<globalThis.Window['electronAPI']['fetchSubscriptionUsage']>
 >
 let cleanupDom: () => Promise<void>
 function formatTestAmount(
@@ -59,7 +59,10 @@ beforeEach(async () => {
   ;({ win, root, container, cleanup: cleanupDom } = await createTestDom())
   fetchUsage = mock(() => Promise.resolve(structuredClone(business)))
   Object.defineProperty(win, 'electronAPI', {
-    value: { fetchSubscriptionUsage: fetchUsage },
+    value: {
+      fetchSubscriptionUsage: fetchUsage,
+      getCodexAccounts: () => Promise.resolve([]),
+    },
   })
 })
 
@@ -400,6 +403,130 @@ describe('subscriptions page', () => {
     expect(container.textContent).toContain('Codex')
     expect(container.textContent).not.toContain('GitHub Copilot')
     expect(fetchUsage.mock.calls).toEqual([['codex']])
+  })
+
+  test('shows active accounts first, isolates failures and refreshes only the requested account', async () => {
+    window.electronAPI.getProviderManagementConfig = async () => ({
+      configPath: 'config.json',
+      providers: [
+        { name: 'codex', type: 'openai-responses', enabled: true },
+        {
+          name: 'github-copilot',
+          type: 'github-copilot',
+          enabled: true,
+          accountStrategy: 'session-balanced',
+        },
+        {
+          name: 'xai',
+          type: 'openai-responses',
+          enabled: true,
+          accountStrategy: 'client-key-balanced',
+        },
+      ],
+    })
+    window.electronAPI.getCodexAccounts = async () => [
+      { accountId: 'second', active: false },
+      { accountId: 'first', alias: 'Work', active: true },
+    ]
+    window.electronAPI.getCopilotAccounts = async () => [
+      { accountId: '1', login: 'home', active: true },
+      { accountId: '2', login: 'other', active: false },
+    ]
+    window.electronAPI.getXaiAccounts = async () => [
+      { accountId: 'third', active: false },
+      { accountId: 'fourth', active: true },
+    ]
+    const read = mock(
+      async (provider: SubscriptionUsage['provider'], id?: string) => {
+        if (id === 'first') throw new Error('offline')
+        return { ...business, provider, planType: id }
+      },
+    )
+    window.electronAPI.fetchSubscriptionUsage = read
+    await renderPage(0)
+    const cards = container.querySelectorAll('.quota-provider-card')
+    expect(cards).toHaveLength(6)
+    expect(container.textContent).toContain('6 signed-in accounts')
+    expect(cards[0].textContent).toContain('@home')
+    expect(cards[1].textContent).toContain('@other')
+    expect(cards[2].textContent).toContain('Work')
+    expect(cards[2].textContent).toContain('Active')
+    expect(cards[2].querySelector('[role="alert"]')).not.toBeNull()
+    expect(cards[3].textContent).toContain('second')
+    expect(cards[3].textContent).not.toContain('Active')
+    expect(cards[4].textContent).toContain('fourth')
+    expect(read).toHaveBeenCalledTimes(6)
+    await act(async () => cards[3].querySelector('button')!.click())
+    expect(read).toHaveBeenCalledTimes(7)
+    expect(read).toHaveBeenLastCalledWith('codex', 'second')
+    window.electronAPI.getCodexAccounts = async () => [
+      { accountId: 'first', active: true },
+    ]
+    await renderPage(1)
+    expect(container.querySelectorAll('.quota-provider-card')).toHaveLength(5)
+    expect(read).toHaveBeenCalledWith('codex')
+    expect(read).toHaveBeenCalledTimes(12)
+  })
+
+  test('keeps other providers available on account list failure and retries discovery', async () => {
+    window.electronAPI.getProviderManagementConfig = async () => ({
+      configPath: 'config.json',
+      providers: [
+        { name: 'codex', type: 'openai-responses', enabled: true },
+        { name: 'opencode-go', type: 'openai-compatible', enabled: true },
+      ],
+    })
+    window.electronAPI.getCodexAccounts = mock(
+      async () => [],
+    ).mockRejectedValueOnce(new Error('offline'))
+    await renderPage(0)
+    expect(fetchUsage.mock.calls).toEqual([['opencode-go']])
+    await act(async () =>
+      container
+        .querySelector<HTMLButtonElement>('[role="alert"] button')!
+        .click(),
+    )
+    expect(fetchUsage).toHaveBeenCalledWith('codex')
+    expect(container.querySelector('[role="alert"]')).toBeNull()
+  })
+
+  test('skips queued accounts when leaving the page', async () => {
+    window.electronAPI.getProviderManagementConfig = async () => ({
+      configPath: 'config.json',
+      providers: [{ name: 'codex', type: 'openai-responses', enabled: true }],
+    })
+    window.electronAPI.getCodexAccounts = async () => [
+      { accountId: 'one', active: true },
+      { accountId: 'two', active: false },
+    ]
+    const pending = Promise.withResolvers<SubscriptionUsage>()
+    fetchUsage.mockReturnValueOnce(pending.promise)
+    await renderPage(0)
+    expect(fetchUsage.mock.calls).toEqual([['codex', 'one']])
+    await act(async () => root.render(null))
+    await act(async () => pending.resolve(business))
+    expect(fetchUsage).toHaveBeenCalledTimes(1)
+  })
+
+  test('does not list saved accounts in the read-only console', async () => {
+    const list = mock(async () => [])
+    window.electronAPI.getCodexAccounts = list
+    const read = mock(async (provider: SubscriptionUsage['provider']) =>
+      provider === 'codex' ? business : null,
+    )
+    await act(async () =>
+      root.render(
+        createElement(
+          LanguageProvider,
+          null,
+          createElement(SubscriptionsPage, { refreshKey: 0, fetchUsage: read }),
+        ),
+      ),
+    )
+    expect(list).not.toHaveBeenCalled()
+    expect(read).toHaveBeenCalledWith('codex')
+    expect(container.querySelectorAll('.quota-provider-card')).toHaveLength(1)
+    expect(container.textContent).toContain('business')
   })
 
   test('offers provider management when no subscription provider is enabled', async () => {

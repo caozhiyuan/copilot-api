@@ -737,6 +737,7 @@ const en = {
     quotaAccountUsage: 'ACCOUNT USAGE',
     quotaPageDescription:
       'Your subscriptions, balances and reset times in one place.',
+    quotaAccountCount: ' · {{n}} signed-in accounts',
     quotaProviderCount: '{{n}} providers enabled',
     quotaEmptyTitle: 'Your subscriptions will appear here',
     quotaEmptyDescription:

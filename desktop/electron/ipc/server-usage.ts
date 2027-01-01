@@ -1,3 +1,4 @@
+import { subscriptionUsagePath } from '../../shared/subscription-usage'
 import { ipcMain } from 'electron'
 
 import { invalidateConfigCache } from '@copilot-api/runtime/config/config-store'
@@ -151,7 +152,7 @@ export function registerServerAndUsageIpcHandlers({
   // Server: Proxy HTTP requests through the main process to bypass file:// origin CORS in the renderer
   ipcMain.handle(
     'server:fetch-subscription-usage',
-    async (_event, provider: SubscriptionProvider) => {
+    async (_event, provider: SubscriptionProvider, accountId?: string) => {
       if (
         provider !== 'codex'
         && provider !== 'xai'
@@ -161,14 +162,12 @@ export function registerServerAndUsageIpcHandlers({
         throw new Error('Unsupported subscription provider')
       }
       const headers = await getServerRequestHeaders('admin')
-      const response = await fetch(
-        `${getServerBaseUrl()}/admin/usage/${provider}`,
-        {
-          headers,
-          // Allow for a credential refresh before the bounded upstream query.
-          signal: AbortSignal.timeout(60_000),
-        },
-      )
+      const path = subscriptionUsagePath(provider, accountId)
+      const response = await fetch(`${getServerBaseUrl()}/admin${path}`, {
+        headers,
+        // Allow for a credential refresh before the bounded upstream query.
+        signal: AbortSignal.timeout(60_000),
+      })
       if (response.status === 404) return null
       if (!response.ok) throw new Error('Failed to fetch subscription usage')
       return (await response.json()) as SubscriptionUsage
