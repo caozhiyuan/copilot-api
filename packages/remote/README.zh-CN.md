@@ -2,7 +2,7 @@
 
 [English](https://github.com/caozhiyuan/copilot-api/blob/dev/packages/remote/README.md)
 
-**在手机上继续电脑里的 Codex 任务。** 通过浏览器继续会话、实时查看进度、处理审批，并行运行多个项目，沿用电脑已有的 Codex 配置和模型服务。无需额外的 ChatGPT 账号或网关，目前仅支持 Codex。如果你有 ChatGPT 账号，也可以在功能可用且组织允许时使用 [OpenAI 官方 Codex 远程方案](https://developers.openai.com/blog/mastering-codex-remote-for-engineering)。
+**在手机上继续电脑里的 Codex 任务。** 通过浏览器继续会话、实时查看进度、处理审批，并行运行多个项目，沿用电脑已有的 Codex 配置和模型服务。无需额外的 ChatGPT 账号或网关，目前仅支持 Codex。如果你有 ChatGPT 账号，且远程功能可用，建议优先使用 [OpenAI 官方 Codex 远程方案](https://learn.chatgpt.com/docs/mobile)。
 
 <a id="mobile-demo"></a>
 

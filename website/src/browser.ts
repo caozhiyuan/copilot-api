@@ -37,6 +37,12 @@ export function setupHome(doc: Document, browser: Navigator) {
     doc.documentElement.classList.toggle("light")
   })
 
+  const demo = doc.querySelector<HTMLVideoElement>("#remote-demo")!
+  doc.querySelector('a[href="#remote-demo"]')!.addEventListener("click", () => {
+    // Keep the native controls available if the browser blocks playback.
+    void demo.play().catch(() => demo.focus())
+  })
+
   const menus = doc.querySelectorAll<HTMLDetailsElement>(
     "header details, .split details",
   )

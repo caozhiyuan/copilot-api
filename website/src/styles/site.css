@@ -156,6 +156,35 @@ li span { display: block; margin-bottom: 16px; color: var(--accent); font-family
 code { overflow-wrap: anywhere; user-select: all; }
 .command button { padding: 5px; }
 #status { margin-top: 6px; color: var(--accent); font-size: 14px; min-height: 21px; }
+#remote { background: radial-gradient(ellipse 38% 65% at 72% 50%, var(--wash), transparent); }
+#remote h2 { text-wrap: balance; }
+#remote li svg { flex: none; margin-top: 3px; color: var(--accent); }
+.remote-actions a {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 12px 18px;
+  border-radius: 12px;
+  border: 1px solid var(--edge);
+  background: var(--surface);
+  font-size: 15px;
+  font-weight: 580;
+}
+.remote-actions a:first-child { background: var(--ink); color: var(--bg); }
+.remote-actions a:hover { border-color: var(--accent); }
+.remote-actions a:first-child:hover { background: var(--accent); }
+.remote-official { margin-top: 24px; font-size: 15px; }
+.remote-official a { color: var(--accent); text-underline-offset: 3px; }
+.remote-official a:hover { text-decoration: underline; }
+.remote-preview { width: min(100%, 312px); margin-inline: auto; text-align: center; }
+.remote-preview video {
+  width: 100%;
+  height: auto;
+  aspect-ratio: 9 / 16;
+  border-radius: 22px;
+  box-shadow: 0 0 0 1px var(--edge), 0 20px 56px #0003;
+}
+.remote-preview p { margin-top: 16px; font-size: 13px; }
 #faq .wrap { max-width: 840px; }
 #faq h2 { margin-bottom: 32px; }
 #faq details { border-bottom: 1px solid var(--edge); }

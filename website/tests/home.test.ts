@@ -154,6 +154,50 @@ for (const lang of ["en", "zh-CN"] as const) {
       )
       doc.documentElement.lang = lang
       expect(doc.title).toBe(t.title)
+      for (const selector of [
+        '[name="description"]',
+        '[property="og:description"]',
+      ]) {
+        expect(doc.querySelector(selector)?.getAttribute("content")).toContain(
+          "Copilot Remote",
+        )
+      }
+      expect(doc.querySelectorAll('header nav a[href="#remote"]')).toHaveLength(
+        2,
+      )
+      const remote = doc.querySelector("#remote")!
+      expect(remote.querySelector("h2")?.textContent).toBe(t.remote.heading)
+      const guide = `packages/remote/README${path ? ".zh-CN" : ""}.md`
+      const readme = readFileSync(
+        new URL("../../" + guide, import.meta.url),
+        "utf8",
+      )
+      expect(readme).toContain('id="tailscale-quick-start"')
+      expect(
+        remote.querySelector(".remote-actions a")?.getAttribute("href"),
+      ).toBe(`${repository}/blob/dev/${guide}#tailscale-quick-start`)
+      const official = remote.querySelector(".remote-official")!
+      expect(official.textContent).toContain("ChatGPT")
+      expect(official.querySelector("a")?.getAttribute("href")).toBe(
+        "https://learn.chatgpt.com/docs/mobile",
+      )
+      expect(doc.querySelector("#faq")?.textContent).toContain("Copilot Remote")
+      const demo = remote.querySelector<HTMLVideoElement>("#remote-demo")!
+      expect(demo.hasAttribute("controls")).toBe(true)
+      expect(demo.hasAttribute("playsinline")).toBe(true)
+      expect(demo.getAttribute("preload")).toBe("none")
+      const sources = demo.querySelectorAll("source")
+      expect(sources).toHaveLength(2)
+      expect(readme).toContain(sources[0].getAttribute("src")!)
+      for (const asset of [
+        demo.getAttribute("poster")!,
+        sources[1].getAttribute("src")!,
+      ]) {
+        expect(asset).toStartWith("/copilot-api/")
+        expect(
+          existsSync(new URL(asset.slice("/copilot-api/".length), dist)),
+        ).toBe(true)
+      }
       expect(doc.querySelector('meta[http-equiv="refresh"]')).toBeNull()
       expect(doc.querySelector(".network")?.getAttribute("aria-label")).toBe(
         t.diagram,
@@ -276,6 +320,21 @@ for (const lang of ["en", "zh-CN"] as const) {
         },
       }
       setupHome(doc, browser as unknown as Navigator)
+      let played = false
+      let focused = false
+      demo.play = () => {
+        played = true
+        return path ?
+            Promise.reject(new Error("Playback blocked"))
+          : Promise.resolve()
+      }
+      demo.focus = () => {
+        focused = true
+      }
+      remote.querySelector<HTMLAnchorElement>('a[href="#remote-demo"]')!.click()
+      await Promise.resolve()
+      expect(played).toBe(true)
+      expect(focused).toBe(Boolean(path))
       const loading = () =>
         screenshots.map((img) => img.classList.contains("loading"))
       expect(loading()).toEqual([

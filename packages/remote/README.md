@@ -2,7 +2,7 @@
 
 [简体中文](https://github.com/caozhiyuan/copilot-api/blob/dev/packages/remote/README.zh-CN.md)
 
-**Use Codex on your computer from your phone.** Continue conversations, watch live responses, approve tasks and run multiple projects from a browser, using your existing local Codex configuration and model provider. No separate ChatGPT account or gateway is required. Currently supports Codex only. If you have a ChatGPT account, you can also use [OpenAI's official Codex remote solution](https://developers.openai.com/blog/mastering-codex-remote-for-engineering) where available and permitted.
+**Use Codex on your computer from your phone.** Continue conversations, watch live responses, approve tasks and run multiple projects from a browser, using your existing local Codex configuration and model provider. No separate ChatGPT account or gateway is required. Currently supports Codex only. If you have a ChatGPT account, try [OpenAI’s official Codex mobile experience](https://learn.chatgpt.com/docs/mobile) first when available.
 
 <a id="mobile-demo"></a>
 

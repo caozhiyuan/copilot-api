@@ -8,9 +8,9 @@ export const copy = {
   en: {
     title: "Copilot API — Local AI gateway for Claude Code, Codex and OpenCode",
     description:
-      "Connect Claude Code, Codex and OpenCode to your existing AI subscriptions and API keys through one local gateway.",
+      "Connect Claude Code, Codex and OpenCode to your AI subscriptions and API keys with one local gateway. Continue Codex tasks on your phone with Copilot Remote.",
     language: "简体中文",
-    nav: ["Features", "Quick start", "FAQ"],
+    nav: ["Features", "Quick start", "Remote", "FAQ"],
     docs: "Docs",
     heading: ["One gateway.", "Any coding agent."],
     subtitle:
@@ -93,6 +93,22 @@ export const copy = {
     copy: "Copy command",
     copied: "Copied",
     failed: "Select the command to copy it manually",
+    remote: {
+      heading: "Pick up your Codex session on your phone",
+      intro:
+        "Leave Codex running on your computer. Open Copilot Remote in your phone’s browser to follow progress, approve commands and send the next instruction.",
+      features: [
+        "Keep your local Codex settings and model provider",
+        "Switch projects and resume saved conversations",
+        "Connect privately with Tailscale Serve",
+      ],
+      start: "Set up Remote",
+      watch: "Watch demo",
+      demo: "41 seconds · Simulated Codex session in English",
+      official: "Have a ChatGPT account? If available, try ",
+      link: "OpenAI’s official Codex mobile experience",
+      suffix: " first.",
+    },
     questions: "Frequently asked questions",
     faq: [
       [
@@ -111,15 +127,23 @@ export const copy = {
         "Can I run it on a server?",
         "Yes. Run the CLI or Docker image and use the built-in web console to manage providers, API keys and usage.",
       ],
+      [
+        "Can I use Codex from my phone?",
+        "Yes. Copilot Remote runs on your computer and lets you use Codex in a mobile browser. Keep the computer awake and connected while you work.",
+      ],
+      [
+        "Does Copilot Remote require the Copilot API gateway?",
+        "No. Copilot Remote is a separate Bun package that connects directly to your local Codex CLI. It currently supports Codex only.",
+      ],
     ],
     usageGuide: "Usage monitoring",
   },
   "zh-CN": {
     title: "Copilot API — 为 Claude Code、Codex 和 OpenCode 打造的本地 AI 网关",
     description:
-      "通过一个本地 AI 网关，把 Claude Code、Codex 和 OpenCode 接入你已有的模型订阅和 API Key。",
+      "通过一个本地 AI 网关，把 Claude Code、Codex 和 OpenCode 接入你已有的模型订阅和 API Key。用 Copilot Remote 在手机上继续电脑里的 Codex 任务。",
     language: "English",
-    nav: ["功能", "快速开始", "常见问题"],
+    nav: ["功能", "快速开始", "Remote", "常见问题"],
     docs: "文档",
     heading: ["一个网关，", "连接你的编程助手"],
     subtitle:
@@ -202,6 +226,22 @@ export const copy = {
     copy: "复制命令",
     copied: "已复制",
     failed: "请选择命令后手动复制",
+    remote: {
+      heading: "在手机上继续 Codex 任务",
+      intro:
+        "Codex 在电脑上运行。离开电脑后，用手机浏览器打开 Copilot Remote，就能实时查看进度、审批命令、发送下一条指令。",
+      features: [
+        "沿用电脑上的 Codex 配置和模型服务",
+        "切换项目，接着上次的会话继续工作",
+        "通过 Tailscale Serve 在私有网络中访问",
+      ],
+      start: "配置 Remote",
+      watch: "观看演示",
+      demo: "41 秒 · 英文演示，使用模拟 Codex 会话",
+      official: "有 ChatGPT 账号？如果功能可用，建议优先使用 ",
+      link: "OpenAI 官方 Codex 远程方案",
+      suffix: "。",
+    },
     questions: "常见问题",
     faq: [
       [
@@ -219,6 +259,14 @@ export const copy = {
       [
         "可以部署到服务器吗？",
         "可以。用命令行或 Docker 镜像启动网关，然后通过内置的 Web 管理台管理模型服务、密钥和用量。",
+      ],
+      [
+        "可以在手机上使用 Codex 吗？",
+        "可以。在电脑上启动 Copilot Remote 后，用手机浏览器访问即可。使用期间，请让电脑保持唤醒并联网。",
+      ],
+      [
+        "使用 Copilot Remote 需要安装 Copilot API 网关吗？",
+        "不需要。Copilot Remote 是独立的 Bun 包，直接连接电脑上的 Codex CLI，目前仅支持 Codex。",
       ],
     ],
     usageGuide: "用量监控",
