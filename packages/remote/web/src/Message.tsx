@@ -155,6 +155,7 @@ const MarkdownBody = memo(function MarkdownBody({
 
 export const MessageText = memo(function MessageText({
   text,
+  generatedImage,
   projectId,
   threadId,
   messageId,
@@ -166,6 +167,7 @@ export const MessageText = memo(function MessageText({
   onFlush,
 }: Partial<PreviewSource> & {
   text: string
+  generatedImage?: string
   projectId?: string
   csrf?: string
   onUnauthorized?: () => void
@@ -207,6 +209,22 @@ export const MessageText = memo(function MessageText({
           : undefined
         }
       />
+      {generatedImage
+        && projectId
+        && csrf
+        && onUnauthorized
+        && threadId
+        && messageId && (
+          <button
+            type="button"
+            className="file-link"
+            title={generatedImage}
+            aria-haspopup="dialog"
+            onClick={() => setPath(generatedImage)}
+          >
+            <Icon name="image" /> View image
+          </button>
+        )}
       {path && projectId && csrf && onUnauthorized && threadId && messageId && (
         <FilePreview
           reference={path}

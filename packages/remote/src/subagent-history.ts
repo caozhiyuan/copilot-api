@@ -89,7 +89,12 @@ export function replayedItems(
           && matchesText(item, message.text),
       )
     }
-    if (!match || match.role !== item.role) continue
+    if (
+      !match
+      || match.role !== item.role
+      || match.generatedImage !== item.generatedImage
+    )
+      continue
     claimed.add(match.id)
     if (match === messages[0]) {
       // Older entries fell off the bounded page. Do not append them as new.

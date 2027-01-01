@@ -2117,6 +2117,24 @@ describe("Remote HTTP boundaries", () => {
     expect(correction.messages).toEqual([
       { index: 3, message: { ...reply, text: "final" } },
     ])
+    const current = f.snapshot.messages.slice()
+    const image = {
+      id: "generated",
+      role: "status" as const,
+      text: "Image generated",
+      generatedImage: "/tmp/generated.png",
+    }
+    expect((await update({ messages: [...current, image] })).messages).toEqual([
+      { index: 4, message: image },
+    ])
+    const correctedImage = { ...image, generatedImage: "/tmp/other.png" }
+    expect(
+      (await update({ messages: [...current, correctedImage] })).messages,
+    ).toEqual([{ index: 4, message: correctedImage }])
+    const removedImage = { id: image.id, role: image.role, text: image.text }
+    expect(
+      (await update({ messages: [...current, removedImage] })).messages,
+    ).toEqual([{ index: 4, message: removedImage }])
     delete f.snapshot.activity
     const stopped = await update({
       activeTurnId: null,

@@ -43,3 +43,20 @@ export function localPath(value: string, encoded = false) {
   )
     return path
 }
+
+// Bare paths must be absolute on POSIX or Windows. Relative paths still require
+// an explicit Markdown link or native citation, and UNC/URL paths are excluded.
+export function absoluteLocalPath(value: string) {
+  if (
+    value.length <= 4096
+    && /^(?:\/(?![\\/])|[a-z]:[\\/])/i.test(value)
+    && !/\p{Cc}/u.test(value)
+  )
+    return localPath(value)
+}
+
+// Bound a complete filename on both sides rather than linking a prefix of a
+// larger path or the path component of a URL. Use inline code or explicit links
+// for filenames containing punctuation that is ambiguous in prose.
+export const absoluteFile =
+  /(?<![^\s("'（【：，、])(?:\/(?![\\/])|[a-z]:[\\/])(?:[\p{L}\p{N}_.%\\/ ~()-]{1,4096}?\.\w{1,12}|(?:[\p{L}\p{N}_.%\\/ ~()-]{0,4096}?[\\/])?(?:README|LICENSE|Dockerfile|Makefile))(?::\d+(?::\d+)?|#L\d+(?:-L?\d+)?)?(?=$|[\s)"'）】，。！？、：,;!]|\.(?:\s|$))/giu

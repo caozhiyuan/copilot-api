@@ -528,12 +528,13 @@ function HistoryPreview({
               }
             </div>
             <div className="message-content">
-              {message.role === "assistant" ?
+              {message.role === "assistant" || message.generatedImage ?
                 <MessageText
                   history
                   threadId={threadId}
                   messageId={message.id}
                   text={message.text}
+                  generatedImage={message.generatedImage}
                   projectId={projectId}
                   csrf={csrf}
                   onUnauthorized={onUnauthorized}

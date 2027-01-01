@@ -396,6 +396,7 @@ export function SubagentDetails({
       id: item.id,
       role: item.role,
       text: item.partial ? "… " + text : text,
+      ...(item.generatedImage && { generatedImage: item.generatedImage }),
     })
   }
   const messages = [...rendered.values()]
@@ -528,12 +529,13 @@ export function SubagentDetails({
                   }
                 </div>
                 <div className="message-content">
-                  {message.role === "assistant" ?
+                  {message.role === "assistant" || message.generatedImage ?
                     <MessageText
                       threadId={parentThreadId}
                       childId={childId}
                       messageId={message.id}
                       text={message.text}
+                      generatedImage={message.generatedImage}
                       projectId={projectId}
                       csrf={csrf}
                       onUnauthorized={onUnauthorized}

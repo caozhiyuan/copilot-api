@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto"
+import { absoluteLocalPath, previewKind } from "../file-preview"
 import type { Question } from "../composer"
 import { truncationSuffix } from "../subagent-history"
 import type { Message, RecordValue } from "./codex-types"
@@ -88,12 +89,47 @@ export function turnStatusText(status: string, error?: unknown) {
   return failure ? "Turn failed · " + failure : "Turn " + status
 }
 
-export function imageGenerationStatusText(item: RecordValue) {
+export function imageGenerationStatusText(
+  item: RecordValue,
+  started?: boolean,
+) {
   const failure = string(object(item.failure).type)
   if (failure === "usageLimitExceeded")
     return "Image generation failed · " + USAGE_LIMIT_MESSAGE
-  if (string(item.status) === "failed") return "Image generation failed"
+  const status = string(item.status)
+  if (status === "failed") return "Image generation failed"
+  if (
+    started === true
+    || status === "in_progress"
+    || (started === undefined && item.status === "")
+  )
+    return "Generating image…"
+  if (status === "completed") return "Image generated"
   return null
+}
+
+// The native item supplies the only generated output reference. Never derive
+// one from its raw result, input images, revised prompt, or a browser request.
+export function imageGenerationMessage(
+  item: RecordValue,
+  started?: boolean,
+): Message | undefined {
+  const text = imageGenerationStatusText(item, started)
+  const id = string(item.id)
+  if (!text || !id || id.length > 128) return
+  const path = absoluteLocalPath(string(item.savedPath))
+  return {
+    id,
+    role: "status",
+    text,
+    ...(text === "Image generated"
+      && path
+      && previewKind(path) === "image" && { generatedImage: path }),
+  }
+}
+
+export function messageLength(message: Message) {
+  return message.text.length + (message.generatedImage?.length ?? 0)
 }
 
 export function clip(value: string, limit = MAX_TEXT): string {
@@ -349,6 +385,7 @@ export function historyMessages(
     if (!id || id.length > 128) continue
     let role: Message["role"]
     let text: string
+    let generatedImage: string | undefined
     switch (item.type) {
       case "reasoning":
         if (!thought) continue
@@ -369,10 +406,11 @@ export function historyMessages(
         text = "Plan: " + string(item.text)
         break
       case "imageGeneration": {
-        const summary = imageGenerationStatusText(item)
-        if (!summary) continue
-        role = "status"
-        text = summary
+        const generation = imageGenerationMessage(item, started)
+        if (!generation) continue
+        role = generation.role
+        text = generation.text
+        generatedImage = generation.generatedImage
         break
       }
       case "functionCallOutput": {
@@ -409,14 +447,19 @@ export function historyMessages(
         continue
     }
     if (!text) continue
-    const message = { id, role, text: clip(text, MAX_SUBAGENT_MESSAGE_TEXT) }
+    const message = {
+      id,
+      role,
+      text: clip(text, MAX_SUBAGENT_MESSAGE_TEXT),
+      ...(generatedImage && { generatedImage }),
+    }
     messages.push(message)
-    size += message.text.length
+    size += messageLength(message)
     while (
       messages.length > MAX_SUBAGENT_MESSAGES
       || size > MAX_SUBAGENT_TRANSCRIPT
     ) {
-      size -= messages.shift()?.text.length ?? 0
+      size -= messageLength(messages.shift()!)
     }
   }
   return messages

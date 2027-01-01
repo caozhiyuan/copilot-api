@@ -10,7 +10,8 @@ import {
   toolSummary,
   userMessageText,
   completedThought,
-  imageGenerationStatusText,
+  imageGenerationMessage,
+  messageLength,
   parseQuestions,
 } from "./codex-messages"
 import { reasoningEvent, activityItemId } from "./codex-activity"
@@ -79,13 +80,13 @@ export class CodexEvents {
       state.messages.push(message)
     }
     let size = state.messages.reduce(
-      (total, item) => total + item.text.length,
+      (total, item) => total + messageLength(item),
       0,
     )
     while (state.messages.length > MAX_MESSAGES || size > MAX_TRANSCRIPT) {
       const removed = state.messages.shift()!
       state.diffs.delete(removed.id)
-      size -= removed.text.length
+      size -= messageLength(removed)
     }
   }
   private contextCompaction(
@@ -177,8 +178,9 @@ export class CodexEvents {
         break
       }
       case "imageGeneration": {
-        const summary = imageGenerationStatusText(item)
-        if (summary) this.upsert(state, { id, role: "status", text: summary })
+        if (started === true && state.messages.some((m) => m.id === id)) break
+        const generation = imageGenerationMessage(item, started)
+        if (generation) this.upsert(state, generation)
         break
       }
       case "mcpToolCall":

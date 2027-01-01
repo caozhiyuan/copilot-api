@@ -397,6 +397,7 @@ export class CodexSubagents {
       if (
         old
         && old.text === next.text
+        && old.generatedImage === next.generatedImage
         && old.complete === next.complete
         && old.partial === next.partial
         && !phaseChanged
@@ -406,7 +407,10 @@ export class CodexSubagents {
       feed.items.set(id, next)
       if (thought && pending) pending.thoughts.add(next)
       let size = [...feed.items.values()].reduce(
-        (n, item) => n + Buffer.byteLength(item.text),
+        (n, item) =>
+          n
+          + Buffer.byteLength(item.text)
+          + Buffer.byteLength(item.generatedImage ?? ""),
         0,
       )
       for (const [key, item] of feed.items) {
@@ -417,7 +421,9 @@ export class CodexSubagents {
           break
         feed.items.delete(key)
         feed.initializing?.thoughts.delete(item)
-        size -= Buffer.byteLength(item.text)
+        size -=
+          Buffer.byteLength(item.text)
+          + Buffer.byteLength(item.generatedImage ?? "")
       }
       this.notifyFeed(feed)
     }
