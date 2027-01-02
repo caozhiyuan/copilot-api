@@ -1,9 +1,10 @@
 import type { ConversationState } from "./codex-state"
 import type { Project, SavedThread } from "./codex-types"
 import { RemoteActionError } from "./codex-errors"
-import { samePath } from "./codex-values"
+import { assertProjectPath, samePath } from "./codex-values"
 
 type AccessHost = {
+  refreshProjects: () => Promise<void>
   projects: () => readonly Project[]
   threads: () => readonly SavedThread[]
   state: (id: string) => ConversationState | undefined
@@ -17,7 +18,7 @@ type AccessHost = {
 }
 
 // Checks read current state instead of caching authorization across awaits.
-// The controller owns refresh, reservations and publication of native handles.
+// The controller owns the refresh implementation, reservations and native handles.
 export class CodexAccess {
   private readonly host: AccessHost
 
@@ -49,6 +50,27 @@ export class CodexAccess {
     if (!thread || !this.threadAllowed(thread))
       throw new RemoteActionError("unknown_thread", "Unknown thread")
     return thread
+  }
+
+  async recheckSavedPath(threadId: string): Promise<void> {
+    await this.host.refreshProjects()
+    const entry = this.saved(threadId)
+    await assertProjectPath(entry.path)
+    await this.host.refreshProjects()
+    this.saved(threadId)
+    await assertProjectPath(entry.path)
+  }
+
+  // Keep the final synchronous checkSendAccess at each caller, immediately
+  // after awaiting this helper, so there is no gap before publication.
+  async recheckSendPath(
+    state: ConversationState,
+    draft: SavedThread | null,
+    expectedPath: string,
+  ): Promise<void> {
+    await this.host.refreshProjects()
+    this.checkSendAccess(state, draft)
+    await assertProjectPath(expectedPath)
   }
 
   async checkSharedScope(state: ConversationState, allowActive = false) {

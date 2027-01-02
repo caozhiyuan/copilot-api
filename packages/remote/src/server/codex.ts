@@ -107,6 +107,7 @@ export class CodexController {
   })
 
   private readonly access: CodexAccess = new CodexAccess({
+    refreshProjects: () => this.refreshProjects(),
     projects: () => this.projects,
     threads: () => this.index.threads,
     state: (id) => this.states.get(id),
@@ -953,12 +954,7 @@ export class CodexController {
     return this.exclusive(
       state,
       async () => {
-        await this.refreshProjects()
-        const entry = this.access.saved(threadId)
-        await assertProjectPath(entry.path)
-        await this.refreshProjects()
-        this.access.saved(threadId)
-        await assertProjectPath(entry.path)
+        await this.access.recheckSavedPath(threadId)
         if (
           this.states.get(threadId) !== state
           || state.busy
@@ -1145,12 +1141,7 @@ export class CodexController {
     approvalId: string,
     decision: "accept" | "decline" | string[],
   ): Promise<void> {
-    await this.refreshProjects()
-    const entry = this.access.saved(threadId)
-    await assertProjectPath(entry.path)
-    await this.refreshProjects()
-    this.access.saved(threadId)
-    await assertProjectPath(entry.path)
+    await this.access.recheckSavedPath(threadId)
     const state = this.states.get(threadId)
     if (
       !state?.loaded

@@ -125,9 +125,7 @@ export class CodexDraftDispatcher {
         await assertProjectPath(entry.path)
         if (this.host.requests.size + (draft ? 2 : 1) > 10_000)
           throw new Error("Request history limit reached; restart Remote")
-        await this.host.refreshProjects()
-        this.host.access.checkSendAccess(state, draft)
-        await assertProjectPath(entry.path)
+        await this.host.access.recheckSendPath(state, draft, entry.path)
         this.host.access.checkSendAccess(state, draft)
 
         if (!draft && entry.title === "New conversation") {
@@ -195,9 +193,7 @@ export class CodexDraftDispatcher {
         ).config
         prepared.checkDraftModel(string(object(config).model))
       } else config = await this.host.taskTools.config(draft.path)
-      await this.host.refreshProjects()
-      this.host.access.checkSendAccess(state, draft)
-      await assertProjectPath(draft.path)
+      await this.host.access.recheckSendPath(state, draft, draft.path)
       this.host.access.checkSendAccess(state, draft)
     }
     const registration = this.host.taskTools.registration(config)
@@ -260,9 +256,7 @@ export class CodexDraftDispatcher {
         const next = [materialized, ...this.host.index.threads]
         await this.host.index.save(next)
         try {
-          await this.host.refreshProjects()
-          this.host.access.checkSendAccess(state, draft)
-          await assertProjectPath(draft.path)
+          await this.host.access.recheckSendPath(state, draft, draft.path)
           this.host.access.checkSendAccess(state, draft)
           checkConnection()
         } catch (error) {

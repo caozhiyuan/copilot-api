@@ -203,9 +203,7 @@ export class CodexGoals {
               )
             }
           }
-          await this.host.refreshProjects()
-          this.host.access.checkSendAccess(state, null)
-          await assertProjectPath(entry.path)
+          await this.host.access.recheckSendPath(state, null, entry.path)
           this.host.access.checkSendAccess(state, null)
           const verifyGoal = (current: Goal | null) => {
             this.host.access.checkSendAccess(state, null)
