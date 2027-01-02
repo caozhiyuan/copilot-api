@@ -122,12 +122,14 @@ export function useConversationStream({
     }
     const markActivity = () => {
       lastActivity = Date.now()
+      // Hiding again cancels the grace timer, but a valid frame can still
+      // restore the connection while the page is hidden.
+      setLive(true)
       // A valid frame ends the one-shot foreground recovery grace. Do not
       // recreate the timer on every token streamed while the page is active.
       if (inGrace) {
         stopWatchdog()
         watch()
-        setLive(true)
       }
     }
     const resume = () => {
@@ -170,6 +172,7 @@ export function useConversationStream({
           )
         ) {
           // An unexpected scope must never leave stale private details visible.
+          base = null
           onScopeMismatch()
           selectView(null)
           setLive(false)
@@ -190,7 +193,6 @@ export function useConversationStream({
           checkSession()
         }
         markActivity()
-        setLive(true)
       } catch {
         base = null
         onDisconnect()

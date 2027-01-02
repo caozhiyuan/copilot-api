@@ -366,6 +366,42 @@ test("valid heartbeat, patch or snapshot end foreground grace without a full rec
   })
 })
 
+test("a valid frame restores controls after hiding again during grace", async () => {
+  await withStream(async (h) => {
+    await h.select("thread")
+    const stream = h.current()
+    for (const type of ["heartbeat", "patch"]) {
+      await h.state("thread")
+      await h.visibility(true)
+      await h.advance(60_000)
+      await h.visibility(false)
+      await h.advance(1000)
+      expect(h.live()).toBe(false)
+      await h.visibility(true)
+      await h.frame(
+        type,
+        type === "heartbeat" ? "{}" : '{"threadId":"thread","sequence":1}',
+      )
+      await h.visibility(false)
+      await h.advance(4000)
+      expect(h.live()).toBe(true)
+      expect(h.current()).toBe(stream)
+      expect(h.clock.delays()).toEqual([41000])
+    }
+  })
+})
+
+test("a heartbeat cannot revive a mismatched lobby snapshot", async () => {
+  await withStream(async (h) => {
+    await h.state()
+    await h.state("wrong")
+    await h.frame("heartbeat", "{}")
+    expect(h.live()).toBe(false)
+    await h.state()
+    expect(h.live()).toBe(true)
+  })
+})
+
 test("no baseline heartbeat or malformed state cannot hide a silent failure", async () => {
   await withStream(async (h) => {
     const stream = h.current()

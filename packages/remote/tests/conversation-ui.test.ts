@@ -1,6 +1,11 @@
 import { expect, test } from "bun:test"
 import { resolveObjectURL } from "node:buffer"
-import { Window, type HTMLElement } from "happy-dom"
+import {
+  Window,
+  type HTMLButtonElement,
+  type HTMLElement,
+  type HTMLTextAreaElement,
+} from "happy-dom"
 import { act } from "react"
 
 test("history, child activity and archive stay scoped to the selected conversation", async () => {
@@ -312,6 +317,41 @@ test("history, child activity and archive stay scoped to the selected conversati
       "value",
     )?.set?.bind(input)
     expect(setInput).toBeDefined()
+    // Keep edits made inside the dialog, not just the initial /goal command.
+    await act(async () => {
+      setInput!("/goal Initial")
+      input.dispatchEvent(new win.Event("input", { bubbles: true }))
+    })
+    await click('[aria-label="Send"]')
+    const objective = doc.querySelector<HTMLTextAreaElement>(
+      ".goal-dialog textarea",
+    )!
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(
+        win.HTMLTextAreaElement.prototype,
+        "value",
+      )!.set!.call(objective, "Edited objective")
+      objective.dispatchEvent(new win.Event("input", { bubbles: true }))
+    })
+    const startGoal = doc.querySelector<HTMLButtonElement>(
+      ".goal-dialog .primary",
+    )!
+    expect(startGoal.disabled).toBe(false)
+    await visibility(true)
+    await advanceTime(60_000)
+    await visibility(false)
+    expect(objective.isConnected).toBe(true)
+    expect(startGoal.disabled).toBe(true)
+    await act(async () => {
+      startGoal.form!.dispatchEvent(
+        new win.Event("submit", { bubbles: true, cancelable: true }),
+      )
+    })
+    expect(calls).not.toContain("/api/goal")
+    await parent.emit({}, "heartbeat")
+    expect(objective.value).toBe("Edited objective")
+    expect(startGoal.disabled).toBe(false)
+    await click(".goal-dialog > button")
     await act(async () => {
       setInput!("Continue the existing task")
       input.dispatchEvent(new win.Event("input", { bubbles: true }))

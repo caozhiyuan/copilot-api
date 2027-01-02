@@ -25,6 +25,7 @@ export function GoalControls({
   readOnly,
   plan,
   initial,
+  live,
   busy,
   working,
   error,
@@ -35,6 +36,7 @@ export function GoalControls({
   readOnly?: boolean
   plan: boolean
   initial: string
+  live: boolean
   busy: boolean
   working: boolean
   error: string
@@ -52,7 +54,8 @@ export function GoalControls({
   const validObjective = !!objective.trim() && objective.length <= maxGoalChars
   const showActivation =
     !confirmClear && goal?.status !== "active" && goal?.status !== "complete"
-  const editingDisabled = working || readOnly
+  const disabled = working || !live
+  const editingDisabled = disabled || readOnly
   const pending = useRef(false)
   const previous = useRef<{ key: string; id: string; unknown?: boolean }>()
   useEffect(() => {
@@ -63,7 +66,7 @@ export function GoalControls({
     }
   }, [])
   async function change(kind: GoalChange) {
-    if (working || pending.current) return
+    if (disabled || pending.current) return
     const text = kind === "create" ? objective.trim() : undefined
     const expectedGoalId = kind !== "create" ? goal?.identity : undefined
     const key = JSON.stringify([kind, text, expectedGoalId])
@@ -99,6 +102,7 @@ export function GoalControls({
       }}
     >
       <h2>Conversation goal</h2>
+      {!live && <p role="status">Reconnecting…</p>}
       {error && (
         <p role="alert" className="error">
           {error}
@@ -126,7 +130,7 @@ export function GoalControls({
             {showActivation && (
               <button
                 type="button"
-                disabled={working || busy || plan}
+                disabled={disabled || busy || plan}
                 onClick={() => void change("resume")}
               >
                 Resume goal
@@ -165,7 +169,7 @@ export function GoalControls({
           </label>
           <button
             className="primary"
-            disabled={working || busy || plan || !validObjective}
+            disabled={disabled || busy || plan || !validObjective}
           >
             Start goal
           </button>
