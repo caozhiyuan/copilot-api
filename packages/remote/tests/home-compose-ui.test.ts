@@ -176,15 +176,6 @@ test("homepage sends directly to the selected authorized project without creatin
     expect(project()?.textContent).toBe("First")
     await click(".menu-toggle")
     await chooseProject(2)
-    await type("/goal Test")
-    await send()
-    expect(requests).toEqual([])
-    expect(doc.querySelector(".compose [role=alert]")?.textContent).toContain(
-      "Create or choose a conversation",
-    )
-    await type("/skills")
-    await send()
-    expect(requests).toEqual([])
     await type("Direct input")
     await click('[aria-label="Model"]')
     await click(".model [role=option]:last-child")

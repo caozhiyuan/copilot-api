@@ -16,11 +16,43 @@ export function useComposer(
   const [model, setModel] = useState("")
   const [effort, setEffort] = useState("")
   const [draft, setDraftText] = useState("")
-  const [skill, setSkill] = useState<Skill>()
+  const homeProject =
+    (
+      state?.activeThreadId === null
+      && state.projects.some((project) => project.id === selectedProject)
+    ) ?
+      selectedProject
+    : ""
+  const active =
+    state?.draft && state.draft.id === state.activeThreadId ?
+      state.draft
+    : state?.threads.find((item) => item.id === state.activeThreadId)
+  const projectId = active?.projectId ?? homeProject
+  const [selection, setSelection] = useState<{
+    skill: Skill
+    projectId: string
+  }>()
+  const skill =
+    selection?.projectId === projectId ? selection?.skill : undefined
+  function setSkill(skill: Skill | undefined) {
+    setSelection(skill ? { skill, projectId } : undefined)
+  }
+  useEffect(() => {
+    if (!selection || selection.projectId === projectId) return
+    // A skill's opaque ID is bound to its canonical project. Do not keep
+    // the selection or its mention when the user switches/revokes that project.
+    setDraftText((text) =>
+      text
+        .split(/(\s+)/)
+        .filter((part) => part !== "$" + selection.skill.name)
+        .join(""),
+    )
+    setSelection(undefined)
+  }, [projectId, selection])
   const setDraft = useCallback((text: string) => {
     setDraftText(text)
-    setSkill((current) =>
-      current && hasSkillMention(text, current) ? current : undefined,
+    setSelection((current) =>
+      current && hasSkillMention(text, current.skill) ? current : undefined,
     )
   }, [])
   const [planOverride, setPlan] = useState<boolean>()
@@ -37,7 +69,7 @@ export function useComposer(
     setPlan(undefined)
     setFast(undefined)
     setDraftText("")
-    setSkill(undefined)
+    setSelection(undefined)
     setModel("")
     setEffort("")
     if (tools.current) tools.current.open = false
@@ -60,13 +92,6 @@ export function useComposer(
     }
   }, [])
   const composing = useRef(false)
-  const homeProject =
-    (
-      state?.activeThreadId === null
-      && state.projects.some((project) => project.id === selectedProject)
-    ) ?
-      selectedProject
-    : ""
   // Show native settings but only send explicit user overrides.
   const defaultModel = state?.activeModel ?? defaults?.model ?? null
   const nativeEffort = state?.activeEffort ?? defaults?.effort ?? null
@@ -88,10 +113,6 @@ export function useComposer(
     state?.draft || homeProject || selectedModel?.efforts.includes(effort) ?
       effort
     : ""
-  const active =
-    state?.draft && state.draft.id === state.activeThreadId ?
-      state.draft
-    : state?.threads.find((item) => item.id === state.activeThreadId)
   const canCompose = Boolean(active || homeProject)
   const canWrite = live && !working
   const stopTurnId = state?.activeTurnId ?? state?.stopTurnId

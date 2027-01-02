@@ -540,7 +540,7 @@ describe("Remote HTTP boundaries", () => {
     }
   })
 
-  test("lists skills only through authenticated thread-scoped requests and accepts opaque skill IDs", async () => {
+  test("lists skills through authenticated project or thread-scoped requests and accepts opaque skill IDs", async () => {
     const f = await fixture()
     const path = "/api/skills/list"
     const body = { threadId: "t" }
@@ -556,12 +556,21 @@ describe("Remote HTTP boundaries", () => {
       expect(
         (await f.request(path, body, { cookie: auth.cookie })).status,
       ).toBe(403)
-      for (const bad of [{}, { threadId: 1 }, { ...body, cwd: "/private" }]) {
+      for (const bad of [
+        {},
+        { threadId: 1 },
+        { ...body, cwd: "/private" },
+        { projectId: 1 },
+        { ...body, projectId: "p1" },
+      ]) {
         expect((await f.request(path, bad, auth)).status).toBe(400)
       }
       const listed = await f.request(path, body, auth)
       expect(listed.status).toBe(200)
       expect(await listed.json()).toEqual({ skills: [skill] })
+      const projectSkills = await f.request(path, { projectId: "p1" }, auth)
+      expect(projectSkills.status).toBe(200)
+      expect(await projectSkills.json()).toEqual({ skills: [skill] })
       const message = { threadId: "t", text: "$review", requestId: "one" }
       for (const bad of [
         null,
@@ -596,6 +605,7 @@ describe("Remote HTTP boundaries", () => {
       ).toBe(400)
       expect(f.calls).toEqual([
         ["skills-list", "t"],
+        ["project-skills-list", "p1"],
         ["t", "$review", undefined, undefined, "one", { skillId: skill.id }],
       ])
     } finally {
@@ -614,7 +624,11 @@ describe("Remote HTTP boundaries", () => {
           started.resolve()
           return read.promise
         })
-        const pending = f.request("/api/skills/list", { threadId: "t" }, auth)
+        const pending = f.request(
+          "/api/skills/list",
+          action === "expire" ? { projectId: "p1" } : { threadId: "t" },
+          auth,
+        )
         await started.promise
         if (action === "logout-all")
           expect((await f.request("/api/logout-all", {}, auth)).status).toBe(

@@ -98,7 +98,7 @@ export function GoalControls({
       aria-label="Conversation goal"
       onCancel={(event) => {
         event.preventDefault()
-        onClose()
+        if (!working && !pending.current) onClose()
       }}
     >
       <h2>Conversation goal</h2>

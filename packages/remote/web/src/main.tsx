@@ -23,6 +23,7 @@ import { Composer } from "./Composer"
 import { useComposer } from "./useComposer"
 import {
   createConversationActions,
+  type DraftTransition,
   type MessageRetry,
   type PendingFirstMessage,
   type SteerRetry,
@@ -96,6 +97,7 @@ function App() {
   const newThreadButton = useRef<HTMLButtonElement>(null)
   const actionPending = useRef(false)
   const retry = useRef<MessageRetry | null>(null)
+  const goalDraft = useRef<DraftTransition | null>(null)
   const steerRetry = useRef<SteerRetry | null>(null)
   const currentThread = useRef<string | null>(null)
   const keepBottom = useRef(true)
@@ -124,6 +126,7 @@ function App() {
     setSelectedSubagent(null)
     setShowThreads(false)
     retry.current = null
+    goalDraft.current = null
     steerRetry.current = null
     currentThread.current = null
     composing.current = false
@@ -192,7 +195,7 @@ function App() {
         // its HTTP response arrives. Preserve the exact retry ID and input
         // only for that server-confirmed promotion or its exact rollback,
         // never for a real conversation switch.
-        const pending = retry.current
+        const pending = retry.current ?? goalDraft.current
         if (
           pending
           && received.activeThreadId
@@ -206,10 +209,20 @@ function App() {
                 || (received.draft?.id === received.activeThreadId
                   && received.activeThreadId === pending.originalDraftId))))
         ) {
-          retry.current = { ...pending, threadId: received.activeThreadId }
+          if (retry.current)
+            retry.current = {
+              ...retry.current,
+              threadId: received.activeThreadId,
+            }
+          else if (goalDraft.current)
+            goalDraft.current = {
+              ...goalDraft.current,
+              threadId: received.activeThreadId,
+            }
         } else {
           clearDraft()
           retry.current = null
+          goalDraft.current = null
         }
         keepBottom.current = true
         currentThread.current = received.activeThreadId
@@ -226,6 +239,7 @@ function App() {
       ) {
         clearDraft()
         retry.current = null
+        goalDraft.current = null
         steerRetry.current = null
         setSelectedSubagent(null)
       }
@@ -259,6 +273,7 @@ function App() {
     availableProjects.current = []
     clearDraft()
     retry.current = null
+    goalDraft.current = null
     steerRetry.current = null
     currentThread.current = null
     setSelectedSubagent(null)
@@ -328,6 +343,7 @@ function App() {
       actionPending,
       steerPending,
       retry,
+      goalDraft,
       steerRetry,
       currentThread,
       keepBottom,

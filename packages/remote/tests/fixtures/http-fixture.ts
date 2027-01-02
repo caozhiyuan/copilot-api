@@ -244,6 +244,10 @@ export async function fixture(
       await dispatchMutation()
       return { diff: "+private change", revision: 2 }
     },
+    listProjectSkills: async (projectId: string) => {
+      calls.push(["project-skills-list", projectId])
+      return listSkills()
+    },
     listSkills: async (threadId: string) => {
       calls.push(["skills-list", threadId])
       return listSkills()
