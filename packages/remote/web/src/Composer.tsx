@@ -45,7 +45,11 @@ export function Composer({
   actionPending: MutableRefObject<boolean>
   csrf?: string
   onUnauthorized: () => void
-  action: (path: string, data: object) => Promise<boolean>
+  action: (
+    path: string,
+    data: object,
+    onError?: (message: string, code?: string) => void,
+  ) => Promise<boolean>
   send: (event: FormEvent<HTMLFormElement>) => Promise<void>
 }) {
   const {
@@ -232,7 +236,12 @@ export function Composer({
           }}
           onChange={async (change, requestId, objective, expectedGoalId) => {
             const { model, effort, plan, fast } = composer.messageContent()
-            const ok = await action("goal", {
+            let dispatchUnknown = false
+            const onError = (message: string, code?: string) => {
+              dispatchUnknown = code === "dispatch_unknown"
+              setError(message)
+            }
+            const data = {
               threadId: active.id,
               change,
               requestId,
@@ -244,9 +253,10 @@ export function Composer({
                 plan,
                 fast,
               }),
-            })
+            }
+            const ok = await action("goal", data, onError)
             if (ok && goalDialog.command) setDraft("")
-            return ok
+            return dispatchUnknown ? "dispatch_unknown" : ok
           }}
         />
       )}

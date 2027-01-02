@@ -2,12 +2,13 @@ import { expect, test } from "bun:test"
 import { Window, type HTMLButtonElement } from "happy-dom"
 import { act } from "react"
 
-test("lost message responses require confirmation before steering a promoted draft", async () => {
+test("message, steering and goal retries require confirmation before replaying uncertain actions", async () => {
   const win = new Window({ url: "https://remote.example.test" })
   win.document.body.innerHTML = '<div id="root"></div>'
   const calls: string[] = []
   let minimal = true
   const steerIds: string[] = []
+  const goalIds: string[] = []
   let retrySteer = false
   let lostResponse = true
   let confirmed = false
@@ -61,11 +62,12 @@ test("lost message responses require confirmation before steering a promoted dra
         return Response.json({ authenticated: true, csrf: "test" })
       if (path === "/api/threads") return Response.json(selected)
       calls.push(path)
-      if (retrySteer && path === "/api/steer") {
+      if (path === "/api/goal" || (retrySteer && path === "/api/steer")) {
         const body = JSON.parse(init.body as string) as { requestId: string }
-        steerIds.push(body.requestId)
-        if (steerIds.length === 1) throw new TypeError("Response lost")
-        if (steerIds.length === 2)
+        const ids = path === "/api/goal" ? goalIds : steerIds
+        ids.push(body.requestId)
+        if (ids.length === 1) throw new TypeError("Response lost")
+        if (ids.length === 2)
           return Response.json({ code: "dispatch_unknown" }, { status: 409 })
         return new Response(null, { status: 204 })
       }
@@ -109,13 +111,13 @@ test("lost message responses require confirmation before steering a promoted dra
     await act(async () => emit(selected))
     const input = win.document.querySelector("textarea")!
     expect(input.maxLength).toBe(20000)
-    const typeMessage = () =>
+    const typeMessage = (text = "hello") =>
       act(async () => {
         const descriptor = Object.getOwnPropertyDescriptor(
           win.HTMLTextAreaElement.prototype,
           "value",
         )!
-        descriptor.set!.call(input, "hello")
+        descriptor.set!.call(input, text)
         input.dispatchEvent(new win.Event("input", { bubbles: true }))
       })
     const send = () =>
@@ -237,6 +239,37 @@ test("lost message responses require confirmation before steering a promoted dra
     await send()
     expect(steerIds).toHaveLength(3)
     expect(steerIds[2]).not.toBe(steerIds[0])
+    expect(input.value).toBe("")
+
+    // Keep the same dialog open across a lost response and an uncertain write.
+    await act(async () => emit({ ...running, busy: false, activeTurnId: null }))
+    await typeMessage("/goal Write tests")
+    await send()
+    const submitGoal = () =>
+      act(async () =>
+        win.document
+          .querySelector<HTMLButtonElement>(".goal-dialog button.primary")!
+          .click(),
+      )
+    confirmed = false
+    const beforeGoal = prompts
+    await submitGoal()
+    await submitGoal()
+    expect(goalIds).toHaveLength(2)
+    expect(goalIds[0]).toBeTruthy()
+    expect(goalIds[1]).toBe(goalIds[0])
+    expect(prompts).toBe(beforeGoal)
+    await submitGoal()
+    expect(prompts).toBe(beforeGoal + 1)
+    expect(goalIds).toHaveLength(2)
+    expect(input.value).toBe("/goal Write tests")
+    confirmed = true
+    await submitGoal()
+    expect(prompts).toBe(beforeGoal + 2)
+    expect(goalIds).toHaveLength(3)
+    expect(goalIds[2]).toBeTruthy()
+    expect(goalIds[2]).not.toBe(goalIds[0])
+    expect(win.document.querySelector(".goal-dialog")).toBeNull()
     expect(input.value).toBe("")
   } finally {
     await win.happyDOM.close()
