@@ -25,6 +25,7 @@ export interface Controller {
   archiveThread(threadId: string): Promise<unknown>
   removeThread(threadId: string): Promise<unknown>
   pinThread(threadId: string, pinned: boolean): Promise<void>
+  listProjectSkills(projectId: string): Promise<RemoteSkill[]>
   listSkills(threadId: string): Promise<RemoteSkill[]>
   readPreview(
     projectId: string,

@@ -23,9 +23,7 @@ export function ComposerAttachments({
     setImages,
     selectedModel,
     skill,
-    setSkill,
-    draft,
-    setDraft,
+    removeSkill,
   } = composer
   return (
     <>
@@ -80,15 +78,7 @@ export function ComposerAttachments({
             type="button"
             aria-label="Remove selected skill"
             disabled={working}
-            onClick={() => {
-              setDraft(
-                draft
-                  .split(/(\s+)/)
-                  .filter((part) => part !== "$" + skill.name)
-                  .join(""),
-              )
-              setSkill(undefined)
-            }}
+            onClick={removeSkill}
           >
             <Icon name="close" />
           </button>

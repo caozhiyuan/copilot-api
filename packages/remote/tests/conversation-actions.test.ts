@@ -3,6 +3,7 @@ import type { FormEvent } from "react"
 import type { Snapshot } from "../src/server/codex"
 import {
   createConversationActions,
+  type DraftTransition,
   type MessageRetry,
   type SteerRetry,
 } from "../web/src/conversation-actions"
@@ -33,6 +34,7 @@ function fixture(busy = false) {
     actionPending: ref(false),
     steerPending: ref(false),
     retry: ref<MessageRetry | null>(null),
+    goalDraft: ref<DraftTransition | null>(null),
     steerRetry: ref<SteerRetry | null>(null),
     keepBottom: ref(false),
     currentThread: ref<string | null>(thread.id),

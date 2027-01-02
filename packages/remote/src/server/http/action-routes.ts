@@ -140,11 +140,15 @@ export function registerActionRoutes(
   app.post("/api/skills/list", async (c) => {
     const body = await authorizedBody(c)
     if (Object.keys(body).length !== 1)
-      throw new BadRequest("Expected threadId only.")
-    const threadId = stringField(body, "threadId")
+      throw new BadRequest("Expected threadId or projectId only.")
     let skills: RemoteSkill[]
     try {
-      skills = await controller.listSkills(threadId)
+      skills =
+        "projectId" in body ?
+          await controller.listProjectSkills(
+            stringField(body, "projectId", 128),
+          )
+        : await controller.listSkills(stringField(body, "threadId"))
     } finally {
       assertAuthorized(c)
     }

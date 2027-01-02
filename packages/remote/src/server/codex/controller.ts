@@ -934,6 +934,10 @@ export class CodexController {
     return this.preview.readDiff(threadId, messageId)
   }
 
+  listProjectSkills(projectId: string): Promise<RemoteSkill[]> {
+    return this.preview.listProjectSkills(projectId)
+  }
+
   listSkills(threadId: string): Promise<RemoteSkill[]> {
     return this.preview.listSkills(threadId)
   }

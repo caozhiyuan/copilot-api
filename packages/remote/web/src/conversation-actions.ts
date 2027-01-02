@@ -17,9 +17,21 @@ export type PendingFirstMessage = {
   text: string
 }
 type HomeSend = {
+  path: "messages"
   content: ReturnType<ReturnType<typeof useComposer>["messageContent"]>
   preview: string
   requestId: string
+}
+
+export type HomeGoal = {
+  path: "goal"
+  data: object
+  onDraft: (draftId: string) => void
+}
+
+export type DraftTransition = {
+  threadId: string
+  originalDraftId: string
 }
 
 export type SteerRetry = {
@@ -35,6 +47,7 @@ type ActionRefs = {
   steerPending: MutableRefObject<boolean>
   retry: MutableRefObject<MessageRetry | null>
   steerRetry: MutableRefObject<SteerRetry | null>
+  goalDraft: MutableRefObject<DraftTransition | null>
   currentThread: MutableRefObject<string | null>
   keepBottom: MutableRefObject<boolean>
 }
@@ -85,6 +98,7 @@ export function createConversationActions({
     steerPending,
     retry,
     steerRetry,
+    goalDraft,
     currentThread,
     keepBottom,
   } = refs
@@ -117,7 +131,7 @@ export function createConversationActions({
     path: string,
     data: object,
     onError: (message: string, code?: string) => void = setError,
-    homeSend?: HomeSend,
+    homeStart?: HomeSend | HomeGoal,
   ): Promise<boolean> {
     if (actionPending.current || working || !session?.csrf) return false
     actionPending.current = true
@@ -154,7 +168,7 @@ export function createConversationActions({
           onError("Conversation is unavailable.")
           return false
         }
-        if (homeSend) {
+        if (homeStart) {
           if (!received.draft || !projectAllowed(received.draft.projectId)) {
             onError(
               "Project is no longer available. Choose a project before retrying.",
@@ -162,22 +176,32 @@ export function createConversationActions({
             return false
           }
           const threadId = received.activeThreadId
-          retry.current = {
-            threadId,
-            originalDraftId: threadId,
-            payload: JSON.stringify(homeSend.content),
-            requestId: homeSend.requestId,
+          if (homeStart.path === "messages") {
+            retry.current = {
+              threadId,
+              originalDraftId: threadId,
+              payload: JSON.stringify(homeStart.content),
+              requestId: homeStart.requestId,
+            }
+            setPendingFirstMessage({
+              draftId: threadId,
+              text: homeStart.preview,
+            })
+          } else {
+            goalDraft.current = { threadId, originalDraftId: threadId }
+            homeStart.onDraft(threadId)
           }
-          setPendingFirstMessage({ draftId: threadId, text: homeSend.preview })
           // Keep the original input and request ID when installing this exact
           // authorized draft. Hold the same action lock across both requests.
           applySnapshot(received, true)
           selectView(threadId)
           epoch = viewEpoch.current
-          path = "messages"
+          path = homeStart.path
           return await dispatchMessage(
             path,
-            { threadId, ...homeSend.content, requestId: homeSend.requestId },
+            homeStart.path === "messages" ?
+              { threadId, ...homeStart.content, requestId: homeStart.requestId }
+            : { ...homeStart.data, threadId },
             session.csrf,
             epoch,
           )
@@ -246,6 +270,7 @@ export function createConversationActions({
     )
       return
     steerRetry.current = null
+    goalDraft.current = null
     const threadId = state.activeThreadId
     const content = composer.messageContent()
     const payload = JSON.stringify(content)
@@ -265,6 +290,7 @@ export function createConversationActions({
       setPendingFirstMessage({ draftId: null, projectId, text: preview })
       if (
         await action("threads", { projectId }, setError, {
+          path: "messages",
           content,
           requestId,
           preview,

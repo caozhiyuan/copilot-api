@@ -1,7 +1,7 @@
 import type { RemoteSkill } from "../../composer"
 import type { PreviewSource } from "../../file-preview"
 import { RemoteActionError } from "./errors"
-import { normalizeSkills, unavailableSkill } from "./skills"
+import { normalizeSkills, unavailableSkill, type NativeSkill } from "./skills"
 import type { CodexSubagents } from "./subagents"
 import type { Options } from "./types"
 import { assertProjectPath, samePath } from "./values"
@@ -101,15 +101,7 @@ export class CodexPreviewService {
     const draft = state.draft
     const entry = this.host.access.checkSendAccess(state, draft)
     await assertProjectPath(entry.path)
-    let result: unknown
-    try {
-      result = await this.host.rpc.readOnlyCall("skills/list", {
-        cwds: [entry.path],
-        forceReload: true,
-      })
-    } catch {
-      throw unavailableSkill()
-    }
+    const result = await this.nativeSkills(entry.path)
     await this.host.refreshProjects()
     const current = this.host.access.checkSendAccess(state, draft)
     await assertProjectPath(current.path)
@@ -124,9 +116,44 @@ export class CodexPreviewService {
     return normalizeSkills(result, current.path)
   }
 
-  async listSkills(threadId: string): Promise<RemoteSkill[]> {
-    return (await this.skillsForThread(threadId)).map(
-      ({ id, name, description }) => ({ id, name, description }),
+  private async nativeSkills(path: string) {
+    try {
+      return await this.host.rpc.readOnlyCall("skills/list", {
+        cwds: [path],
+        forceReload: true,
+      })
+    } catch {
+      throw unavailableSkill()
+    }
+  }
+
+  async listProjectSkills(projectId: string): Promise<RemoteSkill[]> {
+    await this.host.refreshProjects()
+    const child = this.host.rpc.process
+    if (!child)
+      throw new RemoteActionError("disconnected", "Codex is disconnected")
+    const project = this.host.access.project(projectId)
+    await assertProjectPath(project.path)
+    const result = await this.nativeSkills(project.path)
+    await this.host.refreshProjects()
+    await assertProjectPath(project.path)
+    if (
+      child !== this.host.rpc.process
+      || !samePath(this.host.access.project(projectId).path, project.path)
     )
+      throw new RemoteActionError("project_changed", "Project changed")
+    return this.publicSkills(normalizeSkills(result, project.path))
+  }
+
+  private publicSkills(skills: NativeSkill[]) {
+    return skills.map(({ id, name, description }) => ({
+      id,
+      name,
+      description,
+    }))
+  }
+
+  async listSkills(threadId: string): Promise<RemoteSkill[]> {
+    return this.publicSkills(await this.skillsForThread(threadId))
   }
 }

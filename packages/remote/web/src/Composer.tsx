@@ -12,6 +12,7 @@ import { ContextUsage } from "./ContextUsage"
 import { ComposerAttachments } from "./ComposerAttachments"
 import { ComposerTools } from "./ComposerTools"
 import type { useComposer } from "./useComposer"
+import type { HomeGoal } from "./conversation-actions"
 import { Icon } from "./Icon"
 import {
   SkillPicker,
@@ -19,6 +20,7 @@ import {
   slashSkillTrigger,
   hasSkillMention,
   insertSkill,
+  type SkillScope,
 } from "./SkillPicker"
 
 export function Composer({
@@ -49,6 +51,7 @@ export function Composer({
     path: string,
     data: object,
     onError?: (message: string, code?: string) => void,
+    homeGoal?: HomeGoal,
   ) => Promise<boolean>
   send: (event: FormEvent<HTMLFormElement>) => Promise<void>
 }) {
@@ -66,6 +69,7 @@ export function Composer({
     canSend,
     canCompose,
     active,
+    homeProject,
     canWrite,
     stopTurnId,
     canSwitch,
@@ -73,13 +77,18 @@ export function Composer({
   } = composer
   const textarea = useRef<HTMLTextAreaElement>(null)
   const [picker, setPicker] = useState<{
-    threadId: string
+    scope: string
+    target: SkillScope
     trigger: NonNullable<ReturnType<typeof slashSkillTrigger>>
     text: string
   }>()
-  const pickerAllowed = !!active && canSwitch && !!csrf
+  const scope =
+    active ? "thread:" + active.id
+    : homeProject ? "project:" + homeProject
+    : ""
+  const pickerAllowed = !!scope && canSwitch && !!csrf
   const pickerOpen =
-    pickerAllowed && picker?.threadId === active?.id && draft === picker.text
+    pickerAllowed && picker?.scope === scope && draft === picker.text
   useEffect(() => {
     if (!pickerOpen) setPicker(undefined)
   }, [pickerOpen])
@@ -91,28 +100,41 @@ export function Composer({
     trigger: NonNullable<ReturnType<typeof slashSkillTrigger>>,
     text: string,
   ) {
-    if (!pickerAllowed || !active || actionPending.current) return
+    if (!pickerAllowed || actionPending.current) return
     if (skill && hasSkillMention(text, skill)) {
       setError("Remove the selected skill before choosing another.")
       return
     }
-    setPicker({ threadId: active.id, trigger, text })
+    setPicker({
+      scope,
+      target: active ? { threadId: active.id } : { projectId: homeProject },
+      trigger,
+      text,
+    })
   }
   const [goalDialog, setGoalDialog] = useState<{
-    threadId: string
+    scope: string
+    draftId?: string
+    projectId?: string
     initial: string
     command: boolean
   }>()
   const [dismissed, setDismissed] = useState(false)
   const [option, setOption] = useState(0)
   const [ime, setIme] = useState(false)
-  const goalOpen = !!active && goalDialog?.threadId === active.id
+  const goalOpen =
+    !!goalDialog
+    && (goalDialog.draftId ?
+      active?.projectId === goalDialog.projectId
+      && (active?.id === goalDialog.draftId
+        || state?.materializedDraftId === goalDialog.draftId)
+    : goalDialog.scope === scope)
   useEffect(() => {
     if (!goalOpen) setGoalDialog(undefined)
   }, [goalOpen])
   const choices =
     (
-      active
+      scope
       && live
       && !working
       && !ime
@@ -125,20 +147,26 @@ export function Composer({
     : []
   function choose(command: "/skills" | "/goal", initial = "") {
     setDismissed(true)
-    if (!active || !canWrite || actionPending.current) return
+    if (!scope || !canWrite || actionPending.current) return
     if (command === "/skills") {
       if (!pickerAllowed) {
         setError("Choose a skill after the current turn ends.")
         return
       }
       openPicker({ start: 0, end: draft.length, query: initial }, draft)
-    } else setGoalDialog({ threadId: active.id, initial, command: true })
+    } else
+      setGoalDialog({
+        scope,
+        projectId: homeProject || undefined,
+        initial,
+        command: true,
+      })
   }
   function updateDraft(text: string, cursor: number, isComposing: boolean) {
     setDismissed(false)
     setOption(0)
     const trigger = dollarSkillTrigger(draft, text, cursor)
-    setDraft(text)
+    setDraft(text, cursor)
     if (!isComposing && trigger) openPicker(trigger, text)
   }
   function submit(event: FormEvent<HTMLFormElement>) {
@@ -149,8 +177,8 @@ export function Composer({
     const goal = /^\s*\/goal(?:\s+([\s\S]*))?\s*$/.exec(draft)
     if (goal || goalOpen) {
       event.preventDefault()
-      if (!active) {
-        setError("Create or choose a conversation before starting a goal.")
+      if (!scope) {
+        setError("Choose a project or conversation before starting a goal.")
         return
       }
       if (goal && !goalOpen) choose("/goal", goal[1]?.trim() ?? "")
@@ -168,9 +196,9 @@ export function Composer({
         if (pickerAllowed) openPicker(trigger, draft)
         else
           setError(
-            active ?
+            scope ?
               "Choose a skill after the current turn ends and Remote reconnects."
-            : "Create or choose a conversation before choosing a skill.",
+            : "Choose a project or conversation before choosing a skill.",
           )
       }
       return
@@ -217,17 +245,15 @@ export function Composer({
           type="button"
           className="goal-chip"
           disabled={!live || working}
-          onClick={() =>
-            setGoalDialog({ threadId: active.id, initial: "", command: false })
-          }
+          onClick={() => setGoalDialog({ scope, initial: "", command: false })}
         >
           <strong>Goal · {goalSummary(state.goal)}</strong>{" "}
           <span>{state.goal.objective}</span>
         </button>
       )}
-      {goalOpen && goalDialog && active && (
+      {goalOpen && goalDialog && (
         <GoalControls
-          key={active.id + ":" + (state?.goal?.identity ?? "")}
+          key={goalDialog.scope + ":" + (state?.goal?.identity ?? "")}
           goal={state?.goal}
           readOnly={
             !!state?.sharedDaemon && !!state.busy && !state.activeTurnId
@@ -250,7 +276,6 @@ export function Composer({
               setError(message)
             }
             const data = {
-              threadId: active.id,
               change,
               requestId,
               ...(objective && { objective }),
@@ -262,7 +287,21 @@ export function Composer({
                 fast,
               }),
             }
-            const ok = await action("goal", data, onError)
+            const ok =
+              active ?
+                await action("goal", { ...data, threadId: active.id }, onError)
+              : change === "create" && homeProject && !plan ?
+                await action("threads", { projectId: homeProject }, onError, {
+                  path: "goal",
+                  data,
+                  onDraft: (draftId) =>
+                    setGoalDialog((current) =>
+                      current === goalDialog ?
+                        { ...current, draftId }
+                      : current,
+                    ),
+                })
+              : false
             if (ok && goalDialog.command) setDraft("")
             return dispatchUnknown ? "dispatch_unknown" : ok
           }}
@@ -431,7 +470,7 @@ export function Composer({
       </form>
       {pickerOpen && picker && csrf && (
         <SkillPicker
-          threadId={picker.threadId}
+          scope={picker.target}
           csrf={csrf}
           query={picker.trigger.query}
           onClose={closePicker}
@@ -444,7 +483,7 @@ export function Composer({
               return
             }
             setDraft(inserted.text)
-            setSkill(selected)
+            setSkill(selected, picker.trigger.start)
             closePicker()
             requestAnimationFrame(() =>
               textarea.current?.setSelectionRange(

@@ -6,10 +6,15 @@ import { setupCodex, until } from "./fixtures/codex"
 const remote = setupCodex()
 
 test("lists only enabled native skills in the authorized thread project and sends canonical skill input", async () => {
+  await expect(remote.controller.listProjectSkills("unowned")).rejects.toThrow()
+  const homepageSkills = await remote.controller.listProjectSkills("p")
+  expect(remote.controller.snapshot().draft).toBeNull()
+  expect(remote.controller.snapshot().threads).toEqual([])
   await remote.controller.createThread("p")
   const draft = remote.draftId()
   await expect(remote.controller.listSkills("unowned")).rejects.toThrow()
   const skills = await remote.controller.listSkills(draft)
+  expect(homepageSkills).toEqual(skills)
   expect(skills[0]?.id).toMatch(/^[0-9a-f]{64}$/)
   expect(skills).toEqual([
     {
@@ -88,8 +93,10 @@ test("skill selections cannot cross project boundaries", async () => {
       { id: "q", name: "Other", path: other },
     ],
   })
+  const skills = await remote.controller.listProjectSkills("p")
+  expect(await remote.controller.listProjectSkills("q")).not.toEqual(skills)
   const first = await remote.controller.createThread("p")
-  const skills = await remote.controller.listSkills(first)
+  expect(await remote.controller.listSkills(first)).toEqual(skills)
   const second = await remote.controller.createThread("q")
   const otherSkills = await remote.controller.listSkills(second)
   expect(otherSkills[0].id).not.toBe(skills[0].id)
@@ -172,4 +179,33 @@ test("rechecks imported project trust after in-flight skills discovery", async (
   allow = false
   expect(await pending).not.toBe("unexpected")
   await expect(remote.controller.listSkills(draft)).rejects.toThrow()
+})
+
+test("homepage skill discovery rechecks revocation without creating a thread", async () => {
+  await remote.controller.close()
+  let allow = true
+  await remote.startController({
+    projects: [],
+    getProjects: async () =>
+      allow ? [{ id: "p", name: "Project", path: remote.project }] : [],
+    env: { FIXTURE_DELAY_SKILLS: "1" },
+  })
+  const pending = remote.controller.listProjectSkills("p").then(
+    () => "unexpected",
+    (error: unknown) => String(error),
+  )
+  const trace = join(remote.project, "fixture-rpc.log")
+  let listed = false
+  for (let i = 0; i < 100; i++) {
+    if ((await readFile(trace, "utf8")).includes("skills/list")) {
+      listed = true
+      break
+    }
+    await Bun.sleep(10)
+  }
+  expect(listed).toBe(true)
+  allow = false
+  expect(await pending).not.toBe("unexpected")
+  expect(remote.controller.snapshot().draft).toBeNull()
+  expect(remote.controller.snapshot().threads).toEqual([])
 })

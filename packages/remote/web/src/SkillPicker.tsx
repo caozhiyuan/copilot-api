@@ -4,6 +4,7 @@ import type { RemoteSkill } from "../../src/composer"
 import { Icon } from "./Icon"
 
 export type Skill = RemoteSkill
+export type SkillScope = { threadId: string } | { projectId: string }
 
 type SkillTrigger = { start: number; end: number; query: string }
 
@@ -43,14 +44,14 @@ export function insertSkill(text: string, trigger: SkillTrigger, skill: Skill) {
 }
 
 export function SkillPicker({
-  threadId,
+  scope,
   csrf,
   query: initialQuery,
   onSelect,
   onClose,
   onUnauthorized,
 }: {
-  threadId: string
+  scope: SkillScope
   csrf: string
   query: string
   onSelect: (skill: Skill) => void
@@ -84,7 +85,7 @@ export function SkillPicker({
     const controller = new AbortController()
     void api<{ skills: Skill[] }>(
       "skills/list",
-      { threadId },
+      scope,
       csrf,
       controller.signal,
     ).then(
@@ -99,7 +100,7 @@ export function SkillPicker({
       },
     )
     return () => controller.abort()
-  }, [threadId, csrf, onUnauthorized])
+  }, [scope, csrf, onUnauthorized])
 
   return (
     <dialog
