@@ -1,0 +1,15 @@
+{
+  "id": "/",
+  "name": "Copilot Remote",
+  "short_name": "Copilot Remote",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#ffffff",
+  "theme_color": "#27313d",
+  "icons": [
+    { "src": "/icons/ca-192-v1.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "/icons/ca-512-v1.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+    { "src": "/icons/ca-512-v1.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ]
+}

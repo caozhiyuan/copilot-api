@@ -48,6 +48,8 @@ Run Remote and Serve where the Tailscale daemon can reach the same `127.0.0.1` l
 
 The `init` command is run once per installation. On later visits, repeat the Serve command and `copilot-remote start` (or `copilot-remote start --keep-awake` to inhibit automatic idle sleep while running, not to keep the display on).
 
+To install Remote on your phone, open its trusted HTTPS URL in Android Chrome/Edge and use **Install app** or **Add to Home screen**; on iOS use Safari’s Share → **Add to Home Screen**. The CA icon opens Remote in its own window when the browser supports standalone mode. A service worker caches only versioned public JavaScript, CSS and icons; login, conversations, streams and file previews always require the live authenticated connection. Remote does not support offline conversation access. Installation and service workers require a secure context (trust the private CA first if using a self-signed certificate); browser/device policies may affect the install option.
+
 ### Continue a CLI conversation on your phone
 
 Run `copilot-remote start --shared-daemon` with the same OS user and `CODEX_HOME` as your Codex CLI (0.180+). Both must use the same running daemon. Check it with `codex app-server daemon version`. Remote never starts or stops that daemon. Without the flag, Remote starts an isolated app-server. Native Windows and WSL use separate environments.

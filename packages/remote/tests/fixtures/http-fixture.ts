@@ -131,6 +131,8 @@ export async function fixture(
   loopbackHttp = false,
   publicOrigin?: string,
   hash = passwordHash,
+  webDir = "/nonexistent",
+  lifetimeMs = 1000,
 ) {
   let now = 1000
   let selectError: Error | undefined
@@ -294,9 +296,9 @@ export async function fixture(
     loopbackHttp,
     publicOrigin,
     passwordHash: hash,
-    webDir: "/nonexistent",
+    webDir,
     now: () => now,
-    lifetimeMs: 1000,
+    lifetimeMs,
   })
   function request(
     path: string,
