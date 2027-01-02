@@ -11,6 +11,7 @@ import type {
   SubagentReadReason,
   RecordValue,
   ReadOnlyCall,
+  ContextUsage,
 } from "./types"
 import { SubagentReadError, RemoteActionError } from "./errors"
 import {
@@ -337,6 +338,30 @@ export class CodexSubagents {
     })
   }
 
+  observeChildContextUsage(params: RecordValue, usage: ContextUsage) {
+    const childId = string(params.threadId)
+    const turnId = string(params.turnId)
+    if (!childId || !turnId || turnId.length > 128) return
+    for (const { state, entry } of this.authorizedParents(childId)) {
+      // Metadata provenance and the exact active child turn are required.
+      // Never infer occupancy from cumulative usage or accept late settled turns.
+      if (
+        !entry.verified
+        || entry.childTurnId !== turnId
+        || entry.settledChildTurns?.has(turnId)
+      )
+        continue
+      const previous = entry.agent.contextUsage
+      if (
+        previous?.usedTokens === usage.usedTokens
+        && previous.windowTokens === usage.windowTokens
+      )
+        continue
+      this.updateSubagent(state, childId, { contextUsage: usage })
+      this.host.changed(state)
+    }
+  }
+
   private observeChildTurn(method: string, params: RecordValue) {
     if (method !== "turn/started" && method !== "turn/completed") return
     const childId = string(params.threadId)
@@ -349,7 +374,10 @@ export class CodexSubagents {
         if (entry.childTurnId === turnId) continue
         this.finishChildActivity(state, childId, false)
         entry.childTurnId = turnId
-        this.updateSubagent(state, childId, { status: "running" })
+        this.updateSubagent(state, childId, {
+          status: "running",
+          contextUsage: undefined,
+        })
       } else {
         if (entry.childTurnId !== turnId) {
           // Record an observed completion even if this subscriber missed the
@@ -475,6 +503,10 @@ export class CodexSubagents {
         entry.verified = false
         delete entry.verifiedName
         this.finishChildActivity(owner, id, false)
+        if (entry.agent.contextUsage) {
+          this.updateSubagent(owner, id, { contextUsage: undefined })
+          this.host.changed(owner)
+        }
       }
     }
     for (const feed of this.subagentFeeds) {
@@ -737,8 +769,13 @@ export class CodexSubagents {
               && !entry.settledChildTurns?.has(turnId)
               && entry.agent.status !== "closed"
               && entry.agent.status !== "shutdown"
-            )
+            ) {
               entry.childTurnId = turnId
+              if (entry.agent.contextUsage) {
+                this.updateSubagent(state, childId, { contextUsage: undefined })
+                this.host.changed(state)
+              }
+            }
             if (feed.activity.phase !== "working") feed.revision++
           }
         },

@@ -301,6 +301,7 @@ export class CodexEvents {
   ) {
     const usage = parseContextUsage(params.tokenUsage)
     if (!usage) return
+    this.host.subagents.observeChildContextUsage(params, usage)
     const restoring = this.host.pendingResume(string(params.threadId))
     if (
       restoring

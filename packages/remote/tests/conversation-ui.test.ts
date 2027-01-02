@@ -686,9 +686,25 @@ test("history, child activity and archive stay scoped to the selected conversati
     await click(".questions button")
     expect(calls).toContain("/api/answers")
     await parent.emit(selected)
+    expect(doc.querySelector(".subagent-row .context-usage")).toBeNull()
+    const contextAgent = {
+      ...agent,
+      contextUsage: { usedTokens: 35000, windowTokens: 400000 },
+    }
+    const contextState = {
+      ...selected,
+      subagents: [contextAgent, selected.subagents[1]],
+    }
+    const beforeContext = streams.length
+    await parent.emit(contextState)
+    const childContext = doc.querySelector(".subagent-row .context-usage")
+    expect(childContext?.textContent).toContain("Context 35K / 400K")
+    expect(childContext?.getAttribute("title")).toContain("35,000 of 400,000")
+    expect(doc.querySelectorAll(".subagent-row .context-usage")).toHaveLength(1)
+    expect(streams).toHaveLength(beforeContext)
 
     await parent.emit({
-      ...selected,
+      ...contextState,
       messages: [
         ...messages,
         {
@@ -762,6 +778,31 @@ test("history, child activity and archive stay scoped to the selected conversati
       ],
     }
     await child.emit(activity, "activity")
+    expect(
+      doc.querySelector(".subagent-detail-meta .context-usage")?.textContent,
+    ).toContain("Context 35K / 400K")
+    const beforeUsageUpdate = streams.length
+    await parent.emit({
+      ...contextState,
+      subagents: [
+        {
+          ...contextAgent,
+          contextUsage: { usedTokens: 12000, windowTokens: null },
+        },
+        selected.subagents[1],
+      ],
+    })
+    const liveContext = doc.querySelector(
+      ".subagent-detail-meta .context-usage",
+    )
+    expect(liveContext?.textContent).toContain("Context 12K")
+    expect(liveContext?.getAttribute("title")).toContain(
+      "Context window not reported",
+    )
+    expect(streams).toHaveLength(beforeUsageUpdate)
+    expect(doc.querySelector(".subagent-detail-dialog")?.textContent).toContain(
+      "Child response",
+    )
     await click('.subagent-detail-dialog [title="/tmp/generated.png"]')
     expect(
       doc.querySelector(".file-view img")?.getAttribute("src"),

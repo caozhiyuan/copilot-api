@@ -52,6 +52,7 @@ export type Subagent = {
   model: string | null
   effort: string | null
   prompt: string | null
+  contextUsage?: ContextUsage
 }
 export type SubagentDetail = {
   parentThreadId: string

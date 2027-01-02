@@ -4,6 +4,7 @@ import { useSubagentDetailsFeed } from "./useSubagentDetailsFeed"
 import { ActivityIndicator, ThoughtMarker, MessageContent } from "./Message"
 import { agentStatusLabels } from "./SubagentPanel"
 import { Icon } from "./Icon"
+import { ContextUsage } from "./ContextUsage"
 
 const detailUnavailableText: Record<
   NonNullable<SubagentDetail["reason"]>,
@@ -120,6 +121,11 @@ export function SubagentDetails({
                 title="Model and reasoning effort reported by Codex (requested in v1, resolved in v2)"
               >
                 {[agent.model, agent.effort].filter(Boolean).join(" · ")}
+              </p>
+            )}
+            {agent.contextUsage && (
+              <p className="detail-model">
+                <ContextUsage usage={agent.contextUsage} />
               </p>
             )}
             {agent.prompt && (
