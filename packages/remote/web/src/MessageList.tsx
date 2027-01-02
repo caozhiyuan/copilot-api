@@ -13,6 +13,7 @@ import { TurnDiff } from "./TurnDiff"
 export function MessageList({
   state,
   active,
+  preparing,
   csrf,
   onUnauthorized,
   live,
@@ -23,6 +24,7 @@ export function MessageList({
 }: {
   state: Snapshot | null
   active: Snapshot["draft"] | undefined
+  preparing: boolean
   csrf?: string
   onUnauthorized: () => void
   live: boolean
@@ -81,7 +83,7 @@ export function MessageList({
           node.scrollHeight - node.scrollTop - node.clientHeight < 100
       }}
     >
-      {!active && (
+      {!active && !preparing && (
         <div className="empty">
           <div className="empty-icon">
             <Icon name="terminal" />
@@ -101,7 +103,7 @@ export function MessageList({
           )}
         </div>
       )}
-      {active && messages?.length === 0 && (
+      {(preparing || (active && messages?.length === 0)) && (
         <div className="empty">
           <div className="empty-icon">
             <Icon name="terminal" />
