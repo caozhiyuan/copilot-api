@@ -23,6 +23,7 @@ import { useComposer } from "./useComposer"
 import {
   createConversationActions,
   type MessageRetry,
+  type PendingFirstMessage,
   type SteerRetry,
 } from "./conversation-actions"
 import "./style.css"
@@ -37,6 +38,9 @@ function App() {
   const [state, setState] = useState<Snapshot | null>(null)
   const [project, setProject] = useState("")
   const [preparingProject, setPreparingProject] = useState<string | null>(null)
+  const [pendingFirstMessage, setPendingFirstMessage] =
+    useState<PendingFirstMessage | null>(null)
+  const [sendingFirstMessage, setSendingFirstMessage] = useState(false)
 
   const [live, setLive] = useState(false)
   const composer = useComposer(state, live, working, steering, setError)
@@ -76,6 +80,8 @@ function App() {
   const clearSession = useCallback(() => {
     setSession({ authenticated: false })
     setPreparingProject(null)
+    setPendingFirstMessage(null)
+    setSendingFirstMessage(false)
     setState(null)
     clearDraft()
     setPassword("")
@@ -121,6 +127,22 @@ function App() {
 
   const applySnapshot = useCallback(
     (received: Snapshot) => {
+      // A preview is not an authoritative message. Retain it only for the
+      // same empty draft or its verified, still-running native promotion.
+      setPendingFirstMessage((pending) =>
+        (
+          pending
+          && !received.messages.length
+          && (received.draft?.id === pending.draftId
+            || (received.materializedDraftId === pending.draftId
+              && received.busy
+              && received.threads.some(
+                (thread) => thread.id === received.activeThreadId,
+              )))
+        ) ?
+          pending
+        : null,
+      )
       if (currentThread.current !== received.activeThreadId) {
         setSelectedSubagent(null)
         steerRetry.current = null
@@ -185,6 +207,8 @@ function App() {
   )
 
   const onScopeMismatch = useCallback(() => {
+    setPendingFirstMessage(null)
+    setSendingFirstMessage(false)
     setState(null)
     clearDraft()
     retry.current = null
@@ -241,6 +265,8 @@ function App() {
     setError,
     setWorking,
     setSteering,
+    setPendingFirstMessage,
+    setSendingFirstMessage,
   })
 
   async function login(event: FormEvent<HTMLFormElement>) {
@@ -448,6 +474,9 @@ function App() {
           state={preparingProject ? null : state}
           active={active}
           preparing={!!preparingProject}
+          pendingFirstMessage={
+            active && pendingFirstMessage ? pendingFirstMessage.text : undefined
+          }
           live={live}
           canWrite={canWrite}
           keepBottom={keepBottom}
@@ -459,7 +488,11 @@ function App() {
             Preparing conversation…
           </div>
         : <Composer
-            composer={composer}
+            composer={
+              sendingFirstMessage ?
+                { ...composer, draft: "", images: [], skill: undefined }
+              : composer
+            }
             state={state}
             live={live}
             working={working}

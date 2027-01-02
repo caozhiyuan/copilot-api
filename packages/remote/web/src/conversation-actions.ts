@@ -11,6 +11,8 @@ export type MessageRetry = {
   requestId: string
   uncertain?: "transport" | "dispatch_unknown"
 }
+export type PendingFirstMessage = { draftId: string; text: string }
+
 export type SteerRetry = {
   threadId: string
   expectedTurnId: string
@@ -41,6 +43,8 @@ export function createConversationActions({
   setError,
   setWorking,
   setSteering,
+  setPendingFirstMessage,
+  setSendingFirstMessage,
 }: {
   state: Snapshot | null
   session: Session | null
@@ -61,6 +65,8 @@ export function createConversationActions({
   setError: (text: string) => void
   setWorking: (working: boolean) => void
   setSteering: (steering: boolean) => void
+  setPendingFirstMessage: (pending: PendingFirstMessage | null) => void
+  setSendingFirstMessage: (sending: boolean) => void
 }) {
   const {
     actionPending,
@@ -222,6 +228,17 @@ export function createConversationActions({
       }
     }
     keepBottom.current = true
+    const firstMessage = state.draft?.id === threadId && !state.messages.length
+    if (firstMessage) {
+      setSendingFirstMessage(true)
+      setPendingFirstMessage({
+        draftId: threadId,
+        text: [
+          ...(content.text ? [content.text] : []),
+          ...(content.images ?? []).map(() => "[Image]"),
+        ].join("\n"),
+      })
+    }
     if (
       await action("messages", {
         threadId,
@@ -231,7 +248,8 @@ export function createConversationActions({
     ) {
       clearDraft()
       retry.current = null
-    }
+    } else if (firstMessage) setPendingFirstMessage(null)
+    if (firstMessage) setSendingFirstMessage(false)
   }
 
   async function steer(threadId: string, expectedTurnId: string) {

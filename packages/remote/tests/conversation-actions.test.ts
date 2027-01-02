@@ -75,6 +75,8 @@ function fixture(busy = false) {
       setError,
       setWorking,
       setSteering,
+      setPendingFirstMessage: mock(() => {}),
+      setSendingFirstMessage: mock(() => {}),
     })
   const event = {
     preventDefault: mock(() => {}),
