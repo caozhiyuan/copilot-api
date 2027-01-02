@@ -3,9 +3,9 @@ import { readFile } from "node:fs/promises"
 import { join } from "node:path"
 import { setupCodex, until } from "./fixtures/codex"
 import { createApp, hashPassword } from "../src/server/http"
-import { SubagentReadError } from "../src/server/codex-errors"
-import type { CodexRpc } from "../src/server/codex-rpc"
-import type { Options, RecordValue, Snapshot } from "../src/server/codex-types"
+import { SubagentReadError } from "../src/server/codex/errors"
+import type { CodexRpc } from "../src/server/codex/rpc"
+import type { Options, RecordValue, Snapshot } from "../src/server/codex/types"
 import { maxGoalChars } from "../src/composer"
 
 const remote = setupCodex()

@@ -3,7 +3,10 @@ import { link, mkdir, symlink, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import { maxImageBytes } from "../src/composer"
 import { setupCodex, until } from "./fixtures/codex"
-import { mentionsFile, readProjectFile } from "../src/server/project-file"
+import {
+  mentionsFile,
+  readProjectFile,
+} from "../src/server/security/project-file"
 
 const remote = setupCodex()
 

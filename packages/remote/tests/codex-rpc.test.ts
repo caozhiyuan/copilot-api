@@ -1,7 +1,7 @@
 import { tmpdir } from "node:os"
 import { expect, spyOn, test } from "bun:test"
-import { CodexHistory } from "../src/server/codex-history"
-import { CodexRpc, codexClientVersion } from "../src/server/codex-rpc"
+import { CodexHistory } from "../src/server/codex/history"
+import { CodexRpc, codexClientVersion } from "../src/server/codex/rpc"
 
 test("lost read replies release both global and per-resource slots without settling a retry", async () => {
   const rpc = new CodexRpc({

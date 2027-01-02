@@ -8,14 +8,14 @@ import {
   taskToolSpecs,
   TaskReadQueue,
   type TaskToolResponse,
-} from "../src/server/codex-task-tools"
-import { SubagentReadError } from "../src/server/codex-errors"
+} from "../src/server/codex/task-tools"
+import { SubagentReadError } from "../src/server/codex/errors"
 import {
   HISTORY_SOURCE_KINDS,
   type ReadOnlyCall,
   type RecordValue,
   type SavedThread,
-} from "../src/server/codex-types"
+} from "../src/server/codex/types"
 
 const path = realpathSync(import.meta.dir)
 const caller: SavedThread = {

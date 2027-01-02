@@ -21,7 +21,7 @@ import {
   validateConfig,
 } from "../src/server/config"
 import { hashPassword } from "../src/server/http"
-import { generateTls } from "../src/server/tls"
+import { generateTls } from "../src/server/security/tls"
 
 let home: string
 let project: string

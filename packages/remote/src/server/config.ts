@@ -13,8 +13,8 @@ import { isIP } from "node:net"
 import { homedir } from "node:os"
 import { basename, isAbsolute, join, resolve } from "node:path"
 
-import type { Project } from "./codex"
-import { generateTls, loadTls, type TlsFiles } from "./tls"
+import type { Project } from "./codex/controller"
+import { generateTls, loadTls, type TlsFiles } from "./security/tls"
 
 export interface RemoteConfig {
   host: string

@@ -2,7 +2,7 @@ import { expect, test } from "bun:test"
 import { readFile, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import { setupCodex, until } from "./fixtures/codex"
-import { nativeGoal } from "../src/server/codex-goal"
+import { nativeGoal } from "../src/server/codex/goal"
 
 const remote = setupCodex()
 test("goal-first draft uses native storage, scoped updates, explicit controls and reconnect", async () => {

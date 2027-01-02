@@ -1,4 +1,4 @@
-import type { Message } from "./server/codex-types"
+import type { Message } from "./server/codex/types"
 
 export type PreviewSource = {
   threadId: string

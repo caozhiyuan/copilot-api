@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test"
 import { mkdir, writeFile, readFile } from "node:fs/promises"
 import { join } from "node:path"
-import { readCodexProjects } from "../src/server/projects"
+import { readCodexProjects } from "../src/server/security/projects"
 import { setupCodex, until } from "./fixtures/codex"
 
 const remote = setupCodex()

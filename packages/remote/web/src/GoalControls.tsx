@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react"
 import { goalPlanHint, maxGoalChars } from "../../src/composer"
-import type { Goal, GoalChange } from "../../src/server/codex-goal"
+import type { Goal, GoalChange } from "../../src/server/codex/goal"
 
 const labels = {
   active: "Active",

@@ -3,7 +3,7 @@ import { mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { CodexController } from "../../src/server/codex"
-import type { Options } from "../../src/server/codex-types"
+import type { Options } from "../../src/server/codex/types"
 import { mockCodex } from "./mock-codex"
 
 export async function until(predicate: () => boolean, timeoutMs = 1000) {

@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test"
 import { setupCodex } from "./fixtures/codex"
-import type { Options } from "../src/server/codex-types"
+import type { Options } from "../src/server/codex/types"
 import { parseDiff } from "../src/turn-diff"
 
 const remote = setupCodex()

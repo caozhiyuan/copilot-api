@@ -1,8 +1,8 @@
 import { writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import { expect, spyOn, test } from "bun:test"
-import type { Options, RecordValue } from "../src/server/codex-types"
-import type { CodexRpc } from "../src/server/codex-rpc"
+import type { Options, RecordValue } from "../src/server/codex/types"
+import type { CodexRpc } from "../src/server/codex/rpc"
 import { setupCodex, until } from "./fixtures/codex"
 
 const remote = setupCodex()
