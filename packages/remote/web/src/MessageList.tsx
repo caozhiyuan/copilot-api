@@ -119,6 +119,7 @@ export function MessageList({
                   }))}
                   emptyLabel="No projects"
                   leadingIcon={<Icon name="folder" />}
+                  fitWithin={conversation}
                   disabled={!canNavigate}
                   onChange={onProject}
                 />

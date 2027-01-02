@@ -1,4 +1,12 @@
-import { useEffect, useId, useRef, useState, type ReactNode } from "react"
+import {
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type ReactNode,
+  type RefObject,
+} from "react"
 import { Icon } from "./Icon"
 
 export function CompactSelect({
@@ -8,6 +16,7 @@ export function CompactSelect({
   disabled,
   emptyLabel,
   leadingIcon,
+  fitWithin,
   onChange,
 }: {
   label: "Model" | "Reasoning" | "Project"
@@ -16,6 +25,7 @@ export function CompactSelect({
   disabled: boolean
   emptyLabel?: string
   leadingIcon?: ReactNode
+  fitWithin?: RefObject<HTMLDivElement>
   onChange: (value: string) => void
 }) {
   const id = useId()
@@ -54,6 +64,37 @@ export function CompactSelect({
       document.removeEventListener("focusin", dismissOutside)
     }
   }, [expanded])
+
+  useLayoutEffect(() => {
+    const area = fitWithin?.current
+    const anchor = trigger.current
+    const menu = list.current
+    if (!expanded || !area || !anchor || !menu) return
+    // The homepage lives in a scrollport above the composer. A higher
+    // z-index cannot escape its overflow clip; fit the menu inside it instead.
+    const fit = () => {
+      const bounds = area.getBoundingClientRect()
+      const button = anchor.getBoundingClientRect()
+      menu.style.maxHeight = ""
+      const height = menu.getBoundingClientRect().height
+      const above = Math.max(0, button.top - bounds.top - 7)
+      const below = Math.max(0, bounds.bottom - button.bottom - 7)
+      const upward = below < height && above > below
+      menu.style.top = upward ? "auto" : ""
+      menu.style.bottom = upward ? "calc(100% + 7px)" : ""
+      menu.style.maxHeight = Math.min(height, upward ? above : below) + "px"
+    }
+    fit()
+    const observer = new window.ResizeObserver(fit)
+    observer.observe(area)
+    area.addEventListener("scroll", fit)
+    window.addEventListener("resize", fit)
+    return () => {
+      observer.disconnect()
+      area.removeEventListener("scroll", fit)
+      window.removeEventListener("resize", fit)
+    }
+  }, [expanded, fitWithin, choices.length])
 
   useEffect(() => {
     if (expanded)

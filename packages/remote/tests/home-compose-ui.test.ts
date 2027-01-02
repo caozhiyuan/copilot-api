@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test"
-import { Window, type HTMLButtonElement } from "happy-dom"
+import { Window, type HTMLButtonElement, type HTMLElement } from "happy-dom"
 import { act } from "react"
 import type { Snapshot } from "../src/server/codex"
 
@@ -138,7 +138,34 @@ test("homepage sends directly to the selected authorized project without creatin
     expect(doc.querySelector(".home-project .new-thread")).toBeNull()
     expect(input().disabled).toBe(false)
     expect(requests).toEqual([])
-    await chooseProject(2)
+    // Mock the homepage scrollport geometry. The actual Chromium regression
+    // additionally checks that clipped options receive pointer events.
+    let bottom = 690
+    win.HTMLElement.prototype.getBoundingClientRect = function () {
+      if (this.matches(".conversation"))
+        return new win.DOMRect(0, 58, 390, bottom - 58)
+      if (this.matches(".home-project .select-trigger"))
+        return new win.DOMRect(85, 290, 220, 44)
+      if (this.matches(".home-project .select-menu"))
+        return new win.DOMRect(85, 341, 220, 288)
+      return new win.DOMRect()
+    }
+    const menu = () =>
+      doc.querySelector<HTMLElement>(".home-project .select-menu")!
+    await click(".home-project .select-trigger")
+    expect(menu().style.top).toBe("")
+    expect(menu().style.maxHeight).toBe("288px")
+    bottom = 416
+    await act(async () => win.dispatchEvent(new win.Event("resize")))
+    expect(menu().style.top).toBe("auto")
+    expect(menu().style.bottom).toBe("calc(100% + 7px)")
+    expect(menu().style.maxHeight).toBe("225px")
+    bottom = 590
+    await act(async () => win.dispatchEvent(new win.Event("resize")))
+    expect(menu().style.top).toBe("")
+    expect(menu().style.bottom).toBe("")
+    expect(menu().style.maxHeight).toBe("249px")
+    await click(".home-project [role=option]:last-child")
     expect(project()?.textContent).toBe("Second")
     expect(
       doc.querySelector(".sidebar .project .select-trigger")?.textContent,
