@@ -39,20 +39,25 @@ https://github.com/user-attachments/assets/8c1a8851-c362-42cf-a008-91a5a9d98f57
 
    ```sh
    copilot-remote init --host 127.0.0.1 --loopback-http --public-origin https://my-pc.example.ts.net --project /path/to/project
-   copilot-remote start
+   codex app-server daemon start
+   copilot-remote start --shared-daemon --keep-awake
    ```
+
+   `--shared-daemon` 让手机和电脑上的 Codex CLI 共用同一个后台服务，方便接管正在运行的任务。`--keep-awake` 会在 Remote 运行期间请求系统阻止电脑因空闲而睡眠，屏幕仍可熄灭。
 
 5. 手机打开同一个 HTTPS 地址，输入 Remote 密码并选择项目。Codex 在电脑上运行，浏览器无需填写 API Key。
 
 确保 Tailscale 服务可以访问 Remote 的 `127.0.0.1` 监听端口；使用 WSL 时请留意网络环境。只使用 **Serve**，不要使用 Funnel 或公开隧道。Remote 仍会校验独立密码，不使用代理转发的身份头认证；仅电脑内部的回环监听使用 HTTP，手机始终通过 HTTPS 访问。使用结束后分别在两个终端按 Ctrl+C 停止。遇到连接问题不要通过关闭 Host 或 Origin 校验来解决。
 
-每次安装只需执行一次 `init`。后续使用时重新执行 Serve 命令和 `copilot-remote start` 即可。也可使用 `copilot-remote start --keep-awake`，在运行期间防止电脑自动休眠（不保持屏幕常亮）。
+每次安装只需执行一次 `init`。下次使用时，重新运行第 3 步的 Serve 命令和第 4 步的最后两条命令。若 Codex 后台服务已在运行，`codex app-server daemon start` 会沿用它。
 
 在手机上访问 Remote 的可信 HTTPS 地址后，Android Chrome/Edge 菜单可选择「安装应用」或「添加到主屏幕」，iOS 在 Safari 分享菜单选择「添加到主屏幕」。支持时可通过 CA 图标以独立窗口启动。Service Worker 仅缓存带版本的公共 JS、CSS 和图标，登录、会话、实时流和文件预览始终需要实时认证连接，不支持离线查看会话。安装和 Service Worker 需要安全上下文（自签证书须先信任私有 CA）；系统或浏览器策略可能影响安装入口。
 
 ### 在手机上继续 CLI 会话
 
-用与 Codex CLI（0.180+）相同的系统用户和 `CODEX_HOME` 运行 `copilot-remote start --shared-daemon`。两端必须连接同一个已启动的 daemon，可用 `codex app-server daemon version` 检查。Remote 不会启停 daemon。不加参数仍使用独立模式。原生 Windows 与 WSL 是不同环境。
+确保 Remote 与 Codex CLI（0.180+）使用相同的系统用户和 `CODEX_HOME`，并连接到同一个后台服务。原生 Windows 与 WSL 是不同环境。可用 `codex app-server daemon version` 检查服务状态。Remote 本身不会启停该服务。
+
+如果只想在手机上独立运行任务，可跳过启动后台服务的命令，改用 `copilot-remote start --keep-awake`。独立模式无法接管 CLI 正在运行的任务。两种模式下都可以去掉 `--keep-awake`，沿用系统的睡眠设置。
 
 在手机上选择 **History → Resume**，可以只读查看运行中的会话。点击 **Take control** 接管当前回合后，可以停止、追加文本和手动处理支持的审批。回合结束后自动释放。CLI 仍可操作，请一次只从一端发送。Remote 不会自动处理接管的审批。手机未显示或不支持的审批请在 CLI 处理。
 
@@ -79,7 +84,8 @@ https://github.com/user-attachments/assets/8c1a8851-c362-42cf-a008-91a5a9d98f57
 
 ```sh
 copilot-remote init --host 192.168.1.20 --project /path/to/project
-copilot-remote start
+codex app-server daemon start
+copilot-remote start --shared-daemon --keep-awake
 ```
 
 替换为实际 IP 与项目路径，默认端口为 4151（可通过 `--port` 修改）。HTTPS 初始化会自动生成私有服务端 CA 和匹配的证书，无需 OpenSSL 或 WSL。打开输出的 HTTPS 地址，通过可信渠道仅将输出的公共服务端 CA 证书（`ca.crt`）传输到手机。校验 SHA-256 证书指纹后，将其安装到设备的 CA 信任库：Android 使用系统 CA 证书安装菜单；iOS 安装证书描述文件后在证书信任设置中启用对应根证书信任；电脑使用当前用户的适当证书存储。设备管理策略可能不允许安装证书。不要忽略浏览器证书警告，停止使用时应从设备信任库移除该私有 CA。
@@ -92,7 +98,8 @@ copilot-remote start
 
 ```sh
 copilot-remote init --host 192.168.1.20 --project /path/to/project --mtls
-copilot-remote start
+codex app-server daemon start
+copilot-remote start --shared-daemon --keep-awake
 ```
 
 按提示设置单独的客户端证书导入密码。将输出的公共服务端 CA（`ca.crt`）与密码保护的 `phone.p12` 传输到获授权的手机，在设备证书设置中信任服务端 CA，并导入 `phone.p12` 作为客户端身份凭据。保护好证书包和导入密码，导入后删除传输副本。设备需要在 HTTPS 握手时提供有效客户端证书，**同时仍需要 Remote 登录密码**。不要把任何服务端或 CA 签名私钥传到手机。如果使用自己的客户端凭据（包括自定义服务端证书），可改用 `--client-ca /path/to/client-ca.pem` 指定专用客户端信任 CA，不使用 `--mtls`。

@@ -39,20 +39,25 @@ No manually generated or installed certificates, public IP, or router port forwa
 
    ```sh
    copilot-remote init --host 127.0.0.1 --loopback-http --public-origin https://my-pc.example.ts.net --project /path/to/project
-   copilot-remote start
+   codex app-server daemon start
+   copilot-remote start --shared-daemon --keep-awake
    ```
+
+   `--shared-daemon` connects Remote to the same daemon as your Codex CLI so you can take over a running task from your phone. `--keep-awake` asks the system to prevent idle sleep while Remote runs. The display can still turn off.
 
 5. On your phone, open that same HTTPS URL, enter the Remote password and choose your project. Codex runs on the computer. No browser-side API key is needed.
 
 Run Remote and Serve where the Tailscale daemon can reach the same `127.0.0.1` listener. If using WSL, ensure you are using the intended network environment. Use **Serve**, never Funnel or a public tunnel. Remote still requires its own password; it does not authenticate via forwarded identity headers. Only the local listener uses HTTP; the phone connects over HTTPS. Stop both processes (Ctrl+C in their terminals) when finished, and do not weaken Host or Origin checks to work around connection errors.
 
-The `init` command is run once per installation. On later visits, repeat the Serve command and `copilot-remote start` (or `copilot-remote start --keep-awake` to inhibit automatic idle sleep while running, not to keep the display on).
+Run `init` once per installation. Next time, repeat the Serve command in step 3 and the last two commands in step 4. If the Codex daemon is already running, `codex app-server daemon start` reuses it.
 
 To install Remote on your phone, open its trusted HTTPS URL in Android Chrome/Edge and use **Install app** or **Add to Home screen**; on iOS use Safari’s Share → **Add to Home Screen**. The CA icon opens Remote in its own window when the browser supports standalone mode. A service worker caches only versioned public JavaScript, CSS and icons; login, conversations, streams and file previews always require the live authenticated connection. Remote does not support offline conversation access. Installation and service workers require a secure context (trust the private CA first if using a self-signed certificate); browser/device policies may affect the install option.
 
 ### Continue a CLI conversation on your phone
 
-Run `copilot-remote start --shared-daemon` with the same OS user and `CODEX_HOME` as your Codex CLI (0.180+). Both must use the same running daemon. Check it with `codex app-server daemon version`. Remote never starts or stops that daemon. Without the flag, Remote starts an isolated app-server. Native Windows and WSL use separate environments.
+Run Remote and Codex CLI (0.180+) with the same OS user and `CODEX_HOME`, connected to the same daemon. Native Windows and WSL use separate environments. Check the daemon with `codex app-server daemon version`. Remote itself never starts or stops it.
+
+To run tasks independently on your phone, skip the daemon command and use `copilot-remote start --keep-awake`. This starts an isolated app-server and cannot take over an active CLI task. In either mode, omit `--keep-awake` to keep your usual sleep settings.
 
 Open **History → Resume** to follow a running conversation read-only. **Take control** enables Stop, text steering and supported manual approvals for that turn only. The CLI stays connected. Use one writer at a time. Remote never automatically answers a taken-over prompt. Handle unsupported or missing prompts in the CLI.
 
@@ -79,7 +84,8 @@ Use this on an authorized private LAN, Tailscale IPv4 address, or corporate VPN.
 
 ```sh
 copilot-remote init --host 192.168.1.20 --project /path/to/project
-copilot-remote start
+codex app-server daemon start
+copilot-remote start --shared-daemon --keep-awake
 ```
 
 Replace the IP and project path. The default port is 4151 (`--port` changes it). HTTPS initialization generates a private server CA and matching certificate locally without OpenSSL or WSL. Use the printed HTTPS URL, and transfer only the printed public server CA certificate (`ca.crt`) to the phone using a trusted method. Verify its SHA-256 certificate fingerprint before installing it as a trusted CA. On Android, use the system CA certificate installation menu; on iOS, install the certificate profile and enable trust for that root in Certificate Trust Settings. On desktop, use the current user's appropriate certificate store. Device policies may prohibit installation. Never ignore browser certificate warnings. Remove the CA from device trust stores when retiring the installation.
@@ -92,7 +98,8 @@ For stronger device authentication with direct HTTPS, add `--mtls` at initializa
 
 ```sh
 copilot-remote init --host 192.168.1.20 --project /path/to/project --mtls
-copilot-remote start
+codex app-server daemon start
+copilot-remote start --shared-daemon --keep-awake
 ```
 
 Set a separate client certificate import password when prompted. Transfer the printed public server CA (`ca.crt`) and the password-protected `phone.p12` to your approved phone, trust the server CA and import `phone.p12` as a client identity through the device's certificate settings. Keep the PKCS#12 bundle and import password private; remove transfer copies after import. The device must present a valid client certificate during HTTPS negotiation **and** enter the Remote password. Never copy a server private key or CA signing key to the phone. To use your own client credentials (including with a custom server certificate), supply a dedicated client trust CA using `--client-ca /path/to/client-ca.pem` instead of `--mtls`.
