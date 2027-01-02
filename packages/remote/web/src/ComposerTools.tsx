@@ -18,6 +18,7 @@ export function ComposerTools({
   const {
     tools,
     active,
+    canCompose,
     canSwitch,
     reading,
     selectedModel,
@@ -61,7 +62,7 @@ export function ComposerTools({
           <button
             type="button"
             disabled={
-              !active
+              !canCompose
               || !canSwitch
               || reading
               || selectedModel?.images === false
@@ -75,7 +76,7 @@ export function ComposerTools({
           <button
             type="button"
             aria-pressed={plan}
-            disabled={!active || !canSwitch}
+            disabled={!canCompose || !canSwitch}
             onClick={() => setPlan(!plan)}
           >
             <Icon name="plan" />
@@ -84,7 +85,9 @@ export function ComposerTools({
           <button
             type="button"
             aria-pressed={fast}
-            disabled={!active || !canSwitch || (!fast && !selectedModel?.fast)}
+            disabled={
+              !canCompose || !canSwitch || (!fast && !selectedModel?.fast)
+            }
             onClick={() => setFast(!fast)}
           >
             <Icon name="fast" />
@@ -108,7 +111,7 @@ export function ComposerTools({
       <CompactSelect
         label="Model"
         value={model}
-        disabled={!canSwitch}
+        disabled={!canCompose || !canSwitch}
         choices={[
           { value: "", label: state?.activeModel || "Default model" },
           ...(state?.models
@@ -132,7 +135,7 @@ export function ComposerTools({
         <CompactSelect
           label="Reasoning"
           value={selectedEffort}
-          disabled={!canSwitch}
+          disabled={!canCompose || !canSwitch}
           choices={[
             {
               value: "",

@@ -24,10 +24,12 @@ export function CompactSelect({
   const trigger = useRef<HTMLButtonElement>(null)
   const [open, setOpen] = useState(false)
   const [highlight, setHighlight] = useState(0)
-  const selected = Math.max(
-    0,
-    choices.findIndex((choice) => choice.value === value),
-  )
+  const choiceIndex = choices.findIndex((choice) => choice.value === value)
+  const selected = Math.max(0, choiceIndex)
+  const selectedLabel =
+    label === "Project" && choiceIndex < 0 && choices.length ?
+      "Choose a project"
+    : (choices[selected]?.label ?? emptyLabel)
   const unavailable = disabled || choices.length === 0
   const expanded = open && !unavailable
   const activeIndex = Math.min(highlight, choices.length - 1)
@@ -79,7 +81,7 @@ export function CompactSelect({
         aria-expanded={expanded}
         aria-controls={expanded ? id : undefined}
         aria-activedescendant={expanded ? id + "-" + activeIndex : undefined}
-        title={choices[selected]?.label}
+        title={selectedLabel}
         disabled={unavailable}
         onClick={() => {
           setHighlight(selected)
@@ -121,7 +123,7 @@ export function CompactSelect({
         }}
       >
         {leadingIcon}
-        <span>{choices[selected]?.label ?? emptyLabel}</span>
+        <span>{selectedLabel}</span>
         <Icon name="chevron" />
       </button>
       {expanded && (

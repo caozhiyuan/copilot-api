@@ -9,12 +9,16 @@ import {
 import { Questions } from "./Questions"
 import { Icon } from "./Icon"
 import { TurnDiff } from "./TurnDiff"
+import { CompactSelect } from "./CompactSelect"
 
 export function MessageList({
   state,
   active,
   preparing,
   pendingFirstMessage,
+  selectedProject,
+  canNavigate,
+  onProject,
   csrf,
   onUnauthorized,
   live,
@@ -27,6 +31,9 @@ export function MessageList({
   active: Snapshot["draft"] | undefined
   preparing: boolean
   pendingFirstMessage?: string
+  selectedProject: string
+  canNavigate: boolean
+  onProject: (projectId: string) => void
   csrf?: string
   onUnauthorized: () => void
   live: boolean
@@ -85,7 +92,7 @@ export function MessageList({
           node.scrollHeight - node.scrollTop - node.clientHeight < 100
       }}
     >
-      {!active && !preparing && (
+      {!active && !preparing && pendingFirstMessage === undefined && (
         <div className="empty">
           <div className="empty-icon">
             <Icon name="terminal" />
@@ -99,9 +106,25 @@ export function MessageList({
             : "Waiting for the workspace to connect."}
           </p>
           {state && (
-            <button className="primary mobile-only" onClick={onChooseSession}>
-              Choose a session
-            </button>
+            <div className="home-project">
+              {state.activeThreadId === null && (
+                <CompactSelect
+                  label="Project"
+                  value={selectedProject}
+                  choices={state.projects.map(({ id, name }) => ({
+                    value: id,
+                    label: name,
+                  }))}
+                  emptyLabel="No projects"
+                  leadingIcon={<Icon name="folder" />}
+                  disabled={!canNavigate}
+                  onChange={onProject}
+                />
+              )}
+              <button className="mobile-only" onClick={onChooseSession}>
+                Choose a session
+              </button>
+            </div>
           )}
         </div>
       )}

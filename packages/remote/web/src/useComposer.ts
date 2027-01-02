@@ -9,6 +9,7 @@ export function useComposer(
   working: boolean,
   steering: boolean,
   setError: (message: string) => void,
+  selectedProject = "",
 ) {
   const [model, setModel] = useState("")
   const [effort, setEffort] = useState("")
@@ -57,11 +58,18 @@ export function useComposer(
     }
   }, [])
   const composing = useRef(false)
+  const homeProject =
+    (
+      state?.activeThreadId === null
+      && state.projects.some((project) => project.id === selectedProject)
+    ) ?
+      selectedProject
+    : ""
   // Only send explicit overrides. The native thread owns its current settings.
   const selectedModel =
     state?.models.find((item) => item.id === (model || state.activeModel))
-    ?? (!model && state?.draft ?
-      state.models.find((m) => m.isDefault)
+    ?? (!model && (state?.draft || homeProject) ?
+      state?.models.find((m) => m.isDefault)
     : undefined)
   const plan = planOverride ?? state?.plan ?? false
   const fast = fastOverride ?? state?.fast ?? false
@@ -75,6 +83,7 @@ export function useComposer(
     state?.draft && state.draft.id === state.activeThreadId ?
       state.draft
     : state?.threads.find((item) => item.id === state.activeThreadId)
+  const canCompose = Boolean(active || homeProject)
   const canWrite = live && !working
   const stopTurnId = state?.activeTurnId ?? state?.stopTurnId
   const canNavigate = canWrite && !steering
@@ -93,7 +102,7 @@ export function useComposer(
   )
 
   async function attach(files: File[]) {
-    if (!active || reading || !canSwitch || !files.length) return
+    if (!canCompose || reading || !canSwitch || !files.length) return
     if (
       selectedModel?.images === false
       || files.some((file) => !imageTypes.includes(file.type))
@@ -178,6 +187,8 @@ export function useComposer(
     fast,
     hasDraft,
     canSend,
+    canCompose,
+    homeProject,
     selectedEffort,
     active,
     canWrite,

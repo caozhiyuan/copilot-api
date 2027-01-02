@@ -43,7 +43,18 @@ function App() {
   const [sendingFirstMessage, setSendingFirstMessage] = useState(false)
 
   const [live, setLive] = useState(false)
-  const composer = useComposer(state, live, working, steering, setError)
+  const selectedProject =
+    state?.projects.find((item) => item.id === project)?.id
+    ?? (project ? "" : (state?.projects[0]?.id ?? ""))
+  const availableProjects = useRef<Snapshot["projects"]>([])
+  const composer = useComposer(
+    state,
+    live,
+    working,
+    steering,
+    setError,
+    selectedProject,
+  )
   const { clearDraft, composing, canWrite, canNavigate, hasDraft } = composer
   const active = preparingProject ? undefined : composer.active
   const [showThreads, setShowThreads] = useState(false)
@@ -79,10 +90,12 @@ function App() {
 
   const clearSession = useCallback(() => {
     setSession({ authenticated: false })
+    setProject("")
     setPreparingProject(null)
     setPendingFirstMessage(null)
     setSendingFirstMessage(false)
     setState(null)
+    availableProjects.current = []
     clearDraft()
     setPassword("")
     setArchiveTarget(null)
@@ -126,14 +139,23 @@ function App() {
   const authenticated = session?.authenticated === true
 
   const applySnapshot = useCallback(
-    (received: Snapshot) => {
+    (received: Snapshot, preserveHomeDraft = false) => {
+      availableProjects.current = received.projects
+      // Once selected, don't silently retarget unsent homepage input when
+      // a project disappears. The picker will require an explicit choice.
+      setProject((current) => current || received.projects[0]?.id || "")
       // A preview is not an authoritative message. Retain it only for the
       // same empty draft or its verified, still-running native promotion.
       setPendingFirstMessage((pending) =>
         (
           pending
           && !received.messages.length
-          && (received.draft?.id === pending.draftId
+          && (pending.draftId === null ?
+            received.activeThreadId === null
+            && received.projects.some(
+              (project) => project.id === pending.projectId,
+            )
+          : received.draft?.id === pending.draftId
             || (received.materializedDraftId === pending.draftId
               && received.busy
               && received.threads.some(
@@ -154,11 +176,15 @@ function App() {
         if (
           pending
           && received.activeThreadId
-          && pending.threadId === currentThread.current
-          && ((received.materializedDraftId === pending.originalDraftId
-            && pending.originalDraftId === currentThread.current)
-            || (received.draft?.id === received.activeThreadId
-              && received.activeThreadId === pending.originalDraftId))
+          && ((preserveHomeDraft
+            && currentThread.current === null
+            && received.draft?.id === pending.threadId
+            && received.activeThreadId === pending.threadId)
+            || (pending.threadId === currentThread.current
+              && ((received.materializedDraftId === pending.originalDraftId
+                && pending.originalDraftId === currentThread.current)
+                || (received.draft?.id === received.activeThreadId
+                  && received.activeThreadId === pending.originalDraftId))))
         ) {
           retry.current = { ...pending, threadId: received.activeThreadId }
         } else {
@@ -210,6 +236,7 @@ function App() {
     setPendingFirstMessage(null)
     setSendingFirstMessage(false)
     setState(null)
+    availableProjects.current = []
     clearDraft()
     retry.current = null
     steerRetry.current = null
@@ -232,12 +259,12 @@ function App() {
       onDisconnect,
       setError,
     })
-  const selectedProject =
-    state?.projects.find((item) => item.id === project)?.id
-    ?? state?.projects[0]?.id
-    ?? ""
   const workspaceName = state?.projects.find(
-    (item) => item.id === (preparingProject ?? active?.projectId),
+    (item) =>
+      item.id
+      === (preparingProject
+        ?? active?.projectId
+        ?? pendingFirstMessage?.projectId),
   )?.name
   const historyProject =
     historyProjectId === selectedProject ?
@@ -267,7 +294,19 @@ function App() {
     setSteering,
     setPendingFirstMessage,
     setSendingFirstMessage,
+    projectAllowed: (id) =>
+      availableProjects.current.some((item) => item.id === id),
   })
+  const chooseProject = (value: string) => {
+    if (
+      !canNavigate
+      || actionPending.current
+      || !state?.projects.some((item) => item.id === value)
+    )
+      return
+    setHistoryProjectId(null)
+    setProject(value)
+  }
 
   async function login(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
@@ -351,7 +390,7 @@ function App() {
         <div className="header-title">
           <p className="eyebrow">{workspaceName ?? "Workspace"}</p>
           <h1>
-            {preparingProject ?
+            {preparingProject || pendingFirstMessage?.draftId === null ?
               "New conversation"
             : active?.title || "Your conversations"}
           </h1>
@@ -376,10 +415,7 @@ function App() {
         hasDraft={hasDraft}
         newThreadButton={newThreadButton}
         historyButton={historyButton}
-        onProject={(value) => {
-          setHistoryProjectId(null)
-          setProject(value)
-        }}
+        onProject={chooseProject}
         onHistory={setHistoryProjectId}
         onArchive={(id, title, trigger) => {
           archiveTrigger.current = trigger
@@ -475,8 +511,16 @@ function App() {
           active={active}
           preparing={!!preparingProject}
           pendingFirstMessage={
-            active && pendingFirstMessage ? pendingFirstMessage.text : undefined
+            (
+              pendingFirstMessage
+              && (active || pendingFirstMessage.draftId === null)
+            ) ?
+              pendingFirstMessage.text
+            : undefined
           }
+          selectedProject={selectedProject}
+          canNavigate={canNavigate}
+          onProject={chooseProject}
           live={live}
           canWrite={canWrite}
           keepBottom={keepBottom}
