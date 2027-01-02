@@ -1,7 +1,6 @@
 import { randomUUID } from "node:crypto"
 import { promises as fs } from "node:fs"
-import { type MessageOptions, type RemoteSkill } from "../composer"
-import { normalizeSkills, unavailableSkill } from "./codex-skills"
+import type { MessageOptions, RemoteSkill } from "../composer"
 import type {
   Project,
   SavedThread,
@@ -14,7 +13,7 @@ import type {
   Options,
   RecordValue,
 } from "./codex-types"
-import { RemoteActionError, MissingThreadError } from "./codex-errors"
+import { RemoteActionError } from "./codex-errors"
 import {
   object,
   string,
@@ -30,7 +29,7 @@ import {
   MAX_MESSAGES,
   MAX_TRANSCRIPT,
 } from "./codex-messages"
-import { prepareTurn, type PreparedTurn, type ResolvedTurn } from "./codex-turn"
+import { CodexDraftDispatcher } from "./codex-draft-dispatcher"
 import { type PendingContextResume, ConversationState } from "./codex-state"
 import { CodexHistory } from "./codex-history"
 import { CodexAccess } from "./codex-access"
@@ -38,16 +37,11 @@ import { CodexGoals } from "./codex-goals"
 import { CodexSubagents } from "./codex-subagents"
 import { CodexRpc, codexClientVersion } from "./codex-rpc"
 import { CodexThreadIndex } from "./codex-thread-index"
-import { CodexTaskMcp } from "./codex-task-mcp"
-import {
-  executeTaskTool,
-  taskToolFailure,
-  taskToolNamespace,
-  TaskReadQueue,
-} from "./codex-task-tools"
+import { CodexTaskToolBridge } from "./codex-task-tool-bridge"
+import { CodexThreadMaintenance } from "./codex-thread-maintenance"
+import { CodexPreviewService } from "./codex-preview-service"
 import { nativeGoal, type GoalChange, type GoalDetails } from "./codex-goal"
 import { CodexEvents } from "./codex-events"
-import { mentionsFile, readProjectFile } from "./project-file"
 import type { PreviewSource } from "../file-preview"
 
 export type {
@@ -80,8 +74,10 @@ export class CodexController {
   private projectTimer: ReturnType<typeof setInterval> | undefined
   private projectRefresh: Promise<void> | undefined
   private readonly index: CodexThreadIndex
-  private taskMcp?: CodexTaskMcp
-  private readonly taskReads = new TaskReadQueue()
+  private readonly taskTools: CodexTaskToolBridge
+  private readonly preview: CodexPreviewService
+  private readonly maintenance: CodexThreadMaintenance
+  private readonly drafts: CodexDraftDispatcher
   private states = new Map<string, ConversationState>()
   // Compatibility selector for internal tests only. HTTP always supplies a scope.
   private selectedId: string | null = null
@@ -138,13 +134,13 @@ export class CodexController {
     sharedDaemon: () => !!this.options.sharedDaemon,
     refreshProjects: () => this.refreshProjects(),
     viewState: (id) => this.viewState(id),
-    alreadySent: (key) => this.alreadySent(key),
+    alreadySent: (key) => this.drafts.alreadySent(key),
     canControlTurn: (state) => this.canControlTurn(state),
     exclusive: (state, fn, reserve, allowBusy) =>
       this.exclusive(state, fn, reserve, allowBusy),
     materializeDraft: (state, draft, prepared) =>
-      this.materializeDraft(state, draft, prepared),
-    restoreDraft: (state, draft) => this.restoreDraft(state, draft),
+      this.drafts.materializeDraft(state, draft, prepared),
+    restoreDraft: (state, draft) => this.drafts.restoreDraft(state, draft),
     grantControl: (state, control) => this.grantControl(state, control),
     changed: (state) => this.changed(state),
   })
@@ -190,6 +186,43 @@ export class CodexController {
     this.options = options
     this.index = new CodexThreadIndex(options.dataDir)
     this.projects = [...options.projects]
+    const services = {
+      options,
+      index: this.index,
+      access: this.access,
+      rpc: this.rpc,
+      history: this.history,
+      states: this.states,
+      refreshProjects: () => this.refreshProjects(),
+    }
+    this.taskTools = new CodexTaskToolBridge(services)
+    this.preview = new CodexPreviewService({
+      ...services,
+      subagents: this.subagents,
+    })
+    this.maintenance = new CodexThreadMaintenance({
+      ...services,
+      goals: this.goals,
+      newState: (id) => this.newState(id),
+      dropState: (state) => this.dropState(state),
+      exclusive: (state, fn) => this.exclusive(state, fn),
+      changed: () => this.changed(),
+    })
+    this.drafts = new CodexDraftDispatcher({
+      ...services,
+      requests: this.requests,
+      models: () => this.models,
+      taskTools: this.taskTools,
+      skillsForThread: (id) => this.preview.skillsForThread(id),
+      exclusive: (state, fn, reserve) => this.exclusive(state, fn, reserve),
+      dropState: (state) => this.dropState(state),
+      changed: () => this.changed(),
+      moveState: (state, id) => this.moveState(state, id),
+      resetConversationMetadata: (state, result) =>
+        this.resetConversationMetadata(state, result),
+      confirmTurn: (state, id) => this.confirmTurn(state, id),
+      clearTurn: (state, status) => this.clearTurn(state, status),
+    })
   }
 
   private viewState(id: string) {
@@ -517,43 +550,7 @@ export class CodexController {
     await this.index.load()
     try {
       const version = await codexClientVersion(this.options)
-      const [major, minor] = version.split(".").map(Number)
-      const hasTaskRegistrations = this.index.threads.some(
-        (thread) => !!thread.taskToolTokenHashes?.length,
-      )
-      if (this.options.taskTools && (major > 0 || minor >= 180)) {
-        const mcp = new CodexTaskMcp({
-          authorizedToken: (hash) =>
-            this.index.threads.some(
-              (thread) =>
-                thread.taskToolTokenHashes?.includes(hash)
-                && this.access.threadAllowed(thread),
-            ),
-          call: (hash, threadId, turnId, tool, args) =>
-            this.callTaskTool(hash, threadId, turnId, tool, args),
-        })
-        // An unavailable private endpoint must not prevent ordinary Remote use.
-        try {
-          await mcp.start(this.options.dataDir, hasTaskRegistrations)
-          this.taskMcp = mcp
-        } catch {
-          await mcp.close().catch(() => {})
-          console.warn(
-            "Codex task history tools unavailable: private endpoint could not be restored.",
-          )
-        }
-      }
-      // A loaded daemon thread may still hold the old endpoint. Do not start
-      // a Remote-owned turn against a missing or occupied prior MCP port.
-      if (
-        this.options.taskTools
-        && this.options.sharedDaemon
-        && hasTaskRegistrations
-        && !this.taskMcp
-      )
-        throw new Error(
-          "Cannot restore the private Codex task-tools endpoint; check the Remote data directory and listening port.",
-        )
+      await this.taskTools.start(version)
       await this.rpc.start(this.options)
       await this.rpc.call("initialize", {
         // Required by turn/start.collaborationMode.
@@ -599,8 +596,7 @@ export class CodexController {
       }
       this.changed()
     } catch (err) {
-      await this.taskMcp?.close().catch(() => {})
-      this.taskMcp = undefined
+      await this.taskTools.close()
       this.failed("Unable to initialize Codex App Server")
       throw err
     }
@@ -632,158 +628,8 @@ export class CodexController {
   async close(): Promise<void> {
     clearInterval(this.projectTimer)
     this.projectTimer = undefined
-    const mcp = this.taskMcp
-    this.taskMcp = undefined
-    await mcp?.close().catch(() => {})
+    await this.taskTools.close()
     await this.rpc.close()
-  }
-
-  private async callTaskTool(
-    hash: string,
-    threadId: string,
-    turnId: string,
-    tool: unknown,
-    args: unknown,
-  ) {
-    const state = this.states.get(threadId)
-    const child = this.rpc.process
-    const mcp = this.taskMcp
-    const tokenEntry = () => {
-      if (
-        !state?.loaded
-        || state.draft
-        || !child
-        || this.rpc.process !== child
-        || !mcp
-        || this.taskMcp !== mcp
-        || this.states.get(threadId) !== state
-        || !state.busy
-      )
-        throw new Error("Task is unavailable")
-      const entry = this.access.checkSendAccess(state, null)
-      if (!entry.taskToolTokenHashes?.includes(hash))
-        throw new Error("Task is unavailable")
-      return entry
-    }
-    const remoteOwns = () =>
-      !this.options.sharedDaemon || state?.control === "remote"
-    const checkCaller = () => {
-      const entry = tokenEntry()
-      if (state?.turnId !== turnId || !remoteOwns())
-        throw new Error("Task is unavailable")
-      return entry
-    }
-    try {
-      // A model request can beat the native turn/start ACK. Never authorize a
-      // shared observer; wait briefly only for a reserved Remote dispatch.
-      const deadline = Date.now() + 1000
-      while (
-        state?.reserved
-        && (state.turnId !== turnId || !remoteOwns())
-        && Date.now() < deadline
-      ) {
-        tokenEntry()
-        await Bun.sleep(10)
-      }
-      checkCaller()
-      const value = await executeTaskTool(
-        {
-          queue: this.taskReads,
-          checkCaller,
-          refreshProjects: () => this.refreshProjects(),
-          readOnlyCall: (method, params, resume) =>
-            this.rpc.readOnlyCall(method, params, resume),
-          eligible: (thread, project) =>
-            this.history.taskEligible(thread, project),
-        },
-        taskToolNamespace,
-        tool,
-        args,
-      )
-      checkCaller()
-      return value
-    } catch {
-      return taskToolFailure("Task is unavailable.")
-    }
-  }
-
-  private async taskConfig(path: string) {
-    const value = await this.rpc
-      .readOnlyCall("config/read", {
-        cwd: path,
-        includeLayers: false,
-        excludeOrigins: true,
-      })
-      .catch(() => null)
-    return object(value).config
-  }
-
-  private async taskResumeRegistration(
-    threadId: string,
-    path: string,
-    check: () => Promise<unknown>,
-  ) {
-    if (!this.taskMcp) return
-    const child = this.rpc.process
-    await check()
-    const result = await this.rpc
-      .readOnlyCall("thread/read", { threadId, includeTurns: false })
-      .catch(() => null)
-    await check()
-    const thread = object(object(result).thread)
-    // Resuming any already-loaded daemon thread ignores config overrides.
-    // In particular, never replace a connected native TUI's MCP transport.
-    if (
-      !child
-      || child !== this.rpc.process
-      || thread.id !== threadId
-      || object(thread.status).type !== "notLoaded"
-      || !samePath(string(thread.cwd), path)
-    )
-      return
-    const config = await this.taskConfig(path)
-    await check()
-    if (child !== this.rpc.process) return
-    return this.taskMcp?.registration(config)
-  }
-
-  private async rememberTaskToken(
-    threadId: string,
-    hash: string,
-    check: () => Promise<unknown>,
-  ) {
-    await this.index.runExclusive(async () => {
-      const entry = this.access.saved(threadId)
-      const previous = this.index.threads
-      const next = previous.map((thread) =>
-        thread.id === threadId ?
-          {
-            ...thread,
-            taskToolTokenHashes: [
-              hash,
-              ...(entry.taskToolTokenHashes ?? []).filter(
-                (value) => value !== hash,
-              ),
-            ].slice(0, 2),
-          }
-        : thread,
-      )
-      try {
-        await this.index.save(next)
-      } catch {
-        // Optional tooling may be unavailable if token persistence fails.
-        // Keep the original local index and preserve baseline Resume behavior.
-        await check()
-        return
-      }
-      try {
-        await check()
-      } catch (error) {
-        await this.index.save(previous)
-        throw error
-      }
-      this.index.threads = next
-    })
   }
 
   private receive(message: RecordValue) {
@@ -1177,7 +1023,7 @@ export class CodexController {
           entry.path,
         )
         let registration: Awaited<
-          ReturnType<CodexController["taskResumeRegistration"]>
+          ReturnType<CodexTaskToolBridge["resumeRegistration"]>
         >
         const check = async () => {
           await this.refreshProjects()
@@ -1198,7 +1044,7 @@ export class CodexController {
             )
         }
         try {
-          registration = await this.taskResumeRegistration(
+          registration = await this.taskTools.resumeRegistration(
             threadId,
             entry.path,
             check,
@@ -1244,7 +1090,11 @@ export class CodexController {
               "Conversation is active elsewhere",
             )
           if (registration)
-            await this.rememberTaskToken(threadId, registration.hash, check)
+            await this.taskTools.rememberToken(
+              threadId,
+              registration.hash,
+              check,
+            )
           this.restoreConversation(state, contextRestore, result, turns)
           this.selected(state)
         } finally {
@@ -1331,117 +1181,16 @@ export class CodexController {
     return this.goals.changeGoal(threadId, change, requestId, details)
   }
 
-  private alreadySent(key: string): boolean {
-    const state = this.requests.get(key)
-    if (state === "pending")
-      throw new RemoteActionError("busy", "Message dispatch in progress")
-    if (state === "unknown")
-      throw new RemoteActionError(
-        "dispatch_unknown",
-        "Message delivery is uncertain",
-      )
-    return state === "sent"
+  readPreview(projectId: string, path: string, source?: PreviewSource) {
+    return this.preview.readPreview(projectId, path, source)
   }
 
-  private async resolvePreviewMessage(
-    projectId: string,
-    source: PreviewSource,
-  ) {
-    const { threadId, messageId, history, childId } = source
-    const matches = (message: { id: string }) => message.id === messageId
-    if (history) {
-      if (childId) return
-      const view = await this.viewHistory(projectId, threadId)
-      if (view.entry.projectId !== projectId || view.entry.id !== threadId)
-        return
-      return view.messages.find(matches)
-    }
-    const state = this.states.get(threadId)
-    if (
-      !state?.loaded
-      || state.draft
-      || !this.access.allowedThread(threadId)
-      || this.access.saved(threadId).projectId !== projectId
-    )
-      return
-    await this.access.checkSharedScope(state, true)
-    if (!childId) return state.messages.find(matches)
-    const live = this.subagents.liveMessage(threadId, childId, messageId)
-    if (live) return live
-    const detail = await this.readSubagent(threadId, childId)
-    if (detail.available) return detail.messages.find(matches)
+  readDiff(threadId: string, messageId: string) {
+    return this.preview.readDiff(threadId, messageId)
   }
 
-  async readPreview(projectId: string, path: string, source?: PreviewSource) {
-    if (!source) return null
-    await this.refreshProjects()
-    const project = this.access.project(projectId)
-    const file = await readProjectFile(
-      project.path,
-      path,
-      this.options,
-      async () =>
-        mentionsFile(await this.resolvePreviewMessage(projectId, source), path),
-    )
-    await this.refreshProjects()
-    if (!source.history && !this.access.allowedThread(source.threadId))
-      return null
-    return samePath(this.access.project(projectId).path, project.path) ? file
-      : null
-  }
-
-  async readDiff(threadId: string, messageId: string) {
-    await this.refreshProjects()
-    const state = this.states.get(threadId)
-    if (!state?.loaded || state.draft || !state.findDiff(messageId))
-      throw new RemoteActionError("unknown_thread", "No matching diff")
-    await assertProjectPath(this.access.saved(threadId).path)
-    await this.access.checkSharedScope(state, true)
-    await this.refreshProjects()
-    this.access.checkSendAccess(state, null)
-    const diff = state.findDiff(messageId)
-    if (!diff) throw new RemoteActionError("unknown_thread", "Diff expired")
-    return { diff: diff.text, revision: diff.summary.revision }
-  }
-
-  private async skillsForThread(threadId: string) {
-    await this.refreshProjects()
-    const child = this.rpc.process
-    const state = this.states.get(threadId)
-    if (!child)
-      throw new RemoteActionError("disconnected", "Codex is disconnected")
-    if (!state?.loaded || !this.access.allowedThread(threadId))
-      throw new RemoteActionError("unknown_thread", "Unknown thread")
-    const draft = state.draft
-    const entry = this.access.checkSendAccess(state, draft)
-    await assertProjectPath(entry.path)
-    let result: unknown
-    try {
-      result = await this.rpc.readOnlyCall("skills/list", {
-        cwds: [entry.path],
-        forceReload: true,
-      })
-    } catch {
-      throw unavailableSkill()
-    }
-    await this.refreshProjects()
-    const current = this.access.checkSendAccess(state, draft)
-    await assertProjectPath(current.path)
-    if (
-      child !== this.rpc.process
-      || current.projectId !== entry.projectId
-      || !samePath(current.path, entry.path)
-      || this.states.get(threadId) !== state
-      || !this.access.allowedThread(threadId)
-    )
-      throw new RemoteActionError("unknown_thread", "Unknown thread")
-    return normalizeSkills(result, current.path)
-  }
-
-  async listSkills(threadId: string): Promise<RemoteSkill[]> {
-    return (await this.skillsForThread(threadId)).map(
-      ({ id, name, description }) => ({ id, name, description }),
-    )
+  listSkills(threadId: string): Promise<RemoteSkill[]> {
+    return this.preview.listSkills(threadId)
   }
 
   async send(
@@ -1452,313 +1201,7 @@ export class CodexController {
     requestId: string,
     options: MessageOptions = {},
   ): Promise<void> {
-    if (!requestId || requestId.length > 128)
-      throw new Error("Invalid request ID")
-    const key = threadId + ":" + requestId
-    // A retry may still target the original draft ID after it was materialized.
-    await this.refreshProjects()
-    const alias = [...this.states.values()].find(
-      (entry) => entry.materializedDraftId === threadId,
-    )
-    if (
-      (this.access.allowedThread(threadId)
-        || (alias && this.access.allowedThread(alias.id)))
-      && this.alreadySent(key)
-    )
-      return
-    if (!this.access.allowedThread(threadId))
-      throw new RemoteActionError("unknown_thread", "Unknown thread")
-    const state = this.states.get(threadId)
-    if (!state?.loaded)
-      throw new RemoteActionError(
-        "unknown_thread",
-        "Load the conversation first",
-      )
-    return this.exclusive(
-      state,
-      async () => {
-        if (this.alreadySent(key)) return
-        const draft = state.draft?.id === threadId ? state.draft : null
-        const entry = this.access.checkSendAccess(state, draft)
-        const skill =
-          options.skillId ?
-            (await this.skillsForThread(threadId)).find(
-              (item) => item.id === options.skillId,
-            )
-          : undefined
-        if (options.skillId && !skill) throw unavailableSkill()
-        const prepared = prepareTurn(this.models, state.activeModel, !!draft, {
-          skill,
-          ...options,
-          text,
-          model,
-          effort,
-        })
-        await assertProjectPath(entry.path)
-        if (this.requests.size + (draft ? 2 : 1) > 10_000)
-          throw new Error("Request history limit reached; restart Remote")
-        await this.refreshProjects()
-        this.access.checkSendAccess(state, draft)
-        await assertProjectPath(entry.path)
-        this.access.checkSendAccess(state, draft)
-
-        if (!draft && entry.title === "New conversation") {
-          await this.updateThreadTitle(entry, prepared.title)
-          await this.refreshProjects()
-          this.access.checkSendAccess(state, draft)
-        }
-        await this.access.checkSharedScope(state)
-        const started =
-          draft ? await this.materializeDraft(state, draft, prepared) : null
-        const nativeThreadId = started?.nativeThreadId ?? threadId
-        if (
-          !this.access.allowedThread(nativeThreadId)
-          || this.states.get(nativeThreadId) !== state
-          || !this.rpc.process
-        ) {
-          if (draft) {
-            await this.index.remove(nativeThreadId)
-            this.dropState(state)
-          }
-          throw new RemoteActionError("unknown_thread", "Unknown thread")
-        }
-        const turn =
-          started?.turn
-          ?? prepared.resolve(state.activeModel, state.activeEffort)
-        return this.dispatchTurn(state, draft, requestId, turn)
-      },
-      true,
-    )
-  }
-
-  private updateThreadTitle(entry: SavedThread, title: string) {
-    return this.index.runExclusive(async () => {
-      const originalTitle = entry.title
-      entry.title = title
-      try {
-        await this.index.save()
-      } catch (error) {
-        entry.title = originalTitle
-        throw error
-      }
-    })
-  }
-
-  private async materializeDraft(
-    state: ConversationState,
-    draft: SavedThread,
-    prepared: PreparedTurn,
-  ) {
-    if (this.index.threads.length >= MAX_THREADS)
-      throw new Error("Remote thread limit reached")
-    const child = this.rpc.process
-    if (!prepared.needsConfiguredModel) prepared.checkDraftModel()
-    let config: unknown
-    if (prepared.needsConfiguredModel || this.taskMcp) {
-      if (prepared.needsConfiguredModel) {
-        config = object(
-          await this.rpc
-            .call("config/read", {
-              cwd: draft.path,
-              includeLayers: false,
-              excludeOrigins: true,
-            })
-            .catch(() => null),
-        ).config
-        prepared.checkDraftModel(string(object(config).model))
-      } else config = await this.taskConfig(draft.path)
-      await this.refreshProjects()
-      this.access.checkSendAccess(state, draft)
-      await assertProjectPath(draft.path)
-      this.access.checkSendAccess(state, draft)
-    }
-    const registration = this.taskMcp?.registration(config)
-    let result: RecordValue
-    try {
-      result = object(
-        await this.rpc.call("thread/start", {
-          cwd: draft.path,
-          ephemeral: false,
-          ...(registration && { config: registration.config }),
-        }),
-      )
-    } catch (error) {
-      registration?.release()
-      throw error
-    }
-    const thread = object(result.thread)
-    const nativeThreadId = string(thread.id)
-    try {
-      if (
-        !nativeThreadId
-        || !samePath(string(thread.cwd), draft.path)
-        || this.index.threads.some((t) => t.id === nativeThreadId)
-      )
-        throw new RemoteActionError(
-          "thread_mismatch",
-          "Codex thread project mismatch",
-        )
-      const turn = prepared.resolve(
-        string(result.model) || string(thread.model),
-        string(result.reasoningEffort) || null,
-      )
-      const checkConnection = () => {
-        if (!child || this.rpc.process !== child)
-          throw new RemoteActionError("disconnected", "Codex is disconnected")
-      }
-      checkConnection()
-      await this.refreshProjects()
-      this.access.checkSendAccess(state, draft)
-      await assertProjectPath(draft.path)
-      checkConnection()
-      const materialized = {
-        ...draft,
-        id: nativeThreadId,
-        title: prepared.title,
-        ...(registration && { taskToolTokenHashes: [registration.hash] }),
-      }
-      // Publish the actual native ID to disk immediately before dispatch,
-      // but do not publish a fake Recent entry while setup is still pending.
-      await this.index.runExclusive(async () => {
-        if (
-          this.index.threads.length >= MAX_THREADS
-          || this.index.threads.some((t) => t.id === nativeThreadId)
-          || this.states.has(nativeThreadId)
-        )
-          throw new RemoteActionError(
-            "thread_mismatch",
-            "Codex thread project mismatch",
-          )
-        const next = [materialized, ...this.index.threads]
-        await this.index.save(next)
-        try {
-          await this.refreshProjects()
-          this.access.checkSendAccess(state, draft)
-          await assertProjectPath(draft.path)
-          this.access.checkSendAccess(state, draft)
-          checkConnection()
-        } catch (error) {
-          // No turn was dispatched. Roll back the known empty index entry.
-          await this.index.save()
-          throw error
-        }
-        this.index.threads = next
-        state.draft = null
-        state.materializedDraftId = draft.id
-        this.moveState(state, nativeThreadId)
-        state.messages = []
-        this.resetConversationMetadata(state, result)
-        state.patches.clear()
-      })
-      return { nativeThreadId, turn }
-    } catch (error) {
-      // Release only an unpublished handle from this app-server. Once
-      // dispatch starts even a lost reply must retain the native thread.
-      if (
-        child
-        && this.rpc.process === child
-        && nativeThreadId
-        && !this.states.has(nativeThreadId)
-        && !this.index.threads.some((t) => t.id === nativeThreadId)
-      )
-        await this.rpc
-          .call("thread/unsubscribe", { threadId: nativeThreadId })
-          .catch(() => {})
-      throw error
-    } finally {
-      registration?.release()
-    }
-  }
-
-  private async dispatchTurn(
-    state: ConversationState,
-    draft: SavedThread | null,
-    requestId: string,
-    turn: ResolvedTurn,
-  ) {
-    const nativeThreadId = state.id
-    const nativeKey = nativeThreadId + ":" + requestId
-    const key = draft ? draft.id + ":" + requestId : nativeKey
-    // Once dispatch can have occurred, retain both aliases and the native
-    // index even for uncertain failures. Never replay the user message.
-    const record = (status: "pending" | "sent" | "unknown") => {
-      this.requests.set(key, status)
-      this.requests.set(nativeKey, status)
-    }
-    const settingsRevision = state.settingsRevision
-    record("pending")
-    state.busy = true
-    this.changed()
-    try {
-      const result = object(
-        await this.rpc.call("turn/start", {
-          threadId: nativeThreadId,
-          ...turn.params,
-        }),
-      )
-      record("sent")
-      // Native settings notifications can precede the turn/start reply.
-      if (
-        this.access.allowedThread(nativeThreadId)
-        && state.settingsRevision === settingsRevision
-      ) {
-        if (turn.model) state.activeModel = turn.model
-        state.activeEffort = turn.reasoning
-        if (turn.plan !== undefined) state.plan = turn.plan
-        if (turn.fast !== undefined) state.fast = turn.fast
-      }
-      const nativeTurn = object(result.turn)
-      // turn/completed may arrive before the RPC response.
-      this.confirmTurn(state, string(nativeTurn.id))
-    } catch (err) {
-      record("unknown")
-      if (
-        err instanceof MissingThreadError
-        && !state.turnId
-        && state.id === nativeThreadId
-      ) {
-        this.requests.delete(key)
-        this.requests.delete(nativeKey)
-        if (!draft) {
-          this.clearTurn(state, "failed")
-          throw err
-        }
-        await this.restoreDraft(state, draft)
-        throw new RemoteActionError(
-          "draft_start_rejected",
-          "Codex dropped the new conversation before its first message. Your draft is still available; try sending it again.",
-        )
-      }
-      if (
-        !state.turnId
-        && !(
-          err instanceof RemoteActionError && err.code === "dispatch_unknown"
-        )
-      )
-        this.clearTurn(state, "delivery unconfirmed")
-      throw new RemoteActionError(
-        "dispatch_unknown",
-        "Message delivery is uncertain",
-      )
-    }
-  }
-
-  private async restoreDraft(state: ConversationState, draft: SavedThread) {
-    // The native handle was missing before turn admission. No user
-    // message ran, so restore the same local draft for an explicit retry.
-    try {
-      await this.index.remove(state.id)
-    } catch (error) {
-      // Preserve the indexed entry if even the rollback write failed.
-      this.clearTurn(state, "failed")
-      throw error
-    }
-    state.materializedDraftId = null
-    state.draft = this.access.threadAllowed(draft) ? draft : null
-    if (state.draft) this.moveState(state, state.draft.id)
-    state.messages = []
-    this.resetConversationMetadata(state)
-    this.clearTurn(state, "")
+    return this.drafts.send(threadId, text, model, effort, requestId, options)
   }
 
   listHistory(projectId: string, cursor?: string): Promise<HistoryPage> {
@@ -1804,7 +1247,7 @@ export class CodexController {
       return await this.exclusive(state, async () => {
         let contextRestore: PendingContextResume | null = null
         let registration: Awaited<
-          ReturnType<CodexController["taskResumeRegistration"]>
+          ReturnType<CodexTaskToolBridge["resumeRegistration"]>
         >
         try {
           const { project, existing, check, eligible } =
@@ -1825,7 +1268,7 @@ export class CodexController {
             projectId,
             project.path,
           )
-          registration = await this.taskResumeRegistration(
+          registration = await this.taskTools.resumeRegistration(
             threadId,
             project.path,
             () => check(project.path),
@@ -1885,7 +1328,7 @@ export class CodexController {
             })
           }
           if (existing && registration)
-            await this.rememberTaskToken(
+            await this.taskTools.rememberToken(
               threadId,
               registration.hash,
               async () => {
@@ -1910,192 +1353,16 @@ export class CodexController {
     }
   }
 
-  async pinThread(threadId: string, pinned: boolean): Promise<void> {
-    await this.refreshProjects()
-    const entry = this.access.saved(threadId)
-    await assertProjectPath(entry.path)
-    await this.index.runExclusive(async () => {
-      await this.refreshProjects()
-      const current = this.access.saved(threadId)
-      if (
-        !this.access.allowedThread(threadId)
-        || !samePath(current.path, entry.path)
-      )
-        throw new RemoteActionError("unknown_thread", "Unknown thread")
-      if (!!current.pinned === pinned) return
-      const previous = this.index.threads
-      const { pinned: _pinned, ...fields } = current
-      const next = { ...fields, ...(pinned && { pinned: true }) }
-      await this.index.save(
-        previous.map((thread) => (thread === current ? next : thread)),
-      )
-      try {
-        await this.refreshProjects()
-        if (!this.access.allowedThread(threadId))
-          throw new RemoteActionError("unknown_thread", "Unknown thread")
-      } catch (error) {
-        await this.index.save(previous)
-        throw error
-      }
-      // Keep object identity for an in-flight title update on this thread.
-      if (pinned) current.pinned = true
-      else delete current.pinned
-      this.changed()
-    })
+  pinThread(threadId: string, pinned: boolean) {
+    return this.maintenance.pinThread(threadId, pinned)
   }
 
-  archiveThread(threadId: string): Promise<{ archived: boolean }> {
-    return this.removeRecent(threadId, true)
+  archiveThread(threadId: string) {
+    return this.maintenance.archiveThread(threadId)
   }
 
-  async removeThread(threadId: string): Promise<void> {
-    await this.removeRecent(threadId, false)
-  }
-
-  private assertRemovable(state: ConversationState) {
-    if (!this.rpc.process)
-      throw new RemoteActionError("disconnected", "Codex disconnected")
-    this.access.checkSendAccess(state, null)
-    if (state.busy || state.approvals.size || state.goal?.status === "active")
-      throw new RemoteActionError("busy", "Conversation is active")
-  }
-
-  private async checkRemovalGoal(state: ConversationState) {
-    // A fresh native read is needed even for an unloaded Recent entry. Only
-    // a proven unsupported/disabled Goals RPC is equivalent to no active goal.
-    while (this.goals.pendingRead(state))
-      await this.goals.pendingRead(state)?.catch(() => null)
-    this.assertRemovable(state)
-    const value = await this.rpc
-      .readOnlyCall("thread/goal/get", { threadId: state.id })
-      .catch((error: unknown) => {
-        if (
-          error instanceof RemoteActionError
-          && error.code === "goal_unavailable"
-        )
-          return { goal: null }
-        throw error
-      })
-    this.assertRemovable(state)
-    const result = object(value)
-    const goal =
-      result.goal === null ?
-        null
-      : nativeGoal(result.goal, state.id, state.goalIncarnation)
-    if (goal === undefined)
-      throw new RemoteActionError("goal_unavailable", "Goal unavailable")
-    if (goal?.status === "active")
-      throw new RemoteActionError("busy", "Conversation has an active goal")
-  }
-
-  private async removeRecent(
-    threadId: string,
-    archive: boolean,
-  ): Promise<{ archived: boolean }> {
-    await this.refreshProjects()
-    this.access.saved(threadId)
-    const existingState = this.states.get(threadId)
-    const state = existingState ?? this.newState(threadId)
-    try {
-      return await this.exclusive(state, async () => {
-        await this.refreshProjects()
-        const entry = this.access.saved(threadId)
-        await assertProjectPath(entry.path)
-        await this.refreshProjects()
-        this.access.saved(threadId)
-        this.assertRemovable(state)
-        let archived = false
-        let metadata: RecordValue | undefined
-        try {
-          metadata = object(
-            await this.rpc.call("thread/read", {
-              threadId,
-              includeTurns: false,
-            }),
-          )
-        } catch (error) {
-          // Only an explicitly missing thread from the authoritative metadata
-          // read permits removing a stale Remote-owned index entry.
-          if (!(error instanceof MissingThreadError)) throw error
-        }
-        await this.refreshProjects()
-        this.access.saved(threadId)
-        await assertProjectPath(entry.path)
-        if (
-          state.invalidated
-          || !this.access.allowedThread(threadId)
-          || this.states.get(threadId) !== state
-        )
-          throw new RemoteActionError(
-            "thread_mismatch",
-            "Codex thread project mismatch",
-          )
-        let nativeLive = false
-        if (metadata) {
-          const thread = object(metadata.thread)
-          if (
-            thread.id !== threadId
-            || !samePath(string(thread.cwd), entry.path)
-          )
-            throw new RemoteActionError(
-              "thread_mismatch",
-              "Codex thread project mismatch",
-            )
-          if (
-            !["idle", "notLoaded", "systemError"].includes(
-              string(object(thread.status).type),
-            )
-          )
-            throw new RemoteActionError(
-              "thread_not_idle",
-              "Conversation is not idle",
-            )
-          const alreadyArchived = await this.history.isArchived(entry)
-          this.assertRemovable(state)
-          nativeLive = !alreadyArchived
-        }
-        if (nativeLive) {
-          if (archive) await this.access.checkSharedScope(state)
-          else {
-            // Removing an entry uses the native current-provider filter in
-            // isolated mode as well as shared mode.
-            await this.history.prepareResume(entry.projectId, threadId, false)
-          }
-          await this.checkRemovalGoal(state)
-          this.assertRemovable(state)
-          if (archive) {
-            await this.rpc.call("thread/archive", { threadId })
-            archived = true
-          }
-        }
-        // Serialize with other index mutations and recheck after persistence.
-        await this.index.runExclusive(async () => {
-          if (!archived) this.assertRemovable(state)
-          const previous = this.index.threads
-          const remaining = previous.filter((thread) => thread.id !== threadId)
-          await this.index.save(remaining)
-          try {
-            await this.refreshProjects()
-            if (!archived) this.assertRemovable(state)
-          } catch (error) {
-            await this.index.save(previous)
-            throw error
-          }
-          this.index.threads = remaining
-        })
-        // Keep the state reserved until the local subscription is released:
-        // a concurrent History Resume cannot rejoin before unsubscribe settles.
-        if (!archive && metadata && state.loaded && !state.busy)
-          await this.rpc
-            .call("thread/unsubscribe", { threadId })
-            .catch(() => {})
-        this.dropState(state)
-        return { archived }
-      })
-    } catch (error) {
-      if (!existingState && !state.loaded) this.dropState(state)
-      throw error
-    }
+  removeThread(threadId: string) {
+    return this.maintenance.removeThread(threadId)
   }
 
   async compact(threadId: string): Promise<void> {
