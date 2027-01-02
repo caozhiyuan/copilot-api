@@ -47,7 +47,11 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           ASTRO_TELEMETRY_DISABLED: "1"
         run: |
-          releases=$(gh api "repos/$GITHUB_REPOSITORY/releases?per_page=30" --jq '[.[] | select(.draft == false and .prerelease == false) | {tag: .tag_name, assets: [.assets[].name]}]')
+          # Remote releases can fill a page before the last desktop build.
+          set -o pipefail
+          releases=$(gh api "repos/$GITHUB_REPOSITORY/releases?per_page=100" --paginate \
+            --jq '.[] | select(.draft == false and .prerelease == false and (.tag_name | startswith("v"))) | {tag: .tag_name, assets: [.assets[].name]}' \
+            | jq -sc '.[0:30]')
           DESKTOP_RELEASES="$releases" bun run build:website
           bun run --cwd website typecheck
           WEBSITE_TEST_PREBUILT=1 bun test --isolate website/tests

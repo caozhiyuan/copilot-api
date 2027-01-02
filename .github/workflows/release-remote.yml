@@ -112,3 +112,22 @@ jobs:
         env:
           NPM_TAG: ${{ needs.package.outputs.npm-tag }}
         run: npm publish "$RUNNER_TEMP/remote-release.tgz" --ignore-scripts --access public --tag "$NPM_TAG"
+
+  release:
+    name: Publish Remote release notes
+    needs: publish
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: "1.5.0"
+      - name: Generate GitHub Release notes
+        run: bun scripts/generate-release-notes.ts "$GITHUB_REF_NAME" --publish
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}

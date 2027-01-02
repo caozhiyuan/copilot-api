@@ -47,10 +47,9 @@ jobs:
       - name: Detect pre-release
         id: prerelease
         run: |
-          TAG="${{ github.ref_name }}"
+          TAG="${GITHUB_REF_NAME%%+*}"
           if [[ "$TAG" == *"-"* ]]; then
             PRERELEASE_PART="${TAG#*-}"
-            PRERELEASE_PART="${PRERELEASE_PART%%+*}"
             NPM_TAG="${PRERELEASE_PART%%.*}"
 
             if [[ ! "$NPM_TAG" =~ ^[A-Za-z][A-Za-z0-9._-]*$ ]]; then
@@ -58,22 +57,15 @@ jobs:
               exit 1
             fi
 
-            echo "is_prerelease=true" >> "$GITHUB_OUTPUT"
             echo "npm_tag=${NPM_TAG}" >> "$GITHUB_OUTPUT"
           else
-            echo "is_prerelease=false" >> "$GITHUB_OUTPUT"
             echo "npm_tag=latest" >> "$GITHUB_OUTPUT"
           fi
 
       - name: Generate GitHub Release notes
-        run: |
-          if [[ "${{ steps.prerelease.outputs.is_prerelease }}" == "true" ]]; then
-            bunx changelogithub --prerelease
-          else
-            bunx changelogithub
-          fi
+        run: bun scripts/generate-release-notes.ts "$GITHUB_REF_NAME" --publish
         env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Publish to npm (Trusted Publisher / OIDC)
         run: npm publish --access public --tag ${{ steps.prerelease.outputs.npm_tag }}
