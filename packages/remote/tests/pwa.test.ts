@@ -71,11 +71,13 @@ function scopeFixture() {
   const fetched: string[] = []
   const deleted: string[] = []
   const opened: string[] = []
+  const background: Promise<unknown>[] = []
   let skip = 0,
     claims = 0
   const state = {
     failOpen: false,
     failPut: false,
+    putGate: undefined as Promise<void> | undefined,
     failKeys: false,
     offline: false,
     network: (req: Request) =>
@@ -89,6 +91,7 @@ function scopeFixture() {
       return stored.get(url)?.clone()
     },
     async put(url: string, item: Response) {
+      if (state.putGate) await state.putGate
       if (state.failPut) throw new Error("Quota exceeded")
       stored.set(url, item)
     },
@@ -144,8 +147,8 @@ function scopeFixture() {
     let result: Promise<Response> | undefined
     listeners.get("fetch")!({
       request: req,
-      waitUntil: () => {
-        throw Error("Unexpected wait")
+      waitUntil: (work) => {
+        background.push(work)
       },
       respondWith: (value) => {
         result = value
@@ -160,6 +163,7 @@ function scopeFixture() {
     fetched,
     deleted,
     opened,
+    background,
     lifetime,
     intercept,
     skips: () => skip,
@@ -223,6 +227,19 @@ test("PWA worker only handles exact build assets, with static response validatio
   expect(f.claims()).toBe(2)
 })
 
+test("static responses reach the page while the worker finishes a slow cache write", async () => {
+  const f = scopeFixture()
+  installStaticWorker(f.scope, publicAssets, "v1")
+  const write = Promise.withResolvers<void>()
+  f.state.putGate = write.promise
+  expect(await (await f.intercept(request(script)))?.text()).toBe("fixture")
+  expect(f.background).toHaveLength(1)
+  expect(f.stored.size).toBe(0)
+  write.resolve()
+  await Promise.all(f.background)
+  expect(f.stored.has(origin + script)).toBe(true)
+})
+
 test("non-static responses and cache/storage failures never poison or block the network", async () => {
   const f = scopeFixture()
   installStaticWorker(f.scope, publicAssets, "v2")
@@ -250,6 +267,7 @@ test("non-static responses and cache/storage failures never poison or block the 
   f.state.failOpen = false
   f.state.failPut = true
   expect((await f.intercept(request(script)))?.status).toBe(200)
+  await Promise.all(f.background)
   expect(f.stored.size).toBe(0)
   f.state.offline = true
   await expect(f.intercept(request(script))).rejects.toThrow("Offline")

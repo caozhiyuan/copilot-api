@@ -1,5 +1,5 @@
 type LifetimeEvent = { waitUntil: (work: Promise<unknown>) => void }
-type StaticFetchEvent = {
+type StaticFetchEvent = LifetimeEvent & {
   request: Request
   respondWith: (response: Promise<Response>) => void
 }
@@ -38,7 +38,8 @@ export function installStaticWorker(
     && response.headers.get("X-Remote-Public-Asset") === "1"
     && response.headers.get("Content-Type")?.split(";")[0] === mime
 
-  async function staticResponse(request: Request, mime: string) {
+  async function staticResponse(event: StaticFetchEvent, mime: string) {
+    const { request } = event
     let cache: Cache | undefined
     try {
       cache = await scope.caches.open(cacheName)
@@ -49,7 +50,7 @@ export function installStaticWorker(
     }
     const response = await scope.fetch(request)
     if (cache && safeResponse(response, request.url, mime))
-      await cache.put(request.url, response.clone()).catch(() => {})
+      event.waitUntil(cache.put(request.url, response.clone()).catch(() => {}))
     return response
   }
 
@@ -93,6 +94,6 @@ export function installStaticWorker(
       || url.hash
     )
       return
-    event.respondWith(staticResponse(request, mime))
+    event.respondWith(staticResponse(event, mime))
   })
 }
