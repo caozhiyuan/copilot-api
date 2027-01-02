@@ -48,6 +48,8 @@ https://github.com/user-attachments/assets/8c1a8851-c362-42cf-a008-91a5a9d98f57
 
 每次安装只需执行一次 `init`。后续使用时重新执行 Serve 命令和 `copilot-remote start` 即可。也可使用 `copilot-remote start --keep-awake`，在运行期间防止电脑自动休眠（不保持屏幕常亮）。
 
+在手机上访问 Remote 的可信 HTTPS 地址后，Android Chrome/Edge 菜单可选择「安装应用」或「添加到主屏幕」，iOS 在 Safari 分享菜单选择「添加到主屏幕」。支持时可通过 CA 图标以独立窗口启动。Service Worker 仅缓存带版本的公共 JS、CSS 和图标，登录、会话、实时流和文件预览始终需要实时认证连接，不支持离线查看会话。安装和 Service Worker 需要安全上下文（自签证书须先信任私有 CA）；系统或浏览器策略可能影响安装入口。
+
 ### 在手机上继续 CLI 会话
 
 用与 Codex CLI（0.180+）相同的系统用户和 `CODEX_HOME` 运行 `copilot-remote start --shared-daemon`。两端必须连接同一个已启动的 daemon，可用 `codex app-server daemon version` 检查。Remote 不会启停 daemon。不加参数仍使用独立模式。原生 Windows 与 WSL 是不同环境。

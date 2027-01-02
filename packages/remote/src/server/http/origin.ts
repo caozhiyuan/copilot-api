@@ -36,7 +36,7 @@ export function registerOriginGuard(
     c.header("Referrer-Policy", "no-referrer")
     c.header(
       "Content-Security-Policy",
-      "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; connect-src 'self'; font-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'",
+      "default-src 'none'; script-src 'self'; worker-src 'self'; manifest-src 'self'; style-src 'self'; img-src 'self' data: blob:; connect-src 'self'; font-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'",
     )
     // Match Host and Origin as one pair. Forwarded headers never select a
     // browser origin; a proxy must preserve the original Host.

@@ -614,6 +614,19 @@ process.stdin.resume()
           signal: AbortSignal.timeout(3000),
         }),
       )
+      // Installing Remote does not create a way around mutual TLS.
+      await assert.rejects(
+        fetch(origin + "/manifest.webmanifest", {
+          keepalive: false,
+          tls: { ca: mtlsCa },
+          signal: AbortSignal.timeout(3000),
+        }),
+      )
+      assert.equal(
+        (await authenticatedClient("/manifest.webmanifest")).status,
+        200,
+      )
+      assert.equal((await authenticatedClient("/sw.js")).status, 200)
       assert.equal((await authenticatedClient("/api/state")).status, 401)
       const login = await authenticatedClient("/api/login", {
         method: "POST",
@@ -774,7 +787,28 @@ process.stdin.resume()
   assert.match(html, /Copilot Remote/)
   const asset = html.match(/src="(\/assets\/[^"]+\.js)"/)?.[1]
   assert.ok(asset)
-  assert.equal((await request(asset)).status, 200)
+  const builtAsset = await request(asset)
+  assert.equal(builtAsset.status, 200)
+  assert.equal(builtAsset.headers.get("x-remote-public-asset"), "1")
+  assert.match(html, /rel="manifest" href="\/manifest\.webmanifest"/)
+  const manifest = await request("/manifest.webmanifest")
+  assert.equal(manifest.status, 200)
+  assert.equal(manifest.headers.get("cache-control"), "no-store")
+  const install = (await manifest.json()) as {
+    display: string
+    icons: { src: string }[]
+  }
+  assert.equal(install.display, "standalone")
+  const worker = await request("/sw.js")
+  assert.equal(worker.status, 200)
+  assert.equal(worker.headers.get("cache-control"), "no-store")
+  assert.ok((await worker.text()).includes(asset))
+  for (const icon of new Set(install.icons.map(({ src }) => src))) {
+    const image = await request(icon)
+    assert.equal(image.status, 200)
+    assert.equal(image.headers.get("content-type"), "image/png")
+    assert.equal(image.headers.get("x-remote-public-asset"), "1")
+  }
   assert.equal((await request("/api/state")).status, 401)
   assert.equal(
     (await request("/", { headers: { Host: "unexpected.example.test" } }))

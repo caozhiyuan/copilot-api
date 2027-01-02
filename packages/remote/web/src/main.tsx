@@ -27,6 +27,7 @@ import {
   type PendingFirstMessage,
   type SteerRetry,
 } from "./conversation-actions"
+import { registerRemoteWorker } from "./pwa"
 import "./style.css"
 
 function App() {
@@ -693,3 +694,5 @@ if (root)
       <App />
     </StrictMode>,
   )
+
+if (import.meta.env.PROD) void registerRemoteWorker(window)

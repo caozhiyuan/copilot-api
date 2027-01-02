@@ -3,6 +3,7 @@ import { join } from "node:path"
 import { Hono } from "hono"
 
 import { goalPlanHint } from "../../composer"
+import { pwaIcons, versionedAssetType } from "../../pwa-static"
 import { RemoteActionError } from "../codex/errors"
 import { registerActionRoutes } from "./action-routes"
 import { InvalidSession, registerAuth } from "./auth"
@@ -84,12 +85,32 @@ export function createApp(options: AppOptions) {
       return c.text("Remote UI is not built.", 503)
     }
   })
+  for (const [path, contentType] of Object.entries({
+    "/manifest.webmanifest": "application/manifest+json; charset=utf-8",
+    "/sw.js": "text/javascript; charset=utf-8",
+    ...pwaIcons,
+  })) {
+    app.get(path, async (c) => {
+      try {
+        const content = await readFile(join(webDir, path.slice(1)))
+        return c.body(new Uint8Array(content), 200, {
+          "Content-Type": contentType,
+          ...(path in pwaIcons && { "X-Remote-Public-Asset": "1" }),
+        })
+      } catch {
+        return c.notFound()
+      }
+    })
+  }
   app.get("/assets/:file", async (c) => {
     const name = c.req.param("file")
     if (!/^[\w-]+\.(?:js|css)$/.test(name)) return c.notFound()
     try {
       const content = await readFile(join(webDir, "assets", name))
       return c.body(new Uint8Array(content), 200, {
+        ...(versionedAssetType("/assets/" + name) && {
+          "X-Remote-Public-Asset": "1",
+        }),
         "Content-Type":
           name.endsWith(".js") ?
             "text/javascript; charset=utf-8"
