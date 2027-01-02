@@ -139,8 +139,21 @@ export class CodexEvents {
       eventTurn
       && (state.settledTurns.has(eventTurn)
         || (state.turnId && state.turnId !== eventTurn))
-    )
+    ) {
+      // Lifecycle completion can arrive after the parent turn settles.
+      // Do not bypass the ordinary transcript/approval turn guard.
+      if (
+        method === "item/completed"
+        && state.settledTurns.has(eventTurn)
+        && this.host.subagents.lateLifecycle(
+          state,
+          object(params.item),
+          eventTurn,
+        )
+      )
+        this.host.changed(state)
       return
+    }
     const trackActivity =
       !!state.busy && !!state.turnId && eventTurn === state.turnId
     if (method === "turn/diff/updated") {

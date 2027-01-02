@@ -113,7 +113,7 @@ export class CodexEventItems {
       }
       case "collabAgentToolCall":
       case "subAgentActivity":
-        this.subagents.subagentItem(state, item)
+        this.subagents.subagentItem(state, item, started, turnId)
         break
       case "userMessage":
         this.upsert(state, {

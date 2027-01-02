@@ -39,6 +39,7 @@ export type SubagentStatus =
   | "completed"
   | "errored"
   | "shutdown"
+  | "closed"
   | "notFound"
 export type Subagent = {
   id: string

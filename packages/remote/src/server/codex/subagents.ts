@@ -36,6 +36,7 @@ type LiveFeed = {
   parent: SavedThread
   childId: string
   epoch: number
+  metadataRevision: symbol
   process: ChildProcessWithoutNullStreams
   notify: () => void
   revision: number
@@ -74,6 +75,7 @@ type SubagentHost = {
   state: (id: string) => ConversationState | undefined
   saved: (id: string) => SavedThread
   threadAllowed: (thread: SavedThread) => boolean
+  changed: (state: ConversationState) => void
   invalidate: (state: ConversationState) => void
 }
 
@@ -114,6 +116,8 @@ export class CodexSubagents {
         previous.effort
       : (update.effort ?? previous.effort)
     state.subagents.set(id, {
+      ...entry,
+      metadataRevision: entry?.metadataRevision ?? Symbol(),
       agent: { ...previous, ...update, model, effort },
       resolvedModel: !!entry?.resolvedModel || (resolved && !!update.model),
       resolvedEffort: !!entry?.resolvedEffort || (resolved && !!update.effort),
@@ -130,10 +134,99 @@ export class CodexSubagents {
     }
   }
 
-  subagentItem(state: ConversationState, item: RecordValue) {
+  private acceptLifecycleItem(
+    state: ConversationState,
+    id: string,
+    item: RecordValue,
+    started: boolean | undefined,
+  ) {
+    const entry = state.subagents.get(id)
+    const itemId = string(item.id)
+    if (!itemId || itemId.length > 128 || entry?.completedItems?.has(itemId))
+      return false
+    if (started === true || item.status === "inProgress") return false
+    return true
+  }
+
+  private recordCompleted(
+    state: ConversationState,
+    id: string,
+    item: RecordValue,
+    turnId?: string,
+  ) {
+    const entry = state.subagents.get(id)
+    if (!entry) return
+    if (
+      turnId
+      && (item.kind === "started"
+        || (item.status === "completed"
+          && (item.tool === "spawnAgent" || item.tool === "resumeAgent")))
+    )
+      entry.parentTurnId = turnId
+    const itemId = string(item.id)
+    const completed = (entry.completedItems ??= new Set())
+    completed.add(itemId)
+    if (completed.size > MAX_SUBAGENT_MESSAGES)
+      completed.delete(completed.values().next().value!)
+  }
+
+  private finishChildActivity(
+    state: ConversationState,
+    id: string,
+    clearFeeds = true,
+  ) {
+    const entry = state.subagents.get(id)
+    if (!entry) return
+    if (entry.childTurnId) {
+      const settled = (entry.settledChildTurns ??= new Set())
+      settled.add(entry.childTurnId)
+      if (settled.size > MAX_SUBAGENT_MESSAGES)
+        settled.delete(settled.values().next().value!)
+      delete entry.childTurnId
+    }
+    if (!clearFeeds) return
+    for (const feed of this.subagentFeeds) {
+      if (
+        feed.parent.id !== state.id
+        || feed.childId !== id
+        || (!feed.turnId && !feed.initializing)
+      )
+        continue
+      if (feed.turnId) {
+        feed.settledTurns.add(feed.turnId)
+        if (feed.settledTurns.size > MAX_SUBAGENT_MESSAGES)
+          feed.settledTurns.delete(feed.settledTurns.values().next().value!)
+      }
+      feed.turnId = null
+      feed.activity.reset()
+      feed.settled++
+      feed.revision++
+      this.notifyFeed(feed)
+    }
+  }
+
+  lateLifecycle(state: ConversationState, item: RecordValue, turnId: string) {
+    if (
+      item.type !== "subAgentActivity"
+      || (item.kind !== "completed" && item.kind !== "interrupted")
+    )
+      return false
+    const id = string(item.agentThreadId)
+    const entry = state.subagents.get(id)
+    if (!entry || entry.parentTurnId !== turnId) return false
+    if (!this.acceptLifecycleItem(state, id, item, false)) return false
+    this.subagentItem(state, item, false, turnId)
+    return true
+  }
+
+  subagentItem(
+    state: ConversationState,
+    item: RecordValue,
+    started?: boolean,
+    turnId?: string,
+  ) {
     if (item.type === "collabAgentToolCall") {
       // Only calls issued by the active parent may describe its participants.
-      // Tool completion is not agent completion: use reported child states.
       if (!state.id || item.senderThreadId !== state.id) return
       const states = object(item.agentsStates)
       const ids = new Set([
@@ -143,24 +236,43 @@ export class CodexSubagents {
       const model = item.tool === "spawnAgent" ? preview(item.model, 128) : null
       const effort =
         item.tool === "spawnAgent" ? preview(item.reasoningEffort, 32) : null
-      // The prompt was issued by the parent; never include agentsStates.message
-      // (it can contain the child transcript or result).
       const prompt = preview(item.prompt, 256)
       for (const id of ids) {
-        const status =
+        if (!this.acceptLifecycleItem(state, id, item, started)) continue
+        const entry = state.subagents.get(id)
+        let status =
           Object.hasOwn(states, id) ?
             subagentStatus(object(states[id]).status)
           : null
+        // Native V1 close reports the previous agent status, not shutdown.
+        // "closed" describes the reported completed close action only.
+        if (item.tool === "closeAgent") {
+          if (!array(item.receiverThreadIds).includes(id)) continue
+          if (item.status !== "completed") {
+            this.recordCompleted(state, id, item, turnId)
+            continue
+          }
+          status = status === "shutdown" ? "shutdown" : "closed"
+        } else if (
+          (entry?.agent.status === "closed"
+            || entry?.agent.status === "shutdown"
+            || entry?.childTurnId)
+          && !(item.tool === "resumeAgent" && item.status === "completed")
+          && status !== "shutdown"
+        ) {
+          status = null
+        }
         this.updateSubagent(state, id, {
           ...(status ? { status } : {}),
           ...(model ? { model } : {}),
           ...(effort ? { effort } : {}),
           ...(prompt ? { prompt } : {}),
         })
+        this.recordCompleted(state, id, item, turnId)
+        if (status === "closed" || status === "shutdown")
+          this.finishChildActivity(state, id)
       }
     } else if (item.type === "subAgentActivity") {
-      // V2 parent lifecycle records. Interacted is mailbox delivery, not proof
-      // that the receiving agent started running again.
       const kind = item.kind
       if (
         kind !== "started"
@@ -169,20 +281,33 @@ export class CodexSubagents {
         && kind !== "interacted"
       )
         return
+      const id = string(item.agentThreadId)
+      if (!this.acceptLifecycleItem(state, id, item, started)) return
+      const previousEntry = state.subagents.get(id)
+      const previous = previousEntry?.agent.status
       const status =
-        kind === "started" ? "running"
+        (
+          previous === "closed"
+          || previous === "shutdown"
+          || previousEntry?.childTurnId
+        ) ?
+          null
+        : kind === "started" ? "running"
         : kind === "completed" ? "completed"
         : kind === "interrupted" ? "interrupted"
         : null
-      const name = preview(
-        string(item.agentPath).split(/[\\/]/).filter(Boolean).at(-1),
-        128,
-      )
+      const name =
+        previousEntry?.verifiedName ? null : (
+          preview(
+            string(item.agentPath).split(/[\\/]/).filter(Boolean).at(-1),
+            128,
+          )
+        )
       const model = preview(item.model, 128)
       const effort = preview(item.reasoningEffort, 32)
       this.updateSubagent(
         state,
-        item.agentThreadId,
+        id,
         {
           ...(name ? { name } : {}),
           ...(status ? { status } : {}),
@@ -191,8 +316,64 @@ export class CodexSubagents {
         },
         true,
       )
+      this.recordCompleted(state, id, item, turnId)
+      if (status === "completed" || status === "interrupted")
+        this.finishChildActivity(state, id)
     }
   }
+
+  private authorizedParents(childId: string) {
+    return this.host.threads().flatMap((parent) => {
+      const state = this.host.state(parent.id)
+      if (
+        !state?.loaded
+        || state.invalidated
+        || state.draft
+        || !state.subagents.has(childId)
+        || !this.host.threadAllowed(parent)
+      )
+        return []
+      return [{ parent, state, entry: state.subagents.get(childId)! }]
+    })
+  }
+
+  private observeChildTurn(method: string, params: RecordValue) {
+    if (method !== "turn/started" && method !== "turn/completed") return
+    const childId = string(params.threadId)
+    const turn = object(params.turn)
+    const turnId = string(turn.id)
+    if (!turnId || turnId.length > 128) return
+    for (const { state, entry } of this.authorizedParents(childId)) {
+      if (!entry.verified || entry.settledChildTurns?.has(turnId)) continue
+      if (method === "turn/started") {
+        if (entry.childTurnId === turnId) continue
+        this.finishChildActivity(state, childId, false)
+        entry.childTurnId = turnId
+        this.updateSubagent(state, childId, { status: "running" })
+      } else {
+        if (entry.childTurnId !== turnId) {
+          // Record an observed completion even if this subscriber missed the
+          // start. A replayed start must not revive a settled child turn.
+          const settled = (entry.settledChildTurns ??= new Set())
+          settled.add(turnId)
+          if (settled.size > MAX_SUBAGENT_MESSAGES)
+            settled.delete(settled.values().next().value!)
+          continue
+        }
+        const status = string(turn.status)
+        this.finishChildActivity(state, childId, false)
+        this.updateSubagent(state, childId, {
+          status:
+            status === "completed" ? "completed"
+            : status === "interrupted" ? "interrupted"
+            : status === "failed" ? "errored"
+            : "unknown",
+        })
+      }
+      this.host.changed(state)
+    }
+  }
+
   private feedAllowed(feed: LiveFeed): boolean {
     const state = this.host.state(feed.parent.id)
     return (
@@ -200,7 +381,8 @@ export class CodexSubagents {
       && this.host.child() === feed.process
       && state?.subagentEpoch === feed.epoch
       && !state.invalidated
-      && state.subagents.has(feed.childId)
+      && state.subagents.get(feed.childId)?.metadataRevision
+        === feed.metadataRevision
       && this.host.threadAllowed(feed.parent)
       && this.host
         .threads()
@@ -256,6 +438,44 @@ export class CodexSubagents {
           && metadata.parentThreadId !== null))
     ) {
       this.host.invalidate(state)
+    }
+    if (started && typeof metadata.parentThreadId === "string") {
+      const parentId = metadata.parentThreadId
+      const parent = this.host.threads().find((entry) => entry.id === parentId)
+      const owner = this.host.state(parentId)
+      if (
+        parent
+        && owner?.loaded
+        && !owner.invalidated
+        && !owner.draft
+        && metadata.ephemeral === false
+        && samePath(string(metadata.cwd), parent.path)
+        && this.host.threadAllowed(parent)
+      ) {
+        const name =
+          preview(metadata.agentNickname, 128)
+          ?? preview(metadata.agentRole, 128)
+        this.updateSubagent(owner, id, name ? { name } : {})
+        const entry = owner.subagents.get(id)
+        if (entry) {
+          entry.verified = true
+          if (name) entry.verifiedName = true
+          this.host.changed(owner)
+        }
+      }
+    }
+    for (const { parent, state: owner, entry } of this.authorizedParents(id)) {
+      if (
+        ("cwd" in metadata && !samePath(string(metadata.cwd), parent.path))
+        || (started
+          && (metadata.parentThreadId !== parent.id
+            || metadata.ephemeral === true))
+      ) {
+        entry.metadataRevision = Symbol()
+        entry.verified = false
+        delete entry.verifiedName
+        this.finishChildActivity(owner, id, false)
+      }
     }
     for (const feed of this.subagentFeeds) {
       if (id !== feed.childId && id !== feed.parent.id) continue
@@ -439,6 +659,7 @@ export class CodexSubagents {
       }
       this.notifyFeed(feed)
     }
+    this.observeChildTurn(method, params)
   }
 
   async watchSubagent(
@@ -452,6 +673,9 @@ export class CodexSubagents {
     if (!state?.loaded)
       throw new RemoteActionError("unknown_thread", "Unknown subagent")
     const epoch = state.subagentEpoch
+    const metadataRevision = state.subagents.get(childId)?.metadataRevision
+    if (!metadataRevision)
+      throw new RemoteActionError("unknown_thread", "Unknown subagent")
     const process = this.host.child()
     let registered: LiveFeed | undefined
     let ready = false
@@ -462,6 +686,7 @@ export class CodexSubagents {
         || this.host.child() !== process
         || this.host.state(parentThreadId) !== state
         || state.subagentEpoch !== epoch
+        || state.subagents.get(childId)?.metadataRevision !== metadataRevision
       )
         throw new RemoteActionError("unknown_thread", "Unknown subagent")
       if (this.subagentFeeds.size >= MAX_SUBAGENT_FEEDS)
@@ -470,6 +695,7 @@ export class CodexSubagents {
         parent: this.host.saved(parentThreadId),
         childId,
         epoch,
+        metadataRevision,
         process,
         // While initial history is being verified, receive native events but
         // do not expose them or call the subscriber until verification ends.
@@ -504,6 +730,15 @@ export class CodexSubagents {
             feed.turnId = turnId
             feed.activity =
               feed.initializing?.turns.get(turnId) ?? feed.activity
+            const entry = state.subagents.get(childId)
+            if (
+              entry?.verified
+              && !entry.childTurnId
+              && !entry.settledChildTurns?.has(turnId)
+              && entry.agent.status !== "closed"
+              && entry.agent.status !== "shutdown"
+            )
+              entry.childTurnId = turnId
             if (feed.activity.phase !== "working") feed.revision++
           }
         },
@@ -590,6 +825,7 @@ export class CodexSubagents {
     try {
       const child = this.host.child()
       const epoch = state.subagentEpoch
+      const metadataRevision = state.subagents.get(childId)?.metadataRevision
       const check = (parentPath?: string) => {
         if (!child || this.host.child() !== child)
           throw new RemoteActionError("disconnected", "Codex is disconnected")
@@ -601,6 +837,13 @@ export class CodexSubagents {
           || !state.subagents.has(childId)
         )
           throw new RemoteActionError("unknown_thread", "Unknown subagent")
+        // A contradictory native metadata notification invalidates earlier
+        // RPC responses, even when the final response already arrived.
+        if (state.subagents.get(childId)?.metadataRevision !== metadataRevision)
+          throw new RemoteActionError(
+            "thread_mismatch",
+            "Subagent metadata changed",
+          )
         const parent = this.host.saved(parentThreadId)
         if (parentPath && !samePath(parent.path, parentPath))
           throw new RemoteActionError("project_changed", "Project path changed")
@@ -739,6 +982,15 @@ export class CodexSubagents {
       const finalThread = validateMetadata(finalMetadata.response)
       if (finalThread.ephemeral === true)
         return unavailable("history_unavailable")
+      const entry = state.subagents.get(childId)!
+      const name =
+        preview(finalThread.agentNickname, 128)
+        ?? preview(finalThread.agentRole, 128)
+      if (name) this.updateSubagent(state, childId, { name })
+      const verifiedEntry = state.subagents.get(childId)!
+      verifiedEntry.verified = true
+      if (name) verifiedEntry.verifiedName = true
+      if (name && name !== entry.agent.name) this.host.changed(state)
       const stillActive = object(finalThread.status).type === "active"
       const messages = historyMessages(items, {
         delegationParentId: parentThreadId,

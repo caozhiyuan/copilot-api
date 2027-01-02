@@ -9,6 +9,7 @@ export const agentStatusLabels: Record<SubagentStatus, string> = {
   completed: "Completed",
   errored: "Failed",
   shutdown: "Shutdown",
+  closed: "Closed",
   notFound: "Not found",
 }
 
@@ -34,6 +35,7 @@ export function SubagentPanel({
     unknown: 4,
     notFound: 5,
     shutdown: 6,
+    closed: 6,
     completed: 7,
   }
   const ordered = [...agents].sort(

@@ -22,6 +22,7 @@ import {
   assertProjectPath,
   MAX_THREADS,
   object,
+  preview,
   samePath,
   string,
 } from "./values"
@@ -53,6 +54,68 @@ type ResumeHost = {
   dropState: (state: ConversationState) => void
   changed: () => void
   exclusive: <T>(state: ConversationState, fn: () => Promise<T>) => Promise<T>
+}
+
+// Retain only fields the existing subagent reducer understands; never child
+// output or the raw response envelope while a subscription is being restored.
+function normalizeLifecycle(
+  item: RecordValue,
+  parentId: string,
+): RecordValue | null {
+  if (item.type === "collabAgentToolCall" && item.senderThreadId === parentId) {
+    const ids = array(item.receiverThreadIds)
+      .filter(
+        (value): value is string =>
+          typeof value === "string" && !!value && value.length <= 128,
+      )
+      .slice(0, 50)
+    const states = object(item.agentsStates)
+    const statusIds = [
+      ...new Set([
+        ...ids,
+        ...Object.keys(states)
+          .filter((id) => id.length > 0 && id.length <= 128)
+          .slice(0, 50),
+      ]),
+    ].slice(0, 50)
+    const statuses = Object.fromEntries(
+      statusIds.map((id) => [
+        id,
+        {
+          status: preview(object(states[id]).status, 32),
+        },
+      ]),
+    )
+    return {
+      id: item.id,
+      type: item.type,
+      senderThreadId: parentId,
+      tool: preview(item.tool, 32),
+      status: preview(item.status, 32),
+      receiverThreadIds: ids,
+      agentsStates: statuses,
+      prompt: preview(item.prompt, 256),
+      model: preview(item.model, 128),
+      reasoningEffort: preview(item.reasoningEffort, 32),
+    }
+  }
+  if (item.type === "subAgentActivity") {
+    const childId = string(item.agentThreadId)
+    if (!childId || childId.length > 128 || childId === parentId) return null
+    return {
+      id: item.id,
+      type: item.type,
+      agentThreadId: childId,
+      kind: preview(item.kind, 32),
+      agentPath: preview(
+        string(item.agentPath).split(/[\\/]/).filter(Boolean).at(-1),
+        128,
+      ),
+      model: preview(item.model, 128),
+      reasoningEffort: preview(item.reasoningEffort, 32),
+    }
+  }
+  return null
 }
 
 // Restore bounded native history and own the pending delivery context while
@@ -131,6 +194,7 @@ export class CodexThreadResume {
       usage: null,
       compactions: [],
       replies: [],
+      lifecycle: [],
     }
     this.pendingContextResumes.set(threadId, pending)
     return pending
@@ -155,6 +219,19 @@ export class CodexThreadResume {
     for (const { turnId, live, id, text } of pending.replies) {
       if (live || turnId === latestTurnId)
         this.host.events.upsert(state, { id, role: "assistant", text })
+    }
+    for (const { turnId, item } of pending.lifecycle) {
+      // Replaying a bounded canonical item is safe only for the restored
+      // latest/live turn or a known child's matching deferred terminal event.
+      if (
+        turnId === latestTurnId
+        || turnId === state.turnId
+        || (item.type === "subAgentActivity"
+          && (item.kind === "completed" || item.kind === "interrupted")
+          && state.subagents.get(string(item.agentThreadId))?.parentTurnId
+            === turnId)
+      )
+        this.host.events.item(state, item, false, turnId)
     }
   }
 
@@ -188,6 +265,24 @@ export class CodexThreadResume {
             id: itemId,
             started: method === "item/started",
           })
+        } else if (
+          validIds
+          && method === "item/completed"
+          && (item.type === "collabAgentToolCall"
+            || item.type === "subAgentActivity")
+          && this.contextResumeAllowed(restoring)
+          && !state.invalidated
+        ) {
+          const lifecycle = normalizeLifecycle(item, restoring.threadId)
+          if (
+            lifecycle
+            && !restoring.lifecycle.some(
+              (entry) => entry.turnId === turnId && entry.item.id === itemId,
+            )
+          ) {
+            if (restoring.lifecycle.length >= 50) restoring.lifecycle.shift()
+            restoring.lifecycle.push({ turnId, item: lifecycle })
+          }
         } else if (
           validIds
           && method === "item/completed"
