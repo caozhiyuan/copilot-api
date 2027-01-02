@@ -22,15 +22,9 @@ import {
   assertProjectPath,
   MAX_THREADS,
 } from "./codex-values"
-import {
-  clip,
-  turnStatusText,
-  MAX_TEXT,
-  MAX_MESSAGES,
-  MAX_TRANSCRIPT,
-} from "./codex-messages"
+import { turnStatusText, MAX_TEXT } from "./codex-messages"
 import { CodexDraftDispatcher } from "./codex-draft-dispatcher"
-import { type PendingContextResume, ConversationState } from "./codex-state"
+import { ConversationState } from "./codex-state"
 import { CodexHistory } from "./codex-history"
 import { CodexAccess } from "./codex-access"
 import { CodexGoals } from "./codex-goals"
@@ -38,6 +32,7 @@ import { CodexSubagents } from "./codex-subagents"
 import { CodexRpc, codexClientVersion } from "./codex-rpc"
 import { CodexThreadIndex } from "./codex-thread-index"
 import { CodexTaskToolBridge } from "./codex-task-tool-bridge"
+import { CodexThreadResume } from "./codex-thread-resume"
 import { CodexThreadMaintenance } from "./codex-thread-maintenance"
 import { CodexPreviewService } from "./codex-preview-service"
 import { nativeGoal, type GoalChange, type GoalDetails } from "./codex-goal"
@@ -78,10 +73,10 @@ export class CodexController {
   private readonly preview: CodexPreviewService
   private readonly maintenance: CodexThreadMaintenance
   private readonly drafts: CodexDraftDispatcher
+  private readonly resume: CodexThreadResume
   private states = new Map<string, ConversationState>()
   // Compatibility selector for internal tests only. HTTP always supplies a scope.
   private selectedId: string | null = null
-  private pendingContextResumes = new Map<string, PendingContextResume>()
   private models: Model[] = []
   private requests = new Map<string, "pending" | "sent" | "unknown">()
   private steerRequests = new Map<
@@ -92,7 +87,6 @@ export class CodexController {
     }
   >()
   private error: string | null = null
-  private readonly sharedProviders = new WeakMap<ConversationState, string>()
 
   private readonly rpc = new CodexRpc({
     failed: (message) => this.failed(message),
@@ -174,8 +168,9 @@ export class CodexController {
     changed: (state) => this.changed(state),
     clearTurn: (state, status, turnId, error) =>
       this.clearTurn(state, status, turnId, error),
-    pendingResume: (id) => this.pendingContextResumes.get(id),
-    contextResumeAllowed: (pending) => this.contextResumeAllowed(pending),
+    pendingResume: (id) => this.resume.pending(id),
+    contextResumeAllowed: (pending) =>
+      this.resume.contextResumeAllowed(pending),
     write: (message) => this.rpc.write(message),
     subagents: this.subagents,
     sharedDaemon: () => !!this.options.sharedDaemon,
@@ -208,6 +203,19 @@ export class CodexController {
       exclusive: (state, fn) => this.exclusive(state, fn),
       changed: () => this.changed(),
     })
+    this.resume = new CodexThreadResume({
+      ...services,
+      taskTools: this.taskTools,
+      goals: this.goals,
+      events: this.events,
+      subagents: this.subagents,
+      projects: () => this.projects,
+      newState: (id) => this.newState(id),
+      selected: (state) => this.selected(state),
+      dropState: (state) => this.dropState(state),
+      changed: () => this.changed(),
+      exclusive: (state, fn) => this.exclusive(state, fn),
+    })
     this.drafts = new CodexDraftDispatcher({
       ...services,
       requests: this.requests,
@@ -219,7 +227,7 @@ export class CodexController {
       changed: () => this.changed(),
       moveState: (state, id) => this.moveState(state, id),
       resetConversationMetadata: (state, result) =>
-        this.resetConversationMetadata(state, result),
+        this.resume.resetConversationMetadata(state, result),
       confirmTurn: (state, id) => this.confirmTurn(state, id),
       clearTurn: (state, status) => this.clearTurn(state, status),
     })
@@ -462,7 +470,7 @@ export class CodexController {
     state.goal = null
     state.goalRevision++
     state.messages = []
-    this.resetConversationMetadata(state)
+    this.resume.resetConversationMetadata(state)
     state.patches.clear()
     for (const approval of state.approvals.values()) {
       state.approvals.delete(approval.id)
@@ -520,10 +528,7 @@ export class CodexController {
       }
       const different = JSON.stringify(this.projects) !== JSON.stringify(next)
       this.projects = next
-      for (const [id, pending] of this.pendingContextResumes) {
-        if (!this.contextResumeAllowed(pending))
-          this.pendingContextResumes.delete(id)
-      }
+      this.resume.prune()
       this.history.pruneHistory()
       for (const state of this.states.values()) {
         // Unpublished history import states are authorized by the candidate
@@ -606,7 +611,7 @@ export class CodexController {
     // Remote still serves cached conversations, so keep checking project trust.
     this.rpc.disconnect(message, () => this.subagents.clearSubagentFeeds())
     this.history.clear()
-    this.pendingContextResumes.clear()
+    this.resume.clear()
     for (const state of this.states.values()) {
       this.events.finishPendingItems(state, "")
       this.events.clearApprovals(state)
@@ -637,50 +642,7 @@ export class CodexController {
     if (this.options.sharedDaemon && method) {
       const params = object(message.params)
       const state = this.states.get(string(params.threadId))
-      const restoring = state && this.pendingContextResumes.get(state.id)
-      // Live notifications can arrive before the history snapshot is applied.
-      if (restoring && !state?.loaded) {
-        const id = string(object(params.turn).id)
-        if (id && method === "turn/started") restoring.liveTurnId = id
-        if (
-          id
-          && method === "turn/completed"
-          && (!restoring.liveTurnId || restoring.liveTurnId === id)
-        )
-          restoring.liveTurnId = null
-        if (method === "item/started" || method === "item/completed") {
-          const item = object(params.item)
-          const turnId = string(params.turnId)
-          const itemId = string(item.id)
-          const validIds =
-            turnId && turnId.length <= 128 && itemId && itemId.length <= 128
-          if (validIds && item.type === "contextCompaction") {
-            const { compactions } = restoring
-            if (compactions.length >= MAX_MESSAGES) compactions.shift()
-            compactions.push({
-              turnId,
-              id: itemId,
-              started: method === "item/started",
-            })
-          } else if (
-            validIds
-            && method === "item/completed"
-            && (item.type === "agentMessage" || item.type === "plan")
-            && typeof item.text === "string"
-          ) {
-            // Keep only bounded, authoritative text. A turn can finish before
-            // the snapshot is published, clearing liveTurnId in the meantime.
-            const { replies } = restoring
-            if (replies.length >= MAX_TRANSCRIPT / MAX_TEXT) replies.shift()
-            replies.push({
-              turnId,
-              live: restoring.liveTurnId === turnId,
-              id: itemId,
-              text: clip(item.text),
-            })
-          }
-        }
-      }
+      const restoring = this.resume.capture(method, params, state)
       if (
         state
         && !state.draft
@@ -717,25 +679,17 @@ export class CodexController {
         // A first import is subscribed before it has an index entry. Keep
         // checking its pending scope until the transcript is published.
         if (!state.loaded && !restoring) return
-        const settings = object(params.threadSettings)
-        const path =
-          restoring?.path
-          ?? this.index.threads.find((t) => t.id === state.id)?.path
-        const provider = this.sharedProviders.get(state)
         if (
-          !path
-          || (settings.cwd !== undefined
-            && !samePath(string(settings.cwd), path))
-          || (provider
-            && settings.modelProvider !== undefined
-            && settings.modelProvider !== provider)
+          !this.resume.acceptSettings(
+            state,
+            object(params.threadSettings),
+            restoring,
+          )
         ) {
           this.invalidateState(state)
           this.changed()
           return
         }
-        if (restoring && !provider && string(settings.modelProvider))
-          this.sharedProviders.set(state, string(settings.modelProvider))
       }
     }
     if (method === "thread/goal/updated" || method === "thread/goal/cleared") {
@@ -798,86 +752,6 @@ export class CodexController {
     }
   }
 
-  private resetConversationMetadata(
-    state: ConversationState,
-    result?: RecordValue,
-  ) {
-    const thread = object(result?.thread)
-    if (this.options.sharedDaemon) {
-      const provider =
-        string(result?.modelProvider) || string(thread.modelProvider)
-      if (provider) this.sharedProviders.set(state, provider)
-      else this.sharedProviders.delete(state)
-    }
-    state.plan = object(result?.collaborationMode).mode === "plan"
-    state.fast =
-      result?.serviceTier === "priority" || result?.serviceTier === "fast"
-    state.activeModel = string(result?.model) || string(thread.model) || null
-    state.activeEffort =
-      string(
-        result && "reasoningEffort" in result ?
-          result.reasoningEffort
-        : thread.reasoningEffort,
-      ) || null
-    state.subagents.clear()
-    state.subagentEpoch++
-    this.subagents.clearSubagentFeeds(state.id)
-    state.contextUsage = null
-    state.pendingDiff = undefined
-    state.diffs.clear()
-    state.pendingCompactions.clear()
-    state.activity.reset()
-  }
-
-  private contextResumeAllowed(pending: PendingContextResume): boolean {
-    return this.projects.some(
-      (p) => p.id === pending.projectId && samePath(p.path, pending.path),
-    )
-  }
-
-  private beginContextResume(
-    threadId: string,
-    projectId: string,
-    path: string,
-  ): PendingContextResume {
-    const pending = {
-      threadId,
-      projectId,
-      path,
-      usage: null,
-      compactions: [],
-      replies: [],
-    }
-    this.pendingContextResumes.set(threadId, pending)
-    return pending
-  }
-
-  private applyContextResume(
-    state: ConversationState,
-    pending: PendingContextResume,
-    latestTurnId: string,
-  ) {
-    if (
-      this.pendingContextResumes.get(pending.threadId) !== pending
-      || !this.contextResumeAllowed(pending)
-    )
-      return
-    state.contextUsage = pending.usage
-    for (const { turnId, id, started } of pending.compactions) {
-      if (turnId !== state.turnId) continue
-      const item = { type: "contextCompaction", id }
-      this.events.item(state, item, started, turnId)
-    }
-    for (const { turnId, live, id, text } of pending.replies) {
-      if (live || turnId === latestTurnId)
-        this.events.upsert(state, { id, role: "assistant", text })
-    }
-  }
-
-  private endContextResume(pending: PendingContextResume) {
-    if (this.pendingContextResumes.get(pending.threadId) === pending)
-      this.pendingContextResumes.delete(pending.threadId)
-  }
   private clearTurn(
     state: ConversationState,
     status: string,
@@ -903,7 +777,7 @@ export class CodexController {
       state.materializedDraftId = null
       this.dropState(state)
       state.messages = []
-      this.resetConversationMetadata(state)
+      this.resume.resetConversationMetadata(state)
     } else if (status) {
       const id = diff?.summary.messageId ?? randomUUID()
       if (diff) {
@@ -994,182 +868,8 @@ export class CodexController {
     this.changed()
     return draft.id
   }
-  async selectThread(threadId: string): Promise<void> {
-    await this.refreshProjects()
-    const cached = this.states.get(threadId)
-    const entry = cached?.draft ?? this.access.saved(threadId)
-    if (!this.access.threadAllowed(entry))
-      throw new RemoteActionError("unknown_thread", "Unknown thread")
-    await assertProjectPath(entry.path)
-    await this.refreshProjects()
-    if (!this.access.allowedThread(threadId))
-      throw new RemoteActionError("unknown_thread", "Unknown thread")
-    const existing = this.states.get(threadId)
-    if (existing?.loaded) {
-      if (!existing.busy) await this.access.checkSharedScope(existing)
-      this.goals.refreshViewedGoal(existing)
-      this.selected(existing)
-      this.changed()
-      return
-    }
-    if (existing) throw new RemoteActionError("busy", "Conversation is loading")
-    const state = this.newState(threadId)
-    try {
-      await this.exclusive(state, async () => {
-        await this.access.checkSharedScope(state, true)
-        const contextRestore = this.beginContextResume(
-          threadId,
-          entry.projectId,
-          entry.path,
-        )
-        let registration: Awaited<
-          ReturnType<CodexTaskToolBridge["resumeRegistration"]>
-        >
-        const check = async () => {
-          await this.refreshProjects()
-          const saved = this.access.saved(threadId)
-          await assertProjectPath(entry.path)
-          const current = this.access.saved(threadId)
-          if (
-            this.states.get(threadId) !== state
-            || state.invalidated
-            || current !== saved
-            || saved.projectId !== entry.projectId
-            || !samePath(saved.path, entry.path)
-            || !this.access.allowedThread(threadId)
-          )
-            throw new RemoteActionError(
-              "thread_mismatch",
-              "Codex thread project mismatch",
-            )
-        }
-        try {
-          registration = await this.taskTools.resumeRegistration(
-            threadId,
-            entry.path,
-            check,
-          )
-          const result = object(
-            await this.rpc.call("thread/resume", {
-              threadId,
-              excludeTurns: true,
-              ...(registration && { config: registration.config }),
-            }),
-          )
-          await this.refreshProjects()
-          this.access.saved(threadId)
-          const thread = object(result.thread)
-          if (
-            thread.id !== threadId
-            || !samePath(string(thread.cwd), entry.path)
-          )
-            throw new RemoteActionError(
-              "thread_mismatch",
-              "Codex thread project mismatch",
-            )
-          const turns = await this.history.readRecentTurns(threadId)
-          await this.refreshProjects()
-          this.access.saved(threadId)
-          await assertProjectPath(entry.path)
-          if (
-            state.invalidated
-            || this.states.get(threadId) !== state
-            || !this.access.allowedThread(threadId)
-          )
-            throw new RemoteActionError(
-              "thread_mismatch",
-              "Codex thread project mismatch",
-            )
-          if (
-            !this.options.sharedDaemon
-            && (object(thread.status).type === "active"
-              || turns.some((turn) => turn.status === "inProgress"))
-          )
-            throw new RemoteActionError(
-              "thread_not_idle",
-              "Conversation is active elsewhere",
-            )
-          if (registration)
-            await this.taskTools.rememberToken(
-              threadId,
-              registration.hash,
-              check,
-            )
-          this.restoreConversation(state, contextRestore, result, turns)
-          this.selected(state)
-        } finally {
-          registration?.release()
-          this.endContextResume(contextRestore)
-        }
-      })
-    } catch (error) {
-      if (!state.loaded) {
-        this.dropState(state)
-        if (this.options.sharedDaemon)
-          void this.rpc.call("thread/unsubscribe", { threadId }).catch(() => {})
-      }
-      throw error
-    }
-  }
-
-  private checkResumeScope(state: ConversationState, result: RecordValue) {
-    if (!this.options.sharedDaemon) return
-    const observed = this.sharedProviders.get(state)
-    const thread = object(result.thread)
-    const provider =
-      string(result.modelProvider) || string(thread.modelProvider)
-    if (
-      state.invalidated
-      || this.states.get(state.id) !== state
-      || (observed && observed !== provider)
-    )
-      throw new RemoteActionError("thread_mismatch", "Scope changed")
-  }
-
-  private restoreConversation(
-    state: ConversationState,
-    context: PendingContextResume,
-    result: RecordValue,
-    turns: RecordValue[],
-  ) {
-    this.checkResumeScope(state, result)
-    state.draft = null
-    state.loaded = true
-    state.messages = []
-    this.resetConversationMetadata(state, result)
-    state.patches.clear()
-    if (this.options.sharedDaemon) {
-      // Native replay may include a turn that completed during the history read.
-      const latest = turns.at(-1)
-      const running = latest?.status === "inProgress" && string(latest.id)
-      state.turnId =
-        context.liveTurnId === undefined ? running || null : context.liveTurnId
-      state.busy = !!state.turnId
-      if (!state.busy) state.pendingRequests.length = 0
-    }
-    for (const turn of turns) {
-      const items = array(turn.items).slice(-MAX_MESSAGES)
-      for (const item of items) {
-        // Native compact items have no status. Only a trailing one can
-        // still be running when we attach to an active turn.
-        const compact =
-          item === items.at(-1) && object(item).type === "contextCompaction"
-        const live =
-          state.busy
-          && state.turnId === turn.id
-          && (compact || object(item).status === "inProgress")
-        this.events.item(state, item, live || undefined, string(turn.id))
-      }
-      if (string(turn.status) === "failed") {
-        this.events.upsert(state, {
-          id: randomUUID(),
-          role: "status",
-          text: turnStatusText("failed", turn.error),
-        })
-      }
-    }
-    this.applyContextResume(state, context, string(turns.at(-1)?.id))
-    this.goals.refreshViewedGoal(state)
+  selectThread(threadId: string): Promise<void> {
+    return this.resume.selectThread(threadId)
   }
 
   changeGoal(
@@ -1227,130 +927,8 @@ export class CodexController {
     return this.subagents.readSubagent(parentThreadId, childId)
   }
 
-  async resumeHistory(projectId: string, threadId: string): Promise<void> {
-    await this.refreshProjects()
-    const existingState = this.states.get(threadId)
-    const currentProject = this.access.project(projectId)
-    this.history.requireCandidate(threadId, currentProject)
-    if (existingState?.loaded && existingState.busy) {
-      const owned = this.access.saved(threadId)
-      if (
-        owned.projectId !== projectId
-        || !samePath(owned.path, currentProject.path)
-      )
-        throw this.history.historyExpired()
-      await this.selectThread(threadId)
-      return
-    }
-    const state = existingState ?? this.newState(threadId)
-    try {
-      return await this.exclusive(state, async () => {
-        let contextRestore: PendingContextResume | null = null
-        let registration: Awaited<
-          ReturnType<CodexTaskToolBridge["resumeRegistration"]>
-        >
-        try {
-          const { project, existing, check, eligible } =
-            await this.history.prepareResume(
-              projectId,
-              threadId,
-              true,
-              !!this.options.sharedDaemon,
-            )
-          // Recheck eligibility even on an already-active conversation. A
-          // duplicate browser retry needs neither another resume nor an index write.
-          if (existing && state.loaded) {
-            this.selected(state)
-            return
-          }
-          contextRestore = this.beginContextResume(
-            threadId,
-            projectId,
-            project.path,
-          )
-          registration = await this.taskTools.resumeRegistration(
-            threadId,
-            project.path,
-            () => check(project.path),
-          )
-          const result = object(
-            await this.rpc.call("thread/resume", {
-              threadId,
-              excludeTurns: true,
-              ...(registration && { config: registration.config }),
-            }),
-          )
-          await check(project.path)
-          const thread = object(result.thread)
-          const history = eligible(thread)
-          const turns = await this.history.readRecentTurns(threadId)
-          await check(project.path)
-          if (
-            !this.options.sharedDaemon
-            && turns.some((turn) => turn.status === "inProgress")
-          )
-            throw new RemoteActionError(
-              "thread_not_idle",
-              "Codex conversation is active",
-            )
-
-          this.checkResumeScope(state, result)
-          // Adopt the same native ID only after the successful verified resume.
-          // Failed import leaves the current draft/conversation and index intact.
-          if (!existing) {
-            await this.index.runExclusive(async () => {
-              if (
-                this.index.threads.length >= MAX_THREADS
-                || this.index.threads.some((t) => t.id === threadId)
-              )
-                throw this.history.historyExpired()
-              const next = [
-                {
-                  id: threadId,
-                  projectId,
-                  title: history.title,
-                  path: project.path,
-                  ...(registration && {
-                    taskToolTokenHashes: [registration.hash],
-                  }),
-                },
-                ...this.index.threads,
-              ]
-              await this.index.save(next)
-              try {
-                await check(project.path)
-                this.checkResumeScope(state, result)
-              } catch (error) {
-                await this.index.save()
-                throw error
-              }
-              this.index.threads = next
-            })
-          }
-          if (existing && registration)
-            await this.taskTools.rememberToken(
-              threadId,
-              registration.hash,
-              async () => {
-                await check(project.path)
-                this.checkResumeScope(state, result)
-              },
-            )
-          this.restoreConversation(state, contextRestore, result, turns)
-          this.selected(state)
-        } finally {
-          registration?.release()
-          if (contextRestore) this.endContextResume(contextRestore)
-        }
-      })
-    } catch (error) {
-      if (!existingState && !state.loaded) {
-        this.dropState(state)
-        if (this.options.sharedDaemon)
-          void this.rpc.call("thread/unsubscribe", { threadId }).catch(() => {})
-      }
-      throw error
-    }
+  resumeHistory(projectId: string, threadId: string): Promise<void> {
+    return this.resume.resumeHistory(projectId, threadId)
   }
 
   pinThread(threadId: string, pinned: boolean) {
