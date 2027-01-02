@@ -329,24 +329,49 @@ test("controller binds task token to its actual owned turn and never exposes it 
     name: "Unimported sibling",
     status: { type: "idle" },
   }
+  const subagent = {
+    ...other,
+    id: "child",
+    name: "Safe child",
+    parentThreadId: other.id,
+    source: { subAgent: { thread_spawn: { parent_thread_id: other.id } } },
+  }
+  const nativeThreads = [caller, other, subagent]
+  const archived = new Set<string>()
+  const foreignAccounts = new Set<string>()
   const read = client.rpc.readOnlyCall.bind(client.rpc)
   const reads = spyOn(client.rpc, "readOnlyCall").mockImplementation(
     async (method, params, resume) => {
-      if (
-        method === "thread/read"
-        && [caller.id, other.id].includes(String(params.threadId))
+      const selected = nativeThreads.find(
+        (thread) => thread.id === params.threadId,
       )
-        return { thread: params.threadId === caller.id ? caller : other }
+      if (method === "thread/read" && selected) return { thread: selected }
       if (method === "thread/list" && Array.isArray(params.modelProviders))
         return {
-          data: [caller, other].filter(
-            (thread) =>
-              !Array.isArray(params.includedThreadIds)
-              || params.includedThreadIds.includes(thread.id),
-          ),
+          data: nativeThreads
+            .filter(
+              (thread) =>
+                !archived.has(thread.id)
+                && !foreignAccounts.has(thread.id)
+                && (params.parentThreadId === undefined
+                  || thread.parentThreadId === params.parentThreadId)
+                && (!Array.isArray(params.includedThreadIds)
+                  || params.includedThreadIds.includes(thread.id)),
+            )
+            .map((thread) =>
+              (
+                params.parentThreadId === undefined
+                && thread.parentThreadId !== null
+              ) ?
+                { ...thread, parentThreadId: null }
+              : thread,
+            ),
           nextCursor: null,
         }
-      if (method === "thread/turns/list" && params.threadId === other.id)
+      if (
+        method === "thread/turns/list"
+        && [other.id, subagent.id].includes(String(params.threadId))
+      )
         return {
           data: [
             {
@@ -386,6 +411,43 @@ test("controller binds task token to its actual owned turn and never exposes it 
     expect(result.result).toMatchObject({ isError: false })
     expect(JSON.stringify(result)).toContain("Safe sibling answer")
     expect(JSON.stringify(result)).not.toContain("PRIVATE_OUTPUT")
+    expect(JSON.stringify(list)).not.toContain("Safe child")
+    const readChild = () =>
+      rpc(
+        ep,
+        "tools/call",
+        callParams(turn.id, turn.turn, "read_thread", {
+          threadId: subagent.id,
+          includeOutputs: true,
+        }),
+      )
+    const childResult = await readChild()
+    expect(childResult.result).toMatchObject({ isError: false })
+    expect(JSON.stringify(childResult)).toContain("Safe child")
+    expect(JSON.stringify(childResult)).toContain("Safe sibling answer")
+    expect(JSON.stringify(childResult)).not.toContain("PRIVATE_OUTPUT")
+    archived.add(other.id)
+    expect((await readChild()).result).toMatchObject({ isError: true })
+    archived.clear()
+    foreignAccounts.add(subagent.id)
+    expect((await readChild()).result).toMatchObject({ isError: true })
+    foreignAccounts.clear()
+    const original = { ...subagent }
+    for (const overrides of [
+      {
+        source: { subAgent: { thread_spawn: { parent_thread_id: caller.id } } },
+      },
+      { ephemeral: true },
+      { cwd: join(remote.project, "outside") },
+      { modelProvider: "other" },
+      { updatedAt: -1 },
+      { status: { type: "unknown" } },
+    ]) {
+      Object.assign(subagent, overrides)
+      expect((await readChild()).result).toMatchObject({ isError: true })
+      Object.assign(subagent, original)
+    }
+
     expect(
       (await rpc(ep, "tools/call", callParams(turn.id, "forged-turn"))).result,
     ).toMatchObject({ isError: true })

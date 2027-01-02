@@ -9,6 +9,7 @@ import {
   TaskReadQueue,
   type TaskToolResponse,
 } from "../src/server/codex/task-tools"
+import { object } from "../src/server/codex/values"
 import { SubagentReadError } from "../src/server/codex/errors"
 import {
   HISTORY_SOURCE_KINDS,
@@ -38,6 +39,19 @@ const thread = (id: string, overrides: RecordValue = {}) => ({
   ephemeral: false,
   ...overrides,
 })
+const spawned = (
+  id: string,
+  parentThreadId: string,
+  overrides: RecordValue = {},
+) =>
+  thread(id, {
+    parentThreadId,
+    source: {
+      subAgent: { thread_spawn: { parent_thread_id: parentThreadId } },
+    },
+    historyMode: "paginated",
+    ...overrides,
+  })
 const userMessage = {
   id: "user",
   type: "userMessage",
@@ -90,6 +104,8 @@ function fixture(overrides: RecordValue = {}) {
     ["target", thread("target", { historyMode: "paginated", ...overrides })],
   ])
   const archived = new Set<string>()
+  const otherAccounts = new Set<string>()
+  const invalidRelations = new Set<string>()
   const calls: { method: Method; params: RecordValue }[] = []
   const state = {
     entry: { ...caller },
@@ -109,14 +125,18 @@ function fixture(overrides: RecordValue = {}) {
     async refreshProjects() {
       state.refresh()
     },
-    eligible(value, project) {
+    eligible(value, project, parentThreadId) {
       return (
         typeof value.id === "string"
         && project.id === caller.projectId
         && value.cwd === project.path
-        && value.parentThreadId === null
         && value.ephemeral === false
-        && HISTORY_SOURCE_KINDS.some((kind) => value.source === kind)
+        && (parentThreadId === undefined ?
+          value.parentThreadId === null
+          && HISTORY_SOURCE_KINDS.some((kind) => value.source === kind)
+        : value.parentThreadId === parentThreadId
+          && object(object(object(value.source).subAgent).thread_spawn)
+            .parent_thread_id === parentThreadId)
       )
     },
     async readOnlyCall(method, params) {
@@ -130,7 +150,23 @@ function fixture(overrides: RecordValue = {}) {
           return {
             data: params.includedThreadIds.flatMap((id: string) => {
               const selected = threads.get(id)
-              return selected && !archived.has(id) ? [selected] : []
+              return (
+                  selected
+                    && !archived.has(id)
+                    && !otherAccounts.has(id)
+                    && (params.parentThreadId === undefined
+                      || (!invalidRelations.has(id)
+                        && params.parentThreadId === selected.parentThreadId))
+                ) ?
+                  [
+                    (
+                      params.parentThreadId === undefined
+                      && selected.parentThreadId !== null
+                    ) ?
+                      { ...selected, parentThreadId: null }
+                    : selected,
+                  ]
+                : []
             }),
           }
         return { data: state.recent ?? [...threads.values()] }
@@ -159,7 +195,16 @@ function fixture(overrides: RecordValue = {}) {
     args: unknown = {},
     namespace = taskToolNamespace,
   ) => executeTaskTool(host, namespace, tool, args)
-  return { host, state, calls, threads, archived, call }
+  return {
+    host,
+    state,
+    calls,
+    threads,
+    archived,
+    otherAccounts,
+    invalidRelations,
+    call,
+  }
 }
 
 function resultText(result: TaskToolResponse) {
@@ -342,6 +387,170 @@ test("reads a running, unimported thread using paginated native history without 
     deferOutput: { commandExecution: true, mcpToolCall: true },
     limit: 20,
   })
+})
+
+test("reads spawned children of any eligible root, including nested descendants, without listing children", async () => {
+  const f = fixture()
+  f.threads.set("child", spawned("child", "target"))
+  f.threads.set("grandchild", spawned("grandchild", "child"))
+  f.threads.set("own-child", spawned("own-child", caller.id))
+  const list = success(await f.call("list_threads"))
+  expect(list.threads.map((t) => t.id)).toEqual([caller.id, "target"])
+  for (const [id, parent] of [
+    ["child", "target"],
+    ["grandchild", "child"],
+    ["own-child", caller.id],
+  ]) {
+    const read = await f.call("read_thread", {
+      threadId: id,
+      includeOutputs: true,
+    })
+    expect(success(read).thread.id).toBe(id)
+    expect(resultText(read)).toContain("Task answer")
+    expect(resultText(read)).not.toContain("SECRET")
+    expect(success(read).outputsOmitted).toBe(true)
+    const related = f.calls.filter(
+      ({ method, params }) =>
+        method === "thread/list"
+        && params.parentThreadId === parent
+        && Array.isArray(params.includedThreadIds)
+        && params.includedThreadIds[0] === id,
+    )
+    expect(related.length).toBeGreaterThanOrEqual(2)
+    for (const { params } of related) {
+      expect(params).toMatchObject({
+        cwd: path,
+        sourceKinds: ["subAgentThreadSpawn"],
+        modelProviders: ["provider"],
+        currentAccountOnly: true,
+        archived: false,
+        limit: 1,
+        includeAttachedThreads: false,
+      })
+    }
+  }
+  expect(
+    f.calls.every(
+      ({ method, params }) =>
+        method !== "thread/read" || params.includeTurns === false,
+    ),
+  ).toBe(true)
+})
+
+test("spawned history requires a valid source, bounded ancestry, native membership and independently authorized ancestors", async () => {
+  const forbidden = [
+    (f: ReturnType<typeof fixture>) => f.archived.add("child"),
+    (f: ReturnType<typeof fixture>) => f.archived.add("target"),
+    (f: ReturnType<typeof fixture>) => f.otherAccounts.add("child"),
+    (f: ReturnType<typeof fixture>) => f.otherAccounts.add("target"),
+    (f: ReturnType<typeof fixture>) => f.invalidRelations.add("child"),
+    (f: ReturnType<typeof fixture>) => f.threads.delete("target"),
+    (f: ReturnType<typeof fixture>) =>
+      f.threads.set(
+        "child",
+        spawned("child", "target", { cwd: join(path, "other") }),
+      ),
+    (f: ReturnType<typeof fixture>) =>
+      f.threads.set(
+        "child",
+        spawned("child", "target", { source: { subAgent: "review" } }),
+      ),
+    (f: ReturnType<typeof fixture>) =>
+      f.threads.set(
+        "child",
+        spawned("child", "target", {
+          source: object(spawned("child", "different").source),
+        }),
+      ),
+    (f: ReturnType<typeof fixture>) =>
+      f.threads.set(
+        "child",
+        spawned("child", "target", { modelProvider: "other" }),
+      ),
+    (f: ReturnType<typeof fixture>) =>
+      f.threads.set("child", spawned("child", "target", { ephemeral: true })),
+    (f: ReturnType<typeof fixture>) =>
+      f.threads.set("target", thread("target", { cwd: join(path, "other") })),
+    (f: ReturnType<typeof fixture>) =>
+      f.threads.set("target", thread("target", { modelProvider: "other" })),
+    (f: ReturnType<typeof fixture>) =>
+      f.threads.set("target", spawned("target", "child")),
+    (f: ReturnType<typeof fixture>) =>
+      f.threads.set("child", spawned("child", "child")),
+    (f: ReturnType<typeof fixture>) =>
+      f.threads.set("child", spawned("child", "x".repeat(129))),
+    (f: ReturnType<typeof fixture>) => {
+      for (let i = 0; i < 9; i++)
+        f.threads.set(
+          `deep-${i}`,
+          spawned(`deep-${i}`, i === 8 ? "target" : `deep-${i + 1}`),
+        )
+      f.threads.set("child", spawned("child", "deep-0"))
+    },
+  ]
+  for (const deny of forbidden) {
+    const f = fixture()
+    f.threads.set("child", spawned("child", "target"))
+    deny(f)
+    failure(
+      await f.call("read_thread", { threadId: "child" }),
+      "Task is unavailable",
+    )
+    expect(
+      f.calls.some(
+        ({ method }) =>
+          method === "thread/turns/list" || method === "thread/items/list",
+      ),
+    ).toBe(false)
+  }
+})
+
+test("subagent and ancestor scope is checked again before releasing history", async () => {
+  for (const mutate of [
+    (f: ReturnType<typeof fixture>) => f.archived.add("target"),
+    (f: ReturnType<typeof fixture>) => f.otherAccounts.add("child"),
+    (f: ReturnType<typeof fixture>) => f.invalidRelations.add("child"),
+    (f: ReturnType<typeof fixture>) =>
+      f.threads.set("child", spawned("child", caller.id)),
+    (f: ReturnType<typeof fixture>) =>
+      f.threads.set("target", thread("target", { cwd: join(path, "other") })),
+  ]) {
+    const f = fixture()
+    f.threads.set("child", spawned("child", "target"))
+    f.state.customize = (method) => {
+      if (method === "thread/items/list") mutate(f)
+    }
+    failure(
+      await f.call("read_thread", { threadId: "child" }),
+      "Task is unavailable",
+    )
+  }
+})
+
+test("a caller or ancestor archived during final child validation is rejected by the joint membership check", async () => {
+  for (const revoked of [caller.id, "target"]) {
+    const f = fixture()
+    f.threads.set("child", spawned("child", "target"))
+    let final = false
+    f.state.customize = (method, params) => {
+      if (method === "thread/items/list") final = true
+      if (
+        final
+        && method === "thread/list"
+        && params.parentThreadId === "target"
+      )
+        f.archived.add(revoked)
+    }
+    failure(
+      await f.call("read_thread", { threadId: "child" }),
+      "Task is unavailable",
+    )
+    expect(f.calls.at(-1)?.params.includedThreadIds).toEqual([
+      caller.id,
+      "target",
+      "child",
+    ])
+  }
 })
 
 test("parallel tools share caller and list slots without rejecting sibling reads", async () => {
@@ -554,6 +763,20 @@ test("caller revocation, changed project or native provider, and target archival
   }
   failure(
     await archived.call("read_thread", { threadId: "target" }),
+    "Task is unavailable",
+  )
+})
+
+test("caller archival during final root validation prevents delivery", async () => {
+  const f = fixture()
+  let final = false
+  f.state.customize = (method, params) => {
+    if (method === "thread/items/list") final = true
+    if (final && method === "thread/read" && params.threadId === "target")
+      f.archived.add(caller.id)
+  }
+  failure(
+    await f.call("read_thread", { threadId: "target" }),
     "Task is unavailable",
   )
 })

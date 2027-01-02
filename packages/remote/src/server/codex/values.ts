@@ -13,6 +13,10 @@ export function string(value: unknown): string {
 export function array(value: unknown): unknown[] {
   return Array.isArray(value) ? value : []
 }
+export function spawnedParentId(thread: RecordValue): string {
+  const spawn = object(object(object(thread.source).subAgent).thread_spawn)
+  return string(spawn.parent_thread_id)
+}
 export function preview(value: unknown, max: number): string | null {
   const text = string(value).trim()
   if (!text) return null
