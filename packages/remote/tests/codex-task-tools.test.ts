@@ -767,6 +767,20 @@ test("caller revocation, changed project or native provider, and target archival
   )
 })
 
+test("caller archival during final root validation prevents delivery", async () => {
+  const f = fixture()
+  let final = false
+  f.state.customize = (method, params) => {
+    if (method === "thread/items/list") final = true
+    if (final && method === "thread/read" && params.threadId === "target")
+      f.archived.add(caller.id)
+  }
+  failure(
+    await f.call("read_thread", { threadId: "target" }),
+    "Task is unavailable",
+  )
+})
+
 test("target archival during the final caller check also prevents delivery", async () => {
   const f = fixture()
   let callerLists = 0

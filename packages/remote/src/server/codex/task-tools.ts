@@ -594,9 +594,9 @@ class TaskScope {
     // again after all history reads and before releasing any text.
     await this.recheckCaller()
     const finalThread = await this.recheckTarget()
-    if (this.targetChain.length > 1) {
-      // Verify caller and ancestry in one filtered membership snapshot, so
-      // a revocation while another edge was rechecked fails closed.
+    if (threadId !== this.caller.id) {
+      // Verify caller and target chain in one filtered membership snapshot, so
+      // a revocation during the final checks prevents delivery.
       const expected = [
         { threadId: this.caller.id, parentThreadId: null },
         ...this.targetChain.filter(
