@@ -510,6 +510,7 @@ export class CodexHistory {
     await readMetadata()
     const entry = await listed()
     const messages = historyMessages(items, {
+      ownerThreadId: threadId,
       active: entry.status === "active",
     })
     // Renew only this fully revalidated preview, never its page cursor.

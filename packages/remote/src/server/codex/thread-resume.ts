@@ -95,6 +95,9 @@ function normalizeLifecycle(
       receiverThreadIds: ids,
       agentsStates: statuses,
       prompt: preview(item.prompt, 256),
+      // The sidebar may retain its bounded assignment, but the timeline must
+      // not mistake a clipped prefix for an independently checked full input.
+      promptTruncated: string(item.prompt).trim().length > 256,
       model: preview(item.model, 128),
       reasoningEffort: preview(item.reasoningEffort, 32),
     }

@@ -177,6 +177,11 @@ test("settled parent accepts only a known child's matching terminal lifecycle", 
   })
   lifecycle("late", child, turn)
   expect(agent(child)?.status).toBe("completed")
+  lifecycle("late", child, turn)
+  const rows = remote.controller.snapshot(parent).messages
+  expect(rows.filter((message) => message.id === "late")).toHaveLength(1)
+  expect(rows.find((message) => message.id === "late")?.agentId).toBe(child)
+  expect(rows.some((message) => message.id === "unknown")).toBe(false)
   // The late lifecycle path must not reduce arbitrary parent transcript items.
   remote.injectNative(parent, "item/completed", {
     turnId: turn,
@@ -231,6 +236,15 @@ test("shared history restore replays a scoped close that arrived after the nativ
   const parent = "history-turn-active"
   const turnId = "historical-turn"
   const child = "history-child"
+  const v2 = "history-v2-child"
+  const oldTurn = "historical-older-turn"
+  const activity = (id: string, kind: string) => ({
+    type: "subAgentActivity",
+    id,
+    kind,
+    agentThreadId: v2,
+    agentPath: "/root/reviewer",
+  })
   const item = (tool: string, id: string, senderThreadId = parent) => ({
     type: "collabAgentToolCall",
     tool,
@@ -249,6 +263,17 @@ test("shared history restore replays a scoped close that arrived after the nativ
       if (method !== "thread/turns/list") return response
       remote.injectNative(parent, "item/completed", {
         turnId,
+        item: {
+          ...item("sendInput", "unsafe-prompt"),
+          prompt: "Check the code " + "z".repeat(280) + " secret=fixture",
+        },
+      })
+      remote.injectNative(parent, "item/completed", {
+        turnId: oldTurn,
+        item: activity("completed-v2", "completed"),
+      })
+      remote.injectNative(parent, "item/completed", {
+        turnId,
         item: item("closeAgent", "close"),
       })
       remote.injectNative(parent, "item/completed", {
@@ -262,6 +287,11 @@ test("shared history restore replays a scoped close that arrived after the nativ
             status: "inProgress",
             items: [item("spawnAgent", "spawn")],
           },
+          {
+            id: oldTurn,
+            status: "completed",
+            items: [activity("started-v2", "started")],
+          },
         ],
       }
     },
@@ -273,6 +303,15 @@ test("shared history restore replays a scoped close that arrived after the nativ
     expect(snapshot.subagents.find((agent) => agent.id === child)?.status).toBe(
       "closed",
     )
+    expect(snapshot.subagents.find((agent) => agent.id === v2)?.status).toBe(
+      "completed",
+    )
+    expect(
+      snapshot.messages.find((entry) => entry.id === "completed-v2")?.agentId,
+    ).toBe(v2)
+    expect(
+      snapshot.messages.find((entry) => entry.id === "unsafe-prompt")?.text,
+    ).toBe("Sent input")
     expect(JSON.stringify(snapshot)).not.toContain("PRIVATE_CHILD_RESULT")
   } finally {
     rpc.mockRestore()

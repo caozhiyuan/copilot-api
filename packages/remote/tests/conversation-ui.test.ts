@@ -89,6 +89,7 @@ test("history, child activity and archive stay scoped to the selected conversati
     { id: "1", role: "user", text: "Run check" },
     { id: "2", role: "status", text: "Thought" },
     { id: "3", role: "tool", text: "Check" },
+
     {
       id: "4",
       role: "assistant",
@@ -686,7 +687,57 @@ test("history, child activity and archive stay scoped to the selected conversati
     expect(calls).toContain("/api/answers")
     await parent.emit(selected)
 
-    await click(".subagent-row-button")
+    await parent.emit({
+      ...selected,
+      messages: [
+        ...messages,
+        {
+          id: "agent-row",
+          role: "tool",
+          text: "Started agent",
+          agentActivity: "terminal",
+          agentId: "child",
+          agentLabel: "old-name",
+        },
+        {
+          id: "unknown-agent-row",
+          role: "tool",
+          text: "Completed agent",
+          agentActivity: "terminal",
+          agentId: "unknown-child",
+          agentLabel: "Unknown child",
+        },
+        {
+          id: "multi-agent-wait",
+          role: "tool",
+          text: "Waited (3 agents)",
+          agentActivity: "terminal",
+          agentIds: ["child", "other", "unknown-child"],
+          agentLabel: "child, other, unknown-",
+        },
+      ],
+    })
+    expect(
+      doc.querySelector('[aria-label="Read Reviewer activity details"]')
+        ?.textContent,
+    ).toBe("Reviewer")
+    expect(doc.querySelector(".conversation")?.textContent).not.toContain(
+      "old-name",
+    )
+    expect(doc.querySelector(".conversation")?.textContent).toContain(
+      "Unknown child",
+    )
+    expect(
+      doc.querySelector('[aria-label="Read Unknown child activity details"]'),
+    ).toBeNull()
+    expect(
+      doc.querySelector('[aria-label="Read Other activity details"]')
+        ?.textContent,
+    ).toBe("Other")
+    expect(
+      doc.querySelectorAll('[aria-label="Read Reviewer activity details"]'),
+    ).toHaveLength(2)
+    await click('[aria-label="Read Reviewer activity details"]')
     const child = streams.at(-1)!
     expect(child.url).toContain("parentThreadId=saved&childId=child&patch=1")
     await child.emit(

@@ -7,6 +7,7 @@ import { reasoningEvent, activityItemId } from "./activity"
 import type { PendingContextResume, ConversationState } from "./state"
 import type { CodexSubagents } from "./subagents"
 import { CodexEventItems } from "./event-items"
+import { agentActivityMessage } from "./agent-activity-message"
 import { CodexApprovals } from "./approvals"
 
 const MAX_DIFF_BYTES = 256 * 1024
@@ -150,8 +151,11 @@ export class CodexEvents {
           object(params.item),
           eventTurn,
         )
-      )
+      ) {
+        const row = agentActivityMessage(object(params.item), state.id, false)
+        if (row) this.upsert(state, row)
         this.host.changed(state)
+      }
       return
     }
     const trackActivity =

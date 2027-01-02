@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, type MutableRefObject } from "react"
-import type { Snapshot } from "../../src/server/codex"
+import type { Snapshot, Subagent } from "../../src/server/codex"
 import {
   turnActivity,
   ActivityIndicator,
@@ -25,6 +25,7 @@ export function MessageList({
   canWrite,
   keepBottom,
   onChooseSession,
+  onAgent,
   action,
 }: {
   state: Snapshot | null
@@ -40,6 +41,7 @@ export function MessageList({
   canWrite: boolean
   keepBottom: MutableRefObject<boolean>
   onChooseSession: () => void
+  onAgent?: (agent: Subagent, trigger: HTMLButtonElement) => void
   action: (path: string, data: object) => Promise<boolean>
 }) {
   const conversation = useRef<HTMLDivElement>(null)
@@ -57,7 +59,7 @@ export function MessageList({
   )
   const current = state?.diffSummaries?.find((diff) => diff.live)
   // Use the same keyed row when the final status replaces the live preview.
-  const messages =
+  const messages: Snapshot["messages"] | undefined =
     current && state ?
       [
         ...state.messages,
@@ -189,6 +191,8 @@ export function MessageList({
               )}
               <MessageContent
                 message={message}
+                agents={live ? state.subagents : undefined}
+                onAgent={onAgent}
                 preview={preview}
                 streaming={
                   activity === "responding" && message === state.messages.at(-1)

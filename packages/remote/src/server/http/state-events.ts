@@ -42,6 +42,10 @@ function snapshotPatch(
       && message.text === old.text
       && message.imageStatus === old.imageStatus
       && message.generatedImage === old.generatedImage
+      && message.agentId === old.agentId
+      && isDeepStrictEqual(message.agentIds, old.agentIds)
+      && message.agentLabel === old.agentLabel
+      && message.agentActivity === old.agentActivity
     )
       continue
     const changes = (patch.messages ??= [])

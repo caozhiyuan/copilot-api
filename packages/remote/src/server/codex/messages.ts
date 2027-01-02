@@ -4,6 +4,7 @@ import { parseFileReference } from "../../file-preview"
 import type { Question } from "../../composer"
 import { truncationSuffix } from "../../subagent-history"
 import type { Message, RecordValue } from "./types"
+import { agentActivityMessage } from "./agent-activity-message"
 import { object, string, array } from "./values"
 
 export const MAX_TEXT = 64 * 1024
@@ -141,7 +142,13 @@ export function imageGenerationMessage(
 }
 
 export function messageLength(message: Message) {
-  return message.text.length + (message.generatedImage?.length ?? 0)
+  return (
+    message.text.length
+    + (message.generatedImage?.length ?? 0)
+    + (message.agentId?.length ?? 0)
+    + (message.agentIds?.reduce((size, id) => size + id.length, 0) ?? 0)
+    + (message.agentLabel?.length ?? 0)
+  )
 }
 
 export function clip(value: string, limit = MAX_TEXT): string {
@@ -387,25 +394,30 @@ export function historyMessages(
   items: unknown[],
   {
     delegationParentId,
+    ownerThreadId,
     started,
     active = true,
   }: {
     delegationParentId?: string
+    ownerThreadId?: string
     started?: boolean
     active?: boolean
   } = {},
 ): Message[] {
   const messages: Message[] = []
   let size = 0
-  function append(message: Message) {
-    messages.push(message)
-    size += messageLength(message)
+  function trim() {
     while (
       messages.length > maxDetailMessages
       || size > MAX_SUBAGENT_TRANSCRIPT
     ) {
       size -= messageLength(messages.shift()!)
     }
+  }
+  function append(message: Message) {
+    messages.push(message)
+    size += messageLength(message)
+    trim()
   }
   for (const value of items) {
     const item = object(value)
@@ -415,6 +427,24 @@ export function historyMessages(
     let role: Message["role"]
     let text: string
     switch (item.type) {
+      case "collabAgentToolCall":
+      case "subAgentActivity": {
+        if (!ownerThreadId) continue
+        const message = agentActivityMessage(item, ownerThreadId, started)
+        if (!message) continue
+        const previous = messages.findIndex((entry) => entry.id === message.id)
+        if (previous < 0) append(message)
+        else if (!(
+          message.agentActivity === "pending"
+          && messages[previous].agentActivity === "terminal"
+        )) {
+          const old = messages[previous]
+          messages[previous] = message
+          size += messageLength(message) - messageLength(old)
+          trim()
+        }
+        continue
+      }
       case "reasoning":
         if (!thought) continue
         role = thought.role

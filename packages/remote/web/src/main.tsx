@@ -569,6 +569,19 @@ function App() {
           canWrite={canWrite}
           keepBottom={keepBottom}
           onChooseSession={() => setShowThreads(true)}
+          onAgent={(agent, trigger) => {
+            if (
+              !active
+              || !live
+              || !state?.subagents?.some((child) => child.id === agent.id)
+            )
+              return
+            subagentTrigger.current = trigger
+            setSelectedSubagent({
+              parentThreadId: active.id,
+              childId: agent.id,
+            })
+          }}
           action={action}
         />
         {preparingProject ?

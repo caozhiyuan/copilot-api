@@ -14,6 +14,10 @@ export type Message = {
   imageStatus?:
     "generating" | "completed" | "failed" | "interrupted" | "unconfirmed"
   generatedImage?: string
+  agentActivity?: "pending" | "terminal"
+  agentId?: string
+  agentIds?: string[]
+  agentLabel?: string
 }
 export type Approval = {
   id: string

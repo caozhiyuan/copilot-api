@@ -1,4 +1,5 @@
 import type { Message } from "./types"
+import { agentActivityMessage } from "./agent-activity-message"
 import { object, string, array } from "./values"
 import {
   MAX_TEXT,
@@ -112,9 +113,19 @@ export class CodexEventItems {
         break
       }
       case "collabAgentToolCall":
-      case "subAgentActivity":
+      case "subAgentActivity": {
+        const message = agentActivityMessage(item, state.id, started)
+        if (
+          message?.agentActivity === "pending"
+          && state.messages.some(
+            (m) => m.id === id && m.agentActivity === "terminal",
+          )
+        )
+          break
         this.subagents.subagentItem(state, item, started, turnId)
+        if (message) this.upsert(state, message)
         break
+      }
       case "userMessage":
         this.upsert(state, {
           id,
