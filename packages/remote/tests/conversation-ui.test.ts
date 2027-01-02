@@ -477,15 +477,67 @@ test("history, child activity and archive stay scoped to the selected conversati
       removed: 1,
       revision,
     }
+    await parent.emit({ ...selected, busy: true, activity: "thinking" })
+    expect(
+      doc.querySelector(".conversation")?.lastElementChild?.textContent,
+    ).toBe("Thinking…")
+    await parent.emit({
+      ...selected,
+      busy: true,
+      activity: "thinking",
+      diffSummaries: [{ ...summary, live: true }],
+    })
+    const liveDiffRow = doc.querySelector(".diff-trigger")?.closest("article")
+    expect(liveDiffRow?.previousElementSibling?.textContent).toBe("Thinking…")
+    await parent.emit({
+      ...selected,
+      busy: true,
+      activity: "responding",
+      diffSummaries: [{ ...summary, live: true }],
+    })
+    expect(doc.querySelector(".diff-trigger")?.closest("article")).toBe(
+      liveDiffRow,
+    )
+    expect(liveDiffRow?.previousElementSibling?.textContent).toBe("Responding…")
+    await parent.emit({
+      ...selected,
+      busy: true,
+      messages: [
+        ...messages,
+        { id: "finished-thought", role: "status", text: "Thought" },
+      ],
+      diffSummaries: [{ ...summary, live: true }],
+    })
+    expect(doc.querySelector(".diff-trigger")?.closest("article")).toBe(
+      liveDiffRow,
+    )
+    expect(liveDiffRow?.previousElementSibling?.textContent).toBe("Thought")
+    expect(doc.querySelector(".turn-activity")).toBeNull()
+    await parent.emit({
+      ...selected,
+      busy: true,
+      activity: "thinking",
+      diffSummaries: [{ ...summary, live: true }],
+      approvals: [
+        {
+          id: "pending",
+          threadId: entry.id,
+          kind: "command",
+          description: "Run check",
+        },
+      ],
+    })
+    expect(doc.querySelector(".turn-activity")).toBeNull()
+    expect(liveDiffRow?.nextElementSibling?.className).toBe("approval")
+    expect(doc.querySelector(".diff-trigger")?.textContent).toContain(
+      "1 file changed",
+    )
+    expect(calls).not.toContain("/api/diff")
     await parent.emit({
       ...selected,
       busy: true,
       diffSummaries: [{ ...summary, live: true }],
     })
-    expect(doc.querySelector(".diff-trigger")?.textContent).toContain(
-      "1 file changed",
-    )
-    expect(calls).not.toContain("/api/diff")
     await click('.conversation [title="chart.png"]')
     const url = doc.querySelector(".file-view img")?.getAttribute("src")
     expect(url).toStartWith("blob:")
@@ -551,6 +603,9 @@ test("history, child activity and archive stay scoped to the selected conversati
     )
     expect(diffReads()).toBe(initialReads)
     await parent.emit({ ...withDiff, diffSummaries: [updated] })
+    expect(doc.querySelector(".diff-trigger")?.closest("article")).toBe(
+      liveDiffRow,
+    )
     expect(doc.querySelector(".diff-dialog")).toBe(dialog)
     expect(doc.querySelectorAll(".diff-trigger")).toHaveLength(1)
     await click(".diff-refresh")

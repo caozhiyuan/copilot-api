@@ -114,10 +114,18 @@ export function MessageList({
       )}
       {active
         && state
-        && messages?.map((message) =>
+        && messages?.flatMap((message, index, rows) => [
+          // The live Diff is the synthetic last row. Keep the transient
+          // activity in the same position as the completed Thought marker.
+          current && index === rows.length - 1 && activity ?
+            <ActivityIndicator key="live-diff-activity" activity={activity} />
+          : null,
           message.role === "status" && message.text === "Thought" ?
-            <ThoughtMarker key={message.id} />
-          : <article className={"message " + message.role} key={message.id}>
+            <ThoughtMarker key={"message:" + message.id} />
+          : <article
+              className={"message " + message.role}
+              key={"message:" + message.id}
+            >
               {message.role !== "user" && (
                 <div className="message-label">
                   <Icon
@@ -161,7 +169,7 @@ export function MessageList({
                   />
                 )}
             </article>,
-        )}
+        ])}
       {state?.approvals
         .filter((item) => item.threadId === active?.id)
         .map((item) =>
@@ -213,7 +221,7 @@ export function MessageList({
               </div>
             </section>,
         )}
-      {activity && <ActivityIndicator activity={activity} />}
+      {!current && activity && <ActivityIndicator activity={activity} />}
     </div>
   )
 }
