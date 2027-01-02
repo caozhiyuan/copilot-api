@@ -36,11 +36,12 @@ function App() {
   const steerPending = useRef(false)
   const [state, setState] = useState<Snapshot | null>(null)
   const [project, setProject] = useState("")
+  const [preparingProject, setPreparingProject] = useState<string | null>(null)
 
   const [live, setLive] = useState(false)
   const composer = useComposer(state, live, working, steering, setError)
-  const { clearDraft, composing, active, canWrite, canNavigate, hasDraft } =
-    composer
+  const { clearDraft, composing, canWrite, canNavigate, hasDraft } = composer
+  const active = preparingProject ? undefined : composer.active
   const [showThreads, setShowThreads] = useState(false)
   const [historyProjectId, setHistoryProjectId] = useState<string | null>(null)
   const historyButton = useRef<HTMLButtonElement>(null)
@@ -74,6 +75,7 @@ function App() {
 
   const clearSession = useCallback(() => {
     setSession({ authenticated: false })
+    setPreparingProject(null)
     setState(null)
     clearDraft()
     setPassword("")
@@ -210,6 +212,9 @@ function App() {
     state?.projects.find((item) => item.id === project)?.id
     ?? state?.projects[0]?.id
     ?? ""
+  const workspaceName = state?.projects.find(
+    (item) => item.id === (preparingProject ?? active?.projectId),
+  )?.name
   const historyProject =
     historyProjectId === selectedProject ?
       state?.projects.find((item) => item.id === historyProjectId)
@@ -318,15 +323,14 @@ function App() {
           <Icon name={showThreads ? "close" : "menu"} />
         </button>
         <div className="header-title">
-          <p className="eyebrow">
-            {active ?
-              (state?.projects.find((item) => item.id === active.projectId)
-                ?.name ?? "Workspace")
-            : "Workspace"}
-          </p>
-          <h1>{active?.title || "Your conversations"}</h1>
+          <p className="eyebrow">{workspaceName ?? "Workspace"}</p>
+          <h1>
+            {preparingProject ?
+              "New conversation"
+            : active?.title || "Your conversations"}
+          </h1>
         </div>
-        {state?.busy && (
+        {!preparingProject && state?.busy && (
           <span className="badge" role="status">
             Running
           </span>
@@ -400,12 +404,19 @@ function App() {
         }}
         onClose={() => setShowThreads(false)}
         onNavigate={(threadId) => {
-          if (threadId !== undefined) keepBottom.current = true
-          const result =
-            threadId === undefined ?
-              action("threads", { projectId: selectedProject })
-            : action("threads/select", { threadId })
-          void result.then((ok) => {
+          if (!canNavigate || actionPending.current) return
+          if (threadId === undefined) {
+            // Show only an empty workspace until Remote authorizes the draft.
+            // Keep the prior selection and unsent input intact on failure.
+            setPreparingProject(selectedProject)
+            setShowThreads(false)
+            void action("threads", { projectId: selectedProject }).finally(() =>
+              setPreparingProject(null),
+            )
+            return
+          }
+          keepBottom.current = true
+          void action("threads/select", { threadId }).then((ok) => {
             if (ok) setShowThreads(false)
           })
         }}
@@ -434,28 +445,34 @@ function App() {
         <MessageList
           csrf={session?.csrf}
           onUnauthorized={resetSession}
-          state={state}
+          state={preparingProject ? null : state}
           active={active}
+          preparing={!!preparingProject}
           live={live}
           canWrite={canWrite}
           keepBottom={keepBottom}
           onChooseSession={() => setShowThreads(true)}
           action={action}
         />
-        <Composer
-          composer={composer}
-          state={state}
-          live={live}
-          working={working}
-          steering={steering}
-          error={error}
-          setError={setError}
-          actionPending={actionPending}
-          csrf={session?.csrf}
-          onUnauthorized={resetSession}
-          action={action}
-          send={send}
-        />
+        {preparingProject ?
+          <div className="compose" role="status">
+            Preparing conversation…
+          </div>
+        : <Composer
+            composer={composer}
+            state={state}
+            live={live}
+            working={working}
+            steering={steering}
+            error={error}
+            setError={setError}
+            actionPending={actionPending}
+            csrf={session?.csrf}
+            onUnauthorized={resetSession}
+            action={action}
+            send={send}
+          />
+        }
       </main>
       {historyProject && live && session?.csrf && (
         <HistoryDialog

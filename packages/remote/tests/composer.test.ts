@@ -109,7 +109,7 @@ test("message, steering and goal retries require confirmation before replaying u
         .click(),
     )
     await act(async () => emit(selected))
-    const input = win.document.querySelector("textarea")!
+    let input = win.document.querySelector("textarea")!
     expect(input.maxLength).toBe(20000)
     const typeMessage = (text = "hello") =>
       act(async () => {
@@ -147,6 +147,8 @@ test("message, steering and goal retries require confirmation before replaying u
         .click(),
     )
     await act(async () => emit(selected))
+    // A new workspace mounts its own composer; type into the visible input.
+    input = win.document.querySelector("textarea")!
     await typeMessage()
     await send()
     // Multiple SSE frames in one render must preserve both the draft and text.

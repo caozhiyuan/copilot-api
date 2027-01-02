@@ -102,7 +102,12 @@ export function createConversationActions({
           selectView(promotion.activeThreadId)
         return true
       }
-      const received = await api<Snapshot | null>(path, data, session.csrf)
+      const received = await api<Snapshot | null>(
+        path,
+        data,
+        session.csrf,
+        path === "threads" ? AbortSignal.timeout(30_000) : undefined,
+      )
       if (path === "logout-all") return true
       if (viewEpoch.current !== epoch) return path === "threads/remove"
       if (
@@ -113,7 +118,9 @@ export function createConversationActions({
         if (
           !received?.activeThreadId
           || (path === "threads"
-            && received.draft?.id !== received.activeThreadId)
+            && (received.draft?.id !== received.activeThreadId
+              || !("projectId" in data)
+              || received.draft.projectId !== data.projectId))
           || (path !== "threads"
             && (!("threadId" in data)
               || data.threadId !== received.activeThreadId))
