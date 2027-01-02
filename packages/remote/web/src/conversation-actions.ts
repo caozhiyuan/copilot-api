@@ -76,7 +76,7 @@ export function createConversationActions({
   async function action(
     path: string,
     data: object,
-    onError: (message: string) => void = setError,
+    onError: (message: string, code?: string) => void = setError,
   ): Promise<boolean> {
     if (actionPending.current || working || !session?.csrf) return false
     actionPending.current = true
@@ -138,7 +138,10 @@ export function createConversationActions({
       const uncertain = uncertainDelivery(reason)
       if (path === "messages" && uncertain && retry.current)
         retry.current.uncertain = uncertain
-      onError(reason instanceof Error ? reason.message : "Request failed")
+      onError(
+        reason instanceof Error ? reason.message : "Request failed",
+        reason instanceof HttpError ? reason.code : undefined,
+      )
       return false
     } finally {
       actionPending.current = false

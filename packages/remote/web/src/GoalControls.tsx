@@ -44,7 +44,7 @@ export function GoalControls({
     requestId: string,
     objective?: string,
     expectedGoalId?: string,
-  ) => Promise<boolean>
+  ) => Promise<boolean | "dispatch_unknown">
 }) {
   const dialog = useRef<HTMLDialogElement>(null)
   const [objective, setObjective] = useState(initial)
@@ -54,7 +54,7 @@ export function GoalControls({
     !confirmClear && goal?.status !== "active" && goal?.status !== "complete"
   const editingDisabled = working || readOnly
   const pending = useRef(false)
-  const previous = useRef<{ key: string; id: string } | null>(null)
+  const previous = useRef<{ key: string; id: string; unknown?: boolean }>()
   useEffect(() => {
     const node = dialog.current
     node?.showModal()
@@ -67,12 +67,23 @@ export function GoalControls({
     const text = kind === "create" ? objective.trim() : undefined
     const expectedGoalId = kind !== "create" ? goal?.identity : undefined
     const key = JSON.stringify([kind, text, expectedGoalId])
+    if (previous.current?.key === key && previous.current.unknown) {
+      if (
+        !window.confirm(
+          "The previous goal change may already have taken effect. Try again?",
+        )
+      )
+        return
+      previous.current = undefined
+    }
     if (previous.current?.key !== key)
       previous.current = { key, id: crypto.randomUUID() }
+    const request = previous.current
     pending.current = true
     try {
-      if (await onChange(kind, previous.current.id, text, expectedGoalId))
-        onClose()
+      const result = await onChange(kind, request.id, text, expectedGoalId)
+      if (result === "dispatch_unknown") request.unknown = true
+      else if (result) onClose()
     } finally {
       pending.current = false
     }
