@@ -22,6 +22,8 @@ export function ComposerTools({
     canSwitch,
     reading,
     selectedModel,
+    defaultModel,
+    nativeEffort,
     images,
     imageInput,
     plan,
@@ -34,10 +36,11 @@ export function ComposerTools({
     selectedEffort,
   } = composer
   const defaultEffort = inheritedEffort(
-    state?.activeEffort ?? null,
-    !!model && model !== state?.activeModel,
+    nativeEffort,
+    !!model && model !== defaultModel,
     selectedModel?.efforts,
   )
+  const efforts = selectedModel?.efforts ?? []
   return (
     <div className="options">
       <details
@@ -113,9 +116,9 @@ export function ComposerTools({
         value={model}
         disabled={!canCompose || !canSwitch}
         choices={[
-          { value: "", label: state?.activeModel || "Default model" },
+          { value: "", label: defaultModel || "Default model" },
           ...(state?.models
-            .filter((item) => item.id !== state.activeModel)
+            .filter((item) => item.id !== defaultModel || model === item.id)
             .map((item) => ({
               value: item.id,
               label: item.name,
@@ -125,24 +128,30 @@ export function ComposerTools({
           setModel(value)
           setEffort("")
           if (
-            !state?.models.find((m) => m.id === (value || state.activeModel))
-              ?.fast
+            !state?.models.find((m) => m.id === (value || defaultModel))?.fast
           )
             setFast(state?.fast ? false : undefined)
         }}
       />
-      {selectedModel && selectedModel.efforts.length > 0 && (
+      {(efforts.length > 0 || nativeEffort || selectedEffort) && (
         <CompactSelect
           label="Reasoning"
           value={selectedEffort}
-          disabled={!canCompose || !canSwitch}
+          disabled={!canCompose || !canSwitch || !efforts.length}
           choices={[
             {
               value: "",
               label: defaultEffort || "Default",
             },
-            ...selectedModel.efforts
-              .filter((value) => value !== defaultEffort)
+            ...Array.from(
+              new Set([
+                ...efforts,
+                ...(selectedEffort ? [selectedEffort] : []),
+              ]),
+            )
+              .filter(
+                (value) => value !== defaultEffort || value === selectedEffort,
+              )
               .map((value) => ({
                 value,
                 label: value,

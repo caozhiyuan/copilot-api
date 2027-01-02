@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test"
 import { mkdir, writeFile, readFile } from "node:fs/promises"
 import { join } from "node:path"
+import { readFileSync } from "node:fs"
 import { readCodexProjects } from "../src/server/security/projects"
 import { setupCodex, until } from "./fixtures/codex"
 
@@ -238,4 +239,64 @@ test("dropping project trust while restored token usage is buffered never expose
   expect(await observed).toContain("Unknown project")
   expect(remote.controller.snapshot().contextUsage).toBeNull()
   expect(remote.controller.snapshot().threads).toEqual([])
+})
+
+test("reads only authorized native project defaults without opening threads", async () => {
+  await remote.controller.close()
+  const other = join(remote.root, "other")
+  await mkdir(other)
+  await remote.startController({
+    projects: [
+      { id: "p", name: "Configured", path: remote.project },
+      { id: "q", name: "Unconfigured", path: other },
+    ],
+    env: { FIXTURE_PROJECT_DEFAULTS: "1" },
+  })
+  expect(await remote.controller.projectDefaults("p")).toEqual({
+    model: "m",
+    effort: "high",
+  })
+  expect(await remote.controller.projectDefaults("q")).toEqual({
+    model: null,
+    effort: null,
+  })
+  const trace = await readFile(join(remote.project, "fixture-rpc.log"), "utf8")
+  expect(trace).not.toContain("thread/start")
+  expect(remote.controller.snapshot().activeThreadId).toBeNull()
+  await expect(
+    remote.controller.projectDefaults("foreign"),
+  ).rejects.toMatchObject({ code: "unknown_project" })
+  await remote.controller.close()
+  await remote.startController({ env: { FIXTURE_PROJECT_DEFAULTS: "error" } })
+  expect(await remote.controller.projectDefaults("p")).toEqual({
+    model: null,
+    effort: null,
+  })
+  await remote.controller.close()
+  await expect(remote.controller.projectDefaults("p")).rejects.toMatchObject({
+    code: "disconnected",
+  })
+})
+
+test("rechecks project scope before returning delayed native default metadata", async () => {
+  await remote.controller.close()
+  let allow = true
+  await remote.startController({
+    projects: [],
+    getProjects: async () =>
+      allow ? [{ id: "p", name: "Project", path: remote.project }] : [],
+    env: { FIXTURE_PROJECT_DEFAULTS: "delay" },
+  })
+  const request = remote.controller.projectDefaults("p")
+  const rejected = expect(request).rejects.toMatchObject({
+    code: "unknown_project",
+  })
+  await until(() =>
+    readFileSync(join(remote.project, "fixture-rpc.log"), "utf8").includes(
+      "config/read",
+    ),
+  )
+  allow = false
+  await rejected
+  expect(remote.controller.snapshot().projects).toEqual([])
 })

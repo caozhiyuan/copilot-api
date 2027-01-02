@@ -338,18 +338,32 @@ export class CodexRpc {
       | "thread/goal/get",
     params: RecordValue,
     resumePage = false,
+    optionalResource?: "project-defaults",
   ): Promise<unknown> {
     // A previous conversation's child read may still be draining after a switch.
     // A slow optional probe must not occupy the child's mandatory metadata
     // slot.
     const probe =
       method === "thread/turns/list" && params.itemsView === "notLoaded"
-    const resource = readResource(method, params, probe)
-    const count = [...this.readOnlyResources.values()].filter(
-      (value) => value === resource,
-    ).length
+    const resource =
+      optionalResource ?
+        optionalResource + ":" + string(params.cwd)
+      : readResource(method, params, probe)
+    const resources = [...this.readOnlyResources.values()]
+    const count = resources.filter((value) => value === resource).length
+    // Keep a slow homepage metadata request out of the required config slot
+    // used when registering task tools at native thread start/resume.
+    if (
+      optionalResource
+      && resources.filter((value) => value.startsWith(optionalResource + ":"))
+        .length >= 2
+    )
+      return Promise.reject(new SubagentReadError("read_timeout"))
     // Leave capacity for the final scope check even if the probe times out.
-    const limit = probe ? MAX_READ_ONLY_CALLS - 1 : MAX_READ_ONLY_CALLS
+    const limit =
+      optionalResource ? MAX_READ_ONLY_CALLS - 2
+      : probe ? MAX_READ_ONLY_CALLS - 1
+      : MAX_READ_ONLY_CALLS
     if (this.readOnlyIds.size >= limit || count >= (resumePage ? 2 : 1))
       return Promise.reject(new SubagentReadError("read_timeout"))
     const timeout = probe ? TURN_PROBE_TIMEOUT : SUBAGENT_READ_TIMEOUT

@@ -8,7 +8,8 @@ import {
 } from "react"
 import { createRoot } from "react-dom/client"
 import type { Snapshot } from "../../src/server/codex"
-import { type Session, api } from "./api"
+import type { ProjectDefaults } from "../../src/server/codex/types"
+import { type Session, HttpError, api } from "./api"
 import { SubagentPanel } from "./SubagentPanel"
 import { SubagentDetails } from "./SubagentDetails"
 import { HistoryDialog } from "./HistoryDialog"
@@ -47,6 +48,15 @@ function App() {
     state?.projects.find((item) => item.id === project)?.id
     ?? (project ? "" : (state?.projects[0]?.id ?? ""))
   const availableProjects = useRef<Snapshot["projects"]>([])
+  const defaultProject =
+    state?.draft?.projectId
+    ?? (state?.activeThreadId === null ? selectedProject : "")
+  const csrf = session?.csrf
+  const [defaults, setDefaults] = useState<{
+    projectId: string
+    csrf: string
+    value: ProjectDefaults
+  } | null>(null)
   const composer = useComposer(
     state,
     live,
@@ -54,6 +64,14 @@ function App() {
     steering,
     setError,
     selectedProject,
+    (
+      live
+        && csrf
+        && defaults?.csrf === csrf
+        && defaults.projectId === defaultProject
+    ) ?
+      defaults.value
+    : undefined,
   )
   const { clearDraft, composing, canWrite, canNavigate, hasDraft } = composer
   const active = preparingProject ? undefined : composer.active
@@ -91,6 +109,7 @@ function App() {
   const clearSession = useCallback(() => {
     setSession({ authenticated: false })
     setProject("")
+    setDefaults(null)
     setPreparingProject(null)
     setPendingFirstMessage(null)
     setSendingFirstMessage(false)
@@ -259,6 +278,31 @@ function App() {
       onDisconnect,
       setError,
     })
+  useEffect(() => {
+    setDefaults(null)
+    if (!live || !defaultProject || !csrf) return
+    const abort = new AbortController()
+    void api<ProjectDefaults>(
+      "projects/defaults",
+      { projectId: defaultProject },
+      csrf,
+      abort.signal,
+    ).then(
+      (value) => {
+        if (!abort.signal.aborted)
+          setDefaults({ projectId: defaultProject, csrf, value })
+      },
+      (reason: unknown) => {
+        if (
+          !abort.signal.aborted
+          && reason instanceof HttpError
+          && reason.status === 401
+        )
+          resetSession()
+      },
+    )
+    return () => abort.abort()
+  }, [live, defaultProject, csrf, resetSession])
   const workspaceName = state?.projects.find(
     (item) =>
       item.id

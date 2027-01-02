@@ -42,6 +42,42 @@ test("lost read replies release both global and per-resource slots without settl
   expect(await retry).toBe("fresh")
 })
 
+test("optional homepage defaults cannot occupy a required native config slot", async () => {
+  const rpc = new CodexRpc({
+    failed: () => {},
+    receive: () => {},
+    startTimedOut: () => {},
+    lateResponse: () => {},
+  })
+  const ids: number[] = []
+  rpc.write = (message) => {
+    ids.push(Number(message.id))
+  }
+  const first = rpc.readOnlyCall(
+    "config/read",
+    { cwd: "p" },
+    false,
+    "project-defaults",
+  )
+  const second = rpc.readOnlyCall(
+    "config/read",
+    { cwd: "q" },
+    false,
+    "project-defaults",
+  )
+  const required = rpc.readOnlyCall("config/read", { cwd: "p" })
+  await expect(
+    rpc.readOnlyCall("config/read", { cwd: "r" }, false, "project-defaults"),
+  ).rejects.toMatchObject({ reason: "read_timeout" })
+  expect(ids).toHaveLength(3)
+  for (const id of ids) rpc.respond({ id, result: id })
+  expect(await Promise.all([first, second, required])).toEqual([
+    ids[0],
+    ids[1],
+    ids[2],
+  ])
+})
+
 // This fixture stands in for the native raw-byte proxy, not a JSONL server.
 // It exits unless Remote uses the explicit, non-lifecycle command.
 const proxy = `

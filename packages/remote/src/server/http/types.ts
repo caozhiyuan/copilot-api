@@ -3,6 +3,7 @@ import type { PreviewSource } from "../../file-preview"
 import type {
   HistoryPage,
   HistoryView,
+  ProjectDefaults,
   Snapshot,
   SubagentDetail,
   SubagentFeed,
@@ -18,6 +19,7 @@ export interface Controller {
   retainView(threadId: string): () => void
   snapshot(threadId?: string | null): Snapshot
   promotedThreadId(draftId: string): string | null
+  projectDefaults(projectId: string): Promise<ProjectDefaults>
   createThread(projectId: string): Promise<string>
   selectThread(threadId: string): Promise<unknown>
   archiveThread(threadId: string): Promise<unknown>

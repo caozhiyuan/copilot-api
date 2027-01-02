@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react"
 import type { Snapshot } from "../../src/server/codex"
+import type { ProjectDefaults } from "../../src/server/codex/types"
 import { imageTypes, maxImageBytes, maxImages } from "../../src/composer"
 import { hasSkillMention, type Skill } from "./SkillPicker"
 
@@ -10,6 +11,7 @@ export function useComposer(
   steering: boolean,
   setError: (message: string) => void,
   selectedProject = "",
+  defaults?: ProjectDefaults,
 ) {
   const [model, setModel] = useState("")
   const [effort, setEffort] = useState("")
@@ -65,10 +67,12 @@ export function useComposer(
     ) ?
       selectedProject
     : ""
-  // Only send explicit overrides. The native thread owns its current settings.
+  // Show native settings but only send explicit user overrides.
+  const defaultModel = state?.activeModel ?? defaults?.model ?? null
+  const nativeEffort = state?.activeEffort ?? defaults?.effort ?? null
   const selectedModel =
-    state?.models.find((item) => item.id === (model || state.activeModel))
-    ?? (!model && (state?.draft || homeProject) ?
+    state?.models.find((item) => item.id === (model || defaultModel))
+    ?? (!model && !defaultModel && (state?.draft || homeProject) ?
       state?.models.find((m) => m.isDefault)
     : undefined)
   const plan = planOverride ?? state?.plan ?? false
@@ -78,7 +82,12 @@ export function useComposer(
     !reading
     && (!!draft.trim() || !!images.length)
     && !(images.length && selectedModel?.images === false)
-  const selectedEffort = selectedModel?.efforts.includes(effort) ? effort : ""
+  // An asynchronous default arriving after the user picked an effort must
+  // not silently discard that override. Native dispatch validates options.
+  const selectedEffort =
+    state?.draft || homeProject || selectedModel?.efforts.includes(effort) ?
+      effort
+    : ""
   const active =
     state?.draft && state.draft.id === state.activeThreadId ?
       state.draft
@@ -183,6 +192,8 @@ export function useComposer(
     clearDraft,
     composing,
     selectedModel,
+    defaultModel,
+    nativeEffort,
     plan,
     fast,
     hasDraft,
