@@ -166,7 +166,7 @@ export function Composer({
     setDismissed(false)
     setOption(0)
     const trigger = dollarSkillTrigger(draft, text, cursor)
-    setDraft(text)
+    setDraft(text, cursor)
     if (!isComposing && trigger) openPicker(trigger, text)
   }
   function submit(event: FormEvent<HTMLFormElement>) {
@@ -483,7 +483,7 @@ export function Composer({
               return
             }
             setDraft(inserted.text)
-            setSkill(selected)
+            setSkill(selected, picker.trigger.start)
             closePicker()
             requestAnimationFrame(() =>
               textarea.current?.setSelectionRange(

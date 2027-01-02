@@ -106,13 +106,13 @@ test("homepage commands discover only project skills and start one authorized Go
     act(async () => doc.querySelector<HTMLButtonElement>(selector)!.click())
   const input = () =>
     doc.querySelector<HTMLTextAreaElement>(".compose > form textarea")!
-  const type = (text: string, target = input()) =>
+  const type = (text: string, target = input(), cursor = text.length) =>
     act(async () => {
       Object.getOwnPropertyDescriptor(
         win.HTMLTextAreaElement.prototype,
         "value",
       )!.set!.call(target, text)
-      target.setSelectionRange(text.length, text.length)
+      target.setSelectionRange(cursor, cursor)
       target.dispatchEvent(new win.Event("input", { bubbles: true }))
     })
   const send = () => click('[aria-label="Send"]')
@@ -146,10 +146,21 @@ test("homepage commands discover only project skills and start one authorized Go
     await click(".skill-results li button")
     expect(input().value).toBe("$review ")
     expect(doc.querySelector(".selected-skill")).not.toBeNull()
+    const prefix = "echo $review\n"
+    await type(prefix + "$review ", input(), prefix.length)
+    await type(prefix + "$review explain echo $review here")
+    expect(doc.querySelector(".selected-skill")).not.toBeNull()
     expect(requests.every((r) => r.path === "/api/skills/list")).toBe(true)
     await chooseProject(2)
     expect(doc.querySelector(".selected-skill")).toBeNull()
-    expect(input().value).not.toContain("$review")
+    expect(input().value).toBe(prefix + " explain echo $review here")
+    await type("$")
+    await act(async () => finish(Response.json({ skills: [skill] })))
+    await click(".skill-results li button")
+    await type("$review echo $review here")
+    await type("echo $review here", input(), 0)
+    expect(doc.querySelector(".selected-skill")).toBeNull()
+    expect(input().value).toBe("echo $review here")
     await type("$")
     expect(doc.querySelector(".skill-dialog")).not.toBeNull()
     expect(requests.at(-1)).toEqual({

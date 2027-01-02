@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react"
 import type { Snapshot } from "../../src/server/codex"
 import type { ProjectDefaults } from "../../src/server/codex/types"
 import { imageTypes, maxImageBytes, maxImages } from "../../src/composer"
-import { hasSkillMention, type Skill } from "./SkillPicker"
+import type { Skill } from "./SkillPicker"
 
 export function useComposer(
   state: Snapshot | null,
@@ -31,30 +31,48 @@ export function useComposer(
   const [selection, setSelection] = useState<{
     skill: Skill
     projectId: string
+    start: number
   }>()
   const skill =
     selection?.projectId === projectId ? selection?.skill : undefined
-  function setSkill(skill: Skill | undefined) {
-    setSelection(skill ? { skill, projectId } : undefined)
+  function setSkill(skill: Skill, start: number) {
+    setSelection({ skill, projectId, start })
   }
-  useEffect(() => {
-    if (!selection || selection.projectId === projectId) return
-    // A skill's opaque ID is bound to its canonical project. Do not keep
-    // the selection or its mention when the user switches/revokes that project.
+  const removeSkill = useCallback(() => {
+    if (!selection) return
+    const { start } = selection
+    const mention = "$" + selection.skill.name
     setDraftText((text) =>
-      text
-        .split(/(\s+)/)
-        .filter((part) => part !== "$" + selection.skill.name)
-        .join(""),
+      text.startsWith(mention, start) ?
+        text.slice(0, start) + text.slice(start + mention.length)
+      : text,
     )
     setSelection(undefined)
-  }, [projectId, selection])
-  const setDraft = useCallback((text: string) => {
+  }, [selection])
+  useEffect(() => {
+    if (selection && selection.projectId !== projectId) removeSkill()
+  }, [projectId, selection, removeSkill])
+  function setDraft(text: string, cursor = text.length) {
     setDraftText(text)
-    setSelection((current) =>
-      current && hasSkillMention(text, current.skill) ? current : undefined,
+    if (!selection) return
+    // Track the inserted mention across edits on either side. Never rebind
+    // to a same-named shell variable if the mention itself was edited.
+    const { start } = selection
+    const end = start + 1 + selection.skill.name.length
+    const shifted = start + text.length - draft.length
+    if (
+      cursor <= shifted
+      && text.endsWith(draft.slice(start))
+      && (shifted === 0 || /\s/.test(text[shifted - 1]))
     )
-  }, [])
+      setSelection({ ...selection, start: shifted })
+    else if (
+      cursor < end
+      || !text.startsWith(draft.slice(0, end))
+      || (end < text.length && !/\s/.test(text[end]))
+    )
+      setSelection(undefined)
+  }
   const [planOverride, setPlan] = useState<boolean>()
   const [fastOverride, setFast] = useState<boolean>()
   const [images, setImages] = useState<string[]>([])
@@ -202,6 +220,7 @@ export function useComposer(
     setDraft,
     skill,
     setSkill,
+    removeSkill,
     setPlan,
     setFast,
     images,
