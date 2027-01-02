@@ -19,6 +19,7 @@ import {
   preview,
   samePath,
   assertProjectPath,
+  spawnedParentId,
   MAX_THREADS,
 } from "./values"
 import { MAX_SUBAGENT_MESSAGES, historyMessages } from "./messages"
@@ -248,25 +249,21 @@ export class CodexHistory {
     }
   }
 
-  private historyEntry(
-    value: unknown,
+  private historyMetadata(
+    thread: RecordValue,
     project: Pick<Project, "id" | "path">,
-    allowActive = false,
-    archived = false,
-  ): HistoryEntry | null {
-    const thread = object(value)
+    allowActive: boolean,
+    archived: boolean,
+  ): Pick<HistoryEntry, "id" | "status" | "updatedAt"> | null {
     const id = string(thread.id)
-    const source = thread.source
     const status = object(thread.status).type
     const updatedAt = thread.updatedAt
     if (
       !id
       || id.length > 128
-      || thread.parentThreadId !== null
       || thread.ephemeral !== false
       || (archived ? thread.archived === false : thread.archived === true)
       || !samePath(string(thread.cwd), project.path)
-      || !isHistorySourceKind(source)
       || (status !== "idle"
         && status !== "notLoaded"
         && status !== "systemError"
@@ -274,6 +271,29 @@ export class CodexHistory {
       || typeof updatedAt !== "number"
       || !Number.isFinite(updatedAt)
       || updatedAt < 0
+    )
+      return null
+    return { id, status, updatedAt }
+  }
+
+  private historyEntry(
+    value: unknown,
+    project: Pick<Project, "id" | "path">,
+    allowActive = false,
+    archived = false,
+  ): HistoryEntry | null {
+    const thread = object(value)
+    const source = thread.source
+    const metadata = this.historyMetadata(
+      thread,
+      project,
+      allowActive,
+      archived,
+    )
+    if (
+      !metadata
+      || thread.parentThreadId !== null
+      || !isHistorySourceKind(source)
     )
       return null
     const title =
@@ -284,13 +304,32 @@ export class CodexHistory {
         ),
         120,
       ) || "Conversation"
-    return { id, projectId: project.id, title, updatedAt, source, status }
+    return {
+      ...metadata,
+      projectId: project.id,
+      title,
+      source,
+    }
   }
 
-  taskEligible(thread: RecordValue, project: Pick<Project, "id" | "path">) {
-    const entry = this.historyEntry(thread, project, true)
-    if (!entry) return false
-    const owned = this.host.threads().find((record) => record.id === entry.id)
+  taskEligible(
+    thread: RecordValue,
+    project: Pick<Project, "id" | "path">,
+    parentThreadId?: string,
+  ) {
+    if (parentThreadId === undefined) {
+      if (!this.historyEntry(thread, project, true)) return false
+    } else {
+      // Native SessionSource identifies an actual spawned agent, not a review,
+      // compaction, or attached/forked task. Verify both parent fields.
+      if (
+        !this.historyMetadata(thread, project, true, false)
+        || thread.parentThreadId !== parentThreadId
+        || spawnedParentId(thread) !== parentThreadId
+      )
+        return false
+    }
+    const owned = this.host.threads().find((record) => record.id === thread.id)
     return (
       !owned
       || (owned.projectId === project.id && samePath(owned.path, project.path))

@@ -142,8 +142,8 @@ export class CodexTaskToolBridge {
           refreshProjects: () => this.host.refreshProjects(),
           readOnlyCall: (method, params, resume) =>
             this.host.rpc.readOnlyCall(method, params, resume),
-          eligible: (thread, project) =>
-            this.host.history.taskEligible(thread, project),
+          eligible: (thread, project, parentThreadId) =>
+            this.host.history.taskEligible(thread, project, parentThreadId),
         },
         taskToolNamespace,
         tool,
