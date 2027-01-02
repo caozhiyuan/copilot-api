@@ -1,8 +1,8 @@
 import { expect, spyOn, test } from "bun:test"
 import { promises as fs } from "node:fs"
-import { CodexAccess } from "../src/server/codex-access"
-import { ConversationState } from "../src/server/codex-state"
-import type { Project, SavedThread } from "../src/server/codex-types"
+import { CodexAccess } from "../src/server/codex/access"
+import { ConversationState } from "../src/server/codex/state"
+import type { Project, SavedThread } from "../src/server/codex/types"
 
 function fixture() {
   const entry: SavedThread = {

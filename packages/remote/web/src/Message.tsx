@@ -9,7 +9,7 @@ import {
 import Markdown, { type Components } from "react-markdown"
 import remarkGfm from "remark-gfm"
 
-import type { Message, TurnActivity } from "../../src/server/codex-types"
+import type { Message, TurnActivity } from "../../src/server/codex/types"
 import { Icon } from "./Icon"
 import { FilePreview, type PreviewContext } from "./FilePreview"
 import { fileCitations } from "../../src/file-citations"

@@ -1,7 +1,7 @@
 import { expect, spyOn, test } from "bun:test"
-import type { CodexRpc } from "../src/server/codex-rpc"
-import type { CodexTaskToolBridge } from "../src/server/codex-task-tool-bridge"
-import type { CodexThreadResume } from "../src/server/codex-thread-resume"
+import type { CodexRpc } from "../src/server/codex/rpc"
+import type { CodexTaskToolBridge } from "../src/server/codex/task-tool-bridge"
+import type { CodexThreadResume } from "../src/server/codex/thread-resume"
 import { setupCodex, until } from "./fixtures/codex"
 
 const remote = setupCodex()

@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test"
-import { CodexApprovals } from "../src/server/codex-approvals"
-import { ConversationState } from "../src/server/codex-state"
-import type { RecordValue } from "../src/server/codex-types"
+import { CodexApprovals } from "../src/server/codex/approvals"
+import { ConversationState } from "../src/server/codex/state"
+import type { RecordValue } from "../src/server/codex/types"
 
 function setup(shared: boolean) {
   const state = new ConversationState("thread")

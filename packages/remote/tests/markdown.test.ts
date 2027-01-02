@@ -5,7 +5,7 @@ import { createRoot } from "react-dom/client"
 import { renderToStaticMarkup } from "react-dom/server"
 import { MessageContent, MessageText } from "../web/src/Message"
 import { parseFileReference } from "../src/file-preview"
-import { mentionsFile } from "../src/server/project-file"
+import { mentionsFile } from "../src/server/security/project-file"
 
 function markup(text: string) {
   return renderToStaticMarkup(

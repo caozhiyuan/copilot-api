@@ -10,7 +10,7 @@ import {
 import { tmpdir } from "node:os"
 import { basename, join } from "node:path"
 
-import { readCodexProjects } from "../src/server/projects"
+import { readCodexProjects } from "../src/server/security/projects"
 
 let home: string
 let codexHome: string

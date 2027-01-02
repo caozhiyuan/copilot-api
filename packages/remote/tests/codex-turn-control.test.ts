@@ -1,5 +1,5 @@
 import { expect, spyOn, test } from "bun:test"
-import type { CodexRpc } from "../src/server/codex-rpc"
+import type { CodexRpc } from "../src/server/codex/rpc"
 import { setupCodex, until } from "./fixtures/codex"
 
 const remote = setupCodex()

@@ -6,7 +6,7 @@ import {
   turnFailureMessage,
   turnStatusText,
   USAGE_LIMIT_MESSAGE,
-} from "../src/server/codex-messages"
+} from "../src/server/codex/messages"
 import { setupCodex, until } from "./fixtures/codex"
 
 const remote = setupCodex()

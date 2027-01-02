@@ -15,8 +15,8 @@ import {
 } from "./server/config"
 import { createApp, hashPassword, maxMessageBytes } from "./server/http"
 import { keepAwake } from "./server/keep-awake"
-import { readCodexProjects } from "./server/projects"
-import { loadTls } from "./server/tls"
+import { readCodexProjects } from "./server/security/projects"
+import { loadTls } from "./server/security/tls"
 
 const usage = `Usage:
   copilot-remote init --host <IPv4> [--project <directory>]... [--import-codex-projects]

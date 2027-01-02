@@ -2,7 +2,7 @@ import { expect, test } from "bun:test"
 import { mkdtemp, readFile, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { CodexThreadIndex } from "../src/server/codex-thread-index"
+import { CodexThreadIndex } from "../src/server/codex/thread-index"
 
 test("refuses to save a thread index larger than the load limit", async () => {
   const directory = await mkdtemp(join(tmpdir(), "remote-index-"))

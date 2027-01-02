@@ -14,7 +14,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { promisify } from "node:util"
 
-import { generateTls, loadTls } from "../src/server/tls"
+import { generateTls, loadTls } from "../src/server/security/tls"
 
 let home: string
 beforeEach(async () => {

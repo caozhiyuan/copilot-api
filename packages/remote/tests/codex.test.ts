@@ -2,7 +2,7 @@ import { expect, spyOn, test } from "bun:test"
 import { mkdir, writeFile, readFile } from "node:fs/promises"
 import { join } from "node:path"
 import { RemoteActionError } from "../src/server/codex"
-import type { CodexThreadIndex } from "../src/server/codex-thread-index"
+import type { CodexThreadIndex } from "../src/server/codex/thread-index"
 import { setupCodex, until } from "./fixtures/codex"
 
 const remote = setupCodex()
