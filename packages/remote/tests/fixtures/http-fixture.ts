@@ -185,6 +185,11 @@ export async function fixture(
       scopes.push(threadId)
       return { ...snapshot, ...(threadId ? views.get(threadId) : undefined) }
     },
+    projectDefaults: async (id: string) => {
+      calls.push(["project-defaults", id])
+      await dispatchMutation()
+      return { model: "fixture-model", effort: "high" }
+    },
     createThread: async (id: string) => {
       calls.push(id)
       await dispatchMutation()

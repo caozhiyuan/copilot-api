@@ -9,11 +9,16 @@ import {
 import { Questions } from "./Questions"
 import { Icon } from "./Icon"
 import { TurnDiff } from "./TurnDiff"
+import { CompactSelect } from "./CompactSelect"
 
 export function MessageList({
   state,
   active,
   preparing,
+  pendingFirstMessage,
+  selectedProject,
+  canNavigate,
+  onProject,
   csrf,
   onUnauthorized,
   live,
@@ -25,6 +30,10 @@ export function MessageList({
   state: Snapshot | null
   active: Snapshot["draft"] | undefined
   preparing: boolean
+  pendingFirstMessage?: string
+  selectedProject: string
+  canNavigate: boolean
+  onProject: (projectId: string) => void
   csrf?: string
   onUnauthorized: () => void
   live: boolean
@@ -38,7 +47,7 @@ export function MessageList({
     const node = conversation.current
     if (node && keepBottom.current) node.scrollTop = node.scrollHeight
   }, [keepBottom])
-  useEffect(scrollToBottom, [state, scrollToBottom])
+  useEffect(scrollToBottom, [state, pendingFirstMessage, scrollToBottom])
   const preview =
     active && csrf ?
       { projectId: active.projectId, threadId: active.id, csrf, onUnauthorized }
@@ -83,7 +92,7 @@ export function MessageList({
           node.scrollHeight - node.scrollTop - node.clientHeight < 100
       }}
     >
-      {!active && !preparing && (
+      {!active && !preparing && pendingFirstMessage === undefined && (
         <div className="empty">
           <div className="empty-icon">
             <Icon name="terminal" />
@@ -97,13 +106,32 @@ export function MessageList({
             : "Waiting for the workspace to connect."}
           </p>
           {state && (
-            <button className="primary mobile-only" onClick={onChooseSession}>
-              Choose a session
-            </button>
+            <div className="home-project">
+              {state.activeThreadId === null && (
+                <CompactSelect
+                  label="Project"
+                  value={selectedProject}
+                  choices={state.projects.map(({ id, name }) => ({
+                    value: id,
+                    label: name,
+                  }))}
+                  emptyLabel="No projects"
+                  leadingIcon={<Icon name="folder" />}
+                  disabled={!canNavigate}
+                  onChange={onProject}
+                />
+              )}
+              <button className="mobile-only" onClick={onChooseSession}>
+                Choose a session
+              </button>
+            </div>
           )}
         </div>
       )}
-      {(preparing || (active && messages?.length === 0)) && (
+      {(preparing
+        || (active
+          && messages?.length === 0
+          && pendingFirstMessage === undefined)) && (
         <div className="empty">
           <div className="empty-icon">
             <Icon name="terminal" />
@@ -111,6 +139,19 @@ export function MessageList({
           <h2>What are we working on?</h2>
           <p>Send your first message to Codex.</p>
         </div>
+      )}
+      {pendingFirstMessage !== undefined && (
+        <>
+          <article className="message user">
+            <div className="message-content">{pendingFirstMessage}</div>
+          </article>
+          {!activity && (
+            <div className="turn-activity" role="status">
+              <span className="activity-dot" aria-hidden="true" />
+              Starting conversation…
+            </div>
+          )}
+        </>
       )}
       {active
         && state

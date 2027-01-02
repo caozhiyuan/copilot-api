@@ -164,6 +164,8 @@ h1, h2 { margin: 0; }
 .empty-icon svg { width: 29px; height: 29px; }
 .empty h2 { font-size: 25px; letter-spacing: -.035em; color: var(--text); font-weight: 630; }
 .empty p { font-size: 14px; }
+.home-project { display: grid; gap: 8px; width: min(220px, 100%); margin-top: 8px; }
+.home-project > button { width: 100%; min-height: 44px; align-items: center; justify-content: center; }
 .message, .approval { width: min(100%, 760px); margin: 0 auto 22px; }
 .message { line-height: 1.65; }
 .message-content { white-space: pre-wrap; overflow-wrap: anywhere; min-width: 0; }

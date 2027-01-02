@@ -18,9 +18,12 @@ export function ComposerTools({
   const {
     tools,
     active,
+    canCompose,
     canSwitch,
     reading,
     selectedModel,
+    defaultModel,
+    nativeEffort,
     images,
     imageInput,
     plan,
@@ -33,10 +36,11 @@ export function ComposerTools({
     selectedEffort,
   } = composer
   const defaultEffort = inheritedEffort(
-    state?.activeEffort ?? null,
-    !!model && model !== state?.activeModel,
+    nativeEffort,
+    !!model && model !== defaultModel,
     selectedModel?.efforts,
   )
+  const efforts = selectedModel?.efforts ?? []
   return (
     <div className="options">
       <details
@@ -61,7 +65,7 @@ export function ComposerTools({
           <button
             type="button"
             disabled={
-              !active
+              !canCompose
               || !canSwitch
               || reading
               || selectedModel?.images === false
@@ -75,7 +79,7 @@ export function ComposerTools({
           <button
             type="button"
             aria-pressed={plan}
-            disabled={!active || !canSwitch}
+            disabled={!canCompose || !canSwitch}
             onClick={() => setPlan(!plan)}
           >
             <Icon name="plan" />
@@ -84,7 +88,9 @@ export function ComposerTools({
           <button
             type="button"
             aria-pressed={fast}
-            disabled={!active || !canSwitch || (!fast && !selectedModel?.fast)}
+            disabled={
+              !canCompose || !canSwitch || (!fast && !selectedModel?.fast)
+            }
             onClick={() => setFast(!fast)}
           >
             <Icon name="fast" />
@@ -108,11 +114,11 @@ export function ComposerTools({
       <CompactSelect
         label="Model"
         value={model}
-        disabled={!canSwitch}
+        disabled={!canCompose || !canSwitch}
         choices={[
-          { value: "", label: state?.activeModel || "Default model" },
+          { value: "", label: defaultModel || "Default model" },
           ...(state?.models
-            .filter((item) => item.id !== state.activeModel)
+            .filter((item) => item.id !== defaultModel || model === item.id)
             .map((item) => ({
               value: item.id,
               label: item.name,
@@ -122,24 +128,30 @@ export function ComposerTools({
           setModel(value)
           setEffort("")
           if (
-            !state?.models.find((m) => m.id === (value || state.activeModel))
-              ?.fast
+            !state?.models.find((m) => m.id === (value || defaultModel))?.fast
           )
             setFast(state?.fast ? false : undefined)
         }}
       />
-      {selectedModel && selectedModel.efforts.length > 0 && (
+      {(efforts.length > 0 || nativeEffort || selectedEffort) && (
         <CompactSelect
           label="Reasoning"
           value={selectedEffort}
-          disabled={!canSwitch}
+          disabled={!canCompose || !canSwitch || !efforts.length}
           choices={[
             {
               value: "",
               label: defaultEffort || "Default",
             },
-            ...selectedModel.efforts
-              .filter((value) => value !== defaultEffort)
+            ...Array.from(
+              new Set([
+                ...efforts,
+                ...(selectedEffort ? [selectedEffort] : []),
+              ]),
+            )
+              .filter(
+                (value) => value !== defaultEffort || value === selectedEffort,
+              )
               .map((value) => ({
                 value,
                 label: value,

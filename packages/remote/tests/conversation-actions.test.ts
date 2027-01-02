@@ -48,6 +48,7 @@ function fixture(busy = false) {
   }
   const composer = {
     canSend: true,
+    homeProject: "",
     canSwitch: !busy,
     canSteer: busy,
     draft: "Hello",
@@ -75,6 +76,9 @@ function fixture(busy = false) {
       setError,
       setWorking,
       setSteering,
+      setPendingFirstMessage: mock(() => {}),
+      setSendingFirstMessage: mock(() => {}),
+      projectAllowed: () => true,
     })
   const event = {
     preventDefault: mock(() => {}),

@@ -11,6 +11,20 @@ export function registerThreadRoutes(
   controller: Controller,
   { assertAuthorized, authorizedBody }: HttpAuth,
 ) {
+  app.post("/api/projects/defaults", async (c) => {
+    const body = await authorizedBody(c)
+    if (Object.keys(body).length !== 1)
+      throw new BadRequest("Expected projectId only.")
+    let defaults
+    try {
+      defaults = await controller.projectDefaults(
+        stringField(body, "projectId", 128),
+      )
+    } finally {
+      assertAuthorized(c)
+    }
+    return c.json({ model: defaults.model, effort: defaults.effort })
+  })
   app.post("/api/threads", async (c) => {
     let threadId: string
     try {

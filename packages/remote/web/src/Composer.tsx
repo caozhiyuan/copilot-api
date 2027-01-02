@@ -64,6 +64,7 @@ export function Composer({
     plan,
     fast,
     canSend,
+    canCompose,
     active,
     canWrite,
     stopTurnId,
@@ -148,6 +149,10 @@ export function Composer({
     const goal = /^\s*\/goal(?:\s+([\s\S]*))?\s*$/.exec(draft)
     if (goal || goalOpen) {
       event.preventDefault()
+      if (!active) {
+        setError("Create or choose a conversation before starting a goal.")
+        return
+      }
       if (goal && !goalOpen) choose("/goal", goal[1]?.trim() ?? "")
       return
     }
@@ -163,7 +168,9 @@ export function Composer({
         if (pickerAllowed) openPicker(trigger, draft)
         else
           setError(
-            "Choose a skill after the current turn ends and Remote reconnects.",
+            active ?
+              "Choose a skill after the current turn ends and Remote reconnects."
+            : "Create or choose a conversation before choosing a skill.",
           )
       }
       return
@@ -172,7 +179,7 @@ export function Composer({
   }
   const showStop = state?.busy && !state.compacting && !state.takeoverTurnId
   let placeholder = "Message Codex…"
-  if (!active) placeholder = "Choose a conversation first"
+  if (!canCompose) placeholder = "Choose a conversation first"
   else if (state?.compacting) placeholder = "Compacting context…"
   else if (state?.takeoverTurnId) placeholder = "Take control to send a message"
   else if (state?.busy) placeholder = "Send to current turn…"
@@ -302,7 +309,7 @@ export function Composer({
           aria-label="Message to Codex"
           placeholder={placeholder}
           disabled={
-            !active
+            !canCompose
             || working
             || steering
             || !live
@@ -378,7 +385,7 @@ export function Composer({
             event.preventDefault()
             if (
               !event.repeat
-              && active
+              && canCompose
               && ((canSend && canSwitch)
                 || canSteer
                 || !!slashSkillTrigger(draft))
@@ -414,7 +421,7 @@ export function Composer({
               aria-label={state?.busy ? "Send to current turn" : "Send"}
               title={state?.busy ? "Send to current turn" : "Send"}
               disabled={
-                state?.busy ? !canSteer : !active || !canSend || !canSwitch
+                state?.busy ? !canSteer : !canCompose || !canSend || !canSwitch
               }
             >
               <Icon name="send" />

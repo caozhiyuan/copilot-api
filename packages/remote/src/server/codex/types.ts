@@ -22,6 +22,7 @@ export type Approval = {
   description: string
   questions?: Question[]
 }
+export type ProjectDefaults = { model: string | null; effort: string | null }
 export type Model = {
   id: string
   name: string

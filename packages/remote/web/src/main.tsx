@@ -8,7 +8,8 @@ import {
 } from "react"
 import { createRoot } from "react-dom/client"
 import type { Snapshot } from "../../src/server/codex"
-import { type Session, api } from "./api"
+import type { ProjectDefaults } from "../../src/server/codex/types"
+import { type Session, HttpError, api } from "./api"
 import { SubagentPanel } from "./SubagentPanel"
 import { SubagentDetails } from "./SubagentDetails"
 import { HistoryDialog } from "./HistoryDialog"
@@ -23,6 +24,7 @@ import { useComposer } from "./useComposer"
 import {
   createConversationActions,
   type MessageRetry,
+  type PendingFirstMessage,
   type SteerRetry,
 } from "./conversation-actions"
 import "./style.css"
@@ -37,9 +39,40 @@ function App() {
   const [state, setState] = useState<Snapshot | null>(null)
   const [project, setProject] = useState("")
   const [preparingProject, setPreparingProject] = useState<string | null>(null)
+  const [pendingFirstMessage, setPendingFirstMessage] =
+    useState<PendingFirstMessage | null>(null)
+  const [sendingFirstMessage, setSendingFirstMessage] = useState(false)
 
   const [live, setLive] = useState(false)
-  const composer = useComposer(state, live, working, steering, setError)
+  const selectedProject =
+    state?.projects.find((item) => item.id === project)?.id
+    ?? (project ? "" : (state?.projects[0]?.id ?? ""))
+  const availableProjects = useRef<Snapshot["projects"]>([])
+  const defaultProject =
+    state?.draft?.projectId
+    ?? (state?.activeThreadId === null ? selectedProject : "")
+  const csrf = session?.csrf
+  const [defaults, setDefaults] = useState<{
+    projectId: string
+    csrf: string
+    value: ProjectDefaults
+  } | null>(null)
+  const composer = useComposer(
+    state,
+    live,
+    working,
+    steering,
+    setError,
+    selectedProject,
+    (
+      live
+        && csrf
+        && defaults?.csrf === csrf
+        && defaults.projectId === defaultProject
+    ) ?
+      defaults.value
+    : undefined,
+  )
   const { clearDraft, composing, canWrite, canNavigate, hasDraft } = composer
   const active = preparingProject ? undefined : composer.active
   const [showThreads, setShowThreads] = useState(false)
@@ -75,8 +108,13 @@ function App() {
 
   const clearSession = useCallback(() => {
     setSession({ authenticated: false })
+    setProject("")
+    setDefaults(null)
     setPreparingProject(null)
+    setPendingFirstMessage(null)
+    setSendingFirstMessage(false)
     setState(null)
+    availableProjects.current = []
     clearDraft()
     setPassword("")
     setArchiveTarget(null)
@@ -120,7 +158,32 @@ function App() {
   const authenticated = session?.authenticated === true
 
   const applySnapshot = useCallback(
-    (received: Snapshot) => {
+    (received: Snapshot, preserveHomeDraft = false) => {
+      availableProjects.current = received.projects
+      // Once selected, don't silently retarget unsent homepage input when
+      // a project disappears. The picker will require an explicit choice.
+      setProject((current) => current || received.projects[0]?.id || "")
+      // A preview is not an authoritative message. Retain it only for the
+      // same empty draft or its verified, still-running native promotion.
+      setPendingFirstMessage((pending) =>
+        (
+          pending
+          && !received.messages.length
+          && (pending.draftId === null ?
+            received.activeThreadId === null
+            && received.projects.some(
+              (project) => project.id === pending.projectId,
+            )
+          : received.draft?.id === pending.draftId
+            || (received.materializedDraftId === pending.draftId
+              && received.busy
+              && received.threads.some(
+                (thread) => thread.id === received.activeThreadId,
+              )))
+        ) ?
+          pending
+        : null,
+      )
       if (currentThread.current !== received.activeThreadId) {
         setSelectedSubagent(null)
         steerRetry.current = null
@@ -132,11 +195,15 @@ function App() {
         if (
           pending
           && received.activeThreadId
-          && pending.threadId === currentThread.current
-          && ((received.materializedDraftId === pending.originalDraftId
-            && pending.originalDraftId === currentThread.current)
-            || (received.draft?.id === received.activeThreadId
-              && received.activeThreadId === pending.originalDraftId))
+          && ((preserveHomeDraft
+            && currentThread.current === null
+            && received.draft?.id === pending.threadId
+            && received.activeThreadId === pending.threadId)
+            || (pending.threadId === currentThread.current
+              && ((received.materializedDraftId === pending.originalDraftId
+                && pending.originalDraftId === currentThread.current)
+                || (received.draft?.id === received.activeThreadId
+                  && received.activeThreadId === pending.originalDraftId))))
         ) {
           retry.current = { ...pending, threadId: received.activeThreadId }
         } else {
@@ -185,7 +252,10 @@ function App() {
   )
 
   const onScopeMismatch = useCallback(() => {
+    setPendingFirstMessage(null)
+    setSendingFirstMessage(false)
     setState(null)
+    availableProjects.current = []
     clearDraft()
     retry.current = null
     steerRetry.current = null
@@ -208,12 +278,37 @@ function App() {
       onDisconnect,
       setError,
     })
-  const selectedProject =
-    state?.projects.find((item) => item.id === project)?.id
-    ?? state?.projects[0]?.id
-    ?? ""
+  useEffect(() => {
+    setDefaults(null)
+    if (!live || !defaultProject || !csrf) return
+    const abort = new AbortController()
+    void api<ProjectDefaults>(
+      "projects/defaults",
+      { projectId: defaultProject },
+      csrf,
+      abort.signal,
+    ).then(
+      (value) => {
+        if (!abort.signal.aborted)
+          setDefaults({ projectId: defaultProject, csrf, value })
+      },
+      (reason: unknown) => {
+        if (
+          !abort.signal.aborted
+          && reason instanceof HttpError
+          && reason.status === 401
+        )
+          resetSession()
+      },
+    )
+    return () => abort.abort()
+  }, [live, defaultProject, csrf, resetSession])
   const workspaceName = state?.projects.find(
-    (item) => item.id === (preparingProject ?? active?.projectId),
+    (item) =>
+      item.id
+      === (preparingProject
+        ?? active?.projectId
+        ?? pendingFirstMessage?.projectId),
   )?.name
   const historyProject =
     historyProjectId === selectedProject ?
@@ -241,7 +336,21 @@ function App() {
     setError,
     setWorking,
     setSteering,
+    setPendingFirstMessage,
+    setSendingFirstMessage,
+    projectAllowed: (id) =>
+      availableProjects.current.some((item) => item.id === id),
   })
+  const chooseProject = (value: string) => {
+    if (
+      !canNavigate
+      || actionPending.current
+      || !state?.projects.some((item) => item.id === value)
+    )
+      return
+    setHistoryProjectId(null)
+    setProject(value)
+  }
 
   async function login(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
@@ -325,7 +434,7 @@ function App() {
         <div className="header-title">
           <p className="eyebrow">{workspaceName ?? "Workspace"}</p>
           <h1>
-            {preparingProject ?
+            {preparingProject || pendingFirstMessage?.draftId === null ?
               "New conversation"
             : active?.title || "Your conversations"}
           </h1>
@@ -350,10 +459,7 @@ function App() {
         hasDraft={hasDraft}
         newThreadButton={newThreadButton}
         historyButton={historyButton}
-        onProject={(value) => {
-          setHistoryProjectId(null)
-          setProject(value)
-        }}
+        onProject={chooseProject}
         onHistory={setHistoryProjectId}
         onArchive={(id, title, trigger) => {
           archiveTrigger.current = trigger
@@ -448,6 +554,17 @@ function App() {
           state={preparingProject ? null : state}
           active={active}
           preparing={!!preparingProject}
+          pendingFirstMessage={
+            (
+              pendingFirstMessage
+              && (active || pendingFirstMessage.draftId === null)
+            ) ?
+              pendingFirstMessage.text
+            : undefined
+          }
+          selectedProject={selectedProject}
+          canNavigate={canNavigate}
+          onProject={chooseProject}
           live={live}
           canWrite={canWrite}
           keepBottom={keepBottom}
@@ -459,7 +576,11 @@ function App() {
             Preparing conversation…
           </div>
         : <Composer
-            composer={composer}
+            composer={
+              sendingFirstMessage ?
+                { ...composer, draft: "", images: [], skill: undefined }
+              : composer
+            }
             state={state}
             live={live}
             working={working}

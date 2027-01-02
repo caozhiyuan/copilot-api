@@ -3,6 +3,7 @@ import { promises as fs } from "node:fs"
 import type { MessageOptions, RemoteSkill } from "../../composer"
 import type {
   Project,
+  ProjectDefaults,
   SavedThread,
   Model,
   SubagentDetail,
@@ -845,6 +846,44 @@ export class CodexController {
       )
         this.dropState(state)
       this.changed()
+    }
+  }
+
+  async projectDefaults(projectId: string): Promise<ProjectDefaults> {
+    const child = this.rpc.process
+    if (!child)
+      throw new RemoteActionError("disconnected", "Codex is disconnected")
+    await this.refreshProjects()
+    const project = this.access.project(projectId)
+    const check = async () => {
+      await assertProjectPath(project.path)
+      if (!samePath(this.access.project(projectId).path, project.path))
+        throw new RemoteActionError("project_changed", "Project path changed")
+      if (this.rpc.process !== child)
+        throw new RemoteActionError("disconnected", "Codex is disconnected")
+    }
+    await check()
+    // Optional metadata has separate read credit from task-tool config reads.
+    const value = await this.rpc
+      .readOnlyCall(
+        "config/read",
+        {
+          cwd: project.path,
+          includeLayers: false,
+          excludeOrigins: true,
+        },
+        false,
+        "project-defaults",
+      )
+      .catch(() => null)
+    await this.refreshProjects()
+    await check()
+    const config = object(object(value).config)
+    const model = string(config.model)
+    const effort = string(config.model_reasoning_effort)
+    return {
+      model: model && model.length <= 256 ? model : null,
+      effort: effort && effort.length <= 32 ? effort : null,
     }
   }
 

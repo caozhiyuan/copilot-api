@@ -58,6 +58,8 @@ test("message, steering and goal retries require confirmation before replaying u
     EventSource: Stream,
     IS_REACT_ACT_ENVIRONMENT: true,
     fetch: (path: string, init: RequestInit) => {
+      if (path === "/api/projects/defaults")
+        return Response.json({ model: null, effort: null })
       if (path === "/api/session")
         return Response.json({ authenticated: true, csrf: "test" })
       if (path === "/api/threads") return Response.json(selected)

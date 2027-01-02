@@ -157,6 +157,8 @@ test("history, child activity and archive stay scoped to the selected conversati
     EventSource: Stream,
     IS_REACT_ACT_ENVIRONMENT: true,
     fetch: (path: string, init: RequestInit) => {
+      if (path === "/api/projects/defaults")
+        return Response.json({ model: null, effort: null })
       calls.push(path)
       switch (path) {
         case "/api/session":

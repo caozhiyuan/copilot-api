@@ -102,7 +102,18 @@ readline.createInterface({input:process.stdin}).on("line", line => {
       fs.writeFileSync(path.join(process.env.FIXTURE_PROJECT,"fixture-client-info.json"),JSON.stringify(params.clientInfo))
       return params.capabilities?.experimentalApi ? respond(id, {}) : errorResponse(id,"missing plan capability")
     case "model/list": return respond(id, { data: [{id:"m",model:"m",displayName:"Model",isDefault:true,serviceTiers:[{id:"priority"}],inputModalities:["image","text"],supportedReasoningEfforts:["high","xhigh","max"].map(reasoningEffort=>({reasoningEffort}))},{id:"basic",inputModalities:["text"]}] })
-    case "config/read": return respond(id,{config:{model:process.env.FIXTURE_CONFIG_MODEL||process.env.FIXTURE_MODEL||"m"}})
+    case "config/read": {
+      if (process.env.FIXTURE_PROJECT_DEFAULTS) {
+        if (params.includeLayers !== false || params.excludeOrigins !== true) return errorResponse(id, "invalid config projection")
+        const config=params.cwd===process.env.FIXTURE_PROJECT ?
+          {model:"m",model_reasoning_effort:"high",secret_fixture:"PRIVATE_CONFIG_CANARY"} :
+          {model:null,model_reasoning_effort:null}
+        if (process.env.FIXTURE_PROJECT_DEFAULTS==="error") return errorResponse(id,"PRIVATE_RPC_FAILURE")
+        if (process.env.FIXTURE_PROJECT_DEFAULTS==="delay") return setTimeout(()=>respond(id,{config}),300)
+        return respond(id,{config})
+      }
+      return respond(id,{config:{model:process.env.FIXTURE_CONFIG_MODEL||process.env.FIXTURE_MODEL||"m"}})
+    }
     case "thread/unsubscribe":
       live.delete(params.threadId)
       return respond(id,{status:"unsubscribed"})

@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react"
 import type { Snapshot } from "../../src/server/codex"
+import type { ProjectDefaults } from "../../src/server/codex/types"
 import { imageTypes, maxImageBytes, maxImages } from "../../src/composer"
 import { hasSkillMention, type Skill } from "./SkillPicker"
 
@@ -9,6 +10,8 @@ export function useComposer(
   working: boolean,
   steering: boolean,
   setError: (message: string) => void,
+  selectedProject = "",
+  defaults?: ProjectDefaults,
 ) {
   const [model, setModel] = useState("")
   const [effort, setEffort] = useState("")
@@ -57,11 +60,20 @@ export function useComposer(
     }
   }, [])
   const composing = useRef(false)
-  // Only send explicit overrides. The native thread owns its current settings.
+  const homeProject =
+    (
+      state?.activeThreadId === null
+      && state.projects.some((project) => project.id === selectedProject)
+    ) ?
+      selectedProject
+    : ""
+  // Show native settings but only send explicit user overrides.
+  const defaultModel = state?.activeModel ?? defaults?.model ?? null
+  const nativeEffort = state?.activeEffort ?? defaults?.effort ?? null
   const selectedModel =
-    state?.models.find((item) => item.id === (model || state.activeModel))
-    ?? (!model && state?.draft ?
-      state.models.find((m) => m.isDefault)
+    state?.models.find((item) => item.id === (model || defaultModel))
+    ?? (!model && !defaultModel && (state?.draft || homeProject) ?
+      state?.models.find((m) => m.isDefault)
     : undefined)
   const plan = planOverride ?? state?.plan ?? false
   const fast = fastOverride ?? state?.fast ?? false
@@ -70,11 +82,17 @@ export function useComposer(
     !reading
     && (!!draft.trim() || !!images.length)
     && !(images.length && selectedModel?.images === false)
-  const selectedEffort = selectedModel?.efforts.includes(effort) ? effort : ""
+  // An asynchronous default arriving after the user picked an effort must
+  // not silently discard that override. Native dispatch validates options.
+  const selectedEffort =
+    state?.draft || homeProject || selectedModel?.efforts.includes(effort) ?
+      effort
+    : ""
   const active =
     state?.draft && state.draft.id === state.activeThreadId ?
       state.draft
     : state?.threads.find((item) => item.id === state.activeThreadId)
+  const canCompose = Boolean(active || homeProject)
   const canWrite = live && !working
   const stopTurnId = state?.activeTurnId ?? state?.stopTurnId
   const canNavigate = canWrite && !steering
@@ -93,7 +111,7 @@ export function useComposer(
   )
 
   async function attach(files: File[]) {
-    if (!active || reading || !canSwitch || !files.length) return
+    if (!canCompose || reading || !canSwitch || !files.length) return
     if (
       selectedModel?.images === false
       || files.some((file) => !imageTypes.includes(file.type))
@@ -174,10 +192,14 @@ export function useComposer(
     clearDraft,
     composing,
     selectedModel,
+    defaultModel,
+    nativeEffort,
     plan,
     fast,
     hasDraft,
     canSend,
+    canCompose,
+    homeProject,
     selectedEffort,
     active,
     canWrite,

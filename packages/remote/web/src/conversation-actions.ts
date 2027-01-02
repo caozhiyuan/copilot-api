@@ -11,6 +11,17 @@ export type MessageRetry = {
   requestId: string
   uncertain?: "transport" | "dispatch_unknown"
 }
+export type PendingFirstMessage = {
+  draftId: string | null
+  projectId?: string
+  text: string
+}
+type HomeSend = {
+  content: ReturnType<ReturnType<typeof useComposer>["messageContent"]>
+  preview: string
+  requestId: string
+}
+
 export type SteerRetry = {
   threadId: string
   expectedTurnId: string
@@ -41,6 +52,9 @@ export function createConversationActions({
   setError,
   setWorking,
   setSteering,
+  setPendingFirstMessage,
+  setSendingFirstMessage,
+  projectAllowed,
 }: {
   state: Snapshot | null
   session: Session | null
@@ -48,6 +62,7 @@ export function createConversationActions({
   composer: Pick<
     ReturnType<typeof useComposer>,
     | "canSend"
+    | "homeProject"
     | "canSwitch"
     | "canSteer"
     | "draft"
@@ -57,10 +72,13 @@ export function createConversationActions({
   >
   refs: ActionRefs
   stream: ReturnType<typeof useConversationStream>
-  applySnapshot: (snapshot: Snapshot) => void
+  applySnapshot: (snapshot: Snapshot, preserveHomeDraft?: boolean) => void
   setError: (text: string) => void
   setWorking: (working: boolean) => void
   setSteering: (steering: boolean) => void
+  setPendingFirstMessage: (pending: PendingFirstMessage | null) => void
+  setSendingFirstMessage: (sending: boolean) => void
+  projectAllowed: (projectId: string) => boolean
 }) {
   const {
     actionPending,
@@ -73,35 +91,43 @@ export function createConversationActions({
   const { selectedView, viewEpoch, selectView, resetSession } = stream
   const { canSend, canSwitch, canSteer, draft, setDraft, clearDraft } = composer
 
+  async function dispatchMessage(
+    path: string,
+    data: object,
+    csrf: string,
+    epoch: number,
+  ) {
+    const ack = await api<Pick<
+      Snapshot,
+      "activeThreadId" | "materializedDraftId"
+    > | null>(path, data, csrf)
+    if (viewEpoch.current !== epoch) return false
+    // Never apply a partial acknowledgement as a conversation snapshot.
+    const promotion = ack ?? state
+    if (
+      selectedView.current
+      && promotion?.activeThreadId
+      && promotion.materializedDraftId === selectedView.current
+    )
+      selectView(promotion.activeThreadId)
+    return true
+  }
+
   async function action(
     path: string,
     data: object,
     onError: (message: string, code?: string) => void = setError,
+    homeSend?: HomeSend,
   ): Promise<boolean> {
     if (actionPending.current || working || !session?.csrf) return false
     actionPending.current = true
     setWorking(true)
     setError("")
-    const epoch = viewEpoch.current
+    let epoch = viewEpoch.current
     const initiatedThread = currentThread.current
     try {
-      if (path === "messages" || path === "goal") {
-        const ack = await api<Pick<
-          Snapshot,
-          "activeThreadId" | "materializedDraftId"
-        > | null>(path, data, session.csrf)
-        if (viewEpoch.current !== epoch) return false
-        // SSE may already have promoted a draft before a transport retry.
-        // Never apply a partial acknowledgement as a conversation snapshot.
-        const promotion = ack ?? state
-        if (
-          selectedView.current
-          && promotion?.activeThreadId
-          && promotion.materializedDraftId === selectedView.current
-        )
-          selectView(promotion.activeThreadId)
-        return true
-      }
+      if (path === "messages" || path === "goal")
+        return await dispatchMessage(path, data, session.csrf, epoch)
       const received = await api<Snapshot | null>(
         path,
         data,
@@ -127,6 +153,34 @@ export function createConversationActions({
         ) {
           onError("Conversation is unavailable.")
           return false
+        }
+        if (homeSend) {
+          if (!received.draft || !projectAllowed(received.draft.projectId)) {
+            onError(
+              "Project is no longer available. Choose a project before retrying.",
+            )
+            return false
+          }
+          const threadId = received.activeThreadId
+          retry.current = {
+            threadId,
+            originalDraftId: threadId,
+            payload: JSON.stringify(homeSend.content),
+            requestId: homeSend.requestId,
+          }
+          setPendingFirstMessage({ draftId: threadId, text: homeSend.preview })
+          // Keep the original input and request ID when installing this exact
+          // authorized draft. Hold the same action lock across both requests.
+          applySnapshot(received, true)
+          selectView(threadId)
+          epoch = viewEpoch.current
+          path = "messages"
+          return await dispatchMessage(
+            path,
+            { threadId, ...homeSend.content, requestId: homeSend.requestId },
+            session.csrf,
+            epoch,
+          )
         }
         applySnapshot(received)
         selectView(received.activeThreadId)
@@ -158,10 +212,9 @@ export function createConversationActions({
 
   async function send(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
-    if (actionPending.current || steerPending.current || !state?.activeThreadId)
-      return
+    if (actionPending.current || steerPending.current || !state) return
     if (state.busy) {
-      if (!canSteer || !state.activeTurnId) return
+      if (!canSteer || !state.activeTurnId || !state.activeThreadId) return
       // An SSE start may beat a lost HTTP response. Steer uses a different
       // request ID, so the normal message deduplication cannot protect it.
       if (
@@ -179,7 +232,12 @@ export function createConversationActions({
       await steer(state.activeThreadId, state.activeTurnId)
       return
     }
-    if (!canSend || !canSwitch) return
+    if (
+      !canSend
+      || !canSwitch
+      || (!state.activeThreadId && !composer.homeProject)
+    )
+      return
     if (
       steerRetry.current?.uncertain
       && !window.confirm(
@@ -193,6 +251,29 @@ export function createConversationActions({
     const payload = JSON.stringify(content)
     if (typeof crypto.randomUUID !== "function") {
       setError("Remote requires a secure browser context (HTTPS or loopback).")
+      return
+    }
+    const preview = [
+      ...(content.text ? [content.text] : []),
+      ...(content.images ?? []).map(() => "[Image]"),
+    ].join("\n")
+    if (!threadId) {
+      const projectId = composer.homeProject
+      const requestId = crypto.randomUUID()
+      keepBottom.current = true
+      setSendingFirstMessage(true)
+      setPendingFirstMessage({ draftId: null, projectId, text: preview })
+      if (
+        await action("threads", { projectId }, setError, {
+          content,
+          requestId,
+          preview,
+        })
+      ) {
+        clearDraft()
+        retry.current = null
+      } else setPendingFirstMessage(null)
+      setSendingFirstMessage(false)
       return
     }
     if (
@@ -222,6 +303,14 @@ export function createConversationActions({
       }
     }
     keepBottom.current = true
+    const firstMessage = state.draft?.id === threadId && !state.messages.length
+    if (firstMessage) {
+      setSendingFirstMessage(true)
+      setPendingFirstMessage({
+        draftId: threadId,
+        text: preview,
+      })
+    }
     if (
       await action("messages", {
         threadId,
@@ -231,7 +320,8 @@ export function createConversationActions({
     ) {
       clearDraft()
       retry.current = null
-    }
+    } else if (firstMessage) setPendingFirstMessage(null)
+    if (firstMessage) setSendingFirstMessage(false)
   }
 
   async function steer(threadId: string, expectedTurnId: string) {

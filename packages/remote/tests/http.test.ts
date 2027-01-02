@@ -21,6 +21,38 @@ import {
 } from "./fixtures/http-fixture"
 
 describe("Remote HTTP boundaries", () => {
+  test("project defaults require an authorized project ID and live session", async () => {
+    const f = await fixture()
+    const auth = await f.login()
+    const route = "/api/projects/defaults"
+    try {
+      expect((await f.request(route, { projectId: "p1" })).status).toBe(401)
+      expect(
+        (await f.request(route, { projectId: "p1" }, { cookie: auth.cookie }))
+          .status,
+      ).toBe(403)
+      expect(
+        (await f.request(route, { projectId: "p1", cwd: "other" }, auth))
+          .status,
+      ).toBe(400)
+      expect(f.calls).toEqual([])
+      const response = await f.request(route, { projectId: "p1" }, auth)
+      expect(response.status).toBe(200)
+      expect(response.headers.get("cache-control")).toBe("no-store")
+      expect(await response.json()).toEqual({
+        model: "fixture-model",
+        effort: "high",
+      })
+      expect(f.calls).toEqual([["project-defaults", "p1"]])
+      f.setDispatchMutation(async () => f.expire())
+      expect((await f.request(route, { projectId: "p1" }, auth)).status).toBe(
+        401,
+      )
+    } finally {
+      f.close()
+    }
+  })
+
   test("file previews require a live session and CSRF and return uncached bytes", async () => {
     const f = await fixture()
     const body = {
