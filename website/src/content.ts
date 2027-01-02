@@ -137,6 +137,7 @@ export const copy = {
       ],
     ],
     usageGuide: "Usage monitoring",
+    privacy: "Privacy & Security",
   },
   "zh-CN": {
     title: "Copilot API — 为 Claude Code、Codex 和 OpenCode 打造的本地 AI 网关",
@@ -270,5 +271,6 @@ export const copy = {
       ],
     ],
     usageGuide: "用量监控",
+    privacy: "隐私与安全",
   },
 } as const

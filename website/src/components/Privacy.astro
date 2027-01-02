@@ -1,0 +1,131 @@
+---
+import { ShieldCheck } from "@lucide/astro"
+import logo from "../../../desktop/assets/tray-icon-colored.svg?url"
+import { copy, repository } from "../content"
+import "@fontsource-variable/geist"
+import "../styles/site.css"
+
+interface Props { lang: keyof typeof copy }
+const { lang } = Astro.props
+const zh = lang === "zh-CN"
+const t = (en: string, cn: string) => zh ? cn : en
+const base = import.meta.env.BASE_URL
+const english = new URL(base + "privacy/", Astro.site)
+const chinese = new URL(base + "zh/privacy/", Astro.site)
+const docs = repository + "/blob/dev/docs/guides/" + lang + "/"
+const title = copy[lang].privacy
+const description = t(
+  "Where Copilot API sends requests, what the gateway and Copilot Remote store, and how to remove your data or report a vulnerability.",
+  "了解 Copilot API 把请求发给谁、网关和 Copilot Remote 保存哪些数据，以及如何清理数据或私下报告漏洞。",
+)
+const sections = {
+  requests: t("Where requests go", "请求去向"),
+  keys: t("Keys and access", "密钥与访问权限"),
+  records: t("Logs and retention", "日志与保留期限"),
+  remote: "Copilot Remote",
+  cleanup: t("Removing your data", "清理数据"),
+  report: t("Report a vulnerability", "报告漏洞"),
+}
+---
+<!doctype html>
+<html lang={lang}>
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>{title} | Copilot API</title>
+    <meta name="description" content={description} />
+    <link rel="icon" type="image/svg+xml" href={logo} />
+    <link rel="canonical" href={zh ? chinese : english} />
+    <link rel="alternate" hreflang="en" href={english} />
+    <link rel="alternate" hreflang="zh-CN" href={chinese} />
+  </head>
+  <body>
+    <header>
+      <div class="wrap flex items-center justify-between">
+        <a class="brand" href={base + (zh ? "zh/" : "")}><img src={logo} alt="" width="28" height="28" />Copilot API</a>
+        <a href={zh ? english : chinese} lang={zh ? "en" : "zh-CN"}>{copy[lang].language}</a>
+      </div>
+    </header>
+    <main class="wrap">
+      <div class="intro">
+        <ShieldCheck size={34} aria-hidden="true" />
+        <h1>{title}</h1>
+        <p>{t("The gateway runs on your computer by default. When you use a cloud model, the provider receives the content your coding tool sends.", "网关默认在你的电脑上运行。使用云端模型时，模型服务商会收到编程工具发出的请求内容。")}</p>
+      </div>
+      <div class="layout">
+        <nav aria-label={t("On this page", "本页目录")}>
+          {Object.entries(sections).map(([id, label]) => <a href={"#" + id}>{label}</a>)}
+        </nav>
+        <article>
+          <section id="requests">
+            <h2>{sections.requests}</h2>
+            <p>{t("Requests can include prompts, code, images and tool output. A fallback rule may retry a request with a different provider. A separate review model may also receive tool context. Check your mappings and review settings before sending sensitive data.", "请求可能包含提示词、代码、图片和工具输出。配置了故障转移时，网关可能把同一请求发给另一家服务商重试。单独配置的审核模型也可能收到工具调用的上下文。发送敏感数据前，请检查模型映射和审核设置。")}</p>
+            <p>{t("Each provider applies its own data policy. To see which providers the gateway tried, open the request trace in the admin console.", "各服务商按自己的数据政策处理请求。要核对网关尝试过哪些服务商，可在管理台查看请求详情。")} <a href={docs + "usage.md"}>{copy[lang].usageGuide}</a></p>
+            <p>{t("By default, the gateway keeps usage records on your machine and does not send them to the project maintainers. Installed plugins can export events. The gateway may fetch the model catalog from models.dev, and Desktop checks GitHub for updates.", "默认情况下，网关将用量记录保存在本机，不会把这些记录发给项目维护者。自行安装的插件可以导出事件。网关可能访问 models.dev 获取模型目录，桌面端会连接 GitHub 检查更新。")}</p>
+            <p>{t("This website uses no analytics scripts. ", "本站未使用访问统计脚本。")}<a href="https://docs.github.com/en/pages/getting-started-with-github-pages/what-is-github-pages">GitHub Pages</a>{t(" logs visitor IP addresses for security.", " 会出于安全目的记录访客 IP 地址。")}</p>
+          </section>
+          <section id="keys">
+            <h2>{sections.keys}</h2>
+            <p>{t("On a single machine, the gateway stores configuration and credentials under ", "单机网关默认将配置和凭据保存在 ")}<code>~/.local/share/copilot-api</code>{t(" by default. Check ", "。如果修改过路径，请检查 ")}<code>COPILOT_API_HOME</code>{t(" or the Docker volume mounted at ", " 或 Docker 挂载到 ")}<code>/data</code>{t(". Treat config.json, OAuth files and backups as secrets. They can contain readable keys and tokens.", " 的数据卷。请限制配置文件 config.json、OAuth 凭据文件及备份的读取权限，其中可能有明文密钥和令牌。")}</p>
+            <p>{t("Give coding tools a client key. Reserve the admin key for the console and admin API. The console can remember it in browser storage. Sign out on shared devices. Keep the gateway on loopback for local use. For network access, require client keys and HTTPS and restrict who can connect.", "给编程工具使用客户端密钥。管理密钥只用于管理台和管理接口。浏览器可以记住管理密钥，在共享设备上用完请退出登录。本机使用时保持回环监听。跨设备访问时请启用客户端密钥、使用 HTTPS 并限制访问来源。")}</p>
+            <p>{t("Cluster deployments can also store configuration, usage and shared OAuth credentials in PostgreSQL and runtime state in Redis.", "集群部署还可将配置、用量和共享 OAuth 凭据存入 PostgreSQL，将运行状态存入 Redis。")} <a href={docs + "cluster.md"}>{t("Cluster storage", "集群存储说明")}</a></p>
+          </section>
+          <section id="records">
+            <h2>{sections.records}</h2>
+            <dl>
+              <dt>{t("Request traces · 7 days by default", "请求追踪 · 默认保留 7 天")}</dt>
+              <dd>{t("Traces record routing, account fingerprints, timing and error categories. They exclude prompts and responses. Set ", "追踪记录路由、账号指纹、耗时和错误类别，不保存提示词和回答。可通过 ")}<code>requestTrace.retentionDays</code>{t(" to change the period or set ", " 调整天数，或将 ")}<code>requestTrace.mode</code>{t(" to ", " 设为 ")}<code>off</code>{t(" to stop new traces.", " 停止新增追踪记录。")}</dd>
+              <dt>{t("Usage history · no expiry by default", "用量历史 · 默认长期保留")}</dt>
+              <dd>{t("The local SQLite database records models, token counts, timing and estimated costs. Set ", "本地 SQLite 数据库记录模型、Token 数、耗时和估算费用。将 ")}<code>tokenUsageRetentionDays</code>{t(" to a positive number of days to limit retention. The gateway checks for expired records at startup and daily.", " 设为正整数可限制保留天数。网关在启动时及之后每天清理过期记录。")}</dd>
+              <dt>{t("Diagnostic logs · check before sharing", "诊断日志 · 分享前请检查")}</dt>
+              <dd>{t("Verbose logs can include prompts. The ", "详细日志可能包含提示词。启用 ")}<code>--show-token</code>{t(" option can print credentials. Remove secrets and private content before sharing logs, screenshots or generated client configurations.", " 可能输出凭据。分享日志、截图或生成的客户端配置前，请移除密钥和私有内容。")} <a href={docs + "configuration.md"}>{t("Configuration reference", "配置参考")}</a></dd>
+            </dl>
+          </section>
+          <section id="remote">
+            <h2>{sections.remote}</h2>
+            <p>{t("A signed-in browser can view conversations, file previews and diffs, and approve supported actions with the permissions of your local Codex process. The project list only limits what appears in the interface. Keep the Codex sandbox and approval rules in place.", "登录后的浏览器可以查看会话、文件预览和代码变更，还能在本机 Codex 权限范围内批准支持的操作。项目列表只限制界面中的可选项目。请保留 Codex 沙箱和审批规则。")}</p>
+            <p>{t("Use a private network such as ", "请通过私有网络访问，例如使用 ")}<a href="https://tailscale.com/docs/features/tailscale-serve">Tailscale Serve</a>{t(". Restrict access to trusted devices and use a unique Remote password. Avoid public tunnels. If a device is lost, sign out to revoke all Remote sessions. Running Codex tasks can continue.", "。仅允许受信任的设备访问，设置独立的 Remote 密码，避免使用公网隧道。设备丢失时，请退出登录以撤销所有 Remote 会话。运行中的 Codex 任务仍可能继续。")}</p>
+            <p>{t("Remote stores a password hash, configuration, TLS files and a short session index under ", "Remote 将密码哈希、配置、TLS 文件和简短会话索引保存在独立目录，可通过 ")}<code>COPILOT_REMOTE_HOME</code>{t(" or its platform default. Codex manages the original history separately. The Remote service worker caches only static assets. Conversations and previews require a live connection.", " 指定。Codex 单独管理原始会话历史。Remote 的 Service Worker 只缓存静态资源，查看会话和文件预览需要在线连接。")} <a href={repository + "/blob/dev/packages/remote/README" + (zh ? ".zh-CN" : "") + ".md"}>{t("Remote data locations", "查看各系统的默认目录")}</a></p>
+          </section>
+          <section id="cleanup">
+            <h2>{sections.cleanup}</h2>
+            <ol>
+              <li>{t("Restore client backups in Desktop before uninstalling. Remove any manually copied keys from client files and environment variables. Sign out of the console and Remote.", "卸载前先在桌面端恢复客户端配置备份，移除手动复制到配置文件和环境变量中的密钥。退出管理台和 Remote。")}</li>
+              <li>{t("Stop the gateway and Remote. Back up what you need, then remove their data directories and any separate SQLite file set by ", "停止网关和 Remote。备份需要保留的数据后，再清理各自的数据目录，以及通过 ")}<code>COPILOT_API_SQLITE_DB_PATH</code>{t(". Review Docker volumes and shared databases with their administrator.", " 单独指定的 SQLite 文件。Docker 卷和共享数据库请与管理员确认后再清理。")}</li>
+              <li>{t("Revoke unused keys and OAuth grants with each provider. Remove any Remote CA and client certificates you installed. Manage Codex history and provider records separately.", "到各服务商撤销不用的密钥和 OAuth 授权。移除曾安装的 Remote CA 和客户端证书。Codex 历史和服务商保留的记录需另行处理。")}</li>
+            </ol>
+          </section>
+          <section id="report">
+            <h2>{sections.report}</h2>
+            <p>{t("Email the maintainer privately with the affected version, impact and steps using test data. Keep credentials and vulnerability details out of public issues.", "请私下发邮件给维护者，注明受影响版本、影响范围和使用测试数据复现的步骤。请勿在公开 Issue 中披露凭据或漏洞细节。")}</p>
+            <a href={repository + "/blob/dev/SECURITY.md"}>{t("How to report privately", "查看私下报告方式")} →</a>
+          </section>
+        </article>
+      </div>
+    </main>
+  </body>
+</html>
+<style>
+  main { padding-block: clamp(2rem, 6vw, 5rem); overflow-wrap: anywhere; }
+  .intro { max-width: 50rem; margin-bottom: 3rem; color: var(--accent); }
+  .intro p { font-size: 1.15rem; }
+  .intro h1 { color: var(--ink); font-size: clamp(2.25rem, 6vw, 4rem); margin: 1rem 0; }
+  .layout { display: grid; grid-template-columns: minmax(13rem, 1fr) minmax(0, 46rem); gap: 3rem; }
+  nav { align-self: start; position: sticky; top: 2rem; display: flex; flex-direction: column; gap: .85rem; color: var(--muted); font-size: .95rem; }
+  section + section { margin-top: 2rem; padding-top: 2rem; border-top: 1px solid var(--edge); }
+  h2 { font-size: 1.6rem; letter-spacing: -.025em; margin-bottom: 1rem; }
+  article { line-height: 1.7; }
+  article a { color: var(--accent); text-decoration: underline; text-underline-offset: .2em; }
+  p + p, p + a, li + li { margin-top: .8rem; }
+  code { color: var(--ink); font-size: .9em; }
+  dd, li { color: var(--muted); }
+  dt { margin: 1rem 0 .25rem; font-weight: 600; }
+  ol { list-style: decimal; padding-inline-start: 1.3rem; }
+  #report { padding: 1.5rem; border: 1px solid var(--edge); border-radius: 1rem; background: var(--surface); }
+  #report a { display: inline-block; }
+  @media (max-width: 800px) {
+    .layout { grid-template-columns: 1fr; gap: 2rem; }
+    nav { position: static; flex-flow: row wrap; gap: .65rem 1.25rem; color: var(--accent); }
+    .intro { margin-bottom: 1.5rem; }
+  }
+</style>

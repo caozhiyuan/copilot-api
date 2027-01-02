@@ -71,6 +71,72 @@ test("recommend only a supported desktop OS", () => {
 for (const lang of ["en", "zh-CN"] as const) {
   const path = lang === "en" ? "" : "zh/"
   const t = copy[lang]
+  test(`${lang} links privacy guidance, data controls and private reporting`, async () => {
+    const url = base + path + "privacy/"
+    const file = path ? "README.zh-CN.md" : "README.md"
+    const read = (name: string) =>
+      readFileSync(new URL("../../" + name, import.meta.url), "utf8")
+    expect(read(file)).toContain(url)
+    expect(read("packages/remote/" + file)).toContain(url + "#remote")
+    expect(read("SECURITY.md")).toContain(url)
+    const win = new Window({ url })
+    try {
+      const doc = win.document as unknown as Document
+      doc.documentElement.innerHTML = readFileSync(
+        new URL(path + "privacy/index.html", dist),
+        "utf8",
+      )
+      expect(doc.querySelector("h1")?.textContent).toBe(t.privacy)
+      expect(
+        doc.querySelector("link[rel=canonical]")?.getAttribute("href"),
+      ).toBe(url)
+      expect(doc.querySelector<HTMLAnchorElement>("header .brand")?.href).toBe(
+        base + path,
+      )
+      expect(doc.querySelector<HTMLAnchorElement>("header a[lang]")?.href).toBe(
+        base + (path ? "" : "zh/") + "privacy/",
+      )
+      const links = doc.querySelectorAll<HTMLAnchorElement>("nav a")
+      expect(links).toHaveLength(6)
+      for (const link of links) {
+        expect(doc.querySelector(link.hash + " h2")?.textContent).toBe(
+          link.textContent,
+        )
+      }
+      expect(doc.querySelector("#keys")?.textContent).toContain(
+        "COPILOT_API_HOME",
+      )
+      const records = doc.querySelector("#records")?.textContent
+      for (const setting of [
+        "requestTrace.retentionDays",
+        "requestTrace.mode",
+        "tokenUsageRetentionDays",
+        "--show-token",
+      ]) {
+        expect(records).toContain(setting)
+      }
+      expect(records).toContain(path ? "7 天" : "7 days")
+      expect(doc.querySelector("#remote")?.textContent).toContain(
+        "COPILOT_REMOTE_HOME",
+      )
+      expect(doc.querySelector("#cleanup")?.textContent).toContain(
+        "COPILOT_API_SQLITE_DB_PATH",
+      )
+      expect(doc.querySelector<HTMLAnchorElement>("#report a")?.href).toBe(
+        repository + "/blob/dev/SECURITY.md",
+      )
+      expect(doc.querySelector("script")).toBeNull()
+      for (const link of doc.querySelectorAll<HTMLAnchorElement>("article a")) {
+        const prefix = repository + "/blob/dev/"
+        if (link.href.startsWith(prefix)) {
+          expect(read(link.href.slice(prefix.length))).not.toBeEmpty()
+        }
+      }
+    } finally {
+      await win.happyDOM.close()
+    }
+  })
+
   test(`${lang} links the first-request guide and serves the matching setup and screenshot`, async () => {
     const guide = path + "guides/codex-copilot/"
     const home = readFileSync(new URL(path + "index.html", dist), "utf8")
@@ -220,6 +286,11 @@ for (const lang of ["en", "zh-CN"] as const) {
       expect(
         doc.querySelector<HTMLAnchorElement>("footer a:nth-child(2)")?.href,
       ).toBe(`${repository}/blob/dev/docs/guides/${lang}/usage.md`)
+      const privacy = doc.querySelector<HTMLAnchorElement>(
+        'footer a[href$="/privacy/"]',
+      )
+      expect(privacy?.href).toBe(base + path + "privacy/")
+      expect(privacy?.textContent).toBe(t.privacy)
       expect(
         doc.querySelector<HTMLAnchorElement>("header a[aria-label]")?.href,
       ).toBe(base + (path ? "" : "zh/"))

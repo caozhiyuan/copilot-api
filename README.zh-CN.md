@@ -164,6 +164,8 @@ https://github.com/user-attachments/assets/f8698a67-6a53-4446-934d-cd5748daf0b6
 | [API 与认证](docs/guides/zh-CN/api.md) | 支持的认证请求头与 CORS 规则、OpenAI / Codex 后端 / Anthropic 端点、用量监控接口与管理配置接口 |
 | [故障排查](docs/guides/zh-CN/troubleshooting.md) | 常见问题及解决方法 |
 
+查看[隐私与安全](https://caozhiyuan.github.io/copilot-api/zh/privacy/)，了解数据去向、保留期限和清理方法。发现漏洞请[私下报告](SECURITY.md)。
+
 使用 GitHub Copilot 前请阅读 [GitHub Copilot 安全提示](NOTICE.md#github-copilot-security-notice)。
 
 ## 支持项目

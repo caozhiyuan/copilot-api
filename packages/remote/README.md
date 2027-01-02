@@ -112,6 +112,8 @@ For local-only browser development, use `--host 127.0.0.1 --loopback-http` witho
 
 ## Security and local configuration
 
+See [Privacy & Security](https://caozhiyuan.github.io/copilot-api/privacy/#remote) for remote access, cleanup and private vulnerability reporting.
+
 - Remote is a single-operator coding tool, not a general-purpose remote terminal or multi-user server. Authenticated users can exercise Codex's actual execution permissions. Keep approved sandbox/approval settings and use the minimum permissions required. Remote does not auto-approve unsupported or credential-seeking requests.
 - Remote uses password authentication, Secure/HttpOnly/SameSite=Strict session cookies, exact Host/Origin and CSRF checks. Sign out all sessions on device loss. Shell commands (including arguments and paths), search inputs and model responses can contain sensitive data; do not put secrets in prompts or command lines. Raw tool results and hidden reasoning are not exposed as tool summaries.
 - Configuration, password hash, TLS material and a short thread index are private local data. Codex retains conversation history. Keep this data directory under your own user account; do not share it. Defaults: Windows `%LOCALAPPDATA%\copilot-remote`, macOS `~/Library/Application Support/copilot-remote`, Linux/WSL `${XDG_DATA_HOME:-$HOME/.local/share}/copilot-remote`. Override with `COPILOT_REMOTE_HOME`.

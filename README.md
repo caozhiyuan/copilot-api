@@ -152,6 +152,8 @@ Every client talks to the same local endpoint. The gateway routes each request t
 | [API and Authentication](docs/guides/en/api.md) | Allowed auth headers and CORS rules, OpenAI, Codex backend, and Anthropic endpoints, usage monitoring routes, and admin configuration endpoints |
 | [Troubleshooting](docs/guides/en/troubleshooting.md) | Common issues and solutions |
 
+See [Privacy & Security](https://caozhiyuan.github.io/copilot-api/privacy/) for data storage, retention and cleanup. [Report vulnerabilities privately](SECURITY.md).
+
 Before using GitHub Copilot, read the [GitHub Copilot Security Notice](NOTICE.md#github-copilot-security-notice).
 
 ## Support

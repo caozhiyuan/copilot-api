@@ -112,6 +112,8 @@ mTLS 要求 HTTPS 在 Remote 本身终止，不能使用 Tailscale Serve 或其�
 
 ## 安全与本地配置
 
+查看[隐私与安全](https://caozhiyuan.github.io/copilot-api/zh/privacy/#remote)，了解远程访问权限、数据清理和漏洞私报方式。
+
 - Remote 是面向单个使用者的编程工具，不是通用远程终端或多用户服务器。认证后的用户能够行使 Codex 实际拥有的执行权限。请沿用获批准的沙箱与审批策略，坚持最小权限；Remote 不会自动批准不受支持的操作或凭据请求。
 - 使用密码认证、Secure/HttpOnly/SameSite=Strict 会话 Cookie、精确的 Host/Origin 和 CSRF 校验。设备丢失时及时退出所有会话。Shell 命令（包括参数和路径）、搜索内容和模型回复可能包含敏感信息，不要在提示词和命令行中加入秘密。工具摘要不会暴露原始工具结果或隐藏的思考内容。
 - 配置、密码哈希、TLS 文件和短会话索引保存在独立的本地数据目录；Codex 保留原生历史。保持目录仅由本人访问，不要共享。Windows：`%LOCALAPPDATA%\copilot-remote`；macOS：`~/Library/Application Support/copilot-remote`；Linux/WSL：`${XDG_DATA_HOME:-$HOME/.local/share}/copilot-remote`。可通过 `COPILOT_REMOTE_HOME` 修改。
