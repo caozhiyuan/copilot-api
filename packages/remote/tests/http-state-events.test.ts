@@ -275,6 +275,19 @@ describe("Remote state event streams", () => {
     expect(
       (await update({ messages: [...current, statusOnly] })).messages,
     ).toEqual([{ index: 4, message: statusOnly }])
+    const activity = {
+      id: "activity-row",
+      role: "tool" as const,
+      text: "Started agent",
+      agentActivity: "terminal" as const,
+      agentId: "old",
+      agentLabel: "Old",
+    }
+    await update({ messages: [...current, statusOnly, activity] })
+    const renamed = { ...activity, agentLabel: "New", agentId: "new" }
+    expect(
+      (await update({ messages: [...current, statusOnly, renamed] })).messages,
+    ).toEqual([{ index: 5, message: renamed }])
     delete f.snapshot.activity
     const stopped = await update({
       activeTurnId: null,

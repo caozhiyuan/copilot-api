@@ -7,6 +7,7 @@ import { reasoningEvent, activityItemId } from "./activity"
 import type { PendingContextResume, ConversationState } from "./state"
 import type { CodexSubagents } from "./subagents"
 import { CodexEventItems } from "./event-items"
+import { agentActivityMessage } from "./agent-activity-message"
 import { CodexApprovals } from "./approvals"
 
 const MAX_DIFF_BYTES = 256 * 1024
@@ -139,8 +140,24 @@ export class CodexEvents {
       eventTurn
       && (state.settledTurns.has(eventTurn)
         || (state.turnId && state.turnId !== eventTurn))
-    )
+    ) {
+      // Lifecycle completion can arrive after the parent turn settles.
+      // Do not bypass the ordinary transcript/approval turn guard.
+      if (
+        method === "item/completed"
+        && state.settledTurns.has(eventTurn)
+        && this.host.subagents.lateLifecycle(
+          state,
+          object(params.item),
+          eventTurn,
+        )
+      ) {
+        const row = agentActivityMessage(object(params.item), state.id, false)
+        if (row) this.upsert(state, row)
+        this.host.changed(state)
+      }
       return
+    }
     const trackActivity =
       !!state.busy && !!state.turnId && eventTurn === state.turnId
     if (method === "turn/diff/updated") {
@@ -284,6 +301,7 @@ export class CodexEvents {
   ) {
     const usage = parseContextUsage(params.tokenUsage)
     if (!usage) return
+    this.host.subagents.observeChildContextUsage(params, usage)
     const restoring = this.host.pendingResume(string(params.threadId))
     if (
       restoring

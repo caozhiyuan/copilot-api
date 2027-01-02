@@ -153,6 +153,7 @@ export class CodexController {
     state: (id) => this.states.get(id),
     saved: (id) => this.access.saved(id),
     threadAllowed: (thread) => this.access.threadAllowed(thread),
+    changed: (state) => this.changed(state),
     invalidate: (state) => {
       this.invalidateState(state)
       this.changed()

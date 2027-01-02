@@ -10,6 +10,12 @@ export function publicSubagentDetail(detail: SubagentDetail): SubagentDetail {
       model: detail.agent.model,
       effort: detail.agent.effort,
       prompt: detail.agent.prompt,
+      ...(detail.agent.contextUsage && {
+        contextUsage: {
+          usedTokens: detail.agent.contextUsage.usedTokens,
+          windowTokens: detail.agent.contextUsage.windowTokens,
+        },
+      }),
     },
     available: detail.available,
     messages:

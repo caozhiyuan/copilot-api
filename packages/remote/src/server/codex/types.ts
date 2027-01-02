@@ -14,6 +14,10 @@ export type Message = {
   imageStatus?:
     "generating" | "completed" | "failed" | "interrupted" | "unconfirmed"
   generatedImage?: string
+  agentActivity?: "pending" | "terminal"
+  agentId?: string
+  agentIds?: string[]
+  agentLabel?: string
 }
 export type Approval = {
   id: string
@@ -39,6 +43,7 @@ export type SubagentStatus =
   | "completed"
   | "errored"
   | "shutdown"
+  | "closed"
   | "notFound"
 export type Subagent = {
   id: string
@@ -47,6 +52,7 @@ export type Subagent = {
   model: string | null
   effort: string | null
   prompt: string | null
+  contextUsage?: ContextUsage
 }
 export type SubagentDetail = {
   parentThreadId: string

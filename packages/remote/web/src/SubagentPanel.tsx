@@ -1,5 +1,6 @@
 import type { Subagent, SubagentStatus } from "../../src/server/codex"
 import { Icon } from "./Icon"
+import { ContextUsage } from "./ContextUsage"
 
 export const agentStatusLabels: Record<SubagentStatus, string> = {
   unknown: "Unknown",
@@ -9,6 +10,7 @@ export const agentStatusLabels: Record<SubagentStatus, string> = {
   completed: "Completed",
   errored: "Failed",
   shutdown: "Shutdown",
+  closed: "Closed",
   notFound: "Not found",
 }
 
@@ -34,6 +36,7 @@ export function SubagentPanel({
     unknown: 4,
     notFound: 5,
     shutdown: 6,
+    closed: 6,
     completed: 7,
   }
   const ordered = [...agents].sort(
@@ -90,6 +93,11 @@ export function SubagentPanel({
                     title="Model and reasoning effort reported by Codex (requested in v1, resolved in v2)"
                   >
                     {[agent.model, agent.effort].filter(Boolean).join(" · ")}
+                  </p>
+                )}
+                {agent.contextUsage && (
+                  <p className="subagent-meta">
+                    <ContextUsage usage={agent.contextUsage} />
                   </p>
                 )}
                 {agent.prompt && (

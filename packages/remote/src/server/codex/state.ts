@@ -20,6 +20,7 @@ export type PendingContextResume = {
   liveTurnId?: string | null
   replies: { turnId: string; live: boolean; id: string; text: string }[]
   compactions: { turnId: string; id: string; started: boolean }[]
+  lifecycle: { turnId: string; item: RecordValue }[]
 }
 export type PendingApproval = Approval & {
   rpcId: RpcId
@@ -76,7 +77,18 @@ export class ConversationState {
   pendingCompactions = new Map<string, string | null>()
   subagents = new Map<
     string,
-    { agent: Subagent; resolvedModel: boolean; resolvedEffort: boolean }
+    {
+      agent: Subagent
+      resolvedModel: boolean
+      resolvedEffort: boolean
+      metadataRevision: symbol
+      verified?: boolean
+      verifiedName?: boolean
+      parentTurnId?: string
+      completedItems?: Set<string>
+      childTurnId?: string
+      settledChildTurns?: Set<string>
+    }
   >()
   subagentEpoch = 0
   approvals = new Map<string, PendingApproval>()

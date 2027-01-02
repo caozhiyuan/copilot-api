@@ -9,7 +9,11 @@ import {
 import Markdown, { type Components } from "react-markdown"
 import remarkGfm from "remark-gfm"
 
-import type { Message, TurnActivity } from "../../src/server/codex/types"
+import type {
+  Message,
+  Subagent,
+  TurnActivity,
+} from "../../src/server/codex/types"
 import { Icon } from "./Icon"
 import { FilePreview, type PreviewContext } from "./FilePreview"
 import { fileCitations } from "../../src/file-citations"
@@ -213,8 +217,12 @@ export function MessageContent({
   preview,
   streaming,
   onFlush,
+  agents,
+  onAgent,
 }: StreamingProps & {
   message: Message
+  agents?: Subagent[]
+  onAgent?: (agent: Subagent, trigger: HTMLButtonElement) => void
   preview?: PreviewContext
 }) {
   const [file, setFile] = useState<FileReference>()
@@ -239,6 +247,44 @@ export function MessageContent({
       : image ?
         <div>{text}</div>
       : text}
+      {message.agentActivity && message.agentLabel && (
+        <div>
+          {(message.agentIds ?? (message.agentId ? [message.agentId] : [])).map(
+            (id, index) => {
+              const agent = agents?.find((entry) => entry.id === id)
+              const fallback =
+                message.agentIds ? id.slice(0, 8) : message.agentLabel
+              return (
+                <span key={id}>
+                  {index > 0 && ", "}
+                  {agent && onAgent ?
+                    <>
+                      <button
+                        type="button"
+                        className="file-link"
+                        aria-label={`Read ${agent.name} activity details`}
+                        onClick={(event) => onAgent(agent, event.currentTarget)}
+                      >
+                        {agent.name}
+                      </button>
+                      {!message.agentIds && (agent.model || agent.effort) && (
+                        <span>
+                          {" "}
+                          ·{" "}
+                          {[agent.model, agent.effort]
+                            .filter(Boolean)
+                            .join(" · ")}
+                        </span>
+                      )}
+                    </>
+                  : fallback}
+                </span>
+              )
+            },
+          )}
+          {!message.agentIds && !message.agentId && message.agentLabel}
+        </div>
+      )}
       {context && image && (
         <PreviewLink file={image} onOpen={setFile}>
           View image

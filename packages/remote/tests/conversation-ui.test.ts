@@ -89,6 +89,7 @@ test("history, child activity and archive stay scoped to the selected conversati
     { id: "1", role: "user", text: "Run check" },
     { id: "2", role: "status", text: "Thought" },
     { id: "3", role: "tool", text: "Check" },
+
     {
       id: "4",
       role: "assistant",
@@ -685,8 +686,74 @@ test("history, child activity and archive stay scoped to the selected conversati
     await click(".questions button")
     expect(calls).toContain("/api/answers")
     await parent.emit(selected)
+    expect(doc.querySelector(".subagent-row .context-usage")).toBeNull()
+    const contextAgent = {
+      ...agent,
+      contextUsage: { usedTokens: 35000, windowTokens: 400000 },
+    }
+    const contextState = {
+      ...selected,
+      subagents: [contextAgent, selected.subagents[1]],
+    }
+    const beforeContext = streams.length
+    await parent.emit(contextState)
+    const childContext = doc.querySelector(".subagent-row .context-usage")
+    expect(childContext?.textContent).toContain("Context 35K / 400K")
+    expect(childContext?.getAttribute("title")).toContain("35,000 of 400,000")
+    expect(doc.querySelectorAll(".subagent-row .context-usage")).toHaveLength(1)
+    expect(streams).toHaveLength(beforeContext)
 
-    await click(".subagent-row-button")
+    await parent.emit({
+      ...contextState,
+      messages: [
+        ...messages,
+        {
+          id: "agent-row",
+          role: "tool",
+          text: "Started agent",
+          agentActivity: "terminal",
+          agentId: "child",
+          agentLabel: "old-name",
+        },
+        {
+          id: "unknown-agent-row",
+          role: "tool",
+          text: "Completed agent",
+          agentActivity: "terminal",
+          agentId: "unknown-child",
+          agentLabel: "Unknown child",
+        },
+        {
+          id: "multi-agent-wait",
+          role: "tool",
+          text: "Waited (3 agents)",
+          agentActivity: "terminal",
+          agentIds: ["child", "other", "unknown-child"],
+          agentLabel: "child, other, unknown-",
+        },
+      ],
+    })
+    expect(
+      doc.querySelector('[aria-label="Read Reviewer activity details"]')
+        ?.textContent,
+    ).toBe("Reviewer")
+    expect(doc.querySelector(".conversation")?.textContent).not.toContain(
+      "old-name",
+    )
+    expect(doc.querySelector(".conversation")?.textContent).toContain(
+      "Unknown child",
+    )
+    expect(
+      doc.querySelector('[aria-label="Read Unknown child activity details"]'),
+    ).toBeNull()
+    expect(
+      doc.querySelector('[aria-label="Read Other activity details"]')
+        ?.textContent,
+    ).toBe("Other")
+    expect(
+      doc.querySelectorAll('[aria-label="Read Reviewer activity details"]'),
+    ).toHaveLength(2)
+    await click('[aria-label="Read Reviewer activity details"]')
     const child = streams.at(-1)!
     expect(child.url).toContain("parentThreadId=saved&childId=child&patch=1")
     await child.emit(
@@ -711,6 +778,31 @@ test("history, child activity and archive stay scoped to the selected conversati
       ],
     }
     await child.emit(activity, "activity")
+    expect(
+      doc.querySelector(".subagent-detail-meta .context-usage")?.textContent,
+    ).toContain("Context 35K / 400K")
+    const beforeUsageUpdate = streams.length
+    await parent.emit({
+      ...contextState,
+      subagents: [
+        {
+          ...contextAgent,
+          contextUsage: { usedTokens: 12000, windowTokens: null },
+        },
+        selected.subagents[1],
+      ],
+    })
+    const liveContext = doc.querySelector(
+      ".subagent-detail-meta .context-usage",
+    )
+    expect(liveContext?.textContent).toContain("Context 12K")
+    expect(liveContext?.getAttribute("title")).toContain(
+      "Context window not reported",
+    )
+    expect(streams).toHaveLength(beforeUsageUpdate)
+    expect(doc.querySelector(".subagent-detail-dialog")?.textContent).toContain(
+      "Child response",
+    )
     await click('.subagent-detail-dialog [title="/tmp/generated.png"]')
     expect(
       doc.querySelector(".file-view img")?.getAttribute("src"),
