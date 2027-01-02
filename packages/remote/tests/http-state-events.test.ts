@@ -1,4 +1,4 @@
-import { describe, expect, test } from "bun:test"
+import { describe, expect, spyOn, test } from "bun:test"
 
 import { type Snapshot } from "../src/server/codex"
 import { applySnapshotPatch, type SnapshotPatch } from "../src/snapshot-patch"
@@ -308,6 +308,77 @@ describe("Remote state event streams", () => {
     })
     await reconnected.cancel()
     f.close()
+  })
+
+  test("named heartbeats keep patch sequence intact and respect backpressure and session expiry", async () => {
+    const f = await fixture()
+    const auth = await f.login()
+    f.snapshot.threads = [{ id: "t1", projectId: "p1", title: "Test" }]
+    f.snapshot.activeThreadId = "t1"
+    const reply = { id: "a", role: "assistant" as const, text: "prefix" }
+    f.snapshot.messages = [reply]
+    const timers = spyOn(globalThis, "setInterval")
+    const cleared = spyOn(globalThis, "clearInterval")
+    try {
+      const reader = (
+        await f.request("/api/events?threadId=t1&patch=1", undefined, auth)
+      ).body!.getReader()
+      const index = timers.mock.calls.findIndex((args) => args[1] === 15_000)
+      expect(index).toBeGreaterThanOrEqual(0)
+      const callback = timers.mock.calls[index][0]
+      const timer = timers.mock.results[index]
+      if (typeof callback !== "function" || timer.type !== "return")
+        throw new Error("Missing state heartbeat timer")
+      const tick = () => Reflect.apply(callback, globalThis, [])
+      // An unread initial snapshot already fills the stream's queue.
+      tick()
+      expect(await sseEvent(reader)).toEqual({
+        event: "state",
+        data: f.snapshot,
+      })
+      f.notify() // A no-op update must not result in another state or patch.
+      const scopes = f.scopes.length
+      tick()
+      const heartbeat = await reader.read()
+      expect(new TextDecoder().decode(heartbeat.value)).toBe(
+        "event: heartbeat\ndata: {}\n\n",
+      )
+      expect(f.scopes).toHaveLength(scopes)
+
+      // While a heartbeat is queued, coalesce updates rather than enqueue
+      // another heartbeat or send intermediate snapshots.
+      tick()
+      for (const suffix of ["a", "ab", "abc"]) {
+        f.snapshot.messages = [{ ...reply, text: reply.text + suffix }]
+        f.notify()
+        tick()
+      }
+      expect(f.scopes).toHaveLength(scopes)
+      expect(await sseEvent(reader)).toEqual({ event: "heartbeat", data: {} })
+      expect(await sseEvent(reader)).toEqual({
+        event: "patch",
+        data: {
+          threadId: "t1",
+          sequence: 1,
+          messages: [{ id: "a", index: 0, offset: 6, append: "abc" }],
+        },
+      })
+      expect(f.scopes).toHaveLength(scopes + 1)
+
+      // The heartbeat callback itself checks expiry, even with no API
+      // requests and an unread frame still occupying the queue.
+      tick()
+      f.expire()
+      tick()
+      expect(f.retained()).toEqual([])
+      expect(cleared).toHaveBeenCalledWith(timer.value)
+      await expect(reader.read()).rejects.toThrow("Stream closed.")
+      expect((await f.request("/api/state", undefined, auth)).status).toBe(401)
+    } finally {
+      f.close()
+      timers.mockRestore()
+      cleared.mockRestore()
+    }
   })
 
   test("slow readers coalesce from their own last enqueued text and legacy readers receive full snapshots", async () => {

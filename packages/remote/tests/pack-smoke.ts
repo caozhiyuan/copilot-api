@@ -977,6 +977,10 @@ process.stdin.resume()
       parentBuffer = parentBuffer.slice(boundary + 2)
       const data = /^data: (.+)$/m.exec(frame)?.[1]
       if (!data) continue
+      if (frame.startsWith("event: heartbeat\n")) {
+        assert.equal(data, "{}")
+        continue
+      }
       assert.ok(
         !data.includes("PRIVATE_"),
         "Private reasoning or foreign data leaked",

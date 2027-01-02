@@ -161,7 +161,7 @@ export function registerStateEvents(
             return
           }
           try {
-            control.enqueue(encoder.encode(": heartbeat\n\n"))
+            control.enqueue(encoder.encode("event: heartbeat\ndata: {}\n\n"))
           } catch {
             end()
           }
