@@ -1,14 +1,48 @@
 import { expect, test } from "bun:test"
 import { resolveObjectURL } from "node:buffer"
-import { Window, type HTMLElement } from "happy-dom"
+import {
+  Window,
+  type HTMLButtonElement,
+  type HTMLElement,
+  type HTMLTextAreaElement,
+} from "happy-dom"
 import { act } from "react"
 
 test("history, child activity and archive stay scoped to the selected conversation", async () => {
   const win = new Window({ url: "https://remote.example.test" })
   const doc = win.document
+  let now = Date.now()
+  const realNow = Date.now
+  let hidden = false
+  let nextTimer = 0
+  const timers = new Map<number, { due: number; run: () => void }>()
+  Object.defineProperty(doc, "hidden", { get: () => hidden })
+  Object.assign(win, {
+    setTimeout: (run: () => void, delay: number) => {
+      const id = ++nextTimer
+      timers.set(id, { due: now + delay, run })
+      return id
+    },
+    clearTimeout: (id: number) => timers.delete(id),
+  })
+  const visibility = (value: boolean) =>
+    act(async () => {
+      hidden = value
+      doc.dispatchEvent(new win.Event("visibilitychange"))
+    })
+  const advanceTime = (ms: number) =>
+    act(async () => {
+      now += ms
+      for (const [id, timer] of [...timers])
+        if (timer.due <= now && timers.delete(id)) timer.run()
+    })
   doc.body.innerHTML = '<div id="root"></div>'
   const streams: Stream[] = []
   class Stream extends EventTarget {
+    static readonly CONNECTING = 0
+    static readonly OPEN = 1
+    static readonly CLOSED = 2
+
     readonly url: string
     closed = false
 
@@ -16,6 +50,10 @@ test("history, child activity and archive stay scoped to the selected conversati
       super()
       this.url = url
       streams.push(this)
+    }
+
+    get readyState() {
+      return this.closed ? Stream.CLOSED : Stream.OPEN
     }
 
     emit(data: object, type = "state") {
@@ -106,6 +144,11 @@ test("history, child activity and archive stay scoped to the selected conversati
   const archiveReply = new Promise<Response>((resolve) => {
     acknowledge = resolve
   })
+  const sends: { requestId: string; threadId: string; text: string }[] = []
+  let failSend!: (reason: Error) => void
+  const pendingSend = new Promise<Response>((_, reject) => {
+    failSend = reject
+  })
   const globals = {
     window: win,
     document: doc,
@@ -179,6 +222,11 @@ test("history, child activity and archive stay scoped to the selected conversati
             expectedTurnId: "external",
           })
           return new Response(null, { status: 204 })
+        case "/api/messages":
+          sends.push(JSON.parse(init.body as string) as (typeof sends)[number])
+          return sends.length === 1 ?
+              pendingSend
+            : new Response(null, { status: 204 })
         case "/api/answers":
           return Response.json(selected)
         case "/api/history/resume":
@@ -202,6 +250,7 @@ test("history, child activity and archive stay scoped to the selected conversati
       node.click()
     })
   try {
+    Date.now = () => now
     for (const [name, value] of Object.entries(globals))
       Object.defineProperty(globalThis, name, {
         configurable: true,
@@ -260,7 +309,159 @@ test("history, child activity and archive stay scoped to the selected conversati
     await click(".history-confirmation .dialog-cancel")
     await click(".history-resume")
     await click(".history-confirmation .primary")
-    const parent = streams.at(-1)!
+    let parent = streams.at(-1)!
+    await parent.emit(selected)
+    const input = doc.querySelector("textarea")!
+    const setInput = Object.getOwnPropertyDescriptor(
+      win.HTMLTextAreaElement.prototype,
+      "value",
+    )?.set?.bind(input)
+    expect(setInput).toBeDefined()
+    // Keep edits made inside the dialog, not just the initial /goal command.
+    await act(async () => {
+      setInput!("/goal Initial")
+      input.dispatchEvent(new win.Event("input", { bubbles: true }))
+    })
+    await click('[aria-label="Send"]')
+    const objective = doc.querySelector<HTMLTextAreaElement>(
+      ".goal-dialog textarea",
+    )!
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(
+        win.HTMLTextAreaElement.prototype,
+        "value",
+      )!.set!.call(objective, "Edited objective")
+      objective.dispatchEvent(new win.Event("input", { bubbles: true }))
+    })
+    const startGoal = doc.querySelector<HTMLButtonElement>(
+      ".goal-dialog .primary",
+    )!
+    expect(startGoal.disabled).toBe(false)
+    await visibility(true)
+    await advanceTime(60_000)
+    await visibility(false)
+    expect(objective.isConnected).toBe(true)
+    expect(startGoal.disabled).toBe(true)
+    await act(async () => {
+      startGoal.form!.dispatchEvent(
+        new win.Event("submit", { bubbles: true, cancelable: true }),
+      )
+    })
+    expect(calls).not.toContain("/api/goal")
+    await parent.emit({}, "heartbeat")
+    expect(objective.value).toBe("Edited objective")
+    expect(startGoal.disabled).toBe(false)
+    await click(".goal-dialog > button")
+    await act(async () => {
+      setInput!("Continue the existing task")
+      input.dispatchEvent(new win.Event("input", { bubbles: true }))
+    })
+    await click('[aria-label="Send"]')
+    expect(sends).toHaveLength(1)
+    expect(sends[0]).toMatchObject({
+      threadId: "saved",
+      text: "Continue the existing task",
+    })
+    expect(sends[0].requestId).toBeString()
+    expect(input.disabled).toBe(true)
+    // The network can change while native EventSource still reports OPEN.
+    // Reconnect the same view without cancelling or replaying a pending send.
+    const disconnected = parent
+    expect(disconnected.readyState).toBe(Stream.OPEN)
+    await act(async () => win.dispatchEvent(new win.Event("online")))
+    expect(disconnected.closed).toBe(true)
+    parent = streams.at(-1)!
+    expect(parent).not.toBe(disconnected)
+    expect(parent.url).toBe(disconnected.url)
+    // A stale full snapshot on the previous transport must never clear the
+    // active selection, pending request ID or the user's composer draft.
+    await disconnected.emit(initial)
+    expect(doc.querySelector(".header-title h1")?.textContent).toBe(
+      "Saved thread",
+    )
+    expect(input.value).toBe("Continue the existing task")
+    await parent.emit({
+      ...selected,
+      messages: [
+        ...messages,
+        { id: "new", role: "assistant", text: "Fresh snapshot" },
+      ],
+    })
+    expect(doc.querySelector(".conversation")?.textContent).toContain(
+      "Fresh snapshot",
+    )
+    expect(doc.querySelector(".header-title h1")?.textContent).toBe(
+      "Saved thread",
+    )
+    expect(input.value).toBe("Continue the existing task")
+    expect(input.disabled).toBe(true)
+    expect(sends).toHaveLength(1)
+    await act(async () => failSend(new TypeError("Transport lost")))
+    expect(input.disabled).toBe(false)
+    expect(input.value).toBe("Continue the existing task")
+    expect(sends).toHaveLength(1)
+    // An explicit user retry must retain the same deduplication request ID.
+    await click('[aria-label="Send"]')
+    expect(sends).toHaveLength(2)
+    expect(sends[1]).toEqual(sends[0])
+    expect(input.value).toBe("")
+
+    // The old turn has ended. A brief trip to the background does not make
+    // the native stream report CLOSED. The next POST can succeed before its
+    // silent SSE connection is detected; only a fresh stream can show progress.
+    await parent.emit(selected)
+    await visibility(true)
+    await advanceTime(10_000)
+    await visibility(false)
+    expect(input.disabled).toBe(false)
+    await act(async () => {
+      setInput!("Run the command after resuming")
+      input.dispatchEvent(new win.Event("input", { bubbles: true }))
+    })
+    await click('[aria-label="Send"]')
+    expect(sends).toHaveLength(3)
+    expect(input.value).toBe("")
+    expect(parent.readyState).toBe(Stream.OPEN)
+    const silent = parent
+    await advanceTime(35_000)
+    expect(silent.closed).toBe(true)
+    parent = streams.at(-1)!
+    expect(parent).not.toBe(silent)
+    expect(parent.url).toBe(silent.url)
+    const tool = {
+      id: "next-tool",
+      role: "tool",
+      text: "Command execution: in progress",
+    }
+    await parent.emit({
+      ...selected,
+      busy: true,
+      activeTurnId: "next-turn",
+      messages: [...messages, tool],
+    })
+    expect(
+      doc.querySelector(".conversation .message.tool:last-child")?.textContent,
+    ).toContain(tool.text)
+    await parent.emit(
+      {
+        threadId: entry.id,
+        sequence: 1,
+        messages: [
+          {
+            index: messages.length,
+            message: { ...tool, text: "Command execution: completed" },
+          },
+        ],
+      },
+      "patch",
+    )
+    expect(doc.querySelector(".conversation")?.textContent).toContain(
+      "Command execution: completed",
+    )
+    expect(doc.querySelector(".header-title h1")?.textContent).toBe(
+      "Saved thread",
+    )
+    expect(sends).toHaveLength(3)
     const withDiff = {
       ...selected,
       messages: [
@@ -564,6 +765,7 @@ test("history, child activity and archive stay scoped to the selected conversati
       calls.filter((path) => path === "/api/threads/archive"),
     ).toHaveLength(1)
   } finally {
+    Date.now = realNow
     await win.happyDOM.abort()
     for (const name of Object.keys(globals)) {
       const descriptor = previous[name]

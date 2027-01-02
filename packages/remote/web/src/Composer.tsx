@@ -105,7 +105,7 @@ export function Composer({
   const [dismissed, setDismissed] = useState(false)
   const [option, setOption] = useState(0)
   const [ime, setIme] = useState(false)
-  const goalOpen = live && !!active && goalDialog?.threadId === active.id
+  const goalOpen = !!active && goalDialog?.threadId === active.id
   useEffect(() => {
     if (!goalOpen) setGoalDialog(undefined)
   }, [goalOpen])
@@ -227,6 +227,7 @@ export function Composer({
           }
           plan={plan}
           initial={goalDialog.initial}
+          live={live}
           error={error}
           busy={!!state?.busy}
           working={working}

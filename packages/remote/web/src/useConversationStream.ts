@@ -12,6 +12,9 @@ import {
 } from "../../src/snapshot-patch"
 import { type Session, HttpError, api } from "./api"
 
+const staleStreamMs = 45_000
+const foregroundGraceMs = 4000
+
 export function useConversationStream({
   session,
   setSession,
@@ -73,19 +76,80 @@ export function useConversationStream({
       : ""
     const connection = new EventSource("/api/events" + query)
     let retryTimer: number | undefined
+    let watchdog: number | undefined
+    let lastActivity = Date.now()
+    let inGrace = false
+    const stopWatchdog = () => {
+      window.clearTimeout(watchdog)
+      watchdog = undefined
+      inGrace = false
+    }
     const restart = () => {
       if (!scopeIsCurrent()) return
       closed = true
+      stopWatchdog()
+      window.clearTimeout(retryTimer)
       connection.close()
+      reconnecting.current = true
       setLive(false)
       setStreamEpoch((value) => value + 1)
     }
-    const resume = () => {
-      if (!document.hidden && connection.readyState === EventSource.CLOSED)
+    // The background's timers can be suspended. Check elapsed wall time
+    // when visible again, not readyState alone or a count of timer firings.
+    const watch = (allowGrace = false) => {
+      if (
+        !scopeIsCurrent()
+        || document.hidden
+        || watchdog !== undefined
+        || retryTimer !== undefined
+      )
+        return
+      const age = Date.now() - lastActivity
+      const remaining = age < 0 ? 0 : Math.max(0, staleStreamMs - age)
+      if (!remaining && !allowGrace) {
         restart()
+        return
+      }
+      inGrace = !remaining
+      if (inGrace) setLive(false)
+      const timer = window.setTimeout(() => {
+        if (watchdog !== timer) return
+        watchdog = undefined
+        inGrace = false
+        watch()
+      }, remaining || foregroundGraceMs)
+      watchdog = timer
+    }
+    const markActivity = () => {
+      lastActivity = Date.now()
+      // Hiding again cancels the grace timer, but a valid frame can still
+      // restore the connection while the page is hidden.
+      setLive(true)
+      // A valid frame ends the one-shot foreground recovery grace. Do not
+      // recreate the timer on every token streamed while the page is active.
+      if (inGrace) {
+        stopWatchdog()
+        watch()
+      }
+    }
+    const resume = () => {
+      if (!scopeIsCurrent()) return
+      if (document.hidden) stopWatchdog()
+      else if (connection.readyState === EventSource.CLOSED) restart()
+      else if (!inGrace) {
+        stopWatchdog()
+        watch(true)
+      }
+    }
+    const online = () => {
+      if (!document.hidden) restart()
+    }
+    const pageshow = (event: PageTransitionEvent) => {
+      if (event.persisted && !document.hidden) resume()
     }
     document.addEventListener("visibilitychange", resume)
-    window.addEventListener("online", resume)
+    window.addEventListener("online", online)
+    window.addEventListener("pageshow", pageshow)
     // Each new EventSource starts with a full snapshot. Keep its baseline
     // synchronous even when React batches several frames into one render.
     let base: Snapshot | null = null
@@ -108,6 +172,7 @@ export function useConversationStream({
           )
         ) {
           // An unexpected scope must never leave stale private details visible.
+          base = null
           onScopeMismatch()
           selectView(null)
           setLive(false)
@@ -127,7 +192,7 @@ export function useConversationStream({
           reconnecting.current = false
           checkSession()
         }
-        setLive(true)
+        markActivity()
       } catch {
         base = null
         onDisconnect()
@@ -143,12 +208,17 @@ export function useConversationStream({
           base = next
           sequence++
           applySnapshot(next)
+          markActivity()
           return
         }
       } catch {
         // A malformed or out-of-sequence update requires a fresh baseline.
       }
       restart()
+    })
+    connection.addEventListener("heartbeat", (event: MessageEvent<string>) => {
+      // A heartbeat never installs a baseline or proves a revoked view valid.
+      if (scopeIsCurrent() && base && event.data === "{}") markActivity()
     })
     connection.onerror = () => {
       if (!scopeIsCurrent()) return
@@ -161,6 +231,7 @@ export function useConversationStream({
         connection.readyState === EventSource.CLOSED
         && retryTimer === undefined
       ) {
+        stopWatchdog()
         retryTimer = window.setTimeout(restart, retryDelay.current)
         retryDelay.current = Math.min(retryDelay.current * 2, 15_000)
       }
@@ -194,9 +265,12 @@ export function useConversationStream({
         },
       )
     }
+    watch()
     return () => {
       document.removeEventListener("visibilitychange", resume)
-      window.removeEventListener("online", resume)
+      window.removeEventListener("online", online)
+      window.removeEventListener("pageshow", pageshow)
+      stopWatchdog()
       window.clearTimeout(retryTimer)
       closed = true
       connection.close()
